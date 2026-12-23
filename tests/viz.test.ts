@@ -983,6 +983,10 @@ test("the GPU map presents a rebuild at once and redraws on ticks only while a r
       topo.render(packed("m50"));
       expect(frames).toBe(3);
       expect(ticks()).toBe(5);
+      const before = frames;
+      for (let i = 1; i <= 60; i++) tick(now + Math.round(i * 10_000 / 60) / 10); // a second of a 60 Hz screen, 16.6 or 16.7 ms apart
+      now += 1000;
+      expect(frames - before).toBe(30);
       topo.render(packed("not listed")); // selected, but filtered out of the map
       expect(ticks()).toBe(0);
       expect(lost).toBe(false);
@@ -1091,6 +1095,31 @@ test("the GPU trace runs straight and at full width between samples, spikes incl
       for (const p of [up, down, nextUp, nextDown]) expect(Math.abs(off(p))).toBeCloseTo(2.5, 3);
     }
     await gpu.dispose();
+  });
+});
+
+test("the GPU map and charts free what a new frame replaces, once that frame is drawn", async () => {
+  await withMaps(null, async (gpu, _, __, ___, host) => {
+    const scope = await createGpuScope(host, () => { throw new Error("lost"); });
+    let scene = null as Object3D | null;
+    const log: string[] = [];
+    spyOn(WebGPURenderer.prototype, "render").mockImplementation((s) => { scene = s; log.push("drawn"); });
+    const row = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 202, height: 86 }), children: [] } as unknown as HTMLElement;
+    const views: ((n: number) => void)[] = [
+      (n) => gpu.render(packed(`m${n}`)),
+      (n) => scope.render([{ key: "cpu", max: 100, series: [{ label: "busy", color: COLORS.trace, values: [n, null, n, 20] }] }], [row]),
+    ];
+    for (const draw of views) {
+      draw(1);
+      const old = defined(scene).children.filter((o) => "geometry" in o);
+      log.length = 0;
+      for (const o of old) o.addEventListener("dispose", () => { log.push("freed"); });
+      draw(2);
+      // three.js keeps a render object per mesh until the mesh or its material is disposed, and the
+      // materials live as long as the view. Freed before the frame, the shared shaders would go too.
+      expect(log).toEqual(["drawn", ...old.map(() => "freed")]);
+    }
+    await scope.dispose();
   });
 });
 

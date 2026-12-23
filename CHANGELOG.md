@@ -203,6 +203,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Closing an Attach, Logs, Kernel log or desktop tab no longer logs a `terminal exited nonzero` warning with exit code 137 or counts an error on `/metrics`. A stream the manager itself stopped now logs at info and counts as `outcome="ended"`, as telemetry streams already do; one that dies on its own still warns and counts as `error`. A launch or component update stopped at its time limit gets its own warning.
 - [Fixed] After Ctrl-C in a launch terminal, **Launch** works again at once. sortie ends such a launch with exit code 130, which the manager took for a killed client: the page said that the outcome was unknown, and the server refused the same launch for ten minutes. The page now says that the launch was cancelled.
 - [Fixed] A launch or component update that was killed, for example at its time limit, no longer has its old process group killed a second time ten minutes after its tab closed. By then the system could have given that process ID to another program of yours.
+- [Fixed] A page left open in Full graphics no longer grows without end. Every telemetry sample and every redraw of the map kept the drawing data of the one before: about 90 MB an hour with one machine open, and 0.3 MB for each redraw of a 60-machine map.
+- [Fixed] The pulse on the selected route of the Full map moves at 30 frames a second on a 60 Hz screen. It ran at about 22, unevenly.
 
 ## [0.15.0] - 2026-12-23
 

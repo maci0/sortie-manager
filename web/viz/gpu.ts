@@ -49,8 +49,11 @@ const PULSES_PER_LINK = 3;
 /** Selected-route pulse speed baseline and full-traffic span, in link lengths per second. */
 const IDLE_FLOW = 0.12;
 const BUSY_FLOW = 1.2;
-/** The topology animates at this rate: pulses read the same, and the page keeps frames for scrolling. */
-const FRAME_MS = 1000 / 30;
+/**
+ * The topology animates at 30 frames a second: pulses read the same, and the page keeps frames for scrolling.
+ * One millisecond short of that: two frames of a 60 Hz screen are stamped 33.3 ms apart, and a longer wait skips to the third.
+ */
+const FRAME_MS = 1000 / 30 - 1;
 /**
  * Return CSS pixels or null to retain the last picture for zero (@4) or non-finite sizes
  * (@3). Live clientWidth/clientHeight are finite, but guard projected floats before setSize,
@@ -203,6 +206,18 @@ async function makeGpuView<V>(kind: "topology" | "scope", make: (partial: { disp
   }
 }
 
+/**
+ * Free objects taken out of a scene. three.js keeps what it made to draw a mesh until the mesh or its
+ * material is disposed, and the materials live as long as the view. Call it after the next frame: freed
+ * before it, the last user of a shader takes the shader along.
+ */
+function free(old: Object3D[], shared?: BufferGeometry): void {
+  for (const o of old) {
+    o.dispose();
+    if ((o as Mesh).geometry !== shared) (o as Mesh).geometry?.dispose();
+  }
+}
+
 export function createGpuTopology(host: HTMLElement, onLost: () => void): Promise<TopologyView> {
   return makeGpuView("topology", (partial) => createGpuTopologyLive(host, onLost, partial));
 }
@@ -296,18 +311,14 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     scene.add(new Mesh(ribbon(pts, widthPx + 2 * LINK_MARGIN_PX), mat));
   };
 
-  function clear() {
-    // Backward walk over the live children array: `scene.remove(o)` splices at o's index, so
-    // visiting high-to-low never skips an unvisited child and needs no snapshot copy.
-    for (let i = scene.children.length - 1; i >= 0; i--) {
-      const o = defined(scene.children[i]);
-      if (o instanceof CSS2DObject) o.element.remove();
-      const m = o as Object3D & { geometry?: BufferGeometry };
-      if (m.geometry !== discGeometry) m.geometry?.dispose();
-      scene.remove(o);
-    }
+  /** Empties the scene; the caller passes what was in it to `free`. */
+  function clear(): Object3D[] {
+    const old = [...scene.children];
+    for (const o of old) if (o instanceof CSS2DObject) o.element.remove();
+    scene.clear();
     // CSS2DObject removal may not have detached stray label elements; sweep the label layer.
     labels.domElement.replaceChildren();
+    return old;
   }
 
   function rebuild() {
@@ -321,7 +332,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       return;
     }
     const { w, h } = size;
-    clear();
+    const old = clear();
     appliedRatio = canvasScale();
     r.setPixelRatio(appliedRatio);
     linkScale.value = appliedRatio;
@@ -372,6 +383,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     // Present here, not on the loop's next tick: setSize cleared the canvas, and the throttled tick can be
     // one or two painted frames away, which showed the map blank on every rebuild.
     r.render(scene, camera);
+    free(old, discGeometry);
   }
 
   // A rebuild failure (geometry or label layout) must drop to potato like a frame failure: the
@@ -473,7 +485,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       // unguarded throw here stranded the successor mount (and the labels).
       let failure: unknown;
       const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn("sortie-manager: GPU topology dispose step failed", e); } };
-      step(clear);
+      step(() => free(clear(), discGeometry));
       for (const m of shared.values()) step(() => m.dispose());
       step(() => discGeometry.dispose());
       await disposeRenderer().catch((e: unknown) => { failure ??= e; console.warn("sortie-manager: GPU topology renderer dispose failed", e); });
@@ -576,13 +588,8 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
     camera.right = w;
     camera.top = h;
     camera.updateProjectionMatrix();
-    // Backward walk over the live children array: `scene.remove(o)` splices at o's index, so
-    // visiting high-to-low never skips an unvisited child and needs no snapshot copy.
-    for (let i = scene.children.length - 1; i >= 0; i--) {
-      const o = defined(scene.children[i]);
-      (o as Mesh).geometry?.dispose();
-      scene.remove(o);
-    }
+    const old = [...scene.children];
+    scene.clear();
     const base = host.getBoundingClientRect();
     const grid: number[] = [];
     charts.forEach((chart, i) => {
@@ -644,6 +651,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
     lines.renderOrder = -1; // same z=0 plane: draw the grid before the traces
     scene.add(lines);
     r.render(scene, camera);
+    free(old);
     } catch (e) {
       console.warn("sortie-manager: GPU scope frame failed, using Canvas 2D", e);
       fireLost(); // drop the failed frame (render or geometry build) to potato instead of leaving a stale scope picture
@@ -672,11 +680,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       let failure: unknown;
       const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn("sortie-manager: GPU scope dispose step failed", e); } };
       step(unwatchScale);
-      for (let i = scene.children.length - 1; i >= 0; i--) {
-        const o = defined(scene.children[i]);
-        step(() => (o as Mesh).geometry?.dispose());
-        step(() => scene.remove(o));
-      }
+      step(() => free(scene.children));
       for (const m of materials.values()) step(() => m.dispose());
       step(() => gridMaterial.dispose());
       await disposeRenderer().catch((e: unknown) => { failure ??= e; console.warn("sortie-manager: GPU scope renderer dispose failed", e); });
