@@ -1086,3 +1086,10 @@ test("a profile that could not be read is not called removed by Clone or a prese
   expect(app).toContain("offers ? `Cloning ${shortName(i)}` : unread || `${i.profile} is no longer offered;");
   expect(fnBody("function applyPreset(")).toContain('gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ');
 });
+
+test("a fleet list that never comes is told although newer reads are already waiting", () => {
+  // Polls start every 15 s and one times out after 120 s, so no failure was ever the newest and the page kept its last "Updated".
+  const refresh = fnBody("async function refreshFleet(");
+  expect(refresh.match(/if \(gen < fleetShown\) return;/g)).toHaveLength(2);
+  expect(refresh).not.toContain("gen !== fleetGen");
+});

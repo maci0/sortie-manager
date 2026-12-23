@@ -137,6 +137,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] "Select all visible" no longer ticks the machines of a folded group. They had no row on screen but were counted as visible, so a bulk release took them too. Machines of a folded group that were ticked before now count as hidden.
 - [Fixed] Clearing the fleet filter with Escape tells a screen reader how many machines are shown. It said "showing all machines" even while a state chip or a view still hid some.
 - [Fixed] Cloning a machine, or picking a preset, with a custom profile says that your profiles could not be read when that is the reason. It said the profile is no longer offered.
+- [Fixed] The fleet list says that it could not be read when every read hangs, as with a stalled SSH tunnel to the manager or a `sortie ls` that waits on its provider. Each read timed out after two minutes, but newer ones were always under way by then, so the page kept showing the old fleet under its last "Updated" time.
 
 ## [0.15.0] - 2026-12-23
 

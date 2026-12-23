@@ -817,7 +817,7 @@ async function refreshFleet(withStats = false) {
     fleetFailed = false;
     $("sync-time").textContent = `Updated ${dateOf(serverClock.now(browserClocks.wall(), browserClocks.mono()))?.toLocaleTimeString() ?? na}`;
   } catch (e) {
-    if (gen !== fleetGen) return;
+    if (gen < fleetShown) return; // not `!== fleetGen`: while every read hangs, a newer one is always under way
     // A boot failure stops the polls that would retry, so the list must stop
     // claiming it is still reading: say so and name the reload. A live poll
     // keeps retrying on its own, so "Reading…" there means in-flight.
