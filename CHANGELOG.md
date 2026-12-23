@@ -6,6 +6,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 - [Fixed] Live tok/s and the fleet `/metrics` page work again for machines whose gauntlet also exports traces: gauntlet 1.66.0 and later then add an exemplar to each counter line, and every such line was dropped.
 - [Fixed] A machine whose metrics page holds one very long number, or many labels followed by padding, no longer freezes the server for minutes to hours while that line is parsed.
+- [Fixed] One machine reporting a number too large for a float, or a sample with a `__name__` label, no longer makes Prometheus reject the whole fleet `/metrics` page; only that sample is dropped.
 
 ## [0.15.0] - 2026-12-23
 

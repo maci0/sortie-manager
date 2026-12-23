@@ -61,6 +61,8 @@ const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${
 const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
 /** Prometheus sample value (float, ±Inf or NaN). The second `\d*` needs its dot: `\d+\.?\d*` splits a digit run every way (REDoS). */
 const VALUE = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
+/** False for a number past float64 range (`1e999`): VALUE matches it, but Prometheus refuses the whole page over it. */
+const inRange = (value: string): boolean => Number.isFinite(Number(value)) || value.endsWith("Inf") || value === "NaN";
 const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/;
 /** A NAME starting at `pos` when the line opens with one; see fastSeries. Same language as SAMPLE's name (`[a-zA-Z_:][a-zA-Z0-9_:]*`: a colon is valid inside a name). */
 const NAME_AT = /[a-zA-Z_:][a-zA-Z0-9_:]*/y;
@@ -143,7 +145,7 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
       const valEnd = line.indexOf('"', valStart);
       if (valEnd < 0) return null;
       const val = line.slice(valStart, valEnd);
-      if (seen.has(key) || NEEDS_REESCAPE.test(val) || isCredentialLabel(key)) return null;
+      if (seen.has(key) || key === "__name__" || NEEDS_REESCAPE.test(val) || isCredentialLabel(key)) return null;
       seen.add(key);
       // A page carrying both `machine` and its rename target `exported_machine` would render
       // the label twice, which Prometheus rejects (voiding the scrape): fall back so the slow
@@ -174,7 +176,7 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
   if (pos === sepStart) return null;
   VALUE_AT.lastIndex = pos;
   const [, value, ts = ""] = VALUE_AT.exec(line) ?? [];
-  if (value === undefined) return null;
+  if (value === undefined || !inRange(value)) return null;
   // The slow path always renders braces (`x{...}`), even with no labels at all.
   // The prefix carries its own trailing comma, so it joins only when own labels follow.
   const series = `${name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraPrefix.replace(/,$/, "")}}`;
@@ -194,7 +196,8 @@ function parseSample(line: string): Sample | null {
   LABEL.lastIndex = 0;
   while (LABEL.lastIndex < inner.length) {
     const l = LABEL.exec(inner);
-    if (!l?.[1] || seen.has(l[1])) return null; // a missing comma or a repeated name
+    // A missing comma, a repeated name, or a second metric name.
+    if (!l?.[1] || seen.has(l[1]) || l[1] === "__name__") return null;
     seen.add(l[1]);
     labels.push([l[1], l[2] ?? ""]);
   }
@@ -315,7 +318,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
       continue;
     }
     const s = parseSample(line);
-    if (!s) continue;
+    if (!s || !inRange(s.value)) continue;
     const owner = current && (s.name === current || FAMILY_SUFFIXES.some((x) => s.name === current + x)) ? current : s.name;
     if (skipPrefix && (s.name.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
     // Own label values fold to NFC like the injected ones (escapeLabel): gauntlet pages are

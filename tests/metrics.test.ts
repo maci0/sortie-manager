@@ -560,3 +560,30 @@ test("a long digit run or a padded label list costs linear time: one machine's p
   // The padded labels still parse.
   expect(counterSum('x{a="1", b="2" ,  } 3\n', "x", { a: "1", b: "2" })).toBe(3);
 });
+
+test("a sample Prometheus would refuse is dropped, on both merge paths, instead of voiding the fleet page", () => {
+  const page: Page = new Map();
+  addPage(page, `good 1
+over 1e999
+over{a="b\\\\c"} -1e999
+over ${"9".repeat(400)}
+name{__name__="y"} 1
+name{a="b\\\\c",__name__="y"} 1
+edge{a="1"} 1.7976931348623157e308
+edge{a="2"} +Inf
+edge{a="3"} -Inf
+edge{a="4"} NaN
+edge{a="5"} 1e-999
+`, { machine: "m" });
+  expect(render(page)).toBe(`# TYPE edge untyped
+edge{machine="m",a="1"} 1.7976931348623157e308
+edge{machine="m",a="2"} +Inf
+edge{machine="m",a="3"} -Inf
+edge{machine="m",a="4"} NaN
+edge{machine="m",a="5"} 1e-999
+# TYPE good untyped
+good{machine="m"} 1
+`);
+  // An unusable token total stays unusable: skipping the line would report a partial sum.
+  expect(counterSum('t{a="1"} 5\nt{a="2"} 1e999\n', "t", {})).toBeNull();
+});
