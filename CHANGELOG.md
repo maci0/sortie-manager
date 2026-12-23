@@ -117,6 +117,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **Submit job** in the Nomad dialog starts the job again after a stop, even when an earlier submit of that job lost its answer within the last ten minutes. The page said "Submitted" and the job stayed stopped; the same held for a repeated stop.
 - [Fixed] A desktop on a machine without bash no longer turns to garbage after its container is paused or its host suspended while the picture is being sent. The Python bridge dropped the rest of a block of screen data when a write was cut short, which misplaced everything after it.
 - [Fixed] The Result card of a custom script hides a number under a name such as `keystore_password`. The letters `keys` in it read as a count, so the number was shown.
+- [Fixed] A launch clears the line about the one before it. After a refused launch, "Launch failed (exit 1) … press Launch to try again" stayed above the fleet while the machine of the next launch was already running, and following it started another one (`web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 

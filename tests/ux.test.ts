@@ -946,6 +946,13 @@ test("a launch sortie refused gets a fresh key, and one with no answer keeps its
   expect(launch).toContain('if (!lost) clearSubmitKey(launchSubmit, "launch");');
 });
 
+test("a new launch clears the line about the last one", () => {
+  // A launched machine stood open and running under "Launch failed (exit 1). … press Launch to try again."
+  const launch = fnBody("async function launchOnce(");
+  expect(launch.indexOf('setStatus("fleet-action-status", "");')).toBeGreaterThan(-1);
+  expect(launch.indexOf('setStatus("fleet-action-status", "");')).toBeLessThan(launch.indexOf("return queueLaunch("));
+});
+
 test("reopening Launch or cloning drops the last launch's name, copies and lifetime", () => {
   const open = fnBody("async function openLaunch(");
   expect(open).toContain("const saved = draft[k] || last[k];");

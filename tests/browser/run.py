@@ -790,6 +790,7 @@ def races(page: Page, base: str) -> None:
             expect(page.locator("#fleet-action-status")).to_contain_text("Launch failed (exit 1)")
     expect(page.get_by_role("tab", name=re.compile("^attach charlie"))).to_be_visible()
     expect(title).to_contain_text("charlie")
+    expect(page.locator("#fleet-action-status")).to_have_text("")
     keys = [re.search(r"idem=([^&]+)", ws.url) for ws in launches]
     assert len(keys) == 2 and all(keys) and keys[0][1] != keys[1][1], "a refused launch reused its key"
 

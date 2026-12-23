@@ -2391,6 +2391,7 @@ async function launch(f: HTMLFormElement) {
 }
 
 async function launchOnce(f: HTMLFormElement) {
+  setStatus("fleet-action-status", ""); // "Launch failed" about the last try must not stand over a machine this one starts
   const spec = launchSpec(f);
   const d = new FormData(f);
   const attach = d.get("attach") === "on";
