@@ -68,6 +68,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] Removed two ids and the `h4` selectors that nothing on the page uses.
 - [Fixed] Fleet topology tiles are no longer cut off at the bottom in windows about 680 to 720px tall. On narrow screens, table numbers no longer break in the middle (`719/1`), profile names in the chart legend stay whole, and the workload lifetime hint has a gap above it.
 - [Fixed] Style rules that never took effect now apply. An alert no longer stretches over the whole page on narrow or short windows, buttons do not animate when reduced motion is on, the bulk-action progress bar is visible in forced colors, and small buttons and fold headers are 44px tall on touch screens of any width.
+- [Fixed] `make sbom` writes an inventory that validates against the CycloneDX 1.6 schema: components carry `bom-ref` instead of `bomRef`, and development-only packages carry the `excluded` scope and the `cdx:npm:package:development` property instead of a `development` scope the schema does not define.
+- [Fixed] The demo fleet answers `status`, `pull`, `rm`, `history`, `doctor` and `ls` with the fields and error kinds sortie prints, so **Run** shows the workload state instead of repeating the machine state.
 
 ## [0.15.0] - 2026-12-23
 

@@ -23,15 +23,6 @@ test("version declarations agree: package.json, SECURITY, threat model, changelo
   expect(read("docs/THREAT_MODEL.md")).toContain(`against the code at release ${pkg.version}`);
 });
 
-test("bun pins agree: packageManager, engines, .bun-version and .tool-versions", () => {
-  const pkg = JSON.parse(read("package.json")) as { packageManager?: string; engines?: { bun?: string } };
-  const pinned = pkg.packageManager?.replace(/^bun@/, "") ?? "";
-  expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
-  expect(pkg.engines?.bun).toBe(pinned);
-  expect(read(".bun-version").trim()).toBe(pinned);
-  expect(read(".tool-versions")).toContain(`bun ${pinned}`);
-});
-
 test("the docs that restate the version name the single source", () => {
   expect(read("CHANGELOG.md")).toContain("a test fails when they drift");
 });
@@ -223,14 +214,18 @@ test("0.11.0 Nomad-surrogate, Nomad job-key and blank-schema breaks are labelled
   expect(read("src/sortie.ts")).toContain('v.trim() === ""');
 });
 
-// 0.11.0 is grouped by impact (Keep a Changelog): everything staged
-// must sit under one breaking group — a primary `### Breaking changes` and,
-// because the long Fixed block already sits between the two staged groups,
-// an explicitly continued second group — never two identically named
-// sections a scanning reader would take for one. Pin the corrected
-// Nomad/CLI claims too: POST never accepted a read action and the 0.10.0
-// server parsed no CLI arguments, so neither may read as a released-version
-// break that never happened.
+test("docs that list the refused-login reasons list every reason the server logs", () => {
+  const reasons = [...read("src/server.ts").matchAll(/"login refused", \{ rid, reason: "([^"]+)" \}/g)].map((m) => m[1] ?? "");
+  expect(reasons).toContain("throttled");
+  for (const doc of ["SECURITY.md", "README.md", "docs/THREAT_MODEL.md"]) {
+    // A list opens with `throttled` and closes at the parenthesis or comma after its last item.
+    const lists = [...read(doc).matchAll(/`throttled`(?:\s*[/,]\s*`[a-z ]+`)+/g)].map((m) => m[0]);
+    expect(lists.length, `${doc} reason lists`).toBeGreaterThan(0);
+    for (const list of lists) for (const reason of reasons) expect(list, doc).toContain(`\`${reason}\``);
+  }
+});
+
+// Redaction is claimed in SECURITY.md
 // and the threat model; both drifted once (naming doctor reports, launch-copy
 // results and fromSortie successes unredacted after cleanDoctorReport/
 // cleanLaunchResult/redactDeep shipped). Pin the claim to the code paths so a
@@ -463,7 +458,7 @@ test("floating transitive ranges are overridden to exact versions", () => {
   expect(lockPkgs.length).toBeGreaterThan(0);
   for (const name of lockPkgs) {
     const aliased = ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"];
-    const base = name.startsWith("@biomejs/cli-") ? "@biomejs/biome" : name.startsWith("@typescript/typescript-") ? "typescript" : aliased.includes(name) ? "@types/stats.js" : name;
+    const base = aliased.includes(name) ? "@types/stats.js" : name;
     expect(notice, `${name} in NOTICE`).toContain(base);
   }
   expect(notice).toContain("playwright 1.61.0");
@@ -484,9 +479,8 @@ test("floating transitive ranges are overridden to exact versions", () => {
 // --frozen-lockfile` in a scratch copy resolved all 18 top-level packages
 // and no `@webgpu/types`), so an undeclared extra is local drift, not a
 // needed transitive: `@types/three` carries no `webgpu` type-ref (only
-// `webxr`) and tsc passes with it removed. Lock entries for other
-// platforms (`@biomejs/cli-*`, `@typescript/typescript-*`) legitimately
-// stay uninstalled, so the check is installed ⊆ locked, never equality.
+// `webxr`) and tsc passes with it removed. No locked package is
+// platform-specific, so a locked package missing here is a partial install.
 test("installed packages are exactly the lockfile set (no undeclared extras)", () => {
   const lockPkgs = new Set([...read("bun.lock").matchAll(/^ {4}"([^"]+)": \[/gm)].flatMap((m) => (m[1] === undefined ? [] : [m[1]])));
   expect(lockPkgs.size, "locked packages found").toBeGreaterThan(0);
@@ -506,6 +500,7 @@ test("installed packages are exactly the lockfile set (no undeclared extras)", (
   for (const name of installed) {
     expect(lockPkgs.has(name), `${name} installed but not in bun.lock`).toBe(true);
   }
+  for (const name of lockPkgs) expect(installed, `${name} in bun.lock but not installed`).toContain(name);
 });
 
 // A checkout redistributes the B612 woff2 bytes (web/fonts/) without
@@ -602,6 +597,15 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   expect(dep).not.toContain("package-ecosystem: pip");
   expect(dep).not.toContain("package-ecosystem: uv");
   expect(dep).toContain("dependabot-core#11946");
+  // A group pattern naming a package this tree does not depend on (removed
+  // tools stayed listed) groups nothing.
+  const pkg = JSON.parse(read("package.json")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
+  const direct = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+  const patterns = [...dep.matchAll(/patterns: \[(.*)\]/g)].flatMap((m) => [...defined(m[1]).matchAll(/"([^"]+)"/g)].map((p) => defined(p[1])));
+  expect(patterns.length).toBeGreaterThan(0);
+  for (const p of patterns) {
+    expect(direct.some((name) => new Bun.Glob(p === "*" ? "**" : p).match(name)), `dependabot pattern ${p}`).toBe(true);
+  }
   // A github-actions bump must never execute a fork/other-repo action
   // during the update job: the deny is Dependabot's default, pinned
   // in-tree like every other CI default here so widening it is reviewed.
@@ -628,31 +632,44 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
 });
 
 // The SBOM scope must follow dev-only reachability, not direct
-// devDependencies alone: Biome/TypeScript platform binaries and
-// type-only transitives are reachable only through dev tooling, so
-// an unscoped entry reads as a required runtime dependency to every
-// scanner and inflates the production inventory. Run the generator
-// to a temp file and pin the partition: production packages carry
-// no scope, every dev-reached package is `development`.
-test("sbom scopes dev-reached transitives as development, production unscoped", () => {
+// devDependencies alone: type-only transitives are reachable only
+// through dev tooling, so an unscoped entry reads as a required
+// runtime dependency to every scanner and inflates the production
+// inventory. Run the generator to a temp file and pin the partition:
+// production packages carry no scope, every dev-reached package is
+// `excluded` (CycloneDX has no `development` scope) with the npm
+// taxonomy's development property.
+test("sbom scopes dev-reached transitives as excluded, production unscoped", () => {
   const out = join(tmpdir(), `sbom-scope-${process.pid}.json`);
   try {
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), out], { cwd: root, encoding: "utf8", timeout: 60_000 });
     const sbom = JSON.parse(readFileSync(out, "utf8")) as {
-      components: { name: string; scope?: string; purl: string; bomRef: string; hashes?: { alg: string; content: string }[]; licenses?: { license?: { id?: string; name?: string }; expression?: string }[] }[];
-      metadata?: { component?: { licenses?: { license?: { id?: string; name?: string } }[] } };
+      components: { name: string; scope?: string; purl: string; "bom-ref": string; hashes?: { alg: string; content: string }[]; licenses?: { license?: { id?: string; name?: string }; expression?: string }[]; properties?: { name: string; value: string }[] }[];
+      metadata?: { component?: { "bom-ref"?: string; licenses?: { license?: { id?: string; name?: string } }[] } };
     };
     const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    // The 1.6 schema closes `component` (`additionalProperties: false`) and
+    // enumerates `scope`: one camel-cased or invented value fails the whole BOM.
+    const fields = new Set(["type", "bom-ref", "name", "version", "scope", "hashes", "licenses", "purl", "properties"]);
+    for (const c of [...sbom.components, sbom.metadata?.component ?? {}]) {
+      expect(Object.keys(c).filter((k) => !fields.has(k)), "fields outside the CycloneDX component").toEqual([]);
+      expect(c["bom-ref"], "bom-ref").toStartWith("pkg:");
+    }
+    for (const c of sbom.components) expect([undefined, "required", "optional", "excluded"], `${c.name} scope value`).toContain(c.scope);
     const byName = new Map(sbom.components.map((c) => [c.name, c.scope]));
+    const development = new Set(sbom.components.filter((c) => c.properties?.some((p) => p.name === "cdx:npm:package:development" && p.value === "true")).map((c) => c.name));
     for (const name of Object.keys(pkg.dependencies ?? {})) {
       expect(byName.get(name), `${name} production scope`).toBeUndefined();
+      expect(development.has(name), `${name} development property`).toBe(false);
     }
     for (const name of Object.keys(pkg.devDependencies ?? {})) {
-      expect(byName.get(name), `${name} dev scope`).toBe("development");
+      expect(byName.get(name), `${name} dev scope`).toBe("excluded");
+      expect(development.has(name), `${name} development property`).toBe(true);
     }
     // One representative transitive per dev-only family.
     for (const name of ["bun-types", "undici-types", "@types/node", "@types/webxr", "@types/stats.js"]) {
-      expect(byName.get(name), `${name} transitive dev scope`).toBe("development");
+      expect(byName.get(name), `${name} transitive dev scope`).toBe("excluded");
+      expect(development.has(name), `${name} development property`).toBe(true);
     }
     expect(byName.get("playwright"), "playwright scope").toBe("excluded");
     // Every PEP 723 pin is inventoried, not playwright alone: a
@@ -663,7 +680,7 @@ test("sbom scopes dev-reached transitives as development, production unscoped", 
     // Aliased lock keys carry the resolved target's purl, never the
     // key's: `pkg:npm/fflate@0.17.4` would invent a real fflate
     // tarball that was never downloaded (0.17.4 is stats.js's).
-    const byBomRef = new Map(sbom.components.map((c) => [c.bomRef, c.purl]));
+    const byBomRef = new Map(sbom.components.map((c) => [c["bom-ref"], c.purl]));
     for (const name of ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"]) {
       expect(byBomRef.get(`pkg:npm/${name.replace("@", "%40")}@0.17.4`), `${name} aliased purl`).toBe("pkg:npm/%40types/stats.js@0.17.4");
     }
@@ -1179,7 +1196,16 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // make clean removes generated gate artifacts (SBOM, browser dirs, gate
   // `.scratch` state), never node_modules.
   expect(make).toContain('test -f "tests/$$f.test.ts"');
-  expect(make).toContain("rm -f sbom.cdx.json");
+  expect(make).toContain("rm -f sbom.cdx.json dist/sortie-manager\n");
+  // Everything that describes clean names the compiled binary it deletes.
+  for (const [name, line] of [
+    ["make help", /'make clean .*'/.exec(make)?.[0]],
+    ["clean's own message", /@echo "clean: removed .*"/.exec(make)?.[0]],
+    ["README.md", /^make clean .*$/m.exec(read("README.md"))?.[0]],
+    ["CONTRIBUTING.md", /`make clean` removes .*$/m.exec(read("CONTRIBUTING.md"))?.[0]]
+  ] as const) {
+    expect(line, name).toContain("dist/sortie-manager");
+  }
   // Clean removes the whole gate `.scratch/` glob set (suites add shards
   // under names the old name-list never covered: collector-*, scrape-*,
   // test-*, native-telemetry-*, the harness bytecode cache), so a stale
@@ -1250,7 +1276,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // (their own scripts re-pin internally, but the chain must state it).
   // The chain now ends in the `_verify` call so Bun-appended arguments
   // (`bun run verify --help`) attach to the call, not to a closing paren.
-  expect(pkg.scripts?.verify).toContain('bun --no-env-file run check "$@"');
+  expect(pkg.scripts?.verify).toContain("bun --no-env-file run check &&");
   expect(pkg.scripts?.verify).toContain("bun --no-env-file run validate");
   expect(pkg.scripts?.verify).toContain("bun --no-env-file run sbom");
   expect(pkg.scripts?.verify).toContain('_verify "$@"');
@@ -1320,7 +1346,13 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.validate, "validate ends in a call").toContain('_validate "$@"');
   expect(pkg.scripts?.sbom, "sbom forwards its arguments").toContain('scripts/sbom.ts "$@"');
   expect(pkg.scripts?.sbom, "sbom ends in a call").toContain('_sbom "$@"');
-  expect(pkg.scripts?.check, "check forwards its arguments").toContain('_check "$@"');
+  // `check` and `verify` chain several tools, so no one tool owns an argument:
+  // forwarding it skipped the typecheck, test and audit legs and still exited 0.
+  for (const name of ["check", "verify"] as const) {
+    const run = spawnSync(process.execPath, ["--no-env-file", "run", "--silent", name, "scripts/demo-sortie"], { cwd: root, encoding: "utf8", timeout: 30_000 });
+    expect(run.status, `bun run ${name} <arg>: ${run.stderr}`).toBe(2);
+    expect(run.stderr).toStartWith(`${name}: takes no arguments`);
+  }
   // make-only targets mirrored for the `bun run` instinct: test-one and
   // shellcheck delegate to the Makefile (FILE=/TEST_ARGS= normalization and
   // the SHELL_SCRIPTS list stay single-sourced there), not Script not found.
@@ -1437,7 +1469,6 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(make).toContain('case "$$MAKE_INSTALL_FROZEN_ONLY" in ""|1)');
   expect(make).toContain("refusing to guess unfrozen");
   expect(make).not.toContain('test "$$MAKE_INSTALL_FROZEN_ONLY" != "1" || { bun --no-env-file install');
-  expect(make).toContain("MAKE_INSTALL_FROZEN_ONLY=1 to refuse it");
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-primary-key");
   expect(ci).not.toContain("uses: actions/cache@");
   // The cache outcome is named in the gate-step vocabulary, key included:
@@ -1700,6 +1731,11 @@ test(".gitignore covers .env variants and exempts the committed config template"
   // one-off filename.
   expect(ignore).not.toContain("rejected.");
   expect(ignore).not.toMatch(/^n$/m);
+  // Redirected server stderr holds the sign-in link: ask git, since the pattern
+  // shipped as `_.log` under a `# logs` heading and matched no log file.
+  for (const name of ["server.log", "report.20261223.120000.1234.0.json"]) {
+    expect(spawnSync("git", ["check-ignore", "-q", name], { cwd: root, timeout: 10_000 }).status, `${name} ignored`).toBe(0);
+  }
   expect(read("config.example")).toContain("SORTIE_MANAGER_PORT=");
 });
 

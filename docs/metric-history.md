@@ -23,6 +23,6 @@ The workload selector shows process command names from each session's existing t
 
 Set `SORTIE_MANAGER_ALERT_ROUTES=history` to show incidents in the History dialog. This is the default with persistence enabled. Use `log` for structured local stderr events or `history,log` for both. Existing live machine toasts continue while the cockpit is watching that machine. Background collectors can route incidents without an open browser.
 
-The recorded incidents cover filesystems reaching 90%, memory pressure reaching 10%, increasing OOM kill counts and collector disconnects. The collector suppresses repeated alerts during the same scan condition or outage. The incident state resets across manager restarts. Alert details and process names use the manager's credential-pattern redaction.
+The recorded incidents cover filesystems reaching 90%, memory pressure reaching 10%, increasing OOM kill counts and collector disconnects. The collector suppresses repeated alerts during the same scan condition or outage. With the `history` route, a restart restores that state from the stored alerts. With `log` alone it starts empty. Alert details and process names use the manager's credential-pattern redaction.
 
 The history dashboard reads the authenticated loopback `GET /api/history` endpoint. Its filters are `ids`, `range`, `metric`, optional `workload` and `alerts=1`. Anonymous Prometheus scrapes never query the database.

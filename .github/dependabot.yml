@@ -20,9 +20,9 @@ updates:
     groups:
       production:
         patterns: ["*"]
-        exclude-patterns: ["@biomejs/*", "@types/*", "typescript"]
+        exclude-patterns: ["@types/*"]
       tooling:
-        patterns: ["@biomejs/*", "@types/*", "typescript"]
+        patterns: ["@types/*"]
     commit-message:
       prefix: "build(deps)"
   # Toolchain pins in `.tool-versions` (bun/uv/python) and `.bun-version`

@@ -65,7 +65,7 @@ moving to a current release. There is no backport promise.
   the OTLP ingest bearer likewise (10 failures per 60 s, `OTLP_MAX_FAILURES`/
   `OTLP_WINDOW_MS`, same bare 401), and both are
   logged with rid and reason only (`login refused` reason `throttled` /
-  `malformed body` / `bad token` / `query token`, never the presented value; a
+  `malformed body` / `bad token` / `query token` / `expired session`, never the presented value; a
   success logs `login accepted`). The printed link
   carries it in the URL fragment (`/login#<token>`), which is never sent
   to the server; a query `?t=` token is refused (401) even when correct,
@@ -226,8 +226,8 @@ moving to a current release. There is no backport promise.
   child. See the threat model, §2 secrets flow.
 - "History snapshots are restore-proven offline" --
   `bun src/server.ts --verify-history </abs/path>` opens a snapshot
-  read-only and proves the committed store restores (`quick_check` +
-  `foreign_key_check` + a `samples` row-count read, `verifyHistoryFile`
-  in `src/history.ts`) before it is relied on after a disaster -- exit 1
-  on any failure, 2 when history is unconfigured, and it never serves
-  (`src/cli.ts` `parseCliArgs`, `src/server.ts` `main`).
+  read-only and proves the committed store restores (the private-file
+  gate, `quick_check`, `foreign_key_check` and the schema pin,
+  `verifyHistoryFile` in `src/history.ts`) before it is relied on after a
+  disaster -- exit 1 on any failure, 2 on a missing or relative path; it
+  reads no configuration and never serves (`src/cli.ts` `parseCliArgs`, `src/server.ts` `main`).
