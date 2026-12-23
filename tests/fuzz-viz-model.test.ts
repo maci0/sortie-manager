@@ -80,7 +80,6 @@ test("fuzz: layout of a finite scene at a finite size places finite plates, pick
       expect(uniqueIds.has(id), `${where} placed id ${JSON.stringify(id)}`).toBe(true);
       expect(finitePt(pt), `${where} finite plate ${JSON.stringify(id)} ${JSON.stringify(pt)}`).toBe(true);
     }
-    expect(finitePt(L.local), `${where} finite local`).toBe(true);
     for (const pt of L.backends.values()) expect(finitePt(pt), `${where} finite backend`).toBe(true);
     // Groups ride home on the layout: same buckets groupByBackend builds, in
     // codepoint-sorted key order, holding the graph's own nodes.

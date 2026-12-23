@@ -447,7 +447,7 @@ test("layout reads a non-finite size as 1x1 so every placed point stays finite",
   const g = { machines: [{ id: "a", label: "a", detail: "", lamp: "idle" as const, backend: "b" }], selected: null, activity: null };
   for (const [w, h] of [[Number.NaN, 100], [100, Number.NaN], [Number.POSITIVE_INFINITY, 100], [100, Number.NEGATIVE_INFINITY]] as const) {
     const L = layout(g, w, h);
-    for (const p of [L.local, ...L.backends.values(), ...L.machines.values()]) {
+    for (const p of [...L.backends.values(), ...L.machines.values()]) {
       expect(Number.isFinite(p.x), `${w}x${h} x`).toBe(true);
       expect(Number.isFinite(p.y), `${w}x${h} y`).toBe(true);
     }

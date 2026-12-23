@@ -108,8 +108,8 @@ test("dotRadius, hubCaption and lampOf state the diagram constants", () => {
   expect(layout(fleet(200), W, H).cell).toBe(24);
   expect(dotRadius(layout(fleet(200), W, H))).toBe(8.16);
   // Degenerate-grid floor: a cell below the floor still draws a 1.5px dot, never 0.
-  expect(dotRadius({ local: { x: 0, y: 0 }, backends: new Map(), machines: new Map(), cell: 1, groups: new Map() })).toBe(1.5);
-  expect(dotRadius({ local: { x: 0, y: 0 }, backends: new Map(), machines: new Map(), cell: 10, groups: new Map() })).toBeCloseTo(3.4, 12);
+  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 1, groups: new Map() })).toBe(1.5);
+  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 10, groups: new Map() })).toBeCloseTo(3.4, 12);
   expect(hubCaption("grok", 3)).toBe("tailcat relay \u00b7 3");
   expect(hubCaption("ssh host-1", 2)).toBe("SSH \u00b7 2");
   expect(hubCaption("mystery", 1)).toBe("link \u00b7 1");
@@ -139,7 +139,6 @@ test("a grid with empty backends lays out no NaN hubs", () => {
   expect(L.backends.size).toBe(0);
   const small = layout({ machines: [], selected: null, activity: null }, W, H);
   expect(small.backends.size).toBe(0);
-  expect(Number.isFinite(small.local.x) && Number.isFinite(small.local.y)).toBe(true);
 });
 
 test("stepMachine walks layout order and wraps for keyboard use", () => {
