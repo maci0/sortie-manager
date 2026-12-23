@@ -2406,6 +2406,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             streamProcs.delete(d);
             if (code !== 0) logLine("warn", "terminal exited nonzero", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "error" }, undefined, ts);
             else logLine("info", "terminal stream ended", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "ok" }, undefined, ts);
+            // Before the exit frame: the page polls the fleet as soon as it reads one.
+            if (d.launchScopeKey) lsBust();
             // The launch ran (or the backend refused it): keep the launch claim for the dedup
             // window so a retried socket cannot provision a second machine.
             if (ws.readyState !== WebSocket.OPEN) return;
