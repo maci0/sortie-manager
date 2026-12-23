@@ -220,6 +220,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Many unreadable session files no longer push the machine list out of the sidebar. The line that names them is at most 6rem high and scrolls, with the keyboard too: ten files took 565 pixels, and with a terminal open the list was out of view. Without such a file the line leaves no gap above the list.
 - [Fixed] Keyboard focus in the machine panel stays visible when the heading is tall. A sidebar pulled wide or a name of 63 characters gives the heading three rows of actions or more, and up to 9 controls were completely covered by it.
 - [Fixed] In a window up to 768 pixels high with a terminal open and the map resized, the machine's heading scrolls with its panel. It stayed in place and left 38 pixels for everything below it, and none at 680.
+- [Fixed] In Firefox, a terminal shows the output and exit code of a program that ends at once, and why the server refused one. Firefox drops whatever arrives together with the close of a socket it is still opening, so a launch the server refused read "Launch outcome unknown". The server now closes a terminal's socket once the page has sent something, or two seconds after the exit code.
 
 ## [0.15.0] - 2026-12-23
 
