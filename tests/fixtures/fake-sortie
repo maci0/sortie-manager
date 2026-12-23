@@ -114,7 +114,9 @@ esac
 case ${1:-} in
   schema)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: schema takes no arguments (try --help)"}}'; exit 2; }
-    printf '%s\n' '{"version":"9.9.9","commands":[{"name":"run","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"--profile","enum":["gauntlet","shell"]}]}]}'
+    prune_args='{"name":"--dry-run"}'
+    [[ ${FAKE_SORTIE_RELEASE:-} == 0.31 ]] || prune_args+=',{"name":"--yes"}'
+    printf '%s\n' '{"version":"9.9.9","commands":[{"name":"prune","args":['"$prune_args"']},{"name":"run","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"--profile","enum":["gauntlet","shell"]}]}]}'
     ;;
   ls)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: ls takes no arguments (try --help)"}}'; exit 2; }
@@ -147,7 +149,17 @@ case ${1:-} in
     printf '%s\n' '{"refs":[{"ref":"refs/heads/main","subject":"work"}]}'
     ;;
   prune)
-    [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: prune takes no arguments (try --help)"}}'; exit 2; }
+    # sortie 0.32.0 and later only preview without --yes. FAKE_SORTIE_RELEASE=0.31
+    # answers like 0.31.0: prune at once, --yes is an unknown flag.
+    if [[ ${FAKE_SORTIE_RELEASE:-} == 0.31 ]]; then
+      [[ ${2:-} != --yes ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: unknown flag --yes (see sortie prune --help)"}}'; exit 2; }
+    elif [[ $# == 1 ]]; then
+      printf '%s\n' '{"dry_run":true,"targets":["20261211-000001"]}'
+      exit 0
+    elif [[ $# == 2 && $2 == --yes ]]; then
+      shift
+    fi
+    [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: prune takes only --yes (try --help)"}}'; exit 2; }
     printf '%s\n' '{"removed":["20261211-000001"]}'
     ;;
   doctor)

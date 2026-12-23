@@ -8,6 +8,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Saving a custom profile over a FIFO, directory or device with that name is refused with a named error. A FIFO left the save waiting for ever, and every later save or delete of that name behind it (`src/profiles.ts`).
 - [Fixed] The launch dialog's cloud agent message may span lines, as its text area suggests and `sortie run --message` accepts. Any line break or tab was refused as a control character. Other controls still are (`src/launch.ts`).
 - [Fixed] A custom profile that is a symlink to a script can be launched. It was listed, but sortie refuses to open a script through a link, so every launch of it failed. The launch now passes the link's target (`src/launch.ts`).
+- [Fixed] **Prune old sessions** works with `sortie` 0.32.0 and later, where `sortie prune` only previews unless it gets `--yes`. Nothing was pruned and the page showed an unexplained error. 0.31.0, which refuses the flag, still prunes. If `sortie` is replaced while the server runs, the page says that nothing was removed and to restart (`src/sortie.ts`, `src/server.ts`).
 
 ## [0.15.0] - 2026-12-23
 
