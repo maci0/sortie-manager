@@ -240,6 +240,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The preview of a desktop whose VNC server wants a password says so and ends. It said "Connecting" for as long as the wall was open and kept an SSH connection busy.
 - [Fixed] The Result card of a `bench` or `geekbench` session shows what was measured, with its unit. It listed only the profile, the scale, the script's checksum and the start time, because sortie writes the measurements one level deeper in the report. They come first, so the fleet board shows them too.
 - [Fixed] The TCP count beside the network rate covers IPv6 sockets. It read the kernel's IPv4 list only, and a server that listens on `[::]`, as Node, Go and Java programs do, holds its IPv4 clients in the other one: on one host `ss -s` listed 334 sockets where the page said 169.
+- [Fixed] The network rate counts a VLAN named `vlan10`, as netplan and systemd-networkd setups name it, and libvirt's `macvtap0` only once, as it already did for `eno1.10`. A 20 MB download over such a VLAN showed as 40 MB.
 
 ## [0.15.0] - 2026-12-23
 

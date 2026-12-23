@@ -55,8 +55,8 @@ const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
 const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
 /** One path (`nvme0c0n1`) to a multipath NVMe drive (`nvme0n1`): the kernel lists both. */
 const NVME_PATH = /^(nvme\d+)c\d+(n\d+)$/;
-/** Bridges, container and VM ends, tunnels, bonds and VLANs: another interface carries their outside traffic too. */
-const STACKED_IFACE = /^(veth|docker|podman|br|virbr|lxdbr|vmbr|vnet|lxc|cni|cali|cilium|flannel|vxlan|kube-|nomad|tailscale|tun|tap|wg|zt|dummy|bond|team)|\.\d+$/;
+/** Bridges, container and VM ends, tunnels, bonds and VLANs (`eno1.10` or `vlan10`): another interface carries their outside traffic too. */
+const STACKED_IFACE = /^(veth|docker|podman|br|virbr|lxdbr|vmbr|vnet|lxc|cni|cali|cilium|flannel|vxlan|kube-|nomad|tailscale|tun|tap|wg|zt|dummy|bond|team|vlan|macv)|\.\d+$/;
 
 /**
  * Telemetry stream modes, named once: `full` runs the continuous detailed loop;
