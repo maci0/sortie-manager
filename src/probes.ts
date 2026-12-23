@@ -14,7 +14,7 @@ import { redact } from "./redact.ts";
 const LOG_TAIL_LINES = 40;
 const GIT_LOG_LINES = 15;
 const GIT_STATUS_LINES = 40;
-const NOMAD_API = "http://127.0.0.1:4646";
+const NOMAD_API = "127.0.0.1:4646";
 const KUBELET_HEALTHZ = "http://127.0.0.1:10248/healthz";
 const K0S_DATA_DIR = "/var/lib/k0s-sortie";
 // The remote `cut -c` count and the server re-cut share this number, in graphemes
@@ -55,6 +55,13 @@ const PSLIST =
  */
 const fetchCmd = (url: string): string =>
   `(if command -v curl >/dev/null 2>&1; then curl -fsS --noproxy '*' --max-time 3 ${url}; echo; elif command -v wget >/dev/null 2>&1; then http_proxy= wget -q -O - -T 3 ${url}; echo; else echo 'curl or wget required'; fi) 2>&1`;
+/**
+ * Fetch from the Nomad client's API. A worker with TLS (profile_nomad.sh keeps its files in nomad-tls/)
+ * serves HTTPS and requires a client certificate. The optional ACL token goes to curl on stdin, never
+ * argv. That profile needs curl, so there is no wget leg for it.
+ */
+const nomadFetch = (id: string, path: string): string =>
+  `(t=~/.sortie/${id}/nomad-tls; if [ -r "$t/key.pem" ]; then { [ ! -r "$t/token" ] || printf 'header = "X-Nomad-Token: %s"\\n' "$(cat "$t/token")"; } | curl -K - -fsS --noproxy '*' --max-time 3 --cacert "$t/ca.pem" --cert "$t/cert.pem" --key "$t/key.pem" 'https://${NOMAD_API}${path}'; echo; else ${fetchCmd(`'http://${NOMAD_API}${path}'`)}; fi) 2>&1`;
 /**
  * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
  * binary sits beside tailscaled and its socket is tailscaled's --socket (the k0s lab runs both
@@ -137,10 +144,10 @@ export function probeScript(profile: string, id: string): string | null {
       break;
     case "nomad":
       body = [
-        `echo @@health; ${fetchCmd(`'${NOMAD_API}/v1/agent/health?type=client'`)};`,
+        `echo @@health; ${nomadFetch(id, "/v1/agent/health?type=client")};`,
         // `dd bs=1 count=N` byte cap, not `head -c N` (a GNU/BSD extension;
         // see the Tailscale leg above for the POSIX spelling).
-        `echo @@agent; ${fetchCmd(`${NOMAD_API}/v1/agent/self`)} | dd bs=1 count=${NOMAD_SELF_BYTES} 2>/dev/null; echo;`,
+        `echo @@agent; ${nomadFetch(id, "/v1/agent/self")} | dd bs=1 count=${NOMAD_SELF_BYTES} 2>/dev/null; echo;`,
         scriptRunLog(id),
       ].join(" ");
       break;

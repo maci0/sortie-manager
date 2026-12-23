@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { componentsScript } from "../src/components.ts";
 import { DESKTOP_SCRIPT } from "../src/desktop.ts";
 import { journalScript } from "../src/gauntlet.ts";
@@ -606,7 +606,10 @@ async function runProbe(profile: string, opts: { bin?: Record<string, string>; f
   mkdirSync(bin, { recursive: true });
   mkdirSync(session, { recursive: true });
   for (const [name, body] of Object.entries(opts.bin ?? {})) writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  for (const [name, body] of Object.entries(opts.files ?? {})) writeFileSync(join(session, name), body);
+  for (const [name, body] of Object.entries(opts.files ?? {})) {
+    mkdirSync(dirname(join(session, name)), { recursive: true });
+    writeFileSync(join(session, name), body);
+  }
   try {
     const script = defined(probeScript(profile, id));
     const proc = Bun.spawn(["sh", "-c", opts.edit?.(script) ?? script], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: root } });
@@ -631,6 +634,24 @@ test("answers and logs without a final newline keep the next section and the fra
   expect(cardOf(nomad, "Nomad client")).toMatchObject({ rows: expect.arrayContaining([["Node", "vm-1"]]) });
   expect(cardOf(nomad, "Run log")).toEqual(log as never);
   expect(cardOf(await runProbe("bench", { files }), "Run log")).toEqual(log as never);
+});
+
+test("a Nomad worker with TLS is asked over HTTPS with its own certificate and token", async () => {
+  // Nomad answers plain HTTP on a TLS listener with 400, so a healthy worker showed an error.
+  const curl = [
+    'args="$*"; [ "$1 $2" = "-K -" ] && conf=$(cat)',
+    'case "$args" in *abc-123*) echo "token on argv";; esac',
+    'case "$args" in *"--cacert $HOME/.sortie/"*"/ca.pem --cert $HOME/"*"/cert.pem --key $HOME/"*"/key.pem https://127.0.0.1:4646/"*) ;; *) echo "curl: (22) The requested URL returned error: 400" >&2; exit 22;; esac',
+    'case "$args" in *health*) printf \'{"client":{"ok":true}}\'; exit;; esac',
+    'if [ "$conf" = \'header = "X-Nomad-Token: abc-123"\' ]; then printf \'{"member":{"Name":"vm-1"}}\'; else echo "curl: (22) The requested URL returned error: 403" >&2; exit 22; fi',
+  ].join("\n");
+  const tls = { "nomad-tls/ca.pem": "", "nomad-tls/cert.pem": "", "nomad-tls/key.pem": "" };
+  const withToken = await runProbe("nomad", { bin: { curl }, files: { ...tls, "nomad-tls/token": "abc-123" } });
+  expect(cardOf(withToken, "Client health")).toEqual({ kind: "lines", title: "Client health", lines: ['{"client":{"ok":true}}'] });
+  expect(cardOf(withToken, "Nomad client")).toMatchObject({ rows: expect.arrayContaining([["Node", "vm-1"]]) });
+  const without = await runProbe("nomad", { bin: { curl }, files: tls });
+  expect(cardOf(without, "Client health")).toEqual({ kind: "lines", title: "Client health", lines: ['{"client":{"ok":true}}'] });
+  expect(cardOf(without, "Nomad client")).toEqual({ kind: "lines", title: "Nomad client", lines: ["curl: (22) The requested URL returned error: 403"] });
 });
 
 test("a run log holding diff hunks or a literal @@end is shown whole", async () => {

@@ -213,7 +213,9 @@ alerts when enabled.
    `OTEL_EXPORTER_PROMETHEUS_PORT` in `~/.sortie/<id>/env`, digits only, else
    9464; the wget fallback leg traps its temp cleanup on `0`, not `EXIT` —
    dash/BusyBox-sh ignore `EXIT` and would leak the temp file per scrape,
-   `src/metrics.ts` `scrapeScript`), Nomad's client API, kubelet healthz, and the passwordless VNC server
+   `src/metrics.ts` `scrapeScript`), Nomad's client API (for a worker with TLS over HTTPS, checked against
+   its own `nomad-tls/ca.pem`, with that worker's certificate and ACL token read on the machine and never
+   returned, `src/probes.ts` `nomadFetch`), kubelet healthz, and the passwordless VNC server
    are trusted to be the services they claim to be; their responses are parsed
    defensively in `src/metrics.ts` and `src/probes.ts`. Env file *values* are
    never returned: the metrics scrape reads only the port, the journal probe

@@ -189,6 +189,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The **Checkout** of a session registered with `sortie session import` reads `n/a`. Such a session has no local path, and the value was empty.
 - [Fixed] After a launch failed with its terminal tab closed, **Launch** works again at once. The page never saw the exit code, kept its key and said to press **Launch**, and the server refused that key for ten minutes. `sortie`'s own failure (exit 1 to 127) now frees it; a client killed by a signal still holds it, since the machine may have started (`src/server.ts`).
 - [Internal] `make demo` lists all five processes of a machine. Four of them got a new start time with every sample, so the page took them for new ones and left them out (`scripts/demo-sortie`).
+- [Fixed] The panel of a Nomad worker with TLS shows its health and client details. It asked the worker over plain HTTP, so a healthy one showed `The requested URL returned error: 400` twice. With ACLs it uses the token sortie stored on that machine.
 
 ## [0.15.0] - 2026-12-23
 
