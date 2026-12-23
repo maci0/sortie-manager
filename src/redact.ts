@@ -29,9 +29,15 @@ const SECRET_FLAG = /(?<=-[\w-]{0,64})((?:token|secret|password|passwd|key|crede
 const SECRET_ASSIGN = /((?:token|secret|password|passwd|key|credential)[\w-]{0,64}?\s*=\s*)(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
 /** `Authorization: <scheme> <value>`: a scheme missing here is itself redacted as the value (`SECRET_BARE_HEADER`) and the credential after it stays, so both patterns share the list. */
 const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)\s+)(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
-/** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). The colon needs no following space (`password:x` is as much a header/JSON pair). The key's closing quote may be double (`"password":"x"`), single (a Python dict) or escaped (JSON inside a JSON string, whose value then ends at the next quote). */
+/** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). The colon needs no following space (`password:x` is as much a header/JSON pair). The key's closing quote may be double (`"password":"x"`), single (a Python dict) or escaped (JSON inside a JSON string, whose value then ends at the next quote). JSON numbers, `true`, `false` and `null` are skipped: `SECRET_JSON_NUMBER` has already replaced the numbers that may be a credential. */
 const SECRET_BARE_HEADER = /\b(Authorization\s*:\s*)(?!(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:\s+|$))(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
-const SECRET_COLON = /((?:token|secret|password|passwd|key|credential)[\w-]{0,64}?(?:\\*["'])?\s*:\s*)(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\]|\\[^])*"|"(?:[^"\\\n]|\\.)*\\?$|'[^'\n]*(?:'|$)|\\+"[^"\n]*(?:"|$)|\S+)/gi;
+const SECRET_COLON = /((?![\w-]{0,80}\\*["']\s*:\s*(?:-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null)(?=\s|[}\]](?!\w)|,(?:[\s"'\\]|$)|$))(?:token|secret|password|passwd|key|credential)[\w-]{0,64}?(?:\\*["'])?\s*:\s*)(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\]|\\[^])*"|"(?:[^"\\\n]|\\.)*\\?$|'[^'\n]*(?:'|$)|\\+"[^"\n]*(?:"|$)|\S+)/gi;
+/**
+ * A JSON number under a credential name (`{"password": 123456}`). Only the number goes: `SECRET_COLON`
+ * would take the comma or brace after it along. Under a plural `tokens…` name (`tokens_per_s`) a number
+ * is a count, not a credential, and stays.
+ */
+const SECRET_JSON_NUMBER = /((?!tokens)(?:token|secret|password|passwd|key|credential)[\w-]{0,64}?\\*["']\s*:\s*)-?\d+(?:\.\d+)?(?:e[+-]?\d+)?(?=\s|[}\]](?!\w)|,(?:[\s"'\\]|$)|$)/gi;
 /** A bare `Bearer <value>` with no header name in front of it. */
 const SECRET_BEARER = /\b(Bearer\s+)(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
 /** Password in a URL authority (`scheme://user:pass@host`, `redis://:pass@host`): the password is the only credential-shaped part. It runs to the last `@` before the path, as URL parsers read it, but never past a quote or comma into a second `@` elsewhere on the line. */
@@ -42,7 +48,7 @@ const SECRET_CURL_USER = /(^|\s)(--user(?:=|\s+)|-u\s*)([^\s:]+):(\S+)/g;
  * A JSON string field with a credential name (`{"password":"x"}`, `{"Authorization":"Bearer x"}`):
  * the quoted key defeats the assignment/colon patterns (the colon follows a quote, and the value
  * would end at its closing quote), so the whole quoted value is replaced, quotes kept. Only a
- * string value matches; numbers, booleans and null keep their shape.
+ * string value matches; numbers are `SECRET_JSON_NUMBER`'s, and booleans and null stay.
  */
 const SECRET_JSON = /("(?:[\w-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]{0,64}?)"\s*:\s*")(?:(?:[^"\\]|\\.)*(")|(?:[^"\\\n]|\\.)*\\?$)/gi;
 /** A bare credential value with no name in front of it: a GitHub fine-grained/PAT, classic
@@ -132,6 +138,7 @@ export function redact(line: string): string {
     .replace(SECRET_JSON, (_m, head: string, tail: string | undefined) => `${head}[redacted]${tail ?? ""}`)
     .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
     .replace(SECRET_HEADER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_JSON_NUMBER, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_COLON, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_BARE_HEADER, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)

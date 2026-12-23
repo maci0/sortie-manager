@@ -57,6 +57,7 @@ function fuzzPlanted(rand: () => number): string {
     `Authorization: ApiKey ${s}`,
     `x-auth-token: Bearer ${s}`,
     `Bearer token: ${s}`,
+    `{"password": ${s}, "ok": 1}`,
     `curl -u admin:${s} https://x/`,
     `curl -uadmin:${s} https://x/`,
     `curl --user admin:${s} https://x/`,
@@ -136,6 +137,27 @@ test("redact covers URL passwords, escaped quotes, nested JSON, key schemes and 
   expect(redact(`remote: ${jwt} rejected`)).toBe("remote: [redacted] rejected");
   // A quote before a glued key is text, not separator: it stays.
   expect(redact('x"password":"hunter2"')).toBe('x"password":[redacted]');
+});
+
+test("redact replaces a JSON number alone and leaves counts, booleans and null", () => {
+  // `\\S+` took the comma or brace after a number with it, and hid every token count in a run log.
+  expect(redact('{"tokens_per_s": 12.5}')).toBe('{"tokens_per_s": 12.5}');
+  expect(redact('{"total_tokens":4096,"max-tokens": 1e6, "ok":true}')).toBe('{"total_tokens":4096,"max-tokens": 1e6, "ok":true}');
+  expect(redact('{"has_token":true,"token":null,"key": false}')).toBe('{"has_token":true,"token":null,"key": false}');
+  // A number that may be a credential is hidden, and the JSON around it stays.
+  expect(redact('{"password": 123456, "user": "me"}')).toBe('{"password": [redacted], "user": "me"}');
+  expect(redact('{"token":-123456}')).toBe('{"token":[redacted]}');
+  expect(redact('[{"api_key": 123456}]')).toBe('[{"api_key": [redacted]}]');
+  expect(redact('{"secret_tokens":123456}')).toBe('{"secret_tokens":[redacted]}');
+  expect(redact('{"tokens_password":123456}')).toBe('{"tokens_password":[redacted]}');
+  expect(redact('{\\"password\\":123456}')).toBe('{\\"password\\":[redacted]}');
+  expect(redact("{'password': 123456}")).toBe("{'password': [redacted]}");
+  // Not a JSON number, so not a count: the whole word goes, as before.
+  for (const value of ["123456abc", "123,456", "123}x", "123,x", "0x1234", "12-34", "true1", "nullable", '["hunter2"]']) {
+    expect(redact(`{"tokens": ${value}`), value).toBe('{"tokens": [redacted]');
+    expect(redact(`{"password": ${value}`), value).toBe('{"password": [redacted]');
+  }
+  for (const s of ["password: 123456", "tokens: 123456", "TOKEN=123456", "--token 123456"]) expect(redact(s), s).not.toContain("123456");
 });
 
 test("redact stays linear on a long dotted or dashed run beside a URL", () => {
