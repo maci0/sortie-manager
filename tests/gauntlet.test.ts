@@ -287,11 +287,43 @@ test("sessions that share one SSH server each read their own run, and a new one 
     writeFileSync(join(runs, "20261211T121800Z-abc.jsonl"), "");
     mkdirSync(join(home, ".sortie", one, "alpha"), { recursive: true });
     writeFileSync(join(home, ".sortie", one, "alpha", ".gauntlet.lock"), "gauntlet 1.69.0 (pid 2748, run 20261211T121800Z-abc): starting\n");
-    expect(await started(one)).toEqual([null, 0]);
+    expect(await started(one)).toEqual(["2026-12-11T12:18:00Z", 0]);
     expect(await started(two)).toEqual(["2026-12-11T12:16:00Z", 1]);
     // A Grok VM checks out at /workspace, outside any session directory.
     write("20261211T122000Z-cccc", "/workspace", "2026-12-11T12:20:00Z");
     expect(await started(relaunched)).toEqual(["2026-12-11T12:20:00Z", 1]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("reviews in flight are those the checkout's lock names: gauntlet holds a review's start back until one ends", async () => {
+  const id = "20261211-120000", run = "20261211T120100Z-aaaa";
+  const home = join(import.meta.dir, "..", ".scratch", `journal-home-lock-${process.pid}`);
+  const runs = join(home, ".local", "state", "gauntlet", "runs", "2026-12-11");
+  const checkout = join(home, ".sortie", id, "alpha");
+  mkdirSync(runs, { recursive: true });
+  mkdirSync(checkout, { recursive: true });
+  const read = async (note: string | null, journal: string[]) => {
+    writeFileSync(join(runs, `${run}.jsonl`), journal.map((l) => `${l}\n`).join(""));
+    rmSync(join(checkout, ".gauntlet.lock"), { force: true });
+    if (note !== null) writeFileSync(join(checkout, ".gauntlet.lock"), note);
+    const p = Bun.spawn(["sh", "-c", journalScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "ignore" });
+    const s = parseJournal(await new Response(p.stdout).text()) as RunStats;
+    return [s.started, s.reviews, s.inFlight];
+  };
+  const at = "2026-12-11T12:01:01Z";
+  const first = [ev({ ev: "run_start", ts: at, dir: checkout }), ev({ ev: "review_start", ts: at, dir: checkout, review: "a-review", loop: 1, attempt: 1 }),
+    ev({ ev: "review_end", ts: at, dir: checkout, review: "a-review", loop: 1, attempt: 1, status: "ok" })];
+  const start = (review: string) => ev({ ev: "review_start", ts: at, dir: checkout, review, loop: 1, attempt: 1 });
+  const note = (what: string, name = run) => `gauntlet 1.69.0 (pid 43690, run ${name}): ${what}\n`;
+  try {
+    expect(await read(note("a-review (claude)"), [])).toEqual(["2026-12-11T12:01:00Z", 0, 1]);
+    expect(await read(note("b-review (claude:opus@high), c-review (codex)"), first)).toEqual([at, 1, 2]);
+    // With several lanes the journal knows those that started before the last review ended, and a long note is cut.
+    expect(await read(note("b-review (claude), d-review (claude), c-rev…"), [...first, start("b-review"), start("c-review")])).toEqual([at, 1, 3]);
+    expect(await read(note("idle"), first)).toEqual([at, 1, 0]);
+    expect(await read(note("b-review (claude)", `${run}1`), first)).toEqual([at, 1, 0]); // a later run's lock
+    expect(await read("", first)).toEqual([at, 1, 0]); // released
+    expect(await read(null, first)).toEqual([at, 1, 0]);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
