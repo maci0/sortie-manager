@@ -2441,12 +2441,13 @@ async function launchOnce(f: HTMLFormElement) {
   if (code !== 0) {
     // No exit frame (null: the socket closed mid-launch) or a client killed by signal (128 and
     // up: the server's provisioning cap) may still have launched: keep the key so a resubmit
-    // cannot provision twice. Any other exit is sortie's own answer: the server frees the key too.
-    const lost = code === null || code > 127;
+    // cannot provision twice. Any other exit, 130 after Ctrl-C too, is sortie's own answer: the server frees the key as well.
+    const cancelled = code === 130;
+    const lost = code === null || (code > 127 && !cancelled);
     if (!lost) clearSubmitKey(launchSubmit, "launch");
     // The terminal tab already shows the launch output; name it here too, or a refused
     // launch reads as nothing happened once the dialog closes.
-    setStatus("fleet-action-status", lost ? "Launch outcome unknown: the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch to resubmit; resubmitting keeps the same key and will not start it twice." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`, "bad");
+    setStatus("fleet-action-status", lost ? "Launch outcome unknown: the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch to resubmit; resubmitting keeps the same key and will not start it twice." : cancelled ? "Launch cancelled." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`, "bad");
     return;
   }
   clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch

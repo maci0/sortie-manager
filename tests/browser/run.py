@@ -829,7 +829,7 @@ def races(page: Page, base: str) -> None:
     page.keyboard.press("Escape")
 
     # A refused launch retries under a new key; a launched machine picked early stays picked.
-    for tries, code in enumerate((1, 0), 1):
+    for tries, code in enumerate((1, 130, 0), 1):
         page.locator("#open-launch").click()
         checkout.fill("/tmp/worker")
         page.locator("#launch-go").click()
@@ -841,12 +841,12 @@ def races(page: Page, base: str) -> None:
         launches[-1].send(json.dumps(dict(t="exit", code=code)))
         launches[-1].close(code=1000)
         if code:
-            expect(page.locator("#fleet-action-status")).to_contain_text("Launch failed (exit 1)")
+            expect(page.locator("#fleet-action-status")).to_contain_text("Launch cancelled." if code == 130 else "Launch failed (exit 1)")
     expect(page.get_by_role("tab", name=re.compile("^attach charlie"))).to_be_visible()
     expect(title).to_contain_text("charlie")
     expect(page.locator("#fleet-action-status")).to_have_text("")
     keys = [re.search(r"idem=([^&]+)", ws.url) for ws in launches]
-    assert len(keys) == 2 and all(keys) and keys[0][1] != keys[1][1], "a refused launch reused its key"
+    assert all(keys) and len({key[1] for key in keys if key}) == 3, "a failed or cancelled launch reused its key"
 
     # A launched machine is picked even when another poll starts while the launch reads the list.
     lists: list[Route] = []
@@ -856,7 +856,7 @@ def races(page: Page, base: str) -> None:
 
     page.locator("#open-launch").click()
     page.locator("#launch-go").click()
-    arrived(launches, 3)
+    arrived(launches, 4)
     page.route("**/api/sessions", hold)
     launches[-1].send(json.dumps(dict(t="exit", code=0)))
     launches[-1].close(code=1000)

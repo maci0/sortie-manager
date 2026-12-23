@@ -939,7 +939,7 @@ test("select() toggles, so a launch or a reload never re-selects the machine alr
 test("a launch sortie refused gets a fresh key, and one with no answer keeps its key", () => {
   // The server refuses a finished launch's key for 10 minutes, so "try again" needs a new one.
   const launch = fnBody("async function launchOnce(");
-  expect(launch).toContain("const lost = code === null || code > 127;");
+  expect(launch).toContain("const lost = code === null || (code > 127 && !cancelled);"); // 130: Ctrl-C, which frees the key
   expect(launch).toContain('if (!lost) clearSubmitKey(launchSubmit, "launch");');
 });
 
