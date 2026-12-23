@@ -715,7 +715,7 @@ def races(page: Page, base: str) -> None:
     wall.focus()
     with page.expect_response("**/api/sessions"):
         page.locator("#refresh-fleet").dispatch_event("click")
-    page.wait_for_timeout(500)
+    expect(page.locator("#refresh-fleet")).to_be_enabled()  # disabled until the new list is on the page
     expect(wall).to_be_focused()
 
     # Enter on the text of a destructive confirm does nothing; a declined force returns focus.
@@ -862,7 +862,6 @@ def races(page: Page, base: str) -> None:
     # A probe keeps the place in a scrolled card, and leaves focus that moved on where it went.
     probes: list[Route] = []
     page.route("**/probe?*", lambda route: probes.append(route))
-    cards = dict(cards=[dict(kind="lines", title="Output", lines=[f"line {n}" for n in range(80)])])
     output, search = page.locator("#profile-cards pre"), page.locator("#fleet-filter")
     for n, focused in enumerate((search, output, search)):
         wake()
@@ -870,9 +869,9 @@ def races(page: Page, base: str) -> None:
         search.focus()
         focused.focus()
         for route in probes:
-            route.fulfill(json=cards)
+            route.fulfill(json=dict(cards=[dict(kind="lines", title="Output", lines=[f"answer {n}"] * 80)]))
         probes.clear()
-        page.wait_for_timeout(500)
+        expect(output).to_contain_text(f"answer {n}")
         expect(focused).to_be_focused()
         if n:
             assert output.evaluate("e => e.scrollTop") == 400, "a probe scrolled its card"
