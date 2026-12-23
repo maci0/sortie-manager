@@ -154,8 +154,8 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown };
-type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean };
+type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; inputFailed?: boolean; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
@@ -2490,7 +2490,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // A write to a just-exited proc's stdin must not throw out of message()
           // (Bun logs it uncaught and the socket may stay half-open): the exited
           // path owns closing it, so a write failure here is expected-close noise.
+          // Every frame still queued fails with it: one line per stream.
           const onDesktopWriteErr = (e: unknown) => {
+            if (d.inputFailed) return;
+            d.inputFailed = true;
             logLine("warn", "desktop input write failed, dropping frame", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
           };
           try {
@@ -2532,6 +2535,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // (Bun logs it uncaught): the exited path owns closing the socket, so a
         // failure here is the same expected-close noise as the desktop write above.
         const onTermWriteErr = (e: unknown) => {
+          if (d.inputFailed) return;
+          d.inputFailed = true;
           logLine("warn", "terminal input write failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
         };
         try {

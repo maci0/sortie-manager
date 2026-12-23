@@ -2034,6 +2034,44 @@ test("a page that fell behind on output still gets its keys through, so Ctrl-C c
   }
 }, 20_000);
 
+test("a page that closes mid-paste leaves one input warning, not one per queued frame", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "paste-close");
+  mkdirSync(dir, { recursive: true });
+  const wrapper = join(dir, "fake-sortie-deaf");
+  writeFileSync(wrapper, "#!/bin/sh\necho ready\nexec sleep 60\n", { mode: 0o755 });
+  const probePaste = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
+  const pastePort = defined(probePaste.port);
+  await probePaste.stop(true);
+  const srv = startServer({ ...cfg, sortie: wrapper, port: pastePort }, parseSchema(schemaDoc.data), token, new Registry());
+  const spawn = Bun.spawn;
+  const { lines, restore } = captureStderr();
+  const warnings = async (path: string, frame: string | Uint8Array<ArrayBuffer>, warning: string, ended: string) => {
+    lines.length = 0;
+    const ws = new WebSocket(`ws://127.0.0.1:${pastePort}${path}`, { headers: { ...authed, origin: `http://127.0.0.1:${pastePort}` } } as unknown as string[]);
+    await new Promise<void>((resolve, reject) => { ws.onmessage = () => resolve(); ws.onerror = () => reject(new Error(`${path} failed`)); });
+    for (let i = 0; i < 32; i++) ws.send(frame);
+    ws.close();
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && !lines.some((l) => l.includes(ended))) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 100));
+    return lines.filter((l) => l.includes(warning)).length;
+  };
+  try {
+    expect(await warnings("/ws/desktop?id=20261211-122115", new Uint8Array(65_536), "desktop input write failed", "desktop stream ended")).toBe(1);
+    // A host without a PTY gives the terminal the same kind of pipe.
+    Bun.spawn = ((argv: string[], opts: { terminal?: unknown }) => {
+      if (opts.terminal) throw new Error("Failed to open PTY");
+      return spawn(argv, opts as Parameters<typeof spawn>[1]);
+    }) as typeof Bun.spawn;
+    expect(await warnings("/ws/term?kind=shell&id=20261211-122115", JSON.stringify({ t: "i", d: "x".repeat(65_536) }), "terminal input write failed", "terminal exited nonzero")).toBe(1);
+  } finally {
+    Bun.spawn = spawn;
+    restore();
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
 test("a component update keeps running past a closed tab, and keeps its claim, until the ten-minute bound", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "orphan-bound");
   mkdirSync(dir, { recursive: true });
