@@ -319,6 +319,43 @@ test("first-load bytes stay inside the wire budget", async () => {
   expect(built.html).not.toMatch(/<img[\s>]/);
 });
 
+// Chunks are served `immutable` under their name, so one name must never carry two
+// byte strings: a chunk that only imports a changed chunk has to be renamed too, or a
+// browser keeps running the cached importer, which asks for the old dependency (404).
+test("a chunk that keeps its name across a source change keeps its bytes", async () => {
+  const { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = join(import.meta.dir, "..");
+  const { buildPage } = await import("../src/page.ts");
+  const before = await buildPage();
+  const alt = mkdtempSync(join(tmpdir(), "sortie-manager-chunk-names-"));
+  try {
+    for (const f of readdirSync(root).filter((n) => n.endsWith(".ts"))) cpSync(join(root, f), join(alt, f));
+    for (const d of ["src", "web"]) cpSync(join(root, d), join(alt, d), { recursive: true });
+    symlinkSync(join(root, "node_modules"), join(alt, "node_modules"), "dir");
+    // web/doctor.ts is a leaf the entry only reaches through import().
+    const leaf = join(alt, "web", "doctor.ts");
+    const src = readFileSync(leaf, "utf8");
+    const edited = src.replace("some preflight checks need attention", "some preflight checks still need attention");
+    expect(edited).not.toBe(src);
+    writeFileSync(leaf, edited);
+    const { buildPage: buildAlt } = await import(join(alt, "src", "page.ts")) as { buildPage: typeof buildPage };
+    const after = await buildAlt();
+    const dec = new TextDecoder();
+    expect([...after.assets.values()].some((b) => dec.decode(b).includes("still need attention"))).toBe(true);
+    const reused = [...after.assets].filter(([name, bytes]) => {
+      const old = before.assets.get(name);
+      return old !== undefined && Buffer.compare(old, bytes) !== 0;
+    }).map(([name]) => name);
+    expect(reused).toEqual([]);
+    // Chunks outside the changed one's importers keep both, so they stay cached.
+    expect([...after.assets.keys()].some((name) => before.assets.has(name))).toBe(true);
+  } finally {
+    rmSync(alt, { recursive: true, force: true });
+  }
+});
+
 // The head preloads /api/meta so boot's first fetch can reuse it instead of waiting on a
 // second round trip. Reuse only happens when the fetch matches the preload (URL, mode,
 // credentials, headers): a content-type on a bodyless GET makes every meta fetch a fresh
@@ -435,4 +472,79 @@ test("a throwing codec logs before the identity fallback, assets and JSON alike"
   const objs = lines.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
   expect(objs.find((o) => o.msg === "response compression failed, falling back")).toMatchObject({ level: "warn", encoding: "br", error: "codec wedged" });
   expect(objs.find((o) => o.msg === "asset compression failed, falling back")).toMatchObject({ level: "warn", key: "codec-wedged-key", encoding: "br", error: "codec wedged" });
+});
+
+// A media rule placed before a base rule of the same selector and property never applies:
+// the later one wins the tie. That silently undid the 44px touch targets, the narrow-screen
+// toast position and the forced-colors progress border.
+test("no media-query declaration is undone by a later base rule with the same selector", async () => {
+  const { readFileSync } = await import("node:fs");
+  type Decl = { media: string; selector: string; prop: string; value: string; line: number };
+  const parse = (css: string): Decl[] => {
+    const text = css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ""));
+    const out: Decl[] = [];
+    const stack: string[] = [];
+    let buf = "";
+    let line = 1;
+    for (const ch of text) {
+      if (ch === "\n") line++;
+      if (ch === "{") { stack.push(buf.trim()); buf = ""; }
+      else if (ch === "}") {
+        const head = defined(stack.pop());
+        if (!head.startsWith("@") && !stack.some((s) => s.startsWith("@keyframes"))) {
+          for (const d of buf.split(";")) {
+            const at = d.indexOf(":");
+            if (at < 0) continue;
+            // Commas inside :is()/:has() do not separate selectors.
+            for (const sel of head.split(/,(?![^(]*\))/)) {
+              out.push({ media: stack.join(" "), selector: sel.trim().replace(/\s+/g, " "), prop: d.slice(0, at).trim(), value: d.slice(at + 1).trim(), line });
+            }
+          }
+        }
+        buf = "";
+      } else buf += ch;
+    }
+    return out;
+  };
+  // `.core` and the topology ring only name system colors, which forced colors apply anyway.
+  const allowed = new Set([".core border", '.topology[tabindex="0"]:focus-visible outline']);
+  for (const file of ["style", "panels", "insights", "branches", "desktop"]) {
+    const decls = parse(readFileSync(new URL(`../web/${file}.css`, import.meta.url), "utf8"));
+    expect(decls.length, file).toBeGreaterThan(10);
+    const undone = decls.flatMap((d, i) => d.media === "" || d.value.includes("!important") ? [] : decls.slice(i + 1)
+      .filter((b) => b.media === "" && b.selector === d.selector && b.prop === d.prop && b.value !== d.value && !allowed.has(`${d.selector} ${d.prop}`))
+      .map((b) => `${file}.css ${d.media} ${d.selector} { ${d.prop}: ${d.value} } loses to line ${b.line}`));
+    expect(undone).toEqual([]);
+  }
+});
+
+// The sign-in page tells the operator to paste the startup link into the address bar. In a
+// tab already on /login that is a fragment-only navigation: without a handler nothing signed
+// in, and the token stayed in the address bar.
+test("a startup link pasted into an open sign-in tab is read and cleared", async () => {
+  const { LOGIN_PAGE } = await import("../src/loginpage.ts");
+  const { runInNewContext } = await import("node:vm");
+  const script = defined(/<script>([\s\S]*)<\/script>/.exec(LOGIN_PAGE)?.[1]);
+  const run = (hash: string) => {
+    const seen = { reloads: 0, urls: [] as string[], posts: [] as string[], onHash: undefined as undefined | (() => void) };
+    const node = { textContent: "", hidden: true, focus() {}, addEventListener() {} };
+    const scope = {
+      location: { hash, pathname: "/login", href: "", reload: () => { seen.reloads++; } },
+      history: { replaceState: (_s: unknown, _t: string, url: string) => { seen.urls.push(url); } },
+      document: { getElementById: () => node },
+      addEventListener: (type: string, fn: () => void) => { if (type === "hashchange") seen.onHash = fn; },
+      fetch: (_url: string, init: { body: string }) => { seen.posts.push(init.body); return new Promise(() => {}); },
+      setTimeout: () => 0,
+    };
+    runInNewContext(script, scope);
+    return seen;
+  };
+  const idle = run("");
+  expect(idle.posts).toEqual([]);
+  defined(idle.onHash)();
+  expect(idle.reloads).toBe(1);
+  // The reloaded page reads the fragment, clears it and posts the token.
+  const pasted = run("#tok");
+  expect(pasted.urls).toEqual(["/login"]);
+  expect(pasted.posts).toEqual([JSON.stringify({ t: "tok" })]);
 });

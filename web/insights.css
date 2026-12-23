@@ -122,4 +122,5 @@
 @container (max-width: 41rem) {
   .charts { grid-template-columns: minmax(0, 1fr); }
   .legend .dash-row { flex-wrap: wrap; }
+  .legend .dash-row .name { flex-basis: auto; }
 }

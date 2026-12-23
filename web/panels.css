@@ -72,3 +72,4 @@ select[multiple] option:checked { background: linear-gradient(var(--selection) 0
 @media (max-width: 60rem), (max-height: 42rem), (pointer: coarse) {
   .tab-select, .tab .close { min-height: 2.75rem; }
 }
+@media (pointer: coarse) { .tab .close { min-width: 2.75rem; } }

@@ -62,6 +62,12 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A custom profile that is a symlink to a script can be launched. It was listed, but sortie refuses to open a script through a link, so every launch of it failed. The launch now passes the link's target (`src/launch.ts`).
 - [Fixed] **Prune old sessions** works with `sortie` 0.32.0 and later, where `sortie prune` only previews unless it gets `--yes`. Nothing was pruned and the page showed an unexplained error. 0.31.0, which refuses the flag, still prunes. If `sortie` is replaced while the server runs, the page says that nothing was removed and to restart (`src/sortie.ts`, `src/server.ts`).
 - [Security] A long `sortie` error, its log line and a failed launch copy's log line mask credentials before they are cut. A cut just past `--token`, or just ahead of the `@` after a URL password, left the value readable in the page and the log (`src/sortie.ts`, `src/copies.ts`).
+- [Fixed] After an upgrade the browser no longer keeps running part of the old page. A script chunk that only imported a changed chunk kept its file name, and chunks are cached as unchanging, so a browser could reuse the old one, which then asked for files the new server does not have. Chunk names now also cover the chunks they import.
+- [Internal] Removed font-renaming branches from the page build that could not run, and corrected its comments. The built page is byte-identical.
+- [Fixed] Pasting the startup link into a tab that already shows the sign-in page signs in, as that page says it does. It did nothing and left the token in the address bar. The Try again button is 44px tall on touch screens.
+- [Internal] Removed two ids and the `h4` selectors that nothing on the page uses.
+- [Fixed] Fleet topology tiles are no longer cut off at the bottom in windows about 680 to 720px tall. On narrow screens, table numbers no longer break in the middle (`719/1`), profile names in the chart legend stay whole, and the workload lifetime hint has a gap above it.
+- [Fixed] Style rules that never took effect now apply. An alert no longer stretches over the whole page on narrow or short windows, buttons do not animate when reduced motion is on, the bulk-action progress bar is visible in forced colors, and small buttons and fold headers are 44px tall on touch screens of any width.
 
 ## [0.15.0] - 2026-12-23
 

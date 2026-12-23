@@ -69,6 +69,7 @@
 }
 @media (pointer: coarse) {
   #refresh-fleet, .render-mode label { min-height: 2.75rem; display: grid; place-items: center; }
+  .bar button[aria-expanded] { min-height: 2.75rem; }
   #refresh-fleet { min-width: 2.75rem; }
 }
 
@@ -151,6 +152,12 @@
     width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--link);
   }
   .branches button .hint { display: inline-block; margin: 0; color: var(--dim); font-weight: 400; }
+}
+/* The hub, wires and tiles need 10.375rem at their full spacing: tighten a shorter pane instead of cutting the tiles off. */
+@container (min-width: 37rem) and (min-height: 8.75rem) and (max-height: 10.375rem) {
+  .branches { padding-block: 0.25rem; }
+  .branches .group-headline { min-height: 0; padding-block: 0; }
+  .branches button.mini { padding-block: 0.25rem; min-height: 2.75rem; }
 }
 @container (min-width: 37rem) and (max-width: 50rem) and (min-height: 8.75rem) {
   .branches .group-headline { padding-inline: 0.5rem; }

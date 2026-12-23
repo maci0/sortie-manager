@@ -52,7 +52,7 @@ body {
 
 h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -0.02em; }
 h2 { font-size: var(--step-1); }
-h3, .grid th, .card h3, .card h4, .scope-name {
+h3, .grid th, .card h3, .scope-name {
   font-size: var(--step--2); font-weight: 400; letter-spacing: 0.045em; text-transform: uppercase; color: var(--dim);
 }
 h3 { margin: 1.25rem 0 0.375rem; }
@@ -113,7 +113,6 @@ button[aria-disabled="true"] { cursor: not-allowed; }
      forced to opaque Canvas, so the ring must ride the host, not the bitmap,
      and the chart gridlines need a system edge to keep the 3:1 floor. */
   .topology[tabindex="0"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
-  .js-progress-skin { border: 1px solid CanvasText; }
   svg.icon { stroke: CanvasText; }
   button:is(#prune, #activity-toggle) { padding-inline: 0.375rem; }
 }
@@ -435,7 +434,7 @@ p, .hint { text-wrap: pretty; }
   border: 1px solid var(--seam); border-radius: 0.75rem;
   padding: 0.5rem 0.75rem; background: transparent; min-width: 0;
 }
-.card :is(h3, h4) { margin: 0 0 0.375rem; }
+.card h3 { margin: 0 0 0.375rem; }
 .card > summary h3 { margin: 0; }
 .card[open] > summary { margin-bottom: 0.375rem; }
 .card pre { margin: 0; font: var(--step--1)/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9rem; overflow: auto; text-overflow: ellipsis; }
@@ -487,7 +486,7 @@ dialog :is(input, select, textarea):disabled { color: var(--dim); }
 #launch-form .row:has(#launch-preset) button { padding: 0.5rem; }
 dialog label { display: block; min-width: 0; color: var(--dim); font-size: var(--step--1); }
 dialog label > :is(input, select, textarea) { display: block; margin-top: 0.375rem; }
-dialog label > textarea + .hint { display: block; margin-top: 0.375rem; }
+dialog label > :is(input, textarea) + .hint { display: block; margin-top: 0.375rem; }
 #profile-name-hint { margin-top: -0.375rem; }
 dialog label[hidden] { display: none; }
 #confirm { width: min(30rem, 94vw); }
@@ -529,27 +528,16 @@ dialog label[hidden] { display: none; }
   .deck, .deck:has(#machine-body[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
   .fleet-list { flex: auto; max-height: 60vh; }
   .fleet { grid-row: auto; margin: 0; border: 1px solid var(--seam); border-radius: 0.875rem; }
-  .toasts { top: auto; bottom: 1rem; }
   .machine-head { position: static; }
   .titled { flex-wrap: wrap; }
   .topology { flex: none; height: 15rem; }
   .machine { overflow: visible; }
   .machine-name button.mini { min-height: 2.75rem; }
   .profiles-split { grid-template-columns: 1fr; }
-  .grid td { white-space: normal; overflow-wrap: anywhere; }
+  .grid td { white-space: normal; }
+  .grid td:not(.num) { overflow-wrap: anywhere; }
   .readouts > section { overflow-x: visible; }
   .actions button, .bulk button, .state-chips button, .toast { min-height: 2.75rem; }
-}
-/* Touch pointers get the same 44px targets at any viewport (WCAG 2.5.5 AAA target enhancement
-   for the 24px AA floor in 2.5.8): the narrow-viewport rule above missed wide touch laptops. */
-@media (pointer: coarse) {
-  button.mini, .grid .close, .commits .sha, .activity-list button, #activity-toggle, .bulk button, .actions button, .bar-actions button, .state-chips button, .toast { min-height: 2.75rem; }
-  .close { min-width: 2.75rem; }
-  button.mini { min-width: 2.75rem; }
-  summary { min-height: 2.75rem; }
-  /* Fleet tick boxes are the bulk-action gate: 44px to tick, not just to open. */
-  .fleet input[type="checkbox"] { width: 2.75rem; min-width: 2.75rem; height: 2.75rem; min-height: 2.75rem; }
-  .fleet input[type="checkbox"] { margin-left: -0.75rem; }
 }
 @media (max-width: 30rem) {
   /* The editor split stacks like the deck does below 60rem. */
@@ -565,6 +553,7 @@ dialog label[hidden] { display: none; }
   .brand { min-width: 0; padding-left: 2.125rem; }
   .mark svg { width: 1.875rem; }
   #totals, dialog { padding: 0.875rem; }
+  .grid :is(th, td) { padding-inline: 0.125rem; }
   .fleet > :not(.fleet-list) { margin-inline: 0.75rem; }
   .fleet-list .row, .group-head { padding-inline: 0.75rem; }
 }
@@ -573,7 +562,8 @@ dialog label[hidden] { display: none; }
 .potato .lamp.caution { animation: none; }
 .potato button { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto; transition: none; animation: none; }
+  /* `*` alone loses to the base button rule. */
+  *, *::before, *::after, button { scroll-behavior: auto; transition: none; animation: none; }
 }
 /* Text resize (WCAG 1.4.4/1.4.12): let clipped one-liners grow instead of truncating
    content at 200% zoom or taller line-height. */
@@ -606,6 +596,7 @@ dialog label[hidden] { display: none; }
   position: fixed; top: 4rem; right: 1rem; z-index: 10;
   display: grid; gap: 0.5rem; width: min(22rem, 90vw); pointer-events: none;
 }
+@media (max-width: 60rem), (max-height: 42rem) { .toasts { top: auto; bottom: 1rem; } }
 .toast {
   pointer-events: auto;
   margin: 0; padding: 0.5rem 0.75rem;
@@ -651,3 +642,21 @@ summary::-webkit-details-marker { display: none; }
 .js-progress-skin::-webkit-progress-value { background: var(--route); }
 .js-progress-skin::-moz-progress-bar { background: var(--route); }
 .cards .card { padding: 1rem 1.25rem; background: var(--panel); }
+@media (forced-colors: active) {
+  .js-progress-skin { border: 1px solid CanvasText; }
+  .js-progress-skin { forced-color-adjust: none; background: Canvas; }
+  .js-progress-skin::-webkit-progress-bar { background: Canvas; }
+  .js-progress-skin::-webkit-progress-value { background: Highlight; }
+  .js-progress-skin::-moz-progress-bar { background: Highlight; }
+}
+/* Touch pointers get the same 44px targets at any viewport (WCAG 2.5.5 AAA target enhancement
+   for the 24px AA floor in 2.5.8): the narrow-viewport rule above missed wide touch laptops.
+   Last in the file: these selectors repeat base rules of equal specificity. */
+@media (pointer: coarse) {
+  button.mini, .grid .close, .commits .sha, .activity-list button, #activity-toggle, .bulk button, .actions button, .bar-actions button, #open-launch, .state-chips button, .toast { min-height: 2.75rem; }
+  .grid .close, button.mini { min-width: 2.75rem; }
+  summary { min-height: 2.75rem; }
+  /* Fleet tick boxes are the bulk-action gate: 44px to tick, not just to open. */
+  .fleet input[type="checkbox"] { width: 2.75rem; min-width: 2.75rem; height: 2.75rem; min-height: 2.75rem; }
+  .fleet input[type="checkbox"] { margin-left: -0.75rem; }
+}

@@ -300,14 +300,14 @@
     <div class="profiles-split">
       <ul id="custom-profiles" class="profile-list"></ul>
       <div class="profile-edit">
-        <label>Name <input name="name" id="profile-name" pattern="[a-z0-9][a-z0-9\-]{0,39}" aria-describedby="profile-name-hint" autocomplete="off" placeholder="my-profile"></label>
+        <label>Name <input name="name" pattern="[a-z0-9][a-z0-9\-]{0,39}" aria-describedby="profile-name-hint" autocomplete="off" placeholder="my-profile"></label>
         <p class="hint" id="profile-name-hint">Lowercase letters, digits and hyphens, up to 40 characters.</p>
         <label>Script <textarea name="script" rows="16" spellcheck="false" placeholder="#!/usr/bin/env bash">#!/usr/bin/env bash
 set -euo pipefail
 </textarea></label>
         <p class="status-line" id="profile-status" role="status"></p>
         <div class="row" id="profile-unsaved-row" hidden>
-          <p class="hint" id="profile-unsaved">Unsaved edits. Save to keep them or select another profile to discard them.</p>
+          <p class="hint">Unsaved edits. Save to keep them or select another profile to discard them.</p>
         </div>
         <div class="row end">
           <button type="button" id="profile-delete" class="danger">Delete profile</button>
