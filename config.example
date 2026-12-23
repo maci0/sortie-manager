@@ -1,7 +1,7 @@
 # sortie-manager placeholders only. This template never loads. Copy needed lines to your
 # shell or a .env beside the checkout. Bun loads .env from the working directory before
-# startup. The real environment wins. No variable here is secret. Each start mints a session
-# token, never read from the environment. Invalid values or unknown SORTIE_MANAGER_* names
+# startup. The real environment wins. SORTIE_MANAGER_OTLP_TOKEN is the only secret here. Each
+# start mints a session token, never read from the environment. Invalid values or unknown SORTIE_MANAGER_* names
 # stop startup and identify the variable.
 
 # Port to bind on 127.0.0.1. Default 7777, range 1..65535.

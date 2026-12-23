@@ -6,7 +6,10 @@ import { ConfigError, loadConfig } from "../src/config.ts";
 import { childEnv, foldedKey, foldedManagerKey, scrubOtlpEnv, sessionEnv } from "../src/childenv.ts";
 import { ageOf, durationMsOf, monoClock, pastMs, wallClock } from "../src/clock.ts";
 
-const profilesDir = mkdtempSync(join(import.meta.dir, "config-profiles-"));
+// Under the ignored `.scratch`: an interrupted run skips `afterAll` and leaves the directory behind.
+const scratch = join(import.meta.dir, "..", ".scratch");
+mkdirSync(scratch, { recursive: true });
+const profilesDir = mkdtempSync(join(scratch, "config-profiles-"));
 afterAll(() => rmSync(profilesDir, { recursive: true }));
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {
@@ -241,11 +244,15 @@ test("loadConfig rejects a profiles dir naming an existing file, naming the vari
   // A regular file where the profiles dir belongs: saves used to fail downstream with
   // EEXIST and lists returned empty weeks later. Startup must name it instead.
   const d = mkdtempSync(join(resolve(tmpdir()), "sortie-config-test-"));
-  const file = join(d, "profiles");
-  writeFileSync(file, "not a directory\n");
-  expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: file })).toThrow("SORTIE_MANAGER_PROFILES_DIR is not a directory");
-  // A path that does not exist yet is created on first save — still accepted.
-  expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: join(d, "not-yet/profiles") }).profilesDir).toBe(join(d, "not-yet/profiles"));
+  try {
+    const file = join(d, "profiles");
+    writeFileSync(file, "not a directory\n");
+    expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: file })).toThrow("SORTIE_MANAGER_PROFILES_DIR is not a directory");
+    // A path that does not exist yet is created on first save — still accepted.
+    expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: join(d, "not-yet/profiles") }).profilesDir).toBe(join(d, "not-yet/profiles"));
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
 });
 
 test("loadConfig finds the profiles dir under its other normalization spelling", () => {
@@ -272,9 +279,9 @@ test("loadConfig finds the profiles dir under its other normalization spelling",
 });
 
 test("loadConfig rejects a group/other-traversable profiles dir, naming the variable at startup", () => {
-  // The 0700 files inside a 0755 dir are still readable by every local user:
-  // the directory mode is the confidentiality authority, so a hand-created
-  // or restored loose dir must refuse like the inline Nomad token and
+  // A 0644 profile (hand-made or restored) inside a 0755 dir is readable by every
+  // local user, and a group-writable dir lets them replace scripts: a loose
+  // dir must refuse like the inline Nomad token and
   // history privacy gates instead of serving readable secret-bearing scripts.
   const d = mkdtempSync(join(resolve(tmpdir()), "sortie-config-test-"));
   try {

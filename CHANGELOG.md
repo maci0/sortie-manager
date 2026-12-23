@@ -8,6 +8,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A `sortie` call or SSH probe whose process cannot be killed (stuck in the kernel, or running as another user) now ends two seconds after its deadline as timed out. It used to wait for that process for good and keep its probe slot.
 - [Fixed] The server keeps running when whatever reads its log goes away (`bun start 2>&1 | head`, a log collector that dies). The next log line used to end it with exit 1, without stopping its telemetry and terminal processes.
 - [Fixed] sortie commands run by the manager see `XDG_CONFIG_HOME`, so they use the same backend defaults and contexts (`$XDG_CONFIG_HOME/sortie/config.yaml`) as sortie in your shell. The manager used to remove the variable, and sortie fell back to `~/.config`. If you set it only to move the profiles directory, use `SORTIE_MANAGER_PROFILES_DIR` instead.
+- [Internal] `config.example` names `SORTIE_MANAGER_OTLP_TOKEN` as the one secret in it instead of saying it holds none, and an interrupted `tests/config.test.ts` run no longer leaves directories in `tests/`.
 
 ## [0.15.0] - 2026-12-23
 
