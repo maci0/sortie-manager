@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DESKTOP_SCRIPT, viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
 
@@ -30,6 +30,38 @@ test("view-only filter drops keys, pointer and clipboard, passes display request
   const { fwd, carry } = viewOnlyFilter(u8(...fbReq, ...keyDown, ...ptr, ...cut, ...fbReq), u8());
   expect([...fwd]).toEqual([...fbReq, ...fbReq]);
   expect(carry.length).toBe(0);
+});
+
+test("view-only filter passes the RFB handshake once, then frames messages", () => {
+  // noVNC's first bytes are not messages: ProtocolVersion, security type None, shared ClientInit.
+  // Held as an unknown type 82, they kept every thumbnail from connecting.
+  const text = (s: string) => new TextEncoder().encode(s);
+  const run = (parts: Uint8Array[]) => {
+    let carry: Uint8Array = u8();
+    return parts.map((p) => {
+      const r = viewOnlyFilter(p, carry);
+      carry = r.carry;
+      return [...r.fwd];
+    });
+  };
+  const v38 = text("RFB 003.008\n");
+  // Each step is forwarded as it arrives: the server answers one before the client sends the next.
+  expect(run([v38, u8(1), u8(1), fbReq, keyDown, fbReq])).toEqual([[...v38], [1], [1], [...fbReq], [], [...fbReq]]);
+  // An empty frame before the greeting changes nothing.
+  expect(run([u8(), v38, u8(1)])).toEqual([[], [...v38], [1]]);
+  // Protocol 3.3 has no security-type byte: the byte after the version is ClientInit.
+  const v33 = text("RFB 003.003\n");
+  expect(run([v33, u8(1), keyDown, fbReq])).toEqual([[...v33], [1], [], [...fbReq]]);
+  // Chunking does not matter, and input directly behind the handshake is still dropped.
+  const stream = u8(...v38, 1, 1, ...keyDown, ...fbReq);
+  const want = [...v38, 1, 1, ...fbReq];
+  expect(run([stream]).flat()).toEqual(want);
+  expect(run([...stream].map((b) => u8(b))).flat()).toEqual(want);
+  // Unknown versions and security types that add bytes of their own are held, not guessed at.
+  expect(run([text("RFB 004.001\n"), u8(1), u8(1), fbReq]).flat()).toEqual([]);
+  expect(run([v38, u8(2), new Uint8Array(16), u8(1), fbReq]).flat()).toEqual([...v38]);
+  // Only the start of the stream is a handshake: a second one is an unknown message.
+  expect(run([v38, u8(1), u8(1), fbReq, v38, fbReq]).flat()).toEqual([...v38, 1, 1, ...fbReq]);
 });
 
 test("view-only filter holds a partial message across chunks", () => {
@@ -226,6 +258,73 @@ test("desktop script connects through python3 where bash is absent, and fails cl
   } finally {
     fake.kill();
     srv.stop(true);
+    rmSync(root, { recursive: true });
+  }
+});
+
+test("desktop script ends when either side of the bridge closes", async () => {
+  // `cat >&3` alone in the foreground outlived a closed VNC server until the client next typed,
+  // which a view-only thumbnail never does: a dead desktop stayed on screen and held its slot.
+  if (!Bun.which("bash")) throw new Error("test prerequisite missing from PATH: bash");
+  const connector = /bash -c '([^']+)' _ "\$port"/.exec(DESKTOP_SCRIPT)?.[1];
+  if (!connector) throw new Error("DESKTOP_SCRIPT has no bash connector");
+  let closeServer = false;
+  const srv = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      open(sock) { sock.write("RFB-"); if (closeServer) sock.end(); },
+      data(sock, data) { sock.write(data); },
+    },
+  });
+  const bridge = () => Bun.spawn(["bash", "-c", connector, "_", String(srv.port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+  try {
+    // Client gone (stdin EOF), server still open; bytes reach both ways first.
+    const live = bridge();
+    const reader = live.stdout.getReader();
+    let got = "";
+    live.stdin.write("hi");
+    live.stdin.flush();
+    while (got.length < 6) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += new TextDecoder().decode(value);
+    }
+    expect(got).toBe("RFB-hi");
+    live.stdin.end();
+    expect(await live.exited).toBe(0);
+    // Server gone, client stdin held open.
+    closeServer = true;
+    const dead = bridge();
+    expect(await dead.exited).toBe(0);
+    expect(await new Response(dead.stdout).text()).toBe("RFB-");
+    dead.stdin.end();
+  } finally {
+    srv.stop(true);
+  }
+}, 25_000);
+
+test("desktop script reads the VNC port without word splitting, so a zsh login shell finds it too", async () => {
+  // zsh does not split an unquoted `$a`: the scan saw one word and dialed the 5901 default.
+  if (!existsSync("/proc/self/cmdline")) {
+    console.error("SKIP desktop port scan: no /proc on this host (pinned on the Linux CI leg)");
+    return;
+  }
+  const scan = DESKTOP_SCRIPT.slice(0, DESKTOP_SCRIPT.indexOf("if command -v bash"));
+  const root = join(import.meta.dir, "..", ".scratch", `desktop-scan-${Bun.randomUUIDv7()}`);
+  mkdirSync(root, { recursive: true });
+  // Canned cmdlines stand in for /proc, so a VNC server on this host cannot win the scan.
+  const cmdline = (name: string, ...argv: string[]) => writeFileSync(join(root, name), `${argv.join("\0")}\0`);
+  cmdline("1", "sh", "-c", "grep -rfbport 7777"); // not a VNC server
+  cmdline("2", "/usr/bin/Xtigervnc", ":2", "-localhost", "-rfbport", "5902", "-SecurityTypes", "None");
+  cmdline("3", "vncviewer", "-rfbport", "none");
+  try {
+    for (const shell of ["sh", "bash", "zsh"]) {
+      if (!Bun.which(shell)) { console.error(`SKIP desktop port scan under ${shell}: not on PATH`); continue; }
+      const p = Bun.spawn([shell, "-c", `${scan.replace("/proc/[0-9]*/cmdline", `${root}/[0-9]*`)} echo "$port"`], { stdout: "pipe", stderr: "pipe" });
+      expect([shell, await new Response(p.stdout).text(), await new Response(p.stderr).text()]).toEqual([shell, "5902\n", ""]);
+    }
+  } finally {
     rmSync(root, { recursive: true });
   }
 });

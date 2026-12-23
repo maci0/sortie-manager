@@ -86,9 +86,9 @@ export function clearTermStall(d: TermStallData, timers?: CollectTimers): void {
 }
 
 /**
- * Bun’s `sendBinary` returns queued bytes or -1 when full (transport drops the frame).
- * Continuing to read VNC would silently lose unbounded frames on a slow or dead socket that
- * appears healthy. Pause reads to backpressure the child through the kernel pipe. A stall
+ * Bun’s `sendBinary` returns the bytes sent, or -1 when the socket is backed up: that frame is
+ * queued and still delivered. Continuing to read VNC would grow the queue without bound on a slow
+ * or dead socket. Pause reads to backpressure the child through the kernel pipe. A stall
  * timer tears down non-draining readers to free stream slots and descriptors. Queue waiters
  * FIFO in `ws.data` (`d.resumeDesktop`). Overwriting a waiter would strand it until its
  * timer killed a healthy stream. Both `drain` and `close` release all waiters so no pending

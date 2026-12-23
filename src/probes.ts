@@ -31,11 +31,12 @@ const NOMAD_SELF_BYTES = 200_000;
  * `etimes` is procps-only (BSD ps has `etime`, BusyBox ps has neither, and BusyBox is what
  * a musl/Alpine machine ships): where it is missing, fall back to pid+args with elapsed 0.
  * BusyBox `ps` also rejects `-o` outright on common builds, so a third leg falls back
- * to bare `ps` (whose `PID USER ... COMMAND` columns still carry the command last,
- * with `0` elapsed substituted): otherwise every process panel is empty forever on
- * such a machine. Each leg's output is captured and tested non-empty rather than
- * trusting its exit status — an empty listing still exits 0 through the awk pipe
- * in POSIX sh (no pipefail). Header rows drop out on the numeric-pid test either way.
+ * to bare `ps`, with `0` elapsed substituted: otherwise every process panel is empty
+ * forever on such a machine. Its columns differ by build (`PID USER TIME COMMAND`, or
+ * `PID USER VSZ STAT COMMAND` where `-o` is compiled out), so the command starts at the
+ * header's COMMAND column, or at the fourth field where the header has none. Each leg's
+ * output is captured and tested non-empty rather than trusting its exit status — an empty
+ * listing still exits 0 through the awk pipe in POSIX sh (no pipefail). Header rows drop out on the numeric-pid test either way.
  */
 const PSLIST =
   // `LC_ALL=C` on every awk leg (the Tailscale socket grep's pin below): the
@@ -43,15 +44,17 @@ const PSLIST =
   // and `substr` counts characters under a multibyte gawk but bytes under
   // mawk/BusyBox, so the args column start (and the byte cap the server
   // re-cuts by grapheme) would otherwise depend on the remote awk+locale.
-  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$4))}'; }; ";
+  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, c ? c : index($0,$4)); next} !c {c=index($0,\"COMMAND\")}'; }; ";
 /**
  * Loopback HTTP fetch for the kubelet/nomad cards, by capability probe: curl where present,
  * else wget (BusyBox/musl images ship wget without curl; without the fallback the card would
  * show the login shell's `curl: not found` 127 in place of the API's own answer). With
- * neither, one plain line names the missing tool where the answer would have been.
+ * neither, one plain line names the missing tool where the answer would have been. The kubelet
+ * and Nomad end their answers without a newline, so one is added: a section header or the
+ * frame end must start its own line.
  */
 const fetchCmd = (url: string): string =>
-  `(if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 3 ${url}; elif command -v wget >/dev/null 2>&1; then wget -q -O - -T 3 ${url}; else echo 'curl or wget required'; fi) 2>&1`;
+  `(if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 3 ${url}; echo; elif command -v wget >/dev/null 2>&1; then wget -q -O - -T 3 ${url}; echo; else echo 'curl or wget required'; fi) 2>&1`;
 /**
  * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
  * binary sits beside tailscaled and its socket is tailscaled's --socket (the k0s lab runs both
@@ -62,8 +65,9 @@ const TAILSCALE_STATUS = [
   // `ps -eo args` is procps/BSD; BusyBox ps has no `-o` on common builds (it
   // prints usage, the grep finds nothing, the card stays empty forever), so
   // fall back to bare `ps` (same dialect split as PSLIST below, one tier less:
-  // no etimes column is needed here, only the args line).
-  "tsd=$(ps -eo args 2>/dev/null | grep '[t]ailscaled' | head -n 1); [ -n \"$tsd\" ] || tsd=$(ps 2>/dev/null | grep '[t]ailscaled' | head -n 1);",
+  // no etimes column is needed here, only the args line). `grep -v '@@'` drops the login shell
+  // running this very script, whose text names tailscaled.
+  "tsd=$(ps -eo args 2>/dev/null | grep '[t]ailscaled' | grep -v '@@' | head -n 1); [ -n \"$tsd\" ] || tsd=$(ps 2>/dev/null | grep '[t]ailscaled' | grep -v '@@' | head -n 1);",
   'if [ -n "$tsd" ]; then',
   // `ps` output is remote and untrusted: any local process can carry a tailscaled-looking args line, so the
   // beside-daemon client is trusted only when ps names an absolute daemon path and that client file is owned
@@ -92,7 +96,9 @@ function scriptRunLog(id: string): string {
   return [
     `echo @@exit; cat ${d}/exit-code 2>/dev/null;`,
     `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1;`,
-    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null;`,
+    // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
+    // ends a line the job is still writing.
+    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed 's/^@@/ @@/'; echo;`,
   ].join(" ");
 }
 
@@ -119,9 +125,10 @@ export function probeScript(profile: string, id: string): string | null {
       break;
     case "k0s":
       body = [
-        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | cut -c1-${PS_ARGS_CHARS} | head -n 10;`,
+        // `grep -v '@@'`: this script's own shell names the kubelet section.
+        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | grep -v '@@' | cut -c1-${PS_ARGS_CHARS} | head -n 10;`,
         `echo @@kubelet; ${fetchCmd(KUBELET_HEALTHZ)};`,
-        `echo @@datadir; ls ${K0S_DATA_DIR} 2>&1 | head -n 20;`,
+        `echo @@datadir; ls ${K0S_DATA_DIR} 2>/dev/null | head -n 20; [ -r ${K0S_DATA_DIR} ] || echo @@nodatadir;`,
         TAILSCALE_STATUS,
         scriptRunLog(id),
       ].join(" ");
@@ -165,6 +172,10 @@ function jsonRecord(text: string): Record<string, unknown> | null {
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
+/** Remote text that should have been JSON, as a card shows it: cleaned and redacted, then cut. */
+const rawText = (text: string): string => headChars(redact(replaceLoneSurrogates(text)), 300);
+
+/** Takes the answer as received: redacting JSON text first breaks it at fields such as `TokenTTL`. */
 function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
   const cards: Card[] = [{ kind: "lines", title: "Client health", lines: health.length ? health : ["no answer from the client API"] }];
   if (!agentJSON) return cards;
@@ -193,7 +204,7 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
       ],
     });
   } catch {
-    cards.push({ kind: "lines", title: "Nomad client", lines: [headChars(agentJSON, 300)] });
+    cards.push({ kind: "lines", title: "Nomad client", lines: [rawText(agentJSON)] });
   }
   return cards;
 }
@@ -215,7 +226,7 @@ function peerPath(p: TailscalePeer): [kind: string, label: string] {
   return relay ? ["DERP", `DERP ${relay}`] : ["Unknown", "n/a"];
 }
 
-/** One row per tailnet peer with its current path, so a worker that fell back from a peer relay to DERP shows. */
+/** One row per tailnet peer with its current path, so a worker that fell back from a peer relay to DERP shows. Takes the status as received (see nomadCards): `PublicKey` is in every peer. */
 function tailscaleCard(statusJSON: string | undefined): Card | null {
   if (!statusJSON) return null; // no tailscaled on the machine
   try {
@@ -239,7 +250,7 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
     };
   } catch {
     // not JSON: tailscale printed an error (stopped daemon, no permission), shown as it came
-    return { kind: "lines", title: "Tailscale paths", lines: [headChars(statusJSON, 300)] };
+    return { kind: "lines", title: "Tailscale paths", lines: [rawText(statusJSON)] };
   }
 }
 
@@ -267,6 +278,18 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
   return { kind: "progress", title: "Render", done, total, label: current === null ? "waiting for the first frame" : `frame ${current} of ${first}..${last}` };
 }
 
+/**
+ * A result field's displayed value. A field named like a credential hides its string or number, except a
+ * number under a plural name (`tokens_per_s`, `keys_checked`), which counts something.
+ */
+function resultValue(key: string, v: unknown): string {
+  if (v === null) return "n/a";
+  const hideable = typeof v === "string" || (typeof v === "number" && !/tokens|keys/i.test(key));
+  if (hideable && redact(`${key}: x`) !== `${key}: x`) return "[redacted]";
+  return typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v);
+}
+
+/** Takes the line as received (see nomadCards): redacted text is not JSON once a field is named like a credential. */
 function resultCard(line: string | undefined): Card | null {
   if (!line) return null;
   try {
@@ -280,8 +303,8 @@ function resultCard(line: string | undefined): Card | null {
     const rows: [string, string][] = Object.entries(r)
       .filter(([, v]) => v === null || ["string", "number", "boolean"].includes(typeof v))
       // Keys and values redacted after parse: a JSON `\uXXXX` escape hides the credential
-      // shape from the line-level redact, and JSON.parse restores it (`token\u003d…`).
-      .map(([k, v]) => [redact(replaceLoneSurrogates(k)), v === null ? "n/a" : typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v)] as [string, string])
+      // shape in the text, and JSON.parse restores it (`token\u003d…`).
+      .map(([k, v]) => [redact(replaceLoneSurrogates(k)), resultValue(k, v)] as [string, string])
       .sort((a, b) => codepoint(a[0], b[0]) || codepoint(a[1], b[1]));
     return rows.length ? { kind: "kv", title: "Result", rows } : null;
   } catch {
@@ -300,10 +323,8 @@ export function parseProbe(profile: string, output: string): Card[] {
   // Credential-flag values are redacted from every displayed remote line (processes, run log,
   // result, commits/worktree): a workload can print a flag-shaped secret anywhere it controls
   // output, not only in `ps` args. Redaction runs before the grapheme cut so a cut cannot
-  // split a flag from its value and show the value alone. `result` JSON values pass through
-  // redact() as text first, then resultCard filters to scalar fields.
-  // Remote JSON (result fields, tailscale/nomad names) can carry a lone surrogate via "\ud800":
-  // clean it at this one ingestion point so no card field reaches the wire with an unpaired half.
+  // split a flag from its value and show the value alone. JSON sections (result, tailscale,
+  // agent) go to their cards as received and are cleaned and redacted there, field by field.
   // Memoized per section: `worktree`/`runlog` are read twice below (length check then card,
   // blender progress then card), and each re-read re-ran 8 regex redactions per line.
   const memo = new Map<string, string[]>();
@@ -327,15 +348,15 @@ export function parseProbe(profile: string, output: string): Card[] {
       cards.push({ kind: "lines", title: "Agents", lines: get("processes") });
       break;
     case "k0s":
-      cards.push({ kind: "kv", title: "Worker", rows: [["Kubelet health", get("kubelet").join(" ") || "n/a"], ["Data dir entries", String(get("datadir").length)]] });
+      cards.push({ kind: "kv", title: "Worker", rows: [["Kubelet health", get("kubelet").join(" ") || "n/a"], ["Data dir entries", s.has("nodatadir") ? "n/a" : String(get("datadir").length)]] });
       cards.push({ kind: "lines", title: "Processes", lines: get("processes") });
       {
-        const ts = tailscaleCard(get("tailscale")[0]);
+        const ts = tailscaleCard(s.get("tailscale")?.[0]);
         if (ts) cards.push(ts);
       }
       break;
     case "nomad":
-      cards.push(...nomadCards(get("agent").join("\n") || undefined, get("health")));
+      cards.push(...nomadCards(s.get("agent")?.join("\n") || undefined, get("health")));
       break;
     case "blender": {
       const p = blenderProgress(get("processes"), get("runlog"));
@@ -343,7 +364,7 @@ export function parseProbe(profile: string, output: string): Card[] {
       break;
     }
   }
-  const result = resultCard(get("result")[0]);
+  const result = resultCard(s.get("result")?.[0]);
   if (result) cards.push(result);
   if (s.has("runlog")) cards.push({ kind: "lines", title: "Run log", lines: get("runlog") });
   return cards;

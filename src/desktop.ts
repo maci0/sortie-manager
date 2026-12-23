@@ -81,19 +81,47 @@ export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
  */
 const VIEW_ONLY_MAX_MESSAGE_BYTES = 8 + 255 * 16 + 8;
 
+/** Held bytes once the handshake is over. Any other carry is the start of the stream. */
+class MessageCarry extends Uint8Array {}
+
+/**
+ * The client's RFB handshake at the start of `buf`: `ready` bytes may be forwarded, `total` complete it.
+ * ProtocolVersion (12 bytes), the chosen security type (absent in 3.3, where the server picks), ClientInit.
+ * Other versions, and security types other than None, add bytes of their own and are held.
+ */
+function handshake(buf: Uint8Array): { ready: number; total: number } {
+  const version = /^RFB 003\.00([378])\n$/.exec(String.fromCharCode(...buf.subarray(0, 12)));
+  const total = version?.[1] === "3" ? 13 : 14;
+  if (!version) return { ready: 0, total };
+  if (total === 14 && buf.length > 12 && buf[12] !== 1) return { ready: 12, total };
+  return { ready: Math.min(buf.length, total), total };
+}
+
 /**
  * Drops input messages (keys, pointer, clipboard, XVP, QEMUExtendedKeyEvent) from RFB
- * client-to-server bytes for a view-only desktop. Display and fence messages pass through. A chunk that
- * ends mid-message holds its tail in `carry` for the next chunk; an unknown type holds the
- * whole remainder (it cannot be framed). Returns the bytes to forward.
+ * client-to-server bytes for a view-only desktop. The opening handshake, display and fence messages
+ * pass through. A chunk that ends mid-message holds its tail in `carry` for the next chunk; an unknown
+ * type holds the whole remainder (it cannot be framed). Start with an empty `carry` and pass each
+ * returned one back: it also records that the handshake is over. Returns the bytes to forward.
  */
 export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uint8Array; carry: Uint8Array } {
   const buf = new Uint8Array(carry.length + chunk.length);
   buf.set(carry, 0);
   buf.set(chunk, carry.length);
+  if (!buf.length) return { fwd: buf, carry };
   let off = 0;
   const chunks: Uint8Array[] = [];
   let total = 0;
+  if (!(carry instanceof MessageCarry) && buf[0] === 0x52) { // "R" of "RFB ": no message type
+    const opening = handshake(buf);
+    const sent = handshake(carry).ready;
+    if (opening.ready < opening.total) {
+      return { fwd: buf.slice(sent, opening.ready), carry: buf.slice(0, VIEW_ONLY_MAX_MESSAGE_BYTES) };
+    }
+    chunks.push(buf.subarray(sent, opening.total));
+    total = opening.total - sent;
+    off = opening.total;
+  }
   while (off < buf.length) {
     const type = buf[off] ?? 0;
     const len = viewOnlyMessageLen(buf.subarray(off), type);
@@ -120,7 +148,7 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
   // message, up to Bun's 16 MB payload cap) behind at most
   // VIEW_ONLY_MAX_MESSAGE_BYTES of carry for the socket's life.
   const heldEnd = Math.min(buf.length, off + VIEW_ONLY_MAX_MESSAGE_BYTES);
-  const carryOut = new Uint8Array(heldEnd - off);
+  const carryOut = new MessageCarry(heldEnd - off);
   carryOut.set(buf.subarray(off, heldEnd));
   return { fwd, carry: carryOut };
 }
@@ -131,11 +159,13 @@ const DEFAULT_RFB_PORT = 5901;
 /**
  * Remote command joining stdio to the VNC port. The port is the running server's own
  * `-rfbport`, discovered in the outer (login) shell, which runs everywhere; one `grep -l`
- * picks the candidate cmdlines, since a `tr` fork per process cost ~2 s on 1,450. Only the
+ * picks the candidate cmdlines, since a `tr` fork per process cost ~2 s on 1,450. Words come
+ * from `$(…)`, which every shell splits: zsh leaves a bare `$a` whole. Only the
  * connector is branch-local, chosen by capability probe: bash's /dev/tcp where bash is
  * present (these machines carry no nc or socat), else a python socket pump — a musl
  * image may ship python without bash (and only as `python`, no `python3` name), where
  * naming either unconditionally 127s the whole desktop. With neither, the python leg's
- * exec failure closes the stream, never a hang.
+ * exec failure closes the stream, never a hang. The bash connector ends within a second of
+ * either side closing; it polls because `wait -n` needs bash 4.3.
  */
-export const DESKTOP_SCRIPT: string = `port=${DEFAULT_RFB_PORT}; for f in $(grep -l -e -rfbport /proc/[0-9]*/cmdline 2>/dev/null); do a=$(tr "\\000" " " 2>/dev/null < $f); case "$a" in *vnc*-rfbport*) set -- $a; while [ $# -gt 1 ]; do [ "$1" = -rfbport ] && [ "$2" -gt 0 ] 2>/dev/null && port=$2; shift; done;; esac; done; if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 || { echo "no VNC server on port $1" >&2; exit 1; }; cat <&3 & cat >&3; kill $! 2>/dev/null' _ "$port"; else py=$(command -v python3 || command -v python || true); if [ -z "$py" ]; then echo "desktop: bash or python3/python required" >&2; exit 127; fi; exec $py -c 'import socket,sys,threading,os\ns=socket.create_connection(("127.0.0.1",int(sys.argv[1])))\ntry: s.settimeout(0.5)\nexcept Exception: pass\ndef pump():\n while True:\n  try: d=os.read(0,65536)\n  except OSError: break\n  if not d: break\n  try: s.sendall(d)\n  except OSError: break\n try: s.shutdown(socket.SHUT_WR)\n except OSError: pass\nthreading.Thread(target=pump,daemon=True).start()\nwhile True:\n try: d=s.recv(65536)\n except socket.timeout: continue\n except OSError: break\n if not d: break\n try: os.write(1,d)\n except OSError: break' "$port"; fi`;
+export const DESKTOP_SCRIPT: string = `port=${DEFAULT_RFB_PORT}; for f in $(grep -l -e -rfbport /proc/[0-9]*/cmdline 2>/dev/null); do a=$(tr "\\000" " " 2>/dev/null < $f); case "$a" in *vnc*-rfbport*) prev=; for w in $(printf "%s" "$a"); do [ "$prev" = -rfbport ] && [ "$w" -gt 0 ] 2>/dev/null && port=$w; prev=$w; done;; esac; done; if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 || { echo "no VNC server on port $1" >&2; exit 1; }; exec 4<&0; cat <&3 & r=$!; cat <&4 >&3 & w=$!; while kill -0 $r && kill -0 $w; do sleep 1; done 2>/dev/null; kill $r $w 2>/dev/null; exit 0' _ "$port"; else py=$(command -v python3 || command -v python || true); if [ -z "$py" ]; then echo "desktop: bash or python3/python required" >&2; exit 127; fi; exec $py -c 'import socket,sys,threading,os\ns=socket.create_connection(("127.0.0.1",int(sys.argv[1])))\ntry: s.settimeout(0.5)\nexcept Exception: pass\ndef pump():\n while True:\n  try: d=os.read(0,65536)\n  except OSError: break\n  if not d: break\n  try: s.sendall(d)\n  except OSError: break\n try: s.shutdown(socket.SHUT_WR)\n except OSError: pass\nthreading.Thread(target=pump,daemon=True).start()\nwhile True:\n try: d=s.recv(65536)\n except socket.timeout: continue\n except OSError: break\n if not d: break\n try: os.write(1,d)\n except OSError: break' "$port"; fi`;

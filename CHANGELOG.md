@@ -14,6 +14,16 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The message of a failed telemetry or desktop stream no longer shows a credential whose name fell outside the 2,048 characters kept of its error output, or whose value was still arriving.
 - [Fixed] Token counts in displayed JSON (`"tokens_per_s": 12.5`, `"total_tokens": 4096`) are shown again. Redaction hid them together with the comma or brace that followed. A number under any other credential name, such as `"password": 123456`, stays hidden, now without damaging the JSON around it; `true`, `false` and `null` are no longer hidden.
 - [Fixed] `--help` of the standalone binary shows `sortie-manager` as the command. It showed `bun src/server.ts`, `bun start` and `make demo`, which that binary does not have.
+- [Fixed] Desktop thumbnails and the desktops wall connect again: the view-only filter held the client's opening VNC handshake as an unknown message, so the picture never started.
+- [Fixed] A desktop whose VNC server has gone closes within a second. A thumbnail, which never types, used to keep its last frame and its connection until the page left it.
+- [Fixed] A desktop on a port other than 5901 opens on machines whose login shell is zsh.
+- [Fixed] Profile panels stay whole when remote text has no final newline or starts a line with `@@`: the k0s and Nomad cards no longer lose the section after a health answer, and a run log caught mid-line or holding a diff no longer empties the panel or cuts the log short.
+- [Fixed] The Tailscale paths, Nomad client and Result cards read real answers again. Field names such as `PublicKey`, `TokenTTL` and `tokens_per_s` were redacted before the JSON was parsed, which showed raw text or dropped the card. A result field named like a credential now shows `[redacted]`.
+- [Fixed] The k0s panel lists only the worker's processes. It also listed the shell running the probe, and showed a `tailscale: not found` card on machines without Tailscale.
+- [Fixed] The k0s panel shows `n/a` for a data directory that is missing or unreadable. It showed 1 entry, the error line itself.
+- [Fixed] The gauntlet panel lists its agents on machines whose BusyBox `ps` prints a STAT column; it read that column as the command and stayed empty.
+- [Security] A failed telemetry stream's message no longer shows credentials from the remote error text, and the log line for a rejected artifact answer is redacted before it is shortened, so the cut cannot leave a credential's value without its name.
+- [Changed] The desktop delivery notes in the source say what a backed-up socket does with a frame (it is queued, not dropped). No behavior change.
 
 ## [0.15.0] - 2026-12-23
 
