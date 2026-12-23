@@ -165,6 +165,28 @@ test("output that comes faster than xterm draws loses its oldest part, never its
   expect(String(wrote.at(-1))).toContain("exited 0");
 });
 
+test("24-bit colors, which the page's policy blocks as style attributes, apply through script", () => {
+  // The installed xterm: its DOM renderer writes them in this one method.
+  const xterm = readFileSync(new URL("../node_modules/@xterm/xterm/lib/xterm.mjs", import.meta.url), "utf8");
+  expect(xterm.match(/setAttribute\("style"/g)).toHaveLength(1);
+  expect(xterm).toMatch(/_addStyle\((\w),(\w)\)\{\1\.setAttribute\("style",/);
+  expect(xterm).toMatch(/\{[^{}]*this\._rowFactory=/);
+  class Rows { _addStyle(e: FakeElement, css: string) { e.setAttribute("style", css); } }
+  const rows = new Rows();
+  spyOn(Terminal.prototype, "open").mockImplementation(function (this: Terminal, pane) {
+    pane.insertAdjacentHTML("beforeend", `<div class="xterm-screen"></div>`);
+    Object.assign((this as unknown as { _core: object })._core, { _renderService: { _renderer: { value: { _rowFactory: rows } } } });
+  });
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  spyOn(Terminal.prototype, "write").mockImplementation(() => {});
+  void dock().d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  const span = dom.document.createElement("span");
+  span.style.cssText = "";
+  rows._addStyle(span, "background-color:#faf0c8");
+  rows._addStyle(span, "color:#ff7800");
+  expect([span.style.cssText, span.getAttribute("style")]).toEqual(["background-color:#faf0c8;color:#ff7800;", null]);
+});
+
 test("the shown tab scrolls into a full strip", () => {
   const k = dock();
   const strip = dom.get("tabs");

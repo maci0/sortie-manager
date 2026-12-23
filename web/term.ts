@@ -57,6 +57,18 @@ function adoptXtermStyles(screen: Element): () => void {
   };
 }
 
+type XtermRenderer = { _rowFactory?: { _addStyle?: (e: HTMLElement, css: string) => void } };
+
+/**
+ * xterm's DOM renderer writes 24-bit colors into `style` attributes, which the policy blocks too. It allows
+ * the same text set through `style`. The patched prototype serves every later renderer. Call it after `open`.
+ */
+function allowXtermColors(term: Terminal): void {
+  const core = (term as unknown as { _core?: { _renderService?: { _renderer?: { value?: XtermRenderer } } } })._core;
+  const rows = core?._renderService?._renderer?.value?._rowFactory;
+  if (rows?._addStyle) Object.getPrototypeOf(rows)._addStyle = (e: HTMLElement, css: string) => { e.style.cssText += `${css};`; };
+}
+
 /** The most output one terminal keeps waiting for xterm, twice: handed over, and still queued. */
 const BACKLOG_BYTES = 8_000_000;
 
@@ -241,6 +253,7 @@ export class Dock {
     term.loadAddon(fit);
     term.open(pane);
     const dropStyles = adoptXtermStyles(defined(pane.querySelector(".xterm-screen")));
+    allowXtermColors(term);
     // Xterm's off-screen helper textarea is the keyboard/IME stop for the pane;
     // its bare "Terminal input" name does not say which machine it drives, so
     // name it after the tab (WCAG 4.1.2). The pane itself stays the labeled
