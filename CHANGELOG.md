@@ -206,6 +206,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A page left open in Full graphics no longer grows without end. Every telemetry sample and every redraw of the map kept the drawing data of the one before: about 90 MB an hour with one machine open, and 0.3 MB for each redraw of a 60-machine map.
 - [Fixed] The pulse on the selected route of the Full map moves at 30 frames a second on a 60 Hz screen. It ran at about 22, unevenly.
 - [Internal] A comment in the exit handler of launch terminals no longer says that a refused launch keeps its key. Such a launch frees it (`src/server.ts`).
+- [Security] Redaction hides a `curl -u` password where it is one word of an argument list (`['curl', '-u', 'me:x']` in a Python error, `"-u","me:x"` in a container's JSON), and all of it when it has a space (`-u 'me:two words'` kept the second word). A value with an apostrophe in such a list, which Python puts in double quotes (`'--token', "it's"`), is hidden too.
 
 ## [0.15.0] - 2026-12-23
 

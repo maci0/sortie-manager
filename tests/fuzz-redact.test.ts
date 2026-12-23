@@ -276,10 +276,38 @@ test("redact hides a value inside quoted text: an argument list, a JSON string",
     ['{"cmd":"deploy --token \\"hunter2 x\\" -v"}', '{"cmd":"deploy --token [redacted] -v"}'],
     ['{"cmd":"TOKEN=\\"hunter2 x\\" deploy"}', '{"cmd":"TOKEN=[redacted] deploy"}'],
     ["Secret ID    = hunter2", "Secret ID    = [redacted]"],
+    // Python quotes a word with an apostrophe in it the other way.
+    [`Command '['deploy', '--token', "it's hunter2", '-v']' returned`, `Command '['deploy', '--token', "[redacted]", '-v']' returned`],
     // Words of a list that are no flag, a switch in front of another flag, and an empty value.
     ['["read-key", "read-line"]', '["read-key", "read-line"]'],
     ["['--no-token', '--port', '1']", "['--no-token', '--port', '1']"],
     ["['--token', '', 'x']", "['--token', '', 'x']"],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
+test("redact hides a curl password in an argument list and in quotes", () => {
+  for (const [text, clean] of [
+    // Python's `CalledProcessError`, a container's JSON, and Rust or npm.
+    ["Command '['curl', '-u', 'me:hunter2 x', 'http://h/']' returned", "Command '['curl', '-u', 'me:[redacted]', 'http://h/']' returned"],
+    ['"Cmd":["curl","-u","me:hunter2","http://h/"]', '"Cmd":["curl","-u","me:[redacted]","http://h/"]'],
+    ['"{\\"Cmd\\":[\\"--user\\",\\"me:hunter2\\",\\"-v\\"]}"', '"{\\"Cmd\\":[\\"--user\\",\\"me:[redacted]\\",\\"-v\\"]}"'],
+    ['running "curl" "--user=me:hunter2 x" "-ume:hunter2" "-v"', 'running "curl" "--user=me:[redacted]" "-ume:[redacted]" "-v"'],
+    [`['curl', '-u', "me:it's hunter2", '-v']`, `['curl', '-u', "me:[redacted]", '-v']`],
+    // `bash -x` and `shlex.join`: only the first word went.
+    ["+ curl -u 'me:hunter2 x' http://h/", "+ curl -u 'me:[redacted]' http://h/"],
+    [`+ curl --user 'me:it'\\''s hunter2' http://h/`, "+ curl --user 'me:[redacted]' http://h/"],
+    [`curl -u 'me:it'"'"'s hunter2' http://h/`, "curl -u 'me:[redacted]' http://h/"],
+    ['curl --user="me:hunter2 \\"x" -v', 'curl --user="me:[redacted]" -v'],
+    // A user named like a credential.
+    ['curl --user "key:hunter2" http://h/', 'curl --user "key:[redacted]" http://h/'],
+    // No password: a user alone, a value of another option, a word that starts like the flag.
+    ["['sudo', '-u', 'me', 'sh', '-c', 'a:b']", "['sudo', '-u', 'me', 'sh', '-c', 'a:b']"],
+    ['["sort","-u","-t:","-k1"]', '["sort","-u","-t:","-k1"]'],
+    ["sudo -u 'me' sh -c 'a: b'", "sudo -u 'me' sh -c 'a: b'"],
+    ['"-unused: 3"', '"-unused: 3"'],
   ] as const) {
     expect(redact(text), text).toBe(clean);
     expect(redact(clean), text).toBe(clean);
