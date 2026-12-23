@@ -290,7 +290,7 @@ pinning Bun via `.bun-version` and the
    fails the leg instead of self-repairing and the save cannot cache
    tarballs the committed lock never named — not the combined action's
    `post-if: success()` post step, so a red gate cannot discard a freshly
-   installed cache), `actions/upload-artifact` v4.6.2 for the
+   installed cache), `actions/upload-artifact` v7.0.2 for the
    per-leg SBOM artifact), never a floating major tag; a verify step
    refuses any `setup-bun` install but the exact `.bun-version` pin
    (`test "$(bun --version)" = "$(cat .bun-version)"`, so `latest` in
