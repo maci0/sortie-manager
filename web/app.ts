@@ -2339,7 +2339,7 @@ const releaseSubmits = new Map<string, { key: string; payload: string }>();
 const updateSubmits = new Map<string, { key: string; payload: string }>();
 const pullSubmits = new Map<string, { key: string; payload: string }>();
 const pruneSubmits = new Map<string, { key: string; payload: string }>();
-// Nomad scopes are `nomad:<job>:<action>`: no session id, so never in a map a fleet poll prunes.
+// Nomad scopes are `nomad:<job>`: no session id, so never in a map a fleet poll prunes. Submit and stop share one, like a profile's save and delete below.
 const nomadSubmits = new Map<string, { key: string; payload: string }>();
 // Profile scopes are names. A save and a delete share one, so either drops a lost answer's key of the other: the server would replay it.
 const profileSubmits = new Map<string, { key: string; payload: string }>();

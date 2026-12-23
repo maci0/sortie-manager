@@ -197,13 +197,13 @@ export function mountNomad(
         // response retries under this key and replays server-side instead of
         // registering twice; a null outcome is forgotten server-side, so the
         // retry re-runs there.
-        const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}:${action}`, payload) }, body: payload });
+        const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}`, payload) }, body: payload });
         notice = action === "run" ? `Submitted ${job} to Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.` : `Stopped ${job} in Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.`;
         landed = true;
         noticeBad = false;
         clearFailure();
         status.textContent = notice;
-        clearSubmitKey(`nomad:${job}:${action}`);
+        clearSubmitKey(`nomad:${job}`);
       }
       type Row = { id: string; node: string | null; session: string | null; tasks: string[]; state: string; reason: string; cpu: number | null; rss: number | null };
       type Count = { reason: string; count: number | null };

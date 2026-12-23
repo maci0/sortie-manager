@@ -1054,25 +1054,27 @@ test("web launch and release submits hold one key per logical submit instead of 
   // Nomad run/stop: one key per submit in the lazy module, held across a failed
   // submit, cleared on success; never minted inline per attempt.
   const nomad = readFileSync("web/nomad.ts", "utf8");
-  expect(nomad).toContain('"idempotency-key": submitKey(`nomad:${job}:${action}`, payload)');
+  expect(nomad).toContain('"idempotency-key": submitKey(`nomad:${job}`, payload)');
   expect(nomad).not.toMatch(/nomadSubmit\.key = crypto\.randomUUID\(\)/);
   expect(nomad).not.toMatch(/"idempotency-key": crypto\.randomUUID\(\)/);
   // Prune: the button disables itself for the submit, so a double-click cannot
   // confirm-and-run a second prune while the first is in flight.
   expect(app).toContain("pruneBtn.disabled = true");
-  // Nomad run/stop: the dialog holds one key per job+action submit across retries.
+  // Nomad run/stop: one key per job, the action is in the payload. A key per action let a submit whose
+  // answer was lost be replayed after a stop: "Submitted", with the job still stopped.
   expect(nomad).toContain("submitKey(");
   expect(nomad).toContain("clearSubmitKey(");
-  expect(nomad).toContain("nomad:${job}:${action}");
+  expect(nomad).toContain("clearSubmitKey(`nomad:${job}`)");
+  expect(nomad).not.toContain("nomad:${job}:${action}");
   expect(app).toContain("mountNomad(jobs, api, ask, fillSelect, errMessage");
   // Nomad keys live in their own map: a fleet poll prunes the release and update maps to session
-  // ids, which dropped `nomad:<job>:<action>` and let a lost-response retry run twice.
+  // ids, which dropped a held Nomad key and let a lost-response retry run twice.
   expect(app).toContain("(s, p) => submitKey(nomadSubmits, s, p), (s) => clearSubmitKey(nomadSubmits, s)");
   expect(app.match(/nomadSubmits/g)).toHaveLength(3);
   // A lost Nomad response holds its key: the only clear is after a successful
   // submit above, never in the catch, so the retry replays server-side.
   const submit = nomad.indexOf('"idempotency-key": submitKey(');
-  const cleared = nomad.indexOf("clearSubmitKey(`nomad:${job}:${action}`)");
+  const cleared = nomad.indexOf("clearSubmitKey(`nomad:${job}`)");
   const caught = nomad.indexOf("catch (e) {", submit);
   expect(submit).toBeGreaterThan(-1);
   expect(cleared).toBeGreaterThan(submit);

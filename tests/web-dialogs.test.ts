@@ -34,20 +34,28 @@ function fillSelect(select: HTMLSelectElement, options: [string, string][], chos
 type Call = { path: string; method: string; answer: ReturnType<typeof held<unknown>> };
 
 function nomadDialog() {
-  const calls: Call[] = [];
+  const calls: (Call & { key: string | null })[] = [];
   const asked: ReturnType<typeof held<boolean>>[] = [];
   const timers = fakeTimers();
+  // `app.ts` `submitKey`: a key is held per scope until its payload changes or it is cleared.
+  const keys = new Map<string, { key: string; payload: string }>();
+  let minted = 0;
+  const submitKey = (scope: string, payload: string) => {
+    let entry = keys.get(scope);
+    if (entry?.payload !== payload) keys.set(scope, entry = { key: `key-${++minted}`, payload });
+    return entry.key;
+  };
   const open = mountNomad(
     ["web", "batch"],
     <T>(path: string, init?: RequestInit) => {
       const answer = held<unknown>();
-      calls.push({ path, method: init?.method ?? "GET", answer });
+      calls.push({ path, method: init?.method ?? "GET", key: new Headers(init?.headers).get("idempotency-key"), answer });
       return answer.promise as Promise<T>;
     },
     () => { const a = held<boolean>(); asked.push(a); return a.promise; },
-    fillSelect, errMessage, () => "key", () => {}, timers,
+    fillSelect, errMessage, submitKey, (scope) => { keys.delete(scope); }, timers,
   );
-  const last = () => calls.at(-1) as Call;
+  const last = () => calls.at(-1) as (typeof calls)[number];
   return {
     calls, asked, open, last,
     async tick() { timers.advance(5000); await settle(); },
@@ -104,6 +112,29 @@ test("a refused Nomad submit or stop names the action, keeps the list and surviv
     expect(text("nomad-status")).toBe(failure);
     expect(isBad("nomad-status")).toBe(true);
   }
+});
+
+test("a Nomad submit whose answer was lost keeps its key for the retry, but not past a stop", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("Ready");
+  const press = async (button: string, evaluation?: string) => {
+    dom.get(button).click();
+    await n.confirm(true);
+    const { key, method, answer } = n.last();
+    expect(method).toBe("POST");
+    if (evaluation) {
+      answer.resolve({ evaluation });
+      await settle();
+      await n.answer("Ready");
+    } else await n.fail("network");
+    return key;
+  };
+  const lost = await press("nomad-run");
+  expect(await press("nomad-run")).toBe(lost);
+  await press("nomad-stop", "e2");
+  // Under the old key the server would repeat the first submit's answer and start nothing.
+  expect(await press("nomad-run", "e3")).not.toBe(lost);
 });
 
 test("a Nomad poll that fails while an outcome is shown says so once, and the next good poll clears it", async () => {
