@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { autoscale, HISTORY, link, warpX } from "../web/viz/model.ts";
+import { link } from "../web/viz/flow.ts";
+import { autoscale, HISTORY, warpX } from "../web/viz/model.ts";
 
 test("warpX pins the newest sample to the right and the oldest to the left", () => {
   expect(warpX(HISTORY - 1, HISTORY)).toBe(1);

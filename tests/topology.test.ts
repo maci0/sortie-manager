@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { dotRadius, groupByBackend, hubCaption, isMachineState, routeCaption, lampOf, layout, link, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
+import { link } from "../web/viz/flow.ts";
+import { dotRadius, groupByBackend, hubCaption, isMachineState, routeCaption, lampOf, layout, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
 
 function fleet(n: number): Graph {
   const machines: MachineNode[] = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: "running", backend: i % 3 ? "grok" : "ssh host" }));

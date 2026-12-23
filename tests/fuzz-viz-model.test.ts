@@ -22,9 +22,10 @@
  * FUZZ_SEED / FUZZ_ITERS to replay.
  */
 import { expect, test } from "bun:test";
+import { advancePhase, link } from "../web/viz/flow.ts";
 import {
-  advancePhase, autoscale, chartScale, dotRadius, groupByBackend, hubCaption,
-  lampOf, layout, link, pickMachine, routeCaption, stepMachine, warpRow, warpX,
+  autoscale, chartScale, dotRadius, groupByBackend, hubCaption,
+  lampOf, layout, pickMachine, routeCaption, stepMachine, warpRow, warpX,
   type MachineNode, type Series,
 } from "../web/viz/model.ts";
 import { describe, diffFleet, needsAttention, troubles, type FleetEntry } from "../web/alerts.ts";
