@@ -195,6 +195,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Keyboard focus in the machine panel is no longer hidden behind its sticky heading. With a terminal open in a 1280x720 window, 13 of 18 stops on a machine were completely covered.
 - [Fixed] The fleet summary keeps some height when a terminal is open. In windows of about 673 to 780 pixels high the map took all the room, and the summary showed nothing below its heading.
 - [Fixed] Terminals show 24-bit colors in Plain graphics too, as `btop` and other programs print them. xterm puts them in `style` attributes, which the page's own policy blocks, so such text had the default color and no background.
+- [Fixed] Selected reverse video and black text in a terminal can be read in Plain graphics. The selection kept the dark text on its dark background.
 
 ## [0.15.0] - 2026-12-23
 

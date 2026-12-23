@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { readFileSync } from "node:fs";
 import { showDesktop } from "../web/desktop.ts";
@@ -73,7 +74,7 @@ beforeEach(() => {
 });
 afterEach(() => { mock.restore(); dom.restore(); });
 
-function dock() {
+function dock(gpu = () => false) {
   const { document } = dom;
   document.body.insertAdjacentHTML("beforeend", `<h1 id="machine-title" tabindex="-1">Machine</h1><button type="button" id="opener">Desktop</button>
     <div class="dock"><button type="button" id="dock-toggle">Show terminals</button><div id="tabs"></div><div id="panes"></div></div>`);
@@ -81,7 +82,7 @@ function dock() {
   // `style.css`: `.dock:not(.open) { display: none; }`
   document.concealed = (e) => e === root && !root.classList.contains("open");
   const as = (e: FakeElement) => e as unknown as HTMLElement;
-  const d = new Dock(as(root), as(dom.get("tabs")), as(dom.get("panes")), as(dom.get("dock-toggle")) as HTMLButtonElement, () => false);
+  const d = new Dock(as(root), as(dom.get("tabs")), as(dom.get("panes")), as(dom.get("dock-toggle")) as HTMLButtonElement, gpu);
   const tab = (title: string) => root.querySelectorAll(".tab").find((t) => t.querySelector(".tab-select")?.textContent === title) as FakeElement;
   const press = (e: FakeElement | null) => { e?.focus(); e?.click(); };
   return {
@@ -213,6 +214,21 @@ test("focus rings inside scrolling panels are drawn inside, and a selected tab i
   expect(css).toContain("\n#log-search-results:focus-visible { outline-offset: -2px; }");
   const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
   expect(forced.slice(0, forced.indexOf("\n}"))).toContain('.tab-select[aria-selected="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }');
+});
+
+test("selected reverse video stays readable in both renderers", () => {
+  const opened = openXterm();
+  const webgl = spyOn(WebglAddon.prototype, "activate").mockImplementation(() => {});
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  spyOn(console, "warn").mockImplementation(() => {});
+  // The DOM renderer keeps the text's color on the selection: dark on dark. WebGL mixes the backgrounds, and light text would fade.
+  const light = () => (opened.mock.contexts.at(-1) as unknown as Terminal).options.theme?.selectionForeground;
+  void dock().d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  expect(light()).toBe("#f2f5ff");
+  void dock(() => true).d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  expect(light()).toBeUndefined();
+  (webgl.mock.contexts[0] as unknown as { _onContextLoss: { fire(): void } })._onContextLoss.fire();
+  expect(light()).toBe("#f2f5ff");
 });
 
 test("xterm's style blocks, which the page's policy blocks, apply through an adopted sheet", () => {

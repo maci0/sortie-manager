@@ -115,6 +115,8 @@ const THEME = {
   brightCyan: COLORS.cyan,
   brightWhite: COLORS.text,
 };
+/** The DOM renderer puts the selection in place of a cell's background, so dark text needs another color there. WebGL mixes the two and dark text stays readable. */
+const DOM_THEME = { ...THEME, selectionForeground: COLORS.text };
 
 /** `shown` runs when the tab comes to the front; `dispose` ends its connection. */
 type Tab = { tab: HTMLElement; pane: HTMLElement; shown: (focus?: boolean) => void; dispose: () => void };
@@ -248,7 +250,7 @@ export class Dock {
     // A failed stylesheet leaves the terminal usable but unstyled (xterm layout helpers gone): say so at the top of the pane instead of letting it read as a broken terminal. The hint survives term.open (xterm appends its own nodes, it does not clear the pane).
     if (xtermCssFailed) pane.append(el("p", { className: "hint" }, "Terminal styles failed to load, so this terminal is unstyled. Reload the page to retry."));
     // 13px terminal face is --step--1 (0.8125rem) in the pinned mono, like potato labels; xterm takes a number, so quote the step's px.
-    const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
+    const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: DOM_THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);
@@ -277,10 +279,12 @@ export class Dock {
           try {
             webgl.dispose();
           } finally {
+            term.options.theme = DOM_THEME;
             console.warn("sortie-manager: terminal WebGL context lost, using the DOM renderer");
           }
         });
         term.loadAddon(webgl);
+        term.options.theme = THEME;
       } catch (e) {
         // Without WebGL2, keep xterm's initial DOM renderer.
         console.warn("sortie-manager: WebGL renderer unavailable, using the DOM renderer", e);
