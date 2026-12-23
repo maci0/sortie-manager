@@ -30,7 +30,7 @@ export function gpuReadout(m: TelemetrySample): string {
   // JSON wire can only carry finite numbers, but a nullish-only check let a
   // computed NaN (for example, an overflowing upstream average) through verbatim.
   const busy = m.gpuPct === null || m.gpuPct === undefined || !Number.isFinite(m.gpuPct) ? "n/a" : `${m.gpuPct.toFixed(0)}% busy`;
-  const memory = m.gpuMemoryUsedMiB === null || m.gpuMemoryUsedMiB === undefined || m.gpuMemoryTotalMiB === null || m.gpuMemoryTotalMiB === undefined || !Number.isFinite(m.gpuMemoryUsedMiB) || !Number.isFinite(m.gpuMemoryTotalMiB) ? "n/a" : `${m.gpuMemoryUsedMiB}/${m.gpuMemoryTotalMiB} MiB`;
+  const memory = m.gpuMemoryUsedMiB === null || m.gpuMemoryUsedMiB === undefined || m.gpuMemoryTotalMiB === null || m.gpuMemoryTotalMiB === undefined || !Number.isFinite(m.gpuMemoryUsedMiB) || !Number.isFinite(m.gpuMemoryTotalMiB) ? "n/a" : `${Math.round(m.gpuMemoryUsedMiB)}/${Math.round(m.gpuMemoryTotalMiB)} MiB`; // sysfs counts bytes
   const heat = m.gpuTemperatureC === null || m.gpuTemperatureC === undefined || !Number.isFinite(m.gpuTemperatureC) ? "n/a" : `${m.gpuTemperatureC} °C`;
   // No reading at all is one n/a, not three.
   return [busy, memory, heat].every((v) => v === "n/a") ? "n/a" : `${busy} · VRAM ${memory} · ${heat}`;

@@ -119,12 +119,19 @@ const MIN_BLOCK_PX = 22;
 const GRID_LABEL_PX = 400;
 const GRID_HUB_GAP_PX = 22;
 const PAD_GRID_RIGHT_PX = 20;
+/** A stack of hubs is split only while it is wider than this: their names need the room. */
+const SPLIT_STACK_PX = 320;
 
 export type Layout = {
   backends: Map<string, Point>;
   machines: Map<string, Point>;
   /** Dot pitch in pixels when machines are packed into a grid without labels; null in the labeled diagram. */
   cell: number | null;
+  /**
+   * Width of one stack of hubs: the panel's, unless its height takes several side by side.
+   * `x % stack` is a hub's distance from the left edge of its stack, the room its caption has.
+   */
+  stack: number;
   /**
    * Machines by backend, in sorted-backend order: the groups `layout` itself placed.
    * Renderers iterate these instead of regrouping the fleet on every draw; the buckets are
@@ -150,8 +157,9 @@ export function groupByBackend<T extends { backend: string }>(machines: T[]): Ma
  * Left-to-right pixel layout (y down): backend or SSH host, then machines.
  * Use one labeled machine per row in a single column while they fit. Otherwise pack each
  * hub's machines in a grid to its right, with hub name and count on one line to its left.
+ * Hubs that do not fit under one another go into more `stacks`, side by side.
  */
-export function layout(g: Graph, wIn: number, hIn: number): Layout {
+export function layout(g: Graph, wIn: number, hIn: number, stacks = 1): Layout {
   // A non-finite size (`NaN <= 0` is false, so a range check cannot catch it) would place
   // every point at NaN/Infinity downstream; read it as the 1x1 canvas it cannot exceed.
   // Negative sizes already flow through the clamps below; renderers guard measured sizes.
@@ -190,11 +198,12 @@ export function layout(g: Graph, wIn: number, hIn: number): Layout {
       }
       backends.set(defined(names[n]), { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: sum / ms.length });
     }
-    return { backends, machines, cell: null, groups };
+    return { backends, machines, cell: null, stack: w, groups };
   }
+  const stack = w / stacks;
   // Reserve roughly half of narrow panels for dots so the grid still has multiple columns.
-  const gx = Math.min(x0 + GRID_LABEL_PX, Math.max(x0, Math.round(w * 0.53)));
-  const gw = Math.max(MIN_CELL_PX, w - PAD_GRID_RIGHT_PX - gx);
+  let gx = Math.min(x0 + GRID_LABEL_PX, Math.max(x0, Math.round(stack * 0.53)));
+  const gw = Math.max(MIN_CELL_PX, stack - PAD_GRID_RIGHT_PX - gx);
   const gaps = (ordered.length - 1) * GROUP_GAP_PX;
   const minBlock = Math.min(MIN_BLOCK_PX, (room - gaps) / ordered.length); // many hubs in a short panel share what there is
   let cell = MAX_CELL_PX;
@@ -215,7 +224,8 @@ export function layout(g: Graph, wIn: number, hIn: number): Layout {
     }
     if (cell <= MIN_CELL_PX || height <= room + 0.5) break;
   }
-  let y = Math.max(PAD_Y_PX, h / 2 - height / 2);
+  const y0 = Math.max(PAD_Y_PX, h / 2 - height / 2);
+  let y = y0;
   // Frame-constant halves hoisted verbatim (`cell / 2`): the per-dot centre adds the same
   // value. Column/row counters advance with k exactly as `k % cols` and
   // `Math.floor(k / cols)` did, so every placed coordinate is bit-identical.
@@ -223,6 +233,10 @@ export function layout(g: Graph, wIn: number, hIn: number): Layout {
   for (let n = 0; n < ordered.length; n++) {
     const ms = defined(ordered[n]);
     const b = defined(blocks[n]);
+    if (w > SPLIT_STACK_PX && y > y0 && y + b > h - PAD_Y_PX + 1) {
+      y = y0;
+      gx += stack;
+    }
     const top = y + (b - Math.ceil(defined(lengths[n]) / cols) * cell) / 2; // centre dots in short blocks
     let col = 0;
     let rowOff = 0;
@@ -236,7 +250,8 @@ export function layout(g: Graph, wIn: number, hIn: number): Layout {
     backends.set(defined(names[n]), { x: gx - GRID_HUB_GAP_PX, y: y + b / 2 });
     y += b + GROUP_GAP_PX;
   }
-  return { backends, machines, cell, groups };
+  if (gx > w && stack > SPLIT_STACK_PX) return layout(g, w, h, stacks + 1);
+  return { backends, machines, cell, stack, groups };
 }
 
 const DOT_RADIUS_PX = 5;

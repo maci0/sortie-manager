@@ -168,6 +168,12 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Breaking] The login link is printed on stdout again, not on stderr. `sortie manager` reads it there, so since 0.11.0 it never opened the browser. A script that takes the link from stderr has to read stdout; the log on stderr no longer holds the token (`src/server.ts`).
 - [Fixed] Ctrl-C under `sortie manager` no longer leaves telemetry, terminal and desktop processes running. The interrupt arrives twice there, and the second one ended the server in the middle of its cleanup. Further signals now wait until the cleanup is done.
 - [Internal] Checked against `sortie` 0.33.0. The demo fleet answers like it: it lists the new default rendezvous `tailcat` and only previews a prune without `--yes`.
+- [Fixed] The GPU line of an open machine shows VRAM in whole MiB. A card that reports bytes, as AMD cards do, read "VRAM 3525.34765625/26608 MiB".
+- [Fixed] With Full graphics, the token rate beside a machine with a Hebrew or Arabic name stays whole on the map. Its number stood in front of the name and "tok/s" behind it; Plain graphics were right.
+- [Fixed] With Full graphics, the squares of many backends or SSH hosts on the map stay separate, as in Plain. From about 12 hosts on they merged into one tall box.
+- [Fixed] The Connections map shows every machine of a fleet with many backends or SSH hosts. In a 1440x960 window everything from the 19th host on was below the edge, with no way to scroll to it; those hosts now stand beside the first ones.
+- [Fixed] The Connections map and the telemetry charts are readable under a light contrast theme (forced colors). The panel turned white while the canvas kept its light text and lines, so machine names on the Plain map were almost invisible. Both now keep the dark palette.
+- [Fixed] With Full graphics, a telemetry line runs straight from sample to sample at one width. At every sharp corner it bent by up to 2.5 pixels, and beside a load spike it thinned out or broke into dots; Plain graphics were right.
 
 ## [0.15.0] - 2026-12-23
 

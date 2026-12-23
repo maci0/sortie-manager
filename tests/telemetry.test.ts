@@ -133,6 +133,12 @@ test("gpuReadout names non-finite readings n/a, and VRAM share clamps to the 0-1
   expect(history.summary().means.vram).toBe(50);
 });
 
+test("VRAM read in bytes shows whole MiB", () => {
+  // Two cards of one machine, as amdgpu's sysfs files report them.
+  const [frame] = splitFrames("@@uptime\n10 10\n@@loadavg\n0 0 0 1/1\n@@gpu\nsysfs,10,3675631616,25753026560,53000\nsysfs,0,20963328,2147483648,58000\n@@end\n").frames;
+  expect(gpuReadout(toMetrics(defined(parseSample(defined(frame), null, null)), null))).toBe("10% busy · VRAM 3525/26608 MiB · 58 °C");
+});
+
 test("readouts without a single number are marked missing, and unmarked once one arrives", () => {
   const readout = (textContent: string) => {
     const on = new Set<string>();
