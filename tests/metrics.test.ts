@@ -661,3 +661,9 @@ s{quantile="0.99"} 1
 s{quantile="NaN"} 1
 `);
 });
+
+test("a family of a million samples renders", () => {
+  // Machines times lines can pass the engine's argument limit, so samples are never spread into one call.
+  const samples = Array.from({ length: 1_000_000 }, () => "x{} 1");
+  expect(render(new Map([["x", { samples }]])).length).toBe("# TYPE x untyped\n".length + samples.length * 6);
+});

@@ -409,7 +409,7 @@ export function render(page: Page): string {
     // HELP defines two escapes, `\\` and `\n`: any other backslash doubles, or a strict parser refuses the page.
     if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ").replace(/\\([\\n]?)/g, (m, c) => (c ? m : "\\\\"))}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
-    out.push(...sampleOrder(f));
+    for (const sample of sampleOrder(f)) out.push(sample);
   }
   return out.length ? `${out.join("\n")}\n` : "";
 }
