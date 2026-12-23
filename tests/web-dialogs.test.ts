@@ -212,6 +212,30 @@ test("a Nomad snapshot held back for the task select is dropped once the list fa
   expect(text("nomad-rows")).toContain("third");
 });
 
+test("Read log is ready again once its read no longer counts", async () => {
+  // Each of these drops the answer of the read in flight.
+  const drops: ((n: ReturnType<typeof nomadDialog>) => Promise<void> | void)[] = [
+    () => dom.get("nomad-job").choose("batch"),
+    async (n) => { dom.get("nomad").close(); await settle(); n.open(); },
+    (n) => n.tick(), // the allocation being read is gone from the next list
+  ];
+  for (const drop of drops) {
+    const n = nomadDialog();
+    n.open();
+    await n.answer("Ready", ["app"]);
+    dom.get("nomad-read-log").click();
+    const read = n.last();
+    await drop(n);
+    await n.answer("Ready", ["db"]);
+    expect([text("nomad-read-log"), dom.get("nomad-read-log").disabled]).toEqual(["Read log", false]);
+    dom.get("nomad-read-log").click();
+    read.answer.resolve({ text: "stale", truncated: false });
+    await settle();
+    expect([text("nomad-read-log"), text("nomad-log-text")]).toEqual(["Reading…", "Reading allocation log…"]);
+    dom.get("nomad").remove();
+  }
+});
+
 test("a failed Nomad poll keeps the log being read, its task and the keyboard focus", async () => {
   const n = nomadDialog();
   n.open();
