@@ -1107,3 +1107,11 @@ test("with Notify on, a hidden tab still reads the fleet", () => {
   // It stopped reading, so the notification came when the user was back on the page.
   expect(app).toContain('if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet();');
 });
+
+test("the graphics choice holds for the page when storage refuses it", () => {
+  // The mount read the choice back from storage, so with storage full or blocked Plain did nothing.
+  expect(app.match(/storeGet\(MODE_KEY\)/g)).toHaveLength(1);
+  expect(app).toContain("const setMode = (to: string) => { mode = to; storeSet(MODE_KEY, to); };");
+  expect(app).toContain("setMode(r.value);");
+  expect(app).toContain('setMode("potato");');
+});

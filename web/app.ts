@@ -387,8 +387,10 @@ let topo: TopologyView | null = null;
 /** Machine the arrow keys stand on while the map has focus. */
 let topoFocus: string | null = null;
 let scope: ScopeView | null = null;
-const mode = () => (storeGet(MODE_KEY) === "potato" ? "potato" : "auto");
-const gpuAllowed = () => mode() === "auto" && (topo?.renderer ?? "") !== "Canvas 2D";
+let mode = storeGet(MODE_KEY) === "potato" ? "potato" : "auto";
+/** The choice holds for this page even where storage is full or blocked. */
+const setMode = (to: string) => { mode = to; storeSet(MODE_KEY, to); };
+const gpuAllowed = () => mode === "auto" && (topo?.renderer ?? "") !== "Canvas 2D";
 
 /** Bumped on every mountGraphics call: a mount superseded while awaiting the GPU module must not publish over its successor. */
 let graphicsGen = 0;
@@ -460,7 +462,7 @@ async function mountGraphics() {
   await disposeStep(scope?.dispose.bind(scope));
   topo = null;
   scope = null;
-  document.body.classList.toggle("potato", mode() === "potato");
+  document.body.classList.toggle("potato", mode === "potato");
   const topoHost = $("topology");
   const scopeHost = $("scope");
   // Potato first so the map paints without waiting on the GPU chunk; the GPU
@@ -468,8 +470,8 @@ async function mountGraphics() {
   // Awaited only to join its failure naming (mountPotato never throws on a
   // chunk failure — it names it on the status line — so this mount's later
   // GPU attempt still runs; it just finds no interim paint to replace).
-  if (mode() === "auto") await mountPotato(topoHost, scopeHost, gen);
-  if (mode() === "auto") {
+  if (mode === "auto") await mountPotato(topoHost, scopeHost, gen);
+  if (mode === "auto") {
     try {
       // The GPU chunk is the largest lazy transfer (~209 KB brotli); potato already
       // painted, so fetch it at idle instead of competing with the fleet poll and
@@ -508,7 +510,7 @@ async function mountGraphics() {
       const gpu = await import("./viz/gpu.ts");
       if (gen !== graphicsGen) return; // a newer mount owns the hosts now
       const lost = () => {
-        storeSet(MODE_KEY, "potato");
+        setMode("potato");
         report("GPU lost. Using plain graphics.");
         syncModeRadios();
         void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
@@ -551,7 +553,7 @@ async function mountGraphics() {
 }
 
 function syncModeRadios() {
-  for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) r.checked = r.value === mode();
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) r.checked = r.value === mode;
 }
 
 let lastGraph: Graph | null = null;
@@ -2949,7 +2951,7 @@ async function boot() {
   syncModeRadios();
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) {
     r.addEventListener("change", () => {
-      storeSet(MODE_KEY, r.value);
+      setMode(r.value);
       void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
     });
   }

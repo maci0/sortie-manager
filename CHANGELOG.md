@@ -140,6 +140,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The fleet list says that it could not be read when every read hangs, as with a stalled SSH tunnel to the manager or a `sortie ls` that waits on its provider. Each read timed out after two minutes, but newer ones were always under way by then, so the page kept showing the old fleet under its last "Updated" time.
 - [Fixed] A telemetry stream that the server refuses, for example after the session expired, says that it could not open. The page wrote that and replaced it at once with "Telemetry stream closed".
 - [Fixed] With Notify ticked, the browser notification for a failed machine comes while the tab is in the background. A hidden tab did not read the fleet, so the notification waited until you were back on the page. Where the browser blocks notifications, ticking Notify now says so instead of only unticking itself.
+- [Fixed] Choosing Plain graphics works in a browser whose site storage is full or blocked, until the page is reloaded. The page read the choice back from storage and kept the GPU view.
 
 ## [0.15.0] - 2026-12-23
 
