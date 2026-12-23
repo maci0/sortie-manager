@@ -718,3 +718,22 @@ test("a family of a million samples renders", () => {
   const samples = Array.from({ length: 1_000_000 }, () => "x{} 1");
   expect(render(new Map([["x", { samples }]])).length).toBe("# TYPE x untyped\n".length + samples.length * 6);
 });
+
+test("the scrape asks gauntlet directly, not through the login's proxy", async () => {
+  using exporter = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("up 1\n") });
+  using proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("denied", { status: 403 }) });
+  const id = "20261211-122115";
+  const home = join(import.meta.dir, "../.scratch", `scrape-proxy-${process.pid}`);
+  const via = `http://127.0.0.1:${proxy.port}`;
+  mkdirSync(join(home, ".sortie", id), { recursive: true });
+  writeFileSync(join(home, ".sortie", id, "env"), `OTEL_EXPORTER_PROMETHEUS_PORT=${exporter.port}\n`);
+  try {
+    for (const [tool, other] of [["curl", "wget"], ["wget", "curl"]] as const) {
+      if (!Bun.which(tool)) continue;
+      const script = scrapeScript(id).replaceAll(`command -v ${other} `, "false ");
+      const p = Bun.spawn(["sh", "-c", script], { env: { HOME: home, TMPDIR: home, PATH: process.env.PATH ?? "", http_proxy: via, all_proxy: via }, stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+      const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      expect({ tool, out, err, code }).toEqual({ tool, out: "up 1\n", err: "", code: 0 });
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
