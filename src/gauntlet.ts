@@ -27,7 +27,7 @@ const MAX_AGENT_CHARS = 128;
  * the one `other` bucket, so the map stays bounded and its sums still total. */
 const MAX_AGENTS = 32;
 const OTHER_AGENT = "other";
-const REVIEW_EVENTS = `'"ev":"(review_start|review_end)"'`;
+const REVIEW_EVENTS = `'"ev":"(run_start|review_start|review_end)"'`;
 // Journal numbers are untrusted: only finite numbers count, so a string or object cannot poison a total.
 const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 /** Sums are clamped: JSON cannot carry Infinity, and a sum past 2^53 invents precision (MAX + MAX reads back 2^54 - 2). */
@@ -48,6 +48,8 @@ const MAX_RUNS = 100;
 
 /** Shell pattern for the note in the directory lock that the run of journal `$f` holds: `gauntlet 1.69.0 (pid 47, run ID): a-review (claude), …`. */
 const RUN_NOTE = '"run $(basename "$f" .jsonl)[^0-9a-f]"';
+/** Stands in for the note of a gauntlet that was killed: it leaves the note behind. */
+const DEAD = "dead";
 /** That note's start instant, from the run id, and the reviews in progress. gauntlet cuts it at 120 characters. */
 const LOCK_NOTE = /^gauntlet \S+ \(pid \d+, run (\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z-[0-9a-f]+\): (.{0,240})$/;
 
@@ -81,8 +83,7 @@ export function journalScript(id: string): string {
     // used for the `ls` pick above and the tail below.
     `grep '"ev":"run_start"' "$f" | head -n 1; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1};`,
     // In a subshell: zsh ends the script over a pattern that matches no file. A Grok VM checks out at /workspace.
-    // A killed gauntlet leaves its note behind, so only the note of a process that still runs counts.
-    `echo @@lock; (grep -h ${RUN_NOTE} ~/.sortie/${id}/*/.gauntlet.lock /workspace/.gauntlet.lock 2>/dev/null | while IFS= read -r n; do p=\${n#*"(pid "}; kill -0 "\${p%%,*}" 2>/dev/null && printf '%s\\n' "$n"; done); break; done;`,
+    `echo @@lock; (grep -h ${RUN_NOTE} ~/.sortie/${id}/*/.gauntlet.lock /workspace/.gauntlet.lock 2>/dev/null | while IFS= read -r n; do p=\${n#*"(pid "}; kill -0 "\${p%%,*}" 2>/dev/null || n=${DEAD}; printf '%s\\n' "$n"; done); break; done;`,
     "echo @@end",
   ].join(" ");
 }
@@ -95,6 +96,7 @@ type Event = {
   review?: unknown;
   agent?: unknown;
   loop?: unknown;
+  lane?: unknown;
   attempt?: unknown;
   status?: unknown;
   elapsed_s?: unknown;
@@ -202,7 +204,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     // to U+FFFD first, as `agentKey` does, so the lone and replacement spellings key alike.
     const keyDir = typeof e.dir === "string" ? replaceLoneSurrogates(e.dir).normalize("NFC") : "";
     const keyReview = typeof e.review === "string" ? replaceLoneSurrogates(e.review).normalize("NFC") : "";
-    const key = `${keyDir}|${finiteNum(e.loop)}|${keyReview}`;
+    // The lane tells two passes of one review apart: `-r sec,sec --jobs 2` runs both at once.
+    const key = `${keyDir}|${finiteNum(e.loop)}|${finiteNum(e.lane)}|${keyReview}`;
     const attempt = typeof e.attempt === "number" && Number.isFinite(e.attempt) ? e.attempt : 1;
     if (e.ev === "run_start") {
       // Only a zone-bearing stamp names an instant; a naive one would be read in the browser's zone downstream.
@@ -210,6 +213,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       // (padding included) is not the instant it proved, and Date.parse downstream would read the pad as-is.
       const ts = typeof e.ts === "string" ? e.ts.trim() : null;
       st.started ??= ts !== null && parseInstantMs(ts) !== null ? ts : null;
+      // `gauntlet resume` continues the journal of a killed run: what that process had open in this directory is over.
+      for (const k of open.keys()) if (k.startsWith(`${keyDir}|`)) open.delete(k);
     } else if (e.ev === "review_start") {
       open.set(key, Math.max(open.get(key) ?? 0, attempt));
     } else if (e.ev === "review_end") {
@@ -258,15 +263,22 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   }
   // gauntlet writes `run_start` and each `review_start` only once a review ends: until then the lock alone knows of them.
   // Its note is cut, so with many lanes the count is a lower bound. Sixteen notes: one per directory of the run.
+  // One process holds every lock of a run, so one dead note ends all its reviews.
+  const notes = s.get("lock")?.slice(0, 16) ?? [];
+  if (notes.includes(DEAD)) open.clear();
   const known = [...open.keys()].map((k) => k.slice(k.lastIndexOf("|") + 1));
   let unknown = 0;
-  for (const line of s.get("lock")?.slice(0, 16) ?? []) {
+  for (const line of notes) {
     const [, y, mo, d, h, mi, sec, doing = ""] = LOCK_NOTE.exec(line) ?? [];
     if (y === undefined) continue;
     const ts = `${y}-${mo}-${d}T${h}:${mi}:${sec}Z`;
     st.started ??= parseInstantMs(ts) !== null ? ts : null;
     if (doing === "starting" || doing === "idle") continue;
-    unknown += doing.split(", ").map((r) => r.replace(/ \(.*|…$/, "")).filter((name) => !known.some((k) => k.startsWith(name))).length;
+    for (const name of doing.split(", ").map((r) => r.replace(/ \(.*|…$/, ""))) {
+      const at = known.findIndex((k) => k.startsWith(name));
+      if (at < 0) unknown++;
+      else known.splice(at, 1); // another directory can run the same review
+    }
   }
   st.inFlight = open.size + unknown;
   st.tokens = fin(st.tokens);
