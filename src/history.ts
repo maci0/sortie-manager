@@ -171,8 +171,8 @@ function privateDatabase(path: string, ts?: () => number): Database {
           .filter((v) => v !== "ok");
         if (bad.length) throw new Error(`SORTIE_MANAGER_HISTORY database failed integrity check: ${String(bad[0])}`);
         // `quick_check` proves pages/indexes, not referential integrity: an
-        // orphan `history_workload` row (a partial restore, or a writer that
-        // ran with FKs off) passes it while mis-joining later. Refuse it at
+        // orphan `history_workload` row (a partial restore, or another
+        // tool's delete) passes it while mis-joining later. Refuse it at
         // open here, and at `backup()` below — a snapshot is only
         // restorable if this open would accept it.
         const fk = db.query("PRAGMA foreign_key_check").get();
@@ -199,10 +199,11 @@ function privateDatabase(path: string, ts?: () => number): Database {
       } else {
         db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
       }
+      // Foreign keys stay off: for each deleted reading the cascade walks every workload row of its session (see `discard`).
       db.exec(`
         PRAGMA busy_timeout = 100;
         PRAGMA max_page_count = 65536;
-        PRAGMA foreign_keys = ON;
+        PRAGMA foreign_keys = OFF;
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = FULL;
         CREATE TABLE IF NOT EXISTS history_host (
@@ -305,6 +306,7 @@ export class MetricHistory {
   private readonly insertHost: Statement;
   private readonly deleteWorkload: Statement;
   private readonly insertWorkload: Statement;
+  private readonly pruneWorkload: Statement;
   private readonly pruneHost: Statement;
   private readonly pruneAlert: Statement;
   private readonly oldestHost: Statement<{ at: number | null }, []>;
@@ -322,11 +324,14 @@ export class MetricHistory {
           cpu=excluded.cpu, memory=excluded.memory, disk_read=excluded.disk_read, disk_write=excluded.disk_write,
           net_rx=excluded.net_rx, net_tx=excluded.net_tx, gpu=excluded.gpu, gpu_mem=excluded.gpu_mem, gpu_temp=excluded.gpu_temp
         WHERE history_host.cpu IS NULL AND excluded.cpu IS NOT NULL`);
-    this.deleteWorkload = this.db.query("DELETE FROM history_workload WHERE session = ? AND at = ?");
+    // `INDEXED BY`: with no table statistics SQLite picks the primary key, which narrows by session alone.
+    this.deleteWorkload = this.db.query("DELETE FROM history_workload INDEXED BY history_workload_host WHERE session = ? AND at = ?");
     // Plain upsert, not an accumulation: `sample()` deletes the bucket's rows
     // before inserting, so a repeat of the same bucket replaces, never adds.
     this.insertWorkload = this.db.query(`INSERT INTO history_workload VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET
           cpu = excluded.cpu, memory = excluded.memory`);
+    this.pruneWorkload = this.db.query(`DELETE FROM history_workload INDEXED BY history_workload_host
+        WHERE session IN (SELECT DISTINCT session FROM history_host WHERE at < ?1) AND at < ?1`);
     this.pruneHost = this.db.query("DELETE FROM history_host WHERE at < ?");
     this.pruneAlert = this.db.query("DELETE FROM history_alert WHERE at < ?");
     this.oldestHost = this.db.query("SELECT MIN(at) AS at FROM history_host");
@@ -601,8 +606,8 @@ export class MetricHistory {
   }
 
   /** Runs one write. At the page limit the oldest ten minutes of readings and alerts make room: refusing the write would
-   *  lose every new reading and `log` alert until the oldest rows expire, days later. Ten, because the delete blocks the
-   *  event loop: an hour of 16 machines takes about a second. */
+   *  lose every new reading and `log` alert until the oldest rows expire, days later. Ten, so that little is lost and the
+   *  delete, which blocks the event loop, stays short. */
   private write(run: () => void): void {
     for (;;) {
       try { run(); return; } catch (e) {
@@ -613,10 +618,14 @@ export class MetricHistory {
     }
   }
 
-  /** Both tables share one cutoff: the constructor reads a disconnect with no later reading as an outage still open. */
+  /** One cutoff and one commit for all tables: a workload row without its reading fails the check at the next open, and
+   *  the constructor reads a disconnect with no later reading as an outage still open. */
   private discard(before: number): void {
-    this.pruneHost.run(before);
-    this.pruneAlert.run(before);
+    this.db.transaction(() => {
+      this.pruneWorkload.run(before);
+      this.pruneHost.run(before);
+      this.pruneAlert.run(before);
+    })();
   }
 
   read(query: HistoryQuery, now: number): HistoryResult {

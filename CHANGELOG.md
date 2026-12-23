@@ -206,6 +206,11 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A page left open in Full graphics no longer grows without end. Every telemetry sample and every redraw of the map kept the drawing data of the one before: about 90 MB an hour with one machine open, and 0.3 MB for each redraw of a 60-machine map.
 - [Fixed] The pulse on the selected route of the Full map moves at 30 frames a second on a 60 Hz screen. It ran at about 22, unevenly.
 - [Internal] A comment in the exit handler of launch terminals no longer says that a refused launch keeps its key. Such a launch frees it (`src/server.ts`).
+- [Fixed] After Ctrl-C in a launch terminal, **Launch** works again at once. sortie ends such a launch with exit code 130, which the manager took for a killed client, so it refused the same launch for ten minutes.
+- [Fixed] A launch or component update that was killed, for example at its time limit, no longer has its old process group killed a second time ten minutes after its tab closed. By then the system could have given that process ID to another program of yours.
+- [Fixed] With metric history on, the server no longer stops for seconds once an hour. Dropping readings past seven days took about 11 seconds of CPU per machine with a full week stored, and blocked every page and terminal meanwhile. It now takes about 10 ms, and storing a reading no longer slows down as the history grows.
+- [Fixed] On an SSH server shared by several sessions, a gauntlet run that is still in its first review no longer hides the results of the other sessions, and its metrics page no longer counts for them as well. gauntlet writes nothing to its journal until that review ends, so the run looked like nobody's.
+- [Fixed] "In flight" on a gauntlet machine counts the reviews that are running. gauntlet writes a review's start to its journal only when a review ends, so one lane always showed 0, several lanes one or two too few, a first review "no run yet", and a long review could put a busy machine on the idle card. The count now also reads the lock gauntlet keeps in the checkout; with many lanes it can still be a little low.
 
 ## [0.15.0] - 2026-12-23
 

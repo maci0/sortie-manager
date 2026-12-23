@@ -756,8 +756,16 @@ test("the scrape refuses a page that another session's gauntlet serves on a shar
   try {
     // No journal names the run (an older gauntlet, or a moved state directory): the page is taken as it is.
     expect(await read(other)).toEqual({ out: page, err: "", code: 0 });
-    writeFileSync(join(runs, `${run}.jsonl`), `${JSON.stringify({ ev: "run_start", ts: "2026-12-11T12:01:00Z", dir: `${home}/.sortie/${own}/alpha` })}\n`);
+    const refused = { out: "", err: `scrape: port ${exporter.port} serves the gauntlet of another session\n`, code: 1 };
+    // gauntlet writes nothing to the journal until its first review ends. Its lock names the run from the start.
+    writeFileSync(join(runs, `${run}.jsonl`), "");
+    mkdirSync(join(home, ".sortie", own, "alpha"), { recursive: true });
+    writeFileSync(join(home, ".sortie", own, "alpha", ".gauntlet.lock"), `gauntlet 1.69.0 (pid 43690, run ${run}): test-review (claude)\n`);
     expect(await read(own)).toEqual({ out: page, err: "", code: 0 });
-    expect(await read(other)).toEqual({ out: "", err: `scrape: port ${exporter.port} serves the gauntlet of another session\n`, code: 1 });
+    expect(await read(other)).toEqual(refused);
+    writeFileSync(join(runs, `${run}.jsonl`), `${JSON.stringify({ ev: "run_start", ts: "2026-12-11T12:01:00Z", dir: `${home}/.sortie/${own}/alpha` })}\n`);
+    rmSync(join(home, ".sortie", own, "alpha"), { recursive: true });
+    expect(await read(own)).toEqual({ out: page, err: "", code: 0 });
+    expect(await read(other)).toEqual(refused);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

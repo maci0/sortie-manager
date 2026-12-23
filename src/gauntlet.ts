@@ -46,12 +46,18 @@ function epochSeconds(raw: number): number {
 /** Newest journals looked at for one that is not another session's: bounds the reads on a server with years of runs. */
 const MAX_RUNS = 100;
 
+/** Shell pattern for the note in the directory lock that the run of journal `$f` holds: `gauntlet 1.69.0 (pid 47, run ID): a-review (claude), …`. */
+const RUN_NOTE = '"run $(basename "$f" .jsonl)[^0-9a-f]"';
+/** That note's start instant, from the run id, and the reviews in progress. gauntlet cuts it at 120 characters. */
+const LOCK_NOTE = /^gauntlet \S+ \(pid \d+, run (\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z-[0-9a-f]+\): (.{0,240})$/;
+
 /** Shell test on the journal `$f`: true when its run started in another session's directory. Sessions on one SSH server
- *  each check out under `~/.sortie/<id>/` but share gauntlet's state directory and its default metrics port. A run
- *  outside any session directory (a Grok VM's `/workspace`) counts as this session's. */
+ *  each check out under `~/.sortie/<id>/` but share gauntlet's state directory and its default metrics port. gauntlet
+ *  writes no journal line until the first review ends: until then the lock in the checkout names the run. A run outside
+ *  any session directory (a Grok VM's `/workspace`) counts as this session's. */
 export function otherSessionsRun(id: string): string {
   requireSessionId(id);
-  return `case $(sed -n '/"ev":"run_start"/{p;q;}' "$f") in *"/.sortie/${id}"[/\\"]*) false ;; *"/.sortie/"*) true ;; *) false ;; esac`;
+  return `{ d=$(sed -n '/"ev":"run_start"/{p;q;}' "$f"); [ -n "$d" ] || { d=$(cd ~/.sortie && grep -l ${RUN_NOTE} */*/.gauntlet.lock 2>/dev/null); d=\${d:+"/.sortie/"$d}; }; case $d in *"/.sortie/${id}"[/\\"]*) false ;; *"/.sortie/"*) true ;; *) false ;; esac; }`;
 }
 
 /**
@@ -73,7 +79,9 @@ export function journalScript(id: string): string {
     // `grep | head -n 1`, not `grep -m 1`: BusyBox grep (musl/remotes that stock it) rejects `-m`
     // on common builds, which would fail the whole journal leg; `head` is the portable cap already
     // used for the `ls` pick above and the tail below.
-    `grep '"ev":"run_start"' "$f" | head -n 1; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1}; break; done;`,
+    `grep '"ev":"run_start"' "$f" | head -n 1; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1};`,
+    // In a subshell: zsh ends the script over a pattern that matches no file. A Grok VM checks out at /workspace.
+    `echo @@lock; (grep -h ${RUN_NOTE} ~/.sortie/${id}/*/.gauntlet.lock /workspace/.gauntlet.lock 2>/dev/null); break; done;`,
     "echo @@end",
   ].join(" ");
 }
@@ -247,7 +255,19 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       if (Number.isFinite(now) && Number.isFinite(at) && at <= now && now - at <= RATE_WINDOW_S) recent += t;
     }
   }
-  st.inFlight = open.size;
+  // gauntlet writes `run_start` and each `review_start` only once a review ends: until then the lock alone knows of them.
+  // Its note is cut, so with many lanes the count is a lower bound. Sixteen notes: one per directory of the run.
+  const known = [...open.keys()].map((k) => k.slice(k.lastIndexOf("|") + 1));
+  let unknown = 0;
+  for (const line of s.get("lock")?.slice(0, 16) ?? []) {
+    const [, y, mo, d, h, mi, sec, doing = ""] = LOCK_NOTE.exec(line) ?? [];
+    if (y === undefined) continue;
+    const ts = `${y}-${mo}-${d}T${h}:${mi}:${sec}Z`;
+    st.started ??= parseInstantMs(ts) !== null ? ts : null;
+    if (doing === "starting" || doing === "idle") continue;
+    unknown += doing.split(", ").map((r) => r.replace(/ \(.*|…$/, "")).filter((name) => !known.some((k) => k.startsWith(name))).length;
+  }
+  st.inFlight = open.size + unknown;
   st.tokens = fin(st.tokens);
   st.thinking = fin(st.thinking);
   if (st.linesAdded !== null) st.linesAdded = fin(st.linesAdded);
