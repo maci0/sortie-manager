@@ -244,7 +244,9 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
   return box;
 }
 
-let active: { seen: Item[]; reorder: (items: Item[]) => void; panel: HTMLElement; controller: AbortController; update: () => void } | undefined;
+/** What the reader set on a board. A changed fleet rebuilds the board, which takes it over. */
+type Choice = { sort: Metric | "progress" | undefined; ascending: boolean; filter: string };
+let active: { profile: string; choice: () => Choice | undefined; seen: Item[]; reorder: (items: Item[]) => void; panel: HTMLElement; controller: AbortController; update: () => void } | undefined;
 
 /** The fields the board rebuild keys on, in one tuple per item. `name`/`host` are optional
  *  on the wire type, so absent reads exactly like the JSON this replaced spelled it (`null`). */
@@ -284,15 +286,16 @@ export function profilePanel(profile: string, items: Item[], runs: Record<string
   // the common same-order poll compares fields in place with no allocation.
   const seen = items.map((i) => ({ ...i }));
   if (!active || !sameBoard(active.seen, seen) || profile === "gauntlet") {
+    const kept = active?.profile === profile ? active.choice() : undefined;
     stopSampling();
     const controller = new AbortController();
-    active = { seen, controller, ...board(profile, items, runs, select, context, controller.signal) };
+    active = { profile, seen, controller, ...board(profile, items, runs, select, context, controller.signal, kept) };
   } else active.reorder(items);
   active.update();
   return profile === "k0s" ? [active.panel, network()] : [active.panel];
 }
 
-function board(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling, lifetime: AbortSignal) {
+function board(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling, lifetime: AbortSignal, kept?: Choice) {
   const focus = profileFocus(profile);
   const summary = el("div", { className: "kpis run-card" });
   const status = el("span", { className: "hint", role: "status" });
@@ -396,7 +399,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   }).filter(({ i }) => i.machine === "running");
   if (!focus.metrics.length || !workers.length) {
     summary.remove();
-    return { panel, reorder, update() {} };
+    return { panel, reorder, update() {}, choice: () => kept };
   }
   const tools = el("div", { className: "row readings" }, status, refresh);
   summary.after(tools);
@@ -408,7 +411,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     // (WCAG 3.3.1/4.1.2). `status` already announces the scan; this names the filter.
     filters.setAttribute("aria-describedby", "worker-paths-checking");
     const checking = el("p", { className: "hint", id: "worker-paths-checking" }, "Checking workers. Paths appear here when the check finishes.");
-    filters.append(new Option("Checking workers", ""));
+    filters.append(new Option("Checking workers", kept?.filter ?? ""));
     filters.onchange = () => {
       filterWorkers();
       for (const show of peerRows.values()) show();
@@ -434,20 +437,27 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       if (sort !== key) { sort = key; ascending = false; }
       else if (!ascending) ascending = true;
       else sort = undefined;
-      for (const h of headers) {
-        const selected = sort === h.key;
-        if (selected) h.cell.setAttribute("aria-sort", ascending ? "ascending" : "descending");
-        else h.cell.removeAttribute("aria-sort");
-        // Glyph is decorative: keep it aria-hidden so it never leaks into the name when
-        // a rebuilt button loses aria-label between renders (WCAG 4.1.2).
-        h.button.replaceChildren(`${h.label} `, el("span", { "aria-hidden": "true" }, selected ? ascending ? "↑" : "↓" : "↕"));
-        h.button.setAttribute("aria-label", `Sort by ${h.label}${selected ? ascending ? ", ascending" : ", descending" : ""}`);
-      }
+      markSort();
       reorder(fleetOrder);
       scroll.scrollTop = 0;
     };
     return { button, cell, key, label };
   });
+  function markSort() {
+    for (const h of headers) {
+      const selected = sort === h.key;
+      if (selected) h.cell.setAttribute("aria-sort", ascending ? "ascending" : "descending");
+      else h.cell.removeAttribute("aria-sort");
+      // Glyph is decorative: keep it aria-hidden so it never leaks into the name when
+      // a rebuilt button loses aria-label between renders (WCAG 4.1.2).
+      h.button.replaceChildren(`${h.label} `, el("span", { "aria-hidden": "true" }, selected ? ascending ? "↑" : "↓" : "↕"));
+      h.button.setAttribute("aria-label", `Sort by ${h.label}${selected ? ascending ? ", ascending" : ", descending" : ""}`);
+    }
+  }
+  if (kept?.sort) {
+    ({ sort, ascending } = kept);
+    markSort();
+  }
   const history = focus.metrics.map(() => [] as (number | null)[]);
   let next = 0;
   let pending: ReturnType<typeof setTimeout> | undefined;
@@ -602,5 +612,5 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       pending = timers.setTimeout(() => { pending = undefined; void scan(); }, 250);
     }
   }
-  return { panel, reorder, update };
+  return { panel, reorder, update, choice: () => ({ sort, ascending, filter: filters.value }) };
 }

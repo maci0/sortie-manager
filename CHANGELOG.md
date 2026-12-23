@@ -124,6 +124,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The preview of an artifact shows every line again when one of them holds a terminal title or link that was never closed, or text that was encoded twice. It ended at that line with nothing saying so, like the Nomad task log.
 - [Fixed] In Plain graphics on a packed map, the selected machine keeps its whole outline when the machine next to it is picked out with the arrow keys. The dark square behind the keyboard outline covered part of it (`web/viz/potato.ts`).
 - [Internal] The comment on the chart time axis no longer says Plain draws each trace twice. It draws one line (`web/viz/model.ts`).
+- [Fixed] The readings table on a profile page keeps its sort order and worker filter when a machine in it changes state, joins or leaves. Both went back to the default each time.
 
 ## [0.15.0] - 2026-12-23
 
