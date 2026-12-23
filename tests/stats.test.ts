@@ -592,6 +592,15 @@ test("snap images mounted through FUSE are not storage", () => {
   expect(s.fs).toEqual([{ mount: "/", type: "zfs", sizeKiB: 536870912, usedKiB: 229638144 }]);
 });
 
+test("a running AppImage is not storage", () => {
+  // It mounts itself read-only and always full, with its own file name as the device and FUSE type.
+  const rows = (...df: string[]) => defined(parseSample(new Map([["uptime", ["1.00 1"]], ["loadavg", ["0 0 0 1/2 3"]], ["df", ["header", ...df]]]), null, 4)).fs.map((f) => f.mount);
+  const root = "/dev/vda2 ext4 1000 500 500 50% /";
+  expect(rows(root, "nvim.appimage fuse.nvim.appimage 35712 35712 0 100% /tmp/.mount_nvim.aKfPbLm")).toEqual(["/"]);
+  expect(rows("nvim.appimage 35712 35712 0 100% /tmp/.mount_nvim.aKfPbLm")).toEqual([]); // df without types
+  expect(rows(root, "me@nas:/data fuse.sshfs 1000 1000 0 100% /mnt/nas")).toEqual(["/", "/mnt/nas"]);
+});
+
 test("df without a type column (BSD/BusyBox fallback) still parses, pseudo filesystems dropped", () => {
   const noType = first
     .replace("Filesystem     Type  1024-blocks", "Filesystem 1024-blocks")

@@ -211,6 +211,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] With metric history on, the server no longer stops for seconds once an hour. Dropping readings past seven days took about 11 seconds of CPU per machine with a full week stored, and blocked every page and terminal meanwhile. It now takes about 10 ms, and storing a reading no longer slows down as the history grows.
 - [Fixed] On an SSH server shared by several sessions, a gauntlet run that is still in its first review no longer hides the results of the other sessions, and its metrics page no longer counts for them as well. gauntlet writes nothing to its journal until that review ends, so the run looked like nobody's.
 - [Fixed] "In flight" on a gauntlet machine counts the reviews that are running. gauntlet writes a review's start to its journal only when a review ends, so one lane always showed 0, several lanes one or two too few, a first review "no run yet", and a long review could put a busy machine on the idle card. The count now also reads the lock gauntlet keeps in the checkout; with many lanes it can still be a little low.
+- [Fixed] A machine on which someone runs an AppImage no longer reports a disk that is 100% full. The program mounts itself, read-only and always full, on `/tmp/.mount_…`; that mount was listed as a filesystem and raised the disk alert for as long as it ran.
 
 ## [0.15.0] - 2026-12-23
 

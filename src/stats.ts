@@ -47,6 +47,8 @@ const PID_FILTER = '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); c=$0; sub(/^[0-9
 const SECTOR_BYTES = 512; // /proc/diskstats always counts 512-byte sectors
 /** `df` types that are not storage the workload fills. */
 const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "fuse.squashfuse", "fuse.snapfuse", "proc", "sysfs", "overlay", "efivarfs", "ramfs"]);
+/** Where a running AppImage mounts itself: read-only, always full, its FUSE type named after its file. */
+const APPIMAGE_MOUNT = /\/\.mount_[^/]+$/;
 /** Whole disks only: partitions would double-count their parent's I/O. */
 const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
 /** Not disks, or stacked on disks already counted (device mapper, md RAID). */
@@ -505,7 +507,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const mount = f.slice(hasType ? 6 : 5).join(" ");
     // No type column: a pseudo filesystem shows its name as the device (or the
     // mount, for a tmpfs under /dev/shm whose device column reads `shm`).
-    if (PSEUDO_FS.has(type) || PSEUDO_FS.has(dev) || mount === "/dev/shm" || mount === "/dev" || seen.has(dev)) continue;
+    if (PSEUDO_FS.has(type) || PSEUDO_FS.has(dev) || APPIMAGE_MOUNT.test(mount) || mount === "/dev/shm" || mount === "/dev" || seen.has(dev)) continue;
     seen.add(dev);
     const sizeKiB = numField(size, NaN);
     const usedKiB = numField(used, NaN);
