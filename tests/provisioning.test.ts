@@ -268,6 +268,28 @@ test("provisioning HTTP routes authenticate, replay submissions and cancel a bat
   }
 });
 
+test("a queued launch that sortie warned about says so in the queue and the log", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-provwarn-"));
+  const sortie = join(dir, "sortie");
+  const warning = "no deploy key (acme/ledger: 404 Not Found); the machine clones and pushes with whatever GitHub access it has (on Grok: a token that expires an hour after boot)";
+  writeFileSync(sortie, `#!/bin/sh\necho 'warning: ${warning}' >&2\necho '{"id":"20261224-010101"}'\n`, { mode: 0o700 });
+  const { lines: seen, restore } = captureStderr();
+  const server = startServer({ ...loadConfig({}), port: 0, sortie }, { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
+  const origin = `http://127.0.0.1:${server.port}`;
+  const headers = { origin, cookie: "sortie_manager=test-token" };
+  try {
+    const launched = await fetch(`${origin}/api/launch`, { method: "POST", headers, body: JSON.stringify({ spec: { dir, profile: "shell" }, count: 1 }) });
+    expect(await launched.json()).toEqual({ results: [{ ok: true, data: { id: "20261224-010101" }, warnings: [warning] }] });
+    const { jobs } = await (await fetch(`${origin}/api/provisioning`, { headers })).json() as { jobs: { copies: unknown[] }[] };
+    expect(jobs[0]?.copies).toEqual([{ state: "started", session: "20261224-010101", message: `20261224-010101: ${warning}` }]);
+    expect(seen.map((l) => JSON.parse(l) as Record<string, unknown>).find((o) => o.msg === "sortie launch warning")).toMatchObject({ level: "warn", copy: 0, warning });
+  } finally {
+    restore();
+    server.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a thrown provisioning worker error keeps its cause in the copy message and the log", async () => {
   const queue = new Provisioning(1);
   const { lines: seen, restore: restoreStderr } = captureStderr();

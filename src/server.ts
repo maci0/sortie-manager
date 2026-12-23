@@ -722,17 +722,25 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return info;
   };
 
+  /** What the last readable `ls` warned about: a warning that stays is logged once, not on every poll. */
+  let lsWarned: string[] = [];
   /** `sortie port` reconnects forever, so each listing ends the forwards of sessions pruned here or removed elsewhere. `ls` skips a session file it cannot read and still succeeds: a missing row counts only once `status` answers `not_found`. */
   async function lsFresh(): Promise<SortieResult> {
     const forwards = paseoTunnels.ids();
     const r = await sortieJSON(cfg, ["ls"], undefined, { logFailure: true });
-    const rows = r.ok ? (r.data as { items?: { id?: unknown }[] } | null)?.items : undefined;
+    if (!r.ok) return r;
+    const rows = (r.data as { items?: { id?: unknown }[] } | null)?.items;
     if (!Array.isArray(rows)) return r;
     await Promise.all(forwards.filter((id) => !rows.some((row) => row?.id === id)).map(async (id) => {
       const s = await sortieJSON(cfg, ["status", "--", id]);
       if (!s.ok && s.kind === "not_found") paseoTunnels.stop(id);
     }));
-    return r;
+    // `<id>: machine status unknown: …` of a listed machine can differ on every poll, and its page shows it.
+    const listed = new Set(rows.map((row) => row?.id));
+    const warnings = r.warnings?.filter((w) => !listed.has(w.slice(0, w.indexOf(": ")))) ?? [];
+    for (const warning of warnings) if (!lsWarned.includes(warning)) logLine("warn", "sortie ls warning", { ...ridField(), warning }, undefined, ts);
+    lsWarned = warnings;
+    return { ok: true, data: r.data, ...(warnings.length ? { warnings } : {}) };
   }
 
   const lsCache = new Map<string, { at: number; answer: Promise<SortieResult> }>();
@@ -1272,7 +1280,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const items = typeof data === "object" && data !== null && Array.isArray((data as { items?: unknown }).items)
         ? (data as { items: Record<string, unknown>[] }).items.map(({ deploy_key: _drop, ...rest }) => rest)
         : undefined;
-      return fromSortie({ ok: true, data: items === undefined ? data : { ...(data as Record<string, unknown>), items } }, req);
+      return fromSortie({ ok: true, data: items === undefined ? data : { ...(data as Record<string, unknown>), items, ...(ls.warnings ? { warnings: ls.warnings } : {}) } }, req);
     }
     if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", "--", id], undefined, { logFailure: true }), req);
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "artifacts") {
@@ -1613,7 +1621,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const job = provisioning.submit(hash, idempotencyKey(req.headers) ?? undefined, count, (index, signal) => inRequest(async (): Promise<SortieResult> => {
         const result = cleanLaunchResult(await launchCopy(cfg, argv, cwd, index, { signal, timeoutMs: PROVISION_RUNTIME_MS }));
         lsBust();
-        if (result.ok) return result;
+        if (result.ok) {
+          if (result.warnings) logLine("warn", "sortie launch warning", { rid, copy: index, warning: result.warnings.join("; ") }, undefined, ts);
+          return result;
+        }
         return { ok: false, kind: result.kind, exitCode: result.exitCode, message: tailChars(result.message, 2048) };
       }), "release" in admission);
       if ("release" in admission) {
@@ -2092,6 +2103,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (url.pathname === "/api/otlp/v1/traces" && req.method === "POST") {
         if (!hostAllowed(req.headers.get("host"))) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
         if (!otlpDigest) return finish(bad("OTLP ingestion is disabled", 404));
+        // Any website can make the browser post here. No exporter is one, and its guesses would use up the exporter's attempts.
+        const otlpOrigin = req.headers.get("origin");
+        if ((otlpOrigin !== null && !originAllowed(otlpOrigin)) || crossSiteFetch(req)) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return finish(bad("cross-origin request refused", 403)); }
         // Throttle like /login: prune, refuse while the window is full (same
         // 401 as a bad bearer), else claim this attempt before the compare so
         // concurrent guesses cannot all read below-cap. A success clears the

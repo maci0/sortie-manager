@@ -14,6 +14,8 @@ const CALL_TIMEOUT_MS = 10 * 60_000;
 /** UTF-16 code units (redactedTail units), not bytes: astral text counts double here. */
 const STDERR_TAIL_CHARS = 4096;
 const PROTOCOL_PREVIEW_CHARS = 200;
+const WARNING_PREFIX = "warning: ";
+const WARNING_CHARS = 1000;
 /** Kept stdout per call. `ls`/`schema` answers are a few KB; a larger answer is not a document this server can use. */
 const STDOUT_KEEP_BYTES = 16 * 1024 * 1024;
 /**
@@ -44,7 +46,8 @@ export function jsonDepth(v: unknown): number {
   return deepest;
 }
 
-type SortieOk = { ok: true; data: unknown };
+/** `warnings`: the `warning: ` lines a command that succeeded put on stderr, redacted; absent when it put none. `ls` names there the session files it could not read, which its answer leaves out. */
+type SortieOk = { ok: true; data: unknown; warnings?: string[] };
 type SortieErr = { ok: false; kind: string; message: string; exitCode: number; stdout?: string };
 export type SortieResult = SortieOk | SortieErr;
 
@@ -161,7 +164,8 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
     if (jsonDepth(data) > MAX_JSON_DEPTH) {
       return done({ ok: false, kind: "protocol", message: `sortie printed a document nested past ${MAX_JSON_DEPTH} levels`, exitCode });
     }
-    return done({ ok: true, data: mayHoldLoneEscape(stdout) ? cleanLoneSurrogates(data) : data });
+    const warnings = stderr.split(/\r?\n/).filter((l) => l.startsWith(WARNING_PREFIX)).map((l) => redactedHead(l.slice(WARNING_PREFIX.length), WARNING_CHARS));
+    return done({ ok: true, data: mayHoldLoneEscape(stdout) ? cleanLoneSurrogates(data) : data, ...(warnings.length ? { warnings } : {}) });
   } catch (e) {
     // Name the parse cause beside the preview: two different corruptions (truncated
     // mid-string, trailing garbage) otherwise read identically from the preview

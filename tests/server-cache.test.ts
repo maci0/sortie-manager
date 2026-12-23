@@ -133,3 +133,37 @@ await Bun.sleep(60_000);
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a session file sortie cannot read is named to the page while it lasts, and logged once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-lswarn-"));
+  const sortie = join(dir, "sortie");
+  // `ls` as sortie prints it: a record it skips is one warning on stderr, exit 0.
+  writeFileSync(sortie, `#!/bin/sh\ncat "${dir}/err" >&2\necho '{"items":[{"id":"20261224-010101","profile":"shell","machine":"unknown"}]}'\n`, { mode: 0o700 });
+  const skipped = "session 20261224-020202 is corrupt: bad rendezvous";
+  const say = (...warnings: string[]) => writeFileSync(join(dir, "err"), warnings.map((w) => `warning: ${w}\n`).join(""));
+  const clock = fakeTimers();
+  const local = startServer({ port: 0, sortie, intervalS: 2, profilesDir: dir, timers: clock, now: clock.now }, schema, token);
+  const cap = captureStderr();
+  try {
+    const poll = async () => {
+      clock.advance(15_000); // LS_TTL_MS
+      return (await (await fetch(`http://127.0.0.1:${local.port}/api/sessions`, { headers: authed })).json()) as { items: unknown[]; warnings?: string[] };
+    };
+    const logged = () => cap.lines.flatMap((l) => l.trim().split("\n")).filter((l) => l.includes('"msg":"sortie ls warning"')).map((l) => (JSON.parse(l) as { warning?: string }).warning);
+    // A listed machine's own warning differs from poll to poll, and its page shows it.
+    say(skipped, "20261224-010101: machine status unknown: dial 10.0.0.1:52100");
+    expect((await poll()).warnings).toEqual([skipped]);
+    say(skipped, "20261224-010101: machine status unknown: dial 10.0.0.1:52101");
+    expect((await poll()).warnings).toEqual([skipped]);
+    expect(logged()).toEqual([skipped]);
+    say();
+    expect(Object.keys(await poll())).toEqual(["items"]);
+    say(skipped);
+    await poll();
+    expect(logged(), "back after it was gone").toEqual([skipped, skipped]);
+  } finally {
+    cap.restore();
+    await local.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
