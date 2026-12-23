@@ -182,6 +182,7 @@ process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on
 await Bun.sleep(60_000);
 `, { mode: 0o700 });
   const realSpawn = Bun.spawn;
+  const wait = Promise.withResolvers<never>();
   const seen: string[] = [];
   const origWrite = process.stderr.write.bind(process.stderr);
   process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
@@ -189,9 +190,9 @@ await Bun.sleep(60_000);
     Bun.spawn = ((...args: Parameters<typeof realSpawn>) => {
       const proc = realSpawn(...args);
       // The fake forward hangs until killed, so the real `exited` stays pending
-      // during the ready handshake; the rejection races it once the line is out,
-      // which is what stops the ready tunnel.
-      const exited = Promise.race([proc.exited, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("exit-wait-boom")), 400))]);
+      // during the ready handshake; the rejection below wins the race once the
+      // tunnel is ready, however long the spawn took, and stops it.
+      const exited = Promise.race([proc.exited, wait.promise]);
       exited.catch(() => {});
       Object.defineProperty(proc, "exited", { value: exited });
       return proc;
@@ -199,6 +200,7 @@ await Bun.sleep(60_000);
     const tunnels = new PaseoTunnels(sortie);
     try {
       expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
+      wait.reject(new Error("exit-wait-boom"));
       const deadline = Date.now() + 5_000;
       while (tunnels.port(id) !== null && Date.now() < deadline) await Bun.sleep(10);
       expect(tunnels.port(id)).toBeNull();
