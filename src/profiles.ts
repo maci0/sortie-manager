@@ -25,8 +25,11 @@ export class ProfileError extends Error {}
 
 export type CustomProfile = { name: string; path: string; script: string };
 
+const NAME_RULE = "names are 1-40 lowercase letters, digits and hyphens";
+const validName = (name: string): boolean => PROFILE_NAME.test(name) && !RESERVED_NAME.test(name);
+
 function pathOf(dir: string, name: string): string {
-  if (!PROFILE_NAME.test(name) || RESERVED_NAME.test(name)) throw new ProfileError("profile names are 1-40 lowercase letters, digits and hyphens");
+  if (!validName(name)) throw new ProfileError(`profile ${NAME_RULE}`);
   return join(dir, name + EXT);
 }
 
@@ -64,9 +67,13 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
   // Reads share a bounded pool: one slow file no longer holds up the rest, and sorted names
   // keep the result order. A file deleted after readdir (a concurrent DELETE) is skipped,
   // not an error for the whole list.
-  const files = names.sort(codepoint).filter((f) => f.endsWith(EXT) && PROFILE_NAME.test(f.slice(0, -EXT.length)) && !RESERVED_NAME.test(f.slice(0, -EXT.length)));
+  const files = names.sort(codepoint).filter((f) => f.endsWith(EXT));
   const found = await bounded(files.length, LIST_PARALLEL, async (i) => {
       const f = defined(files[i]);
+      if (!validName(f.slice(0, -EXT.length))) {
+        logLine("warn", `custom profile skipped: ${NAME_RULE}`, { ...ridField(), file: f }, undefined, now);
+        return null;
+      }
       try {
         // Only a regular file is a profile: a directory, FIFO or device named *.sh must be
         // skipped, never read (a FIFO read blocks forever; a directory read throws). `stat`
