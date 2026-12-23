@@ -71,7 +71,7 @@ test("sortieJSON logs a non-usage failure once per opt-in call, not on success o
 });
 
 test("sortieJSON replaces lone surrogates from JSON escapes before they reach the wire", async () => {
-  const lone = fakeSortie("lone1", "printf '{\"repo\":\"\\ud800x\",\"\u00e9\":[\"ok\",\"\\udc00\"]}'");
+  const lone = fakeSortie("lone1", "printf '%s' '{\"repo\":\"\\ud800x\",\"\u00e9\":[\"ok\",\"\\udc00\"]}'");
   const r = await sortieJSON(cfgFor(lone), ["ls"]);
   expect(r.ok).toBe(true);
   if (!r.ok) return;

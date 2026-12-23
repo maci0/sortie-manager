@@ -7,8 +7,8 @@ import { LaunchError } from "./launcherror.ts";
 import { errFields, logLine } from "./log.ts";
 import type { LogField } from "./logtypes.ts";
 import { ridField } from "./requestctx.ts";
-import { redactDeep } from "./redact.ts";
-import { redactedTail, sortieJSON, type SortieConfig, type SortieResult } from "./sortie.ts";
+import { redactDeep, redactedTail } from "./redact.ts";
+import { sortieJSON, type SortieConfig, type SortieResult } from "./sortie.ts";
 import { lastLines } from "./text.ts";
 
 const MAX_COPIES = 20;

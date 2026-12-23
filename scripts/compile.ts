@@ -50,13 +50,16 @@ if (args.length === 1 && (args[0] === "-V" || args[0] === "--version")) {
   cliWrite(1, "compile 1\n");
   process.exit(0);
 }
-if (args[0]?.startsWith("-") && !(args[0] === "-h" || args[0] === "--help" || args[0] === "-V" || args[0] === "--version")) {
-  const near = suggestedFlag(args[0], ["--help", "--version", "-h", "-V"]);
-  cliWrite(2, `compile: unknown argument: ${args[0]}${near ? ` (did you mean ${near}?)` : ""}\n${HELP}`);
+const FLAGS = ["--help", "--version", "-h", "-V"];
+const known = FLAGS.includes(args[0] ?? "");
+if (args[0]?.startsWith("-") && !known) {
+  const eq = ["--help", "--version"].find((f) => args[0]?.startsWith(`${f}=`));
+  const near = suggestedFlag(args[0], FLAGS);
+  cliWrite(2, eq ? `compile: ${eq} takes no value\n${HELP}` : `compile: unknown argument: ${args[0]}${near ? ` (did you mean ${near}?)` : ""}\n${HELP}`);
   process.exit(2);
 }
 if (args.length > 1) {
-  cliWrite(2, `compile: unexpected argument: ${args[1]}\n${HELP}`);
+  cliWrite(2, known ? `compile: ${args[0]} takes no other arguments\n${HELP}` : `compile: unexpected argument: ${args[1]}\n${HELP}`);
   process.exit(2);
 }
 if (args.length === 1 && args[0] === "") {

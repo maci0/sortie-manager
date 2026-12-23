@@ -6,12 +6,12 @@ import type { CollectTimers } from "./timers.ts";
 import { logLine } from "./log.ts";
 import type { LogField } from "./logtypes.ts";
 import { currentRegistry, ridField } from "./requestctx.ts";
-import { mapJsonStrings, redact } from "./redact.ts";
-import { headChars, headGraphemes, replaceLoneSurrogates, tailChars } from "./text.ts";
+import { mapJsonStrings, redact, redactedHead, redactedTail } from "./redact.ts";
+import { headGraphemes, replaceLoneSurrogates } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
 const CALL_TIMEOUT_MS = 10 * 60_000;
-/** UTF-16 code units (tailChars units), not bytes: astral text counts double here. */
+/** UTF-16 code units (redactedTail units), not bytes: astral text counts double here. */
 const STDERR_TAIL_CHARS = 4096;
 const PROTOCOL_PREVIEW_CHARS = 200;
 /** Kept stdout per call. `ls`/`schema` answers are a few KB; a larger answer is not a document this server can use. */
@@ -50,27 +50,6 @@ export type SortieResult = SortieOk | SortieErr;
 
 /** The slice of `Config` (`config.ts`) `sortieJSON` reads — sortie path plus the injected clocks — named structurally so this low-level spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). `clock.ts` already takes the same structural `{now?}`. */
 export type SortieConfig = { sortie: string; now?: (() => number) | undefined; timers?: CollectTimers | undefined };
-
-/** Characters read past a cut so a credential the cut would split is masked whole. Bounded, as `redact` stalls on large hostile text. */
-const REDACT_MARGIN = 4096;
-
-/**
- * Last `max` characters of `s`, redacted before the cut: cut first, a tail starting just past
- * `--token` shows its value. The margin itself is dropped again, since a value at its far edge may
- * have lost its name too; a tail masked down to less than the margin comes back shorter.
- */
-export function redactedTail(s: string, max: number): string {
-  const near = tailChars(s, max + REDACT_MARGIN);
-  const clean = redact(near);
-  return tailChars(clean, near.length < s.length ? Math.min(max, clean.length - REDACT_MARGIN) : max);
-}
-
-/** First `max` characters of `s`, redacted before the cut like `redactedTail`: a cut ahead of the `@` or closing quote that marks a value would leave it readable. */
-function redactedHead(s: string, max: number): string {
-  const near = headChars(s, max + REDACT_MARGIN);
-  const clean = redact(near);
-  return headChars(clean, near.length < s.length ? Math.min(max, clean.length - REDACT_MARGIN) : max);
-}
 
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
 export function parseSortieError(stderr: string, exitCode: number): SortieErr {

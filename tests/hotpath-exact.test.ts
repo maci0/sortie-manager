@@ -179,8 +179,7 @@ test("ribbon and scope hot loops keep their exact forms (source pins)", () => {
   // values ribbon() received from the map form, no per-point closure call.
   expect(gpu).not.toContain(".map((p, i) => ({ x: p.x, y: -p.y, u: i / LINK_STEPS }))");
   expect(gpu).toContain("pts[i] = { x: p.x, y: -p.y, u: i / LINK_STEPS };");
-  // A reduced-motion-still or hover/focus-paused loop skips presenting an unchanged
-  // scene; a rebuild still presents once via sceneDirty, so the picture is unchanged.
-  expect(gpu).toContain("if (paused && !sceneDirty) return;");
-  expect(gpu).toContain("sceneDirty = false;");
+  // rebuild() presents its own frame, so the loop draws only while a route's pulses move:
+  // never in a reduced-motion-still or hover/focus-paused picture, nor in one without a route.
+  expect(gpu).toContain("if (paused || !routeDrawn) return;");
 });

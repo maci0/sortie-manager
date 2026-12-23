@@ -41,7 +41,7 @@ export type Config = {
   otlpToken?: string;
   /** Telemetry stall watchdog (ms) for `Collector`: a stream with no parsed sample for this long is killed and retried. Production default derived from intervalS (collector.ts: at least 60 s, two intervals plus 30 s); a test passes a short value to fire the watchdog in real time. */
   stallMs?: number;
-  /** Grace (ms) after a keepOnClose terminal socket closes before its still-running local client process is group-killed: a detached launch client exits on its own once provisioned, so a client still alive past the grace is wedged holding its pty and streaming slot. Production default 30 s (server.ts); a test passes a short value to fire it in real time. */
+  /** Grace (ms) after a keepOnClose terminal socket closes before its still-running local client process is group-killed: a detached launch client exits on its own once provisioned, so a client still alive past the grace is wedged holding its pty and streaming slot. Production default `PROVISION_RUNTIME_MS`, ten minutes (server.ts); a test passes a short value to fire it in real time. */
   orphanMs?: number;
 };
 
