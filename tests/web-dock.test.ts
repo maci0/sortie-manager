@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { readFileSync } from "node:fs";
 import { showDesktop } from "../web/desktop.ts";
 import { Dock } from "../web/term.ts";
-import { type FakeElement, installDom, settle } from "./fixtures/fake-dom.ts";
+import { FakeElement, installDom, settle } from "./fixtures/fake-dom.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 // The terminal dock and the desktop pane, with their sockets and the noVNC client driven by hand.
@@ -137,11 +137,24 @@ test("a terminal resized while its socket was connecting sends its size when the
   k.close("shell");
 });
 
-test("a full tab strip scrolls to a new tab and never widens the page", () => {
+test("the shown tab scrolls into a full strip, and many tabs never widen the page", () => {
   const k = dock();
-  Object.assign(dom.get("tabs"), { scrollWidth: 1578, scrollLeft: 0 });
-  k.d.desktop("twelfth", "20261211-122115");
-  expect((dom.get("tabs") as unknown as { scrollLeft: number }).scrollLeft).toBe(1578);
+  const strip = dom.get("tabs");
+  // A strip 250 px wide from x = 12, tabs of 100 px.
+  strip.getBoundingClientRect = () => ({ left: 12, right: 262 });
+  spyOn(FakeElement.prototype, "getBoundingClientRect").mockImplementation(function (this: FakeElement) {
+    const left = 12 + strip.children.indexOf(this) * 100 - strip.scrollLeft;
+    return { left, right: left + 100 };
+  });
+  const at = (step: () => void) => { step(); return strip.scrollLeft; };
+  expect(at(() => k.d.desktop("one", "20261211-122115"))).toBe(0);
+  expect(at(() => k.d.desktop("two", "20261211-122115"))).toBe(0);
+  expect(at(() => k.d.desktop("three", "20261211-122115"))).toBe(50);
+  expect(at(() => k.d.desktop("four", "20261211-122115"))).toBe(150);
+  expect(at(() => k.select("three"))).toBe(150);
+  expect(at(() => k.select("one"))).toBe(0);
+  // The next shown tab is the last one, out of view on the right.
+  expect(at(() => k.close("one"))).toBe(50);
   expect(readFileSync("web/panels.css", "utf8")).toContain(".dock { min-width: 0;");
 });
 

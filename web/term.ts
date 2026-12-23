@@ -196,7 +196,6 @@ export class Dock {
     this.panes.append(pane);
     this.root.classList.add("open");
     this.fold(false);
-    this.tablist.scrollLeft = this.tablist.scrollWidth; // the new tab is last, and a full strip scrolls
     const entry: Tab = { tab, pane, shown: () => {}, dispose };
     this.tabs.set(n, entry);
     select.addEventListener("click", () => this.activate(n));
@@ -350,6 +349,10 @@ export class Dock {
       sel?.setAttribute("aria-selected", String(k === n));
       sel?.setAttribute("tabindex", k === n ? "0" : "-1");
     }
+    const box = this.tabs.get(n)?.tab.getBoundingClientRect();
+    const strip = this.tablist.getBoundingClientRect();
+    // Tabs that do not fit scroll in their strip. `scrollIntoView` would move the page too when the dock is out of view.
+    if (box) this.tablist.scrollLeft += Math.min(box.left - strip.left, Math.max(0, box.right - strip.right));
     requestAnimationFrame(() => this.tabs.get(n)?.shown(focusTerm));
   }
 

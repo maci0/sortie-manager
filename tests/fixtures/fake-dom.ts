@@ -20,6 +20,7 @@ export class FakeElement {
   readonly style: Record<string, string> = {};
   /** `<dialog>`, `<details>`. */
   open = false;
+  scrollLeft = 0;
   onclick: Listener | null = null;
   onchange: Listener | null = null;
   private readonly attrs = new Map<string, string>();
@@ -188,6 +189,8 @@ export class FakeElement {
     return !this.lineage.some((e) => e.hidden || (e.tagName === "DIALOG" && !e.open) || this.owner.concealed(e));
   }
   focus(): void { if (this.focusable) this.owner.moveFocus(this); }
+  /** Nothing is laid out here: a test that needs positions supplies its own. */
+  getBoundingClientRect(): { left: number; right: number } { return { left: 0, right: 0 }; }
 }
 
 export class FakeDocument {

@@ -141,6 +141,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Many open terminals no longer push the page past the window. From the ninth tab at 1280 pixels the tab strip widened the whole page, which cannot scroll sideways, and by the twelfth **Launch** and **Hide terminals** were out of reach. The strip now scrolls, and scrolls to a new tab.
 - [Fixed] **Read log** in the Nomad dialog is ready again as soon as another job is chosen, the dialog is reopened or the allocation is gone. It stayed on "Reading…" and disabled until the old read settled.
 - [Fixed] **Artifacts** reopened after a listing keeps keyboard focus in the dialog when the next listing is empty or fails. Focus went to the file list, which the new read disabled at once, and stayed lost.
+- [Fixed] A terminal tab that is partly or wholly out of its strip scrolls into view when it is shown, not only when it is new.
 
 ## [0.15.0] - 2026-12-23
 
