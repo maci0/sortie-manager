@@ -96,6 +96,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine picked out on the map with the arrow keys keeps its outline when Full graphics replace the interim Plain map (`web/app.ts`).
 - [Fixed] When a desktop ends while you are typing into it, keyboard focus stays in its tab. It fell to the page, where a typed `/` jumped to the fleet filter and the rest of the text hid machines from the list (`web/desktop.ts`).
 - [Fixed] One failed refresh of the **Nomad** dialog no longer erases the allocation log you are reading. It also moved the task choice back to the first allocation, so the next **Read log** read another one (`web/nomad.ts`).
+- [Fixed] **Check again** on an empty Desktops card keeps keyboard focus, so it can be pressed again. Focus fell to the top of the page (`web/wall.ts`).
 
 ## [0.15.0] - 2026-12-23
 

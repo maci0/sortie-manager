@@ -350,10 +350,11 @@ test("reopening Preflight on another choice marks the earlier rows stale", async
   expect(d.stale()).toEqual([true]);
 });
 
-test("the desktop wall button's accessible name contains its visible label in every state", () => {
-  const item = { id: "20261211-122115", machine: "running" };
+// One test: `web/wall.ts` builds its card once per page.
+test("the desktop wall button's name contains its visible label in every state, and Check again keeps keyboard focus", () => {
+  const visible = [{ id: "20261211-122115", machine: "running" }];
   const card = wallCard({
-    checked: new Set(), items: () => [], visibleItems: () => [item] as never, shortName: () => "ledger",
+    checked: new Set(), items: () => [], visibleItems: () => visible as never, shortName: () => "ledger",
     select: () => {}, openDesktop: () => {}, showDesktopLazy: () => new Promise(() => {}),
   }) as unknown as FakeElement;
   dom.document.body.append(card);
@@ -365,6 +366,18 @@ test("the desktop wall button's accessible name contains its visible label in ev
   hideWall();
   seen.push([toggle.textContent, named()]);
   expect(seen).toEqual([["Show desktops", true], ["Hide desktops", true], ["Show desktops", true]]);
+  const [item] = visible.splice(0);
+  toggle.click();
+  const checkAgain = () => {
+    const b = card.querySelector(".wall .mini") as FakeElement;
+    b.focus();
+    b.click();
+    return dom.document.activeElement.textContent;
+  };
+  expect(checkAgain()).toBe("Check again");
+  if (item) visible.push(item);
+  expect(checkAgain()).toBe("Hide desktops");
+  hideWall();
 });
 
 test("a failed history load prints one period after the server's message", async () => {
