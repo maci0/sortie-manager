@@ -541,7 +541,8 @@ test("demo-sortie answers with the fields and values real sortie prints", async 
   // Shapes from sortie's internal/cli (output.go, inspect.go, history.go, doctor.go).
   // The cockpit shows `run`, the pulled ref names and the error kind as received.
   const demo = join(root, "scripts", "demo-sortie");
-  const env = { DEMO_NOW: "1796996400", DEMO_FLEET_SIZE: "200" };
+  // Eight machines is the smallest mixed fleet holding every state read below.
+  const env = { DEMO_NOW: "1796996400", DEMO_FLEET_SIZE: "8" };
   const answer = async (...args: string[]): Promise<unknown> => {
     const r = await run([demo, "-o", "json", ...args], env);
     expect(r.code, args.join(" ")).toBe(0);
