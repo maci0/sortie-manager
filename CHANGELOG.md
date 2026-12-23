@@ -156,6 +156,11 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A telemetry stream that the server refuses, for example after the session expired, says that it could not open. The page wrote that and replaced it at once with "Telemetry stream closed".
 - [Fixed] With Notify ticked, the browser notification for a failed machine comes while the tab is in the background. A hidden tab did not read the fleet, so the notification waited until you were back on the page. Where the browser blocks notifications, ticking Notify now says so instead of only unticking itself.
 - [Fixed] Choosing Plain graphics works in a browser whose site storage is full or blocked, until the page is reloaded. The page read the choice back from storage and kept the GPU view.
+- [Fixed] A failed launch keeps sortie's reason when the provider logged more than 256 KiB first, instead of showing a piece of that log.
+- [Fixed] Saving a profile on a full disk no longer leaves an empty or cut copy in the profile trash.
+- [Fixed] A launch the server refuses, for example for a mistyped folder, says why with **Attach when it starts** on, which is the default. The terminal said "connection closed (1006)" and the page "Launch outcome unknown", because a browser hides the answer to a refused socket. The same goes for a launch or component update that is already running, and for too many open terminals.
+- [Fixed] A launch folder you may not enter is refused by name. The page said "cannot run sortie".
+- [Fixed] An API call that reuses an idempotency key for another action gets a readable answer. It read "idempotency-key [redacted] already used".
 
 ## [0.15.0] - 2026-12-23
 

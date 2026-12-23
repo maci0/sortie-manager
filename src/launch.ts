@@ -5,7 +5,7 @@ import { MAX_TTL_SECONDS, NO_ARGS_PROFILES } from "../launchlimits.ts";
  * shell to prevent extra flags. Terminal argv (`termArgv`, `src/termargv.ts`) is a separate
  * builder beside this one, not in it.
  */
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Schema } from "./sortie.ts";
 import { errnoCode } from "./errno.ts";
@@ -69,6 +69,8 @@ function existing(name: string, path: string | undefined, kind: "dir" | "file"):
     let st: import("node:fs").Stats;
     try {
       st = statSync(candidate);
+      // `stat` accepts a directory without search permission, and the spawn then fails naming sortie.
+      if (kind === "dir" && st.isDirectory()) accessSync(candidate, constants.X_OK);
     } catch (e) {
       // A missing entry is "does not exist"; a permission failure on an existing
       // path (EACCES/EPERM, ENOTDIR past a file) is not: naming it missing sends
