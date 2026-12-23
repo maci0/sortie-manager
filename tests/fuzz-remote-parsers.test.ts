@@ -226,6 +226,7 @@ function fuzzStatsFrame(rand: () => number): string {
     `@@netdev\n    lo: ${n()} 0 0 0 0 0 0 0 ${n()} 0 0 0 0 0 0 0\nenp0s3:${n()} 0 ${n()} ${n()} 0 0 0 0 ${n()} 0 0 0 0 0 0 0`,
     `@@diskstats\n 253 0 vda 0 0 ${n()} 0 0 0 ${n()} 0 0 ${n()} 0 0 0 0 0 0`,
     `@@sockstat\nTCP: inuse ${n()} orphan 0`,
+    `@@sockstat6\nTCP6: inuse ${n()}`,
     `@@snmp\nTcp: RtoAlgorithm RetransSegs InErrs\nTcp: 1 ${n()} 0`,
     `@@psi_cpu\nsome avg10=${n()} avg60=0 total=1`,
     `@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/vdc ext4 ${n()} ${n()} 0 1% /\nshm tmpfs 1 1 0 1% /dev/shm`,

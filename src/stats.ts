@@ -19,7 +19,7 @@ const TOP_PROCESSES = 8;
 /** `df` and the /proc/<pid>/stat walk run on the first two samples (process CPU needs two readings), then every Nth. */
 const SLOW_EVERY = 5;
 /** Read each sample, in section order; the PSI files come last because a kernel with PSI off fails the read. */
-const PROC_FILES = ["uptime", "loadavg", "stat", "meminfo", "vmstat", "net/dev", "diskstats", "net/sockstat", "net/snmp", "pressure/cpu", "pressure/memory", "pressure/io"].map((f) => `/proc/${f}`);
+const PROC_FILES = ["uptime", "loadavg", "stat", "meminfo", "vmstat", "net/dev", "diskstats", "net/sockstat", "net/sockstat6", "net/snmp", "pressure/cpu", "pressure/memory", "pressure/io"].map((f) => `/proc/${f}`);
 /** Names each file's section (`net/dev` is `netdev`, `pressure/cpu` is `psi_cpu`) and keeps only the lines parsed below. `fn` is the operand path passed by the shell loop below: BusyBox awk (musl remotes) has no `FNR`/`FILENAME`, so a single multi-file awk would merge every file under the first section name there. */
 const PROC_FILTER = [
   'BEGIN{s=fn; sub("^/proc/(net/)?","",s); sub("^pressure/","psi_",s); sub("^dev$","netdev",s); print "@@" s}',
@@ -465,9 +465,10 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     if (NVME_PATH.test(name) && drive && drive.read + drive.written > 0) sample.disk.delete(name);
   }
   // Same whole-count rule as meminfo: "inuse 19.9" is malformed, never a truncated 19.
-  const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)(?=\s|$)/);
   // Same overflow as meminfo: a digit run past the float range is missing, never a fabricated 0 sockets.
-  const tcpInUse = tcp?.[1] ? numField(tcp[1], NaN) : NaN;
+  const tcp = (file: string) => numField(s.get(file)?.find((l) => /^TCP6?:/.test(l))?.match(/inuse (\d+)(?=\s|$)/)?.[1], NaN);
+  // The IPv6 file holds a listener on [::] and all it accepts, over IPv4 too. A kernel without IPv6 has no such file.
+  const tcpInUse = tcp("sockstat") + (s.get("sockstat6")?.length ? tcp("sockstat6") : 0);
   if (Number.isFinite(tcpInUse)) sample.tcpInUse = tcpInUse;
   // /proc/net/snmp gives a line of names and a line of values per protocol.
   const [names, values] = (s.get("snmp") ?? []).map((l) => l.split(" "));

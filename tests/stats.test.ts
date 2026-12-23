@@ -334,6 +334,7 @@ else for (const shell of ["bash", "zsh", "sh"]) {
     expect(m.ifaces.length).toBeGreaterThan(0);
     expect(m.oomKills).not.toBeNull();
     expect(m.tcpRetransPerS).not.toBeNull();
+    expect(defined(f1).has("sockstat6")).toBe(existsSync("/proc/net/sockstat6"));
   }, 60_000);
 }
 
@@ -631,6 +632,9 @@ test("fractional whole-count reads are missing, never truncated or shown as frac
   expect(mf.tcpInUse).toBeNull();
   const whole = one(fr("0 0 0 6/450 1", "@@vmstat\noom_kill 3\n@@sockstat\nTCP: inuse 19 orphan 0\n"));
   expect([whole.procsRunning, whole.procsTotal, whole.oomKills, whole.tcpInUse]).toEqual([6, 450, 3, 19]);
+  // The IPv4 file leaves out a listener on [::] and all it accepts.
+  const both = (v6: string) => one(fr("0 0 0 6/450 1", `@@sockstat\nTCP: inuse 19 orphan 0\n@@sockstat6\n${v6}`)).tcpInUse;
+  expect([both("TCP6: inuse 12\nUDP6: inuse 5\n"), both(""), both("TCP6: inuse 1.5\n")]).toEqual([31, 19, null]);
 });
 
 test("fractional ctxt and TCP retransmit counts are missing, never fractional rates", () => {
