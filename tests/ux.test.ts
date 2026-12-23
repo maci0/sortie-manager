@@ -47,7 +47,7 @@ test("boot fetches meta in parallel with the first fleet paint, not before it", 
 
 test("the fleet count gains its version whichever of meta and the first fleet read lands last", () => {
   // One writer. Before a fleet has loaded it leaves "reading the fleet" alone, and after a failed boot the startup-failed line.
-  expect(app).toContain('function showFleetCount() {\n  if (fleetLoaded && !bootFailed) $("fleet-count").textContent = `${items.length} machine');
+  expect(app).toContain('function showFleetCount() {\n  if (fleetLoaded) fleetNote(`${items.length} machine');
   expect(app.split("showFleetCount();")).toHaveLength(3);
   // Meta first: the fleet read writes the line, after it marks the fleet loaded.
   const read = app.slice(app.indexOf("async function refreshFleet"), app.indexOf("let lastTicked"));
@@ -1130,4 +1130,40 @@ test("the graphics choice holds for the page when storage refuses it", () => {
   expect(app).toContain("const setMode = (to: string) => { mode = to; storeSet(MODE_KEY, to); };");
   expect(app).toContain("setMode(r.value);");
   expect(app).toContain('setMode("potato");');
+});
+
+test("opening a machine ends the desktops wall, as every other way off the summary does", () => {
+  // Its previews ran on behind the machine until the next fleet read, up to 15 s.
+  expect(fnBody("function select(")).toContain("void renderDashboard();");
+  expect(fnBody("function renderDashboard(")).toContain("if (box.hidden) return hideWall();");
+});
+
+test("a status is read out once, and a failed fleet read is read out at all", () => {
+  // The totals note was set again each minute; a role="status" box reads all its toasts for each new one.
+  expect(fnBody("function totalsNote(")).toContain('if ($("totals-note").textContent !== text) setStatus(');
+  expect(app.match(/setStatus\("totals-note"/g)).toHaveLength(1);
+  expect(html).toContain('id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"');
+  expect(html).toContain('id="fleet-count" role="status"');
+  expect(fnBody("function fleetNote(")).toContain('if (!bootFailed && $("fleet-count").textContent !== text)');
+});
+
+test("a sample that lands while End is held down waits, or the press is lost", () => {
+  expect(fnBody("function renderMetrics(")).toMatch(/if \(document\.hidden \|\| document\.querySelector\("#processes :active"\)\) \{\s*pendingSample = m;\s*return;/);
+});
+
+test("the line of a running pull or release stays while other machines are opened", () => {
+  // Pull and Release are disabled on those too, and nothing said why.
+  expect(fnBody("function select(")).toContain('if (!acting) setStatus("action-status", "");');
+  expect(fnBody("function deselect(")).toContain('if (!acting) setStatus("action-status", "");');
+});
+
+test("machines without a name on two repositories of the same name can be told apart", () => {
+  const row = fnBody("function fleetRow(");
+  expect(row).toContain("`${i.name || i.repo || i.id}, ${i.id}, ");
+  expect(row).toContain("i.branch, !i.name && i.repo].filter(Boolean)");
+});
+
+test("Clone says that the user of an SSH machine is missing", () => {
+  // `sortie ls` lists deploy@box:22 as box:22, and the copy then signed in as the local user.
+  expect(app).toContain('i.backend === "ssh" ? ". sortie does not list the SSH user: add user@ before the host if it needs one" : ""');
 });

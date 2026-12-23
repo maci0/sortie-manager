@@ -185,6 +185,23 @@ test("a new fleet change keeps keyboard focus on the activity entry that had it"
   } finally { dom.restore(); }
 });
 
+test("activity entries of different days show different times", () => {
+  const dom = installDom({ window: {}, localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) });
+  try {
+    dom.document.body.insertAdjacentHTML("beforeend", `<button id="activity-toggle"><span class="activity-newest"></span><span class="activity-unseen"></span></button>
+      <input id="activity-notify"><ol id="activity-list"></ol><div id="toasts"></div>`);
+    let now = Date.UTC(2026, 10, 3, 12);
+    const activity = new Activity(() => {}, () => now, fakeTimers());
+    activity.update([m("a", "running")]);
+    activity.update([m("a", "failed")]);
+    now += 86_400_000;
+    activity.update([m("a", "running")]);
+    const times = [...dom.get("activity-list").querySelectorAll("time")].map((t) => t.textContent);
+    expect(times).toHaveLength(2);
+    expect(times[0]).not.toBe(times[1]);
+  } finally { dom.restore(); }
+});
+
 test("an activity entry of the machine already open leaves it open", () => {
   // select() toggles, so the entry that names the open machine used to close it.
   expect(readFileSync("web/app.ts", "utf8")).toContain("new Activity((id) => { if (id !== selected) select(id); }, ");

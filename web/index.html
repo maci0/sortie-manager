@@ -26,7 +26,7 @@
 <header class="bar">
   <div class="brand">
     <h1 class="mark"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M1 17 12 3h17L18 17h-7l7-9h-3l-7 9zM1 27l6-7h10l-6 7z"/></svg><span class="mark-name">sortie <span>manager</span></span></h1>
-    <p class="fleet-count" id="fleet-count">reading the fleet</p>
+    <p class="fleet-count" id="fleet-count" role="status">reading the fleet</p>
   </div>
   <div class="bar-actions" role="group" aria-label="Fleet actions">
     <button type="button" id="overview" aria-current="page">Fleet</button>
@@ -228,7 +228,7 @@
   <p class="visually-hidden" id="terminal-hint">Terminal output. Press Shift plus Tab in a terminal to leave it and reach the tab strip. Close a tab with its close button; the terminal does not announce exit reliably, so check the tab list for the close button.</p>
 </section>
 
-<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+<div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
 
 <dialog id="confirm" aria-labelledby="confirm-title">
   <form method="dialog">

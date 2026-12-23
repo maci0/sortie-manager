@@ -433,7 +433,7 @@ test("the head preloads exactly the font and first-poll fetches, no more", async
 test("hidden-tab telemetry defers the redraw, not the samples or notices", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
-  expect(src).toContain("if (document.hidden) {");
+  expect(src).toContain("if (document.hidden || ");
   expect(src).toContain("pendingSample = m;");
   expect(src).toContain("if (pendingSample) {");
 });

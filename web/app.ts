@@ -782,9 +782,14 @@ let gauntletGen = 0;
 /** Set when boot's meta fetch fails: the startup-failed line owns #fleet-count, so fleet polls stop writing it. */
 let bootFailed = false;
 
+/** The line is read out: each poll writes it only when it changed. */
+function fleetNote(text: string) {
+  if (!bootFailed && $("fleet-count").textContent !== text) $("fleet-count").textContent = text;
+}
+
 /** Fleet size and version; meta and the first fleet read land in either order, so each calls it. */
 function showFleetCount() {
-  if (fleetLoaded && !bootFailed) $("fleet-count").textContent = `${items.length} machine${items.length === 1 ? "" : "s"}${meta ? ` · v${meta.version}` : ""}`;
+  if (fleetLoaded) fleetNote(`${items.length} machine${items.length === 1 ? "" : "s"}${meta ? ` · v${meta.version}` : ""}`);
 }
 
 async function refreshFleet(withStats = false) {
@@ -821,7 +826,7 @@ async function refreshFleet(withStats = false) {
     fleetFailed = bootFailed || !fleetLoaded;
     $("sync-time").textContent = "Refresh failed";
     if (fleetFailed) renderFleet();
-    if (!bootFailed) $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)} (retrying automatically)`;
+    fleetNote(e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)} (retrying automatically)`);
     return;
   }
   showFleetCount();
@@ -879,7 +884,7 @@ function fleetRow(i: Item): HTMLLIElement {
     else syncBulk();
   });
   const b = el("button", { type: "button", className: "pick" });
-  b.setAttribute("aria-label", `${shortName(i)}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}${i.labels?.length ? `, labels ${i.labels.join(", ")}` : ""}${i.id === selected ? ", currently selected" : ""}`);
+  b.setAttribute("aria-label", `${i.name || i.repo || i.id}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}${i.labels?.length ? `, labels ${i.labels.join(", ")}` : ""}${i.id === selected ? ", currently selected" : ""}`);
   // No title on the pick button: it duplicated the aria-label on hover (WCAG 4.1.2),
   // like the End button; the clipped-spans tooltip below stays on non-interactive text.
   b.dataset.id = i.id;
@@ -895,7 +900,7 @@ function fleetRow(i: Item): HTMLLIElement {
       rate !== null ? `${tok(rate)} tok/s` : i.profile === "gauntlet" ? na : i.id);
   if (lamp !== "running") rateSpan.title = i.machine;
   else if (rate === null && i.profile !== "gauntlet") rateSpan.title = i.id;
-  const profileParts = [i.name && i.repo ? i.repo : "", i.profile, hubOf(i), i.branch ?? ""].filter(Boolean).join(" · ");
+  const profileParts = [i.name && i.repo, i.profile, hubOf(i), i.branch, !i.name && i.repo].filter(Boolean).join(" · ");
   const profileSpan = el("span", { className: "profile" }, profileParts);
   profileSpan.title = profileSpan.textContent ?? "";
   b.append(state,
@@ -1305,12 +1310,17 @@ function outcomes(s: { ok: number; failed: number; timeouts: number; skipped: nu
   return keepItems(parts.filter(([, n]) => n > 0).map(([label, n]) => `${n} ${label}`).join(", "));
 }
 
+/** Read once a minute: an unchanged note is not announced again. */
+function totalsNote(text: string, tone: "" | "bad" = "") {
+  if ($("totals-note").textContent !== text) setStatus("totals-note", text, tone);
+}
+
 async function refreshGauntlet() {
   const ids = items.filter((i) => i.profile === "gauntlet" && i.machine === "running").map((i) => i.id);
   const gen = ++gauntletGen;
   const box = $("totals");
   if (!ids.length) {
-    setStatus("totals-note", "");
+    totalsNote("");
     box.hidden = true; // no gauntlet runs: nothing to total
     runs = {}; // a machine whose gauntlet stopped must not keep showing its last stats
     agentTraces = {};
@@ -1322,7 +1332,7 @@ async function refreshGauntlet() {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
   } catch (e) {
     if (gen !== gauntletGen) return;
-    setStatus("totals-note", `Could not read gauntlet stats: ${errMessage(e)}. They retry automatically on the next fleet refresh; if this persists, check the manager logs.`, "bad");
+    totalsNote(`Could not read gauntlet stats: ${errMessage(e)}. They retry automatically on the next fleet refresh; if this persists, check the manager logs.`, "bad");
     return;
   }
   if (gen !== gauntletGen) return;
@@ -1333,7 +1343,7 @@ async function refreshGauntlet() {
   $("totals-rate").textContent = tok(f.live ?? f.tokPerS);
   const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
   const note = failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`;
-  setStatus("totals-note", `${note}${f.truncated ? "; a long journal counts only its newest reviews" : ""}`, failedMachines.length ? "bad" : "");
+  totalsNote(`${note}${f.truncated ? "; a long journal counts only its newest reviews" : ""}`, failedMachines.length ? "bad" : "");
   $("totals-list").replaceChildren(
     kpi(tok(f.tokens), "Tokens", `${f.tokens && Number.isFinite(f.thinking / f.tokens) ? Math.min(100, Math.round((f.thinking / f.tokens) * 100)) : 0}% thinking`, "M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12a8 3 0 1 0 16 0V6M4 12a8 3 0 1 0 16 0"),
     kpi(String(f.reviews), "Reviews done", outcomes(f), "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6"),
@@ -1543,9 +1553,7 @@ function select(id: string, focusDetail = false) {
   // prefers-reduced-motion: an instant jump, never the smooth scroll (WCAG 2.3.3).
   if (window.matchMedia("(max-width: 60rem), (max-height: 42rem)").matches) $("machine").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   $<HTMLButtonElement>("back-to-summary").hidden = false;
-  stopWorkload();
-  $("dashboard").hidden = true;
-  $("fleet-stats").hidden = true;
+  void renderDashboard();
   $("machine").scrollTop = 0;
   history.replaceState(null, "", `#${id}`);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
@@ -1558,7 +1566,7 @@ function select(id: string, focusDetail = false) {
   drawTopology();
   lastStatus = undefined;
   renderFacts();
-  setStatus("action-status", "");
+  if (!acting) setStatus("action-status", ""); // Pull and Release stay disabled until the running one ends, and its line says why
   readStatus(id);
   renderRunCard();
   watchStats(id);
@@ -1583,7 +1591,7 @@ function deselect() {
   $("machine-actions").hidden = true;
   $<HTMLButtonElement>("back-to-summary").hidden = true;
   history.replaceState(null, "", location.pathname);
-  setStatus("action-status", "");
+  if (!acting) setStatus("action-status", "");
   drawTopology();
   return renderDashboard();
 }
@@ -1757,7 +1765,8 @@ function renderMetrics(m: Metrics, counted = false) {
     const i = current();
     if (i) for (const message of alerts) activity.toast(`${shortName(i)}: ${message}`, "failed");
   }
-  if (document.hidden) {
+  // The process rows are replaced below: under a pressed End button that would lose the press.
+  if (document.hidden || document.querySelector("#processes :active")) {
     pendingSample = m;
     return;
   }
@@ -2056,7 +2065,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       const offers = $<HTMLSelectElement>("launch-profile").value === profile;
       syncLaunchFields();
       syncLaunchCount();
-      setStatus("launch-status", offers ? `Cloning ${shortName(i)}` : unread || `${script ? `sortie does not say which script ${shortName(i)} runs` : `${i.profile} is no longer offered`}; pick a profile before launching`, offers ? "" : "bad");
+      setStatus("launch-status", `${offers ? `Cloning ${shortName(i)}` : unread || `${script ? `sortie does not say which script ${shortName(i)} runs` : `${i.profile} is no longer offered`}; pick a profile before launching`}${i.backend === "ssh" ? ". sortie does not list the SSH user: add user@ before the host if it needs one" : ""}`, offers ? "" : "bad");
       return;
     }
     case "check":

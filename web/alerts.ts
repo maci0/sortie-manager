@@ -262,7 +262,7 @@ function entry({ at, event }: Logged): Node[] {
     time.dateTime = at.toISOString();
     // Zone abbreviation: on the fall-back night the same wall time occurs twice (EDT then
     // EST), and the bare wall time would name two different instants identically.
-    time.textContent = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+    time.textContent = at.toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
   }
   const lamp = document.createElement("span");
   lamp.className = event.kind === "disappeared" ? "lamp" : `lamp ${event.to}`;
