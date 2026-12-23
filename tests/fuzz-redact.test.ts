@@ -150,6 +150,8 @@ test("redact covers URL passwords, escaped quotes, nested JSON, key schemes and 
   // GitHub App installation tokens are `ghs_APPID_JWT`: about 520 characters with two dots.
   const jwt = `ghs_1234567_${"eyJhbGciOiJSUzI1NiJ9"}.${"Ab-_9".repeat(60)}.${"cD_-8".repeat(70)}`;
   expect(redact(`remote: ${jwt} rejected`)).toBe("remote: [redacted] rejected");
+  // An unquoted value in the field before does not take the name along and leave the value.
+  expect(redact('{"msg":"token: a","password":"hunter2 x"}')).not.toMatch(/hunter2| x"/);
   // A quote before a glued key is text, not separator: it stays.
   expect(redact('x"password":"hunter2"')).toBe('x"password":[redacted]');
 });

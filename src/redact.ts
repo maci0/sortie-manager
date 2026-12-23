@@ -72,9 +72,9 @@ const SECRET_URL_PASSWORD = /([\w+.-]:\/\/[^/\s:@]*:)([^/\s@]+(?:@[^/\s@"',]*)*)
 /** `curl -u user:pass` and its attached/long spellings (`-uuser:pass`, `--user user:pass`): only the password half is a credential. */
 const SECRET_CURL_USER = /(^|\s)((?:--user(?:=|\s+)|-u\s*)(?:\\\s+)?)([^\s:]+):(?:\[redacted\]|\S+)/g;
 /**
- * A JSON string field with a credential name (`{"password":"x"}`, `{"Authorization":"Bearer x"}`):
- * the quoted key defeats the assignment/colon patterns (the colon follows a quote, and the value
- * would end at its closing quote), so the whole quoted value is replaced, quotes kept. Only a
+ * A JSON string field with a credential name (`{"password":"x"}`, `{"Authorization":"Bearer x"}`).
+ * It runs before the patterns with an unquoted value: in `{"msg":"token: a","password":"x y"}` that
+ * value reads on to the next space, takes the name `password` along and leaves ` y`. Only a
  * string value matches; numbers are `SECRET_JSON_NUMBER`'s, and booleans and null stay.
  */
 const SECRET_JSON = /("(?:[\w-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]{0,64}?)"\s*:\s*")(?:(?:[^"\\]|\\.)*(")|(?:[^"\\\n]|\\.)*\\?$)/gi;
@@ -171,8 +171,9 @@ export function redactDeep(v: unknown): unknown {
 export function redact(text: string): string {
   const line = withoutEscapes(text);
   if (!REDACT_HINT.test(line)) return line;
-  // Colon shapes run before FLAG: FLAG's `\s+` separator would otherwise eat the spaced colon
-  // of `x-api-key : v` as the value (emitting `x-api-key [redacted] v`, leaving the secret).
+  // An unquoted value reads on to the next space, past a comma or quote and the name of a second
+  // credential behind it. So the quoted shapes run first, and those written with a space before
+  // the value (`password: x`) before those mostly written without (`TOKEN=x`).
   // Idempotence hazard: redacted output is redacted again on the production path
   // (`errFields` then `logLine`), and a quoted value leaves `[redacted]` glued to what
   // followed (`--token "a b"rest` → `--token [redacted]rest`). Without a guard, the next
