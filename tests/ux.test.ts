@@ -951,10 +951,23 @@ test("totals without one answering machine stay hidden instead of reading zero",
   expect(fnBody("async function refreshGauntlet(")).toContain("box.hidden = !f.machines;");
 });
 
+test("a list rebuild keeps focus on every control in it", () => {
+  const render = fnBody("function renderFleet(");
+  for (const key of ["group:${name}", '"launch"']) expect(render, key).toContain(key);
+  expect(render).toContain('refocus(listFocus, $("fleet"))');
+  expect(fnBody("function fleetRow(")).toContain("box.dataset.focusKey = `check:${i.id}`;");
+});
+
 test("a refused view change keeps the cleared view, and a failed save keeps the unsaved marker", () => {
   expect(fnBody("function clearFilters(")).toContain('activeView = view.value = "";');
   // A failed or declined save leaves the edits unsaved: only openProfile's own check hides the marker.
   expect(fnBody("async function saveProfile(")).not.toContain('$("profile-unsaved-row").hidden = true');
+});
+
+test("a control that disables itself for an action gets its keyboard focus back", () => {
+  // Refresh, Pull, a failed Release and a cancelled profile delete all left focus on body (WCAG 2.4.3).
+  // Behaviour: tests/dom-disclosure.test.ts.
+  expect(fnBody("async function boot(")).toContain("\n  keepFocus();\n");
 });
 
 test("Enter confirms only on the focused button, never from the text of a confirm", () => {

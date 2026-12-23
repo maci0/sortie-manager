@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepItems, meter, missing, natural, num, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -851,6 +851,7 @@ function fleetRow(i: Item): HTMLLIElement {
   const rate = tokRate(i.id);
   const box = el("input", { type: "checkbox", checked: checked.has(i.id) });
   box.setAttribute("aria-label", `Select ${shortName(i)} ${i.id}`);
+  box.dataset.focusKey = `check:${i.id}`;
   // Shift-click ticks or unticks every row from the last clicked one to this one.
   box.addEventListener("click", (e) => {
     const shown = Array.from($("fleet").querySelectorAll<HTMLElement>(".pick"), (x) => defined(x.dataset.id));
@@ -930,7 +931,7 @@ function renderFleet() {
       const groupName = el("span", { className: "group-name" }, name);
       groupName.title = name;
       const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "visually-hidden" }, collapsed.has(name) ? "Collapsed: " : "Expanded: "), groupName, el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, `${failed} failed`)] : []));
-      head.dataset.group = name;
+      head.dataset.focusKey = `group:${name}`;
       head.setAttribute("aria-expanded", String(!collapsed.has(name)));
       head.addEventListener("click", () => {
         if (!collapsed.delete(name)) collapsed.add(name);
@@ -940,23 +941,19 @@ function renderFleet() {
       if (!collapsed.has(name)) rows.push(...ms.map(fleetRow));
     }
   }
-  // Restore keyboard focus after each list rebuild, including the per-machine checkbox.
-  const focusEl = document.activeElement instanceof HTMLElement && $("fleet").contains(document.activeElement) ? document.activeElement : null;
-  const focusIsCheckbox = focusEl?.getAttribute("type") === "checkbox";
-  const focusId = focusEl?.closest<HTMLElement>("[data-id]")?.dataset.id ?? (focusIsCheckbox ? focusEl?.parentElement?.querySelector<HTMLElement>(".pick")?.dataset.id : undefined);
-  const focusGroup = focusEl?.classList.contains("group-head") ? focusEl.dataset.group : undefined;
+  // Restore keyboard focus after each list rebuild: every control in it carries a focus key.
+  const listFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : emptyFleetText());
   if (fleetLoaded && !items.length) {
     const launchBtn = el("button", { type: "button", className: "mini" }, "Launch a machine");
+    launchBtn.dataset.focusKey = "launch";
     launchBtn.addEventListener("click", () => void guard(openLaunch(), "action-status"));
     emptyNote.append(" ", launchBtn);
   }
   $("fleet-scope").hidden = !(fleetQuery || view.value || stateFilter);
   $("filter-count").textContent = `${shown.length} of ${items.length} machines${stateFilter ? ` · ${LAMP_NAME[stateFilter]}` : ""}`;
   $("fleet").replaceChildren(...(rows.length ? rows : [emptyNote]));
-  const restore = focusId ? $("fleet").querySelector<HTMLElement>(`.pick[data-id="${CSS.escape(focusId)}"]`) : undefined;
-  if (restore) (focusIsCheckbox ? restore.parentElement?.querySelector<HTMLInputElement>('input[type="checkbox"]') : restore)?.focus();
-  else if (focusGroup !== undefined) [...$("fleet").querySelectorAll<HTMLElement>(".group-head")].find((h) => h.dataset.group === focusGroup)?.focus();
+  refocus(listFocus, $("fleet"));
   syncBulk();
   // Announce only when the count changed (polls rebuild every 2 s; re-setting identical text
   // would re-announce the same count forever) and only while the filter holds focus.
@@ -2836,6 +2833,7 @@ async function saveProfile(remove: boolean) {
 }
 
 async function boot() {
+  keepFocus();
   const pulse = "M2 12h5l3-9 4 18 3-9h5";
   const layers = "M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5";
   const shield = "M12 3 4 6v5q0 6 8 10 8-4 8-10V6z M8.5 11.5l2.5 2.5 5-5";

@@ -13,6 +13,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine you pick while its launch is still finishing, or while the page is still loading, stays picked and the launch attaches to it. It was deselected instead. If several machines appeared during the launch, the page asks you to pick yours rather than attaching to the first (`web/app.ts`).
 - [Fixed] Opening **Launch** after a launch no longer keeps the last session name, arguments and copy count, and **Clone** starts at one copy with no lifetime. `sortie` refuses a session name twice, and a clone could start as many machines as the last draft asked for (`web/app.ts`).
 - [Fixed] Enter in a confirmation acts only on the focused button. After a click on the text it ran the action, so Enter could release a machine although **Cancel** is the default (`web/app.ts`).
+- [Fixed] Keyboard focus returns to the button you pressed once it is enabled again: **Refresh fleet**, **Pull work**, a failed **Release**, and a declined prune or profile delete all left it at the top of the page. The **Launch a machine** button in an empty fleet list keeps focus across refreshes (`web/dom.ts`, `web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 
