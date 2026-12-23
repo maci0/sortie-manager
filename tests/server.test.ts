@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
+import { REDACT_MARGIN } from "../src/redact.ts";
 import { Registry } from "../src/registry.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
@@ -2522,7 +2523,7 @@ exec '${fake}' "$@"
     say("", `${line}\n`, 1);
     answers.push(await ask(`/api/sessions/${shell}/probe?profile=gauntlet`));
     // The window the redactor reads is itself a cut: a name just outside it, with the rest redacted away.
-    say("", `--token ${secret} --key ${"k".repeat(500 + 4096 - secret.length - 8)}\n`, 1);
+    say("", `--token ${secret} --key ${"k".repeat(500 + REDACT_MARGIN - secret.length - 8)}\n`, 1);
     answers.push(await ask(`/api/sessions/${shell}/probe?profile=gauntlet`));
     say(`${line}\n`, `${line}\n`, 1);
     answers.push(await ask(`/api/sessions/${paseo}/paseo`));

@@ -26,7 +26,7 @@ import { LaunchError } from "./launcherror.ts";
 import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
 import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
-import { redact, redactDeep } from "./redact.ts";
+import { redact, redactDeep, redactedHead, redactedTail } from "./redact.ts";
 import { cancelReader, drainStderr, endStdin, GROUP_SPAWN, collectOutput, killGroup, releaseReader } from "./spawn.ts";
 import { everyMs, MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { AgentTraces } from "./agent-telemetry.ts";
@@ -159,20 +159,6 @@ type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
-/** Text read beside a returned cut, so a credential's name is still next to its value when the patterns run. */
-const REDACT_CONTEXT = 4096;
-/**
- * Last `max` characters of remote text, redacted before the cut: a tail cut first can start
- * just past `--token` and show the value. Only `REDACT_CONTEXT` more is read, because the
- * patterns take milliseconds on 4 KiB of dense text and seconds on 256 KiB. That window can
- * lose a name the same way, so its first half is never returned, however much redaction
- * shortens the rest.
- */
-function redactedTail(s: string, max: number): string {
-  if (s.length <= max + REDACT_CONTEXT) return tailChars(redact(s), max);
-  const clean = redact(tailChars(s, max + REDACT_CONTEXT));
-  return tailChars(clean, Math.min(max, clean.length - REDACT_CONTEXT / 2));
-}
 /** Login throttling: the only credential is a per-start bearer token, so refused sign-ins are
  * capped in a sliding window. Past the cap every sign-in (right token included) is refused
  * until the window slides past — a guessing burst slows to the window rate, and the operator's
@@ -1412,7 +1398,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const run = async () => {
         const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components", undefined, COMPONENTS_TIMEOUT_MS);
         // Bytes, not code units, and never a split character at the cut.
-        const output = truncateUtf8(redact(headChars(lastLines(`${out}${err}`, COMPONENTS_LINES), COMPONENTS_BYTES + REDACT_CONTEXT)), COMPONENTS_BYTES);
+        const output = truncateUtf8(redactedHead(lastLines(`${out}${err}`, COMPONENTS_LINES), COMPONENTS_BYTES), COMPONENTS_BYTES);
         return JSON.stringify({ ok: code === 0, output });
       };
       // An update installs binaries: two overlapping updates of one machine (double-click,

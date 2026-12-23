@@ -31,6 +31,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] `config.example` names `SORTIE_MANAGER_OTLP_TOKEN` as the one secret in it instead of saying it holds none, and an interrupted `tests/config.test.ts` run no longer leaves directories in `tests/`.
 - [Fixed] A credential whose closing quote was cut off, as in the last line of a truncated error, is hidden whole. Only its first word was.
 - [Internal] `src/redact.ts` has the one helper for showing the end or the start of remote text, `redactedTail` and `redactedHead`: it redacts before it cuts, so a value that lost its name or its `@` to the cut is not shown.
+- [Changed] The server cuts remote text through the shared `redactedTail` and `redactedHead` instead of its own copy, so long command output is masked over the same window everywhere.
 
 ## [0.15.0] - 2026-12-23
 
