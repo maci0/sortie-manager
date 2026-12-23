@@ -18,6 +18,14 @@ import { defined } from "../defined.ts";
 import { headChars, tailChars } from "./text.ts";
 
 /**
+ * An unquoted value: up to the next space, or to a line break written out in a JSON or bytes string (`\n`) with another
+ * credential's name behind it (`Bearer x\r\nX-Api-Key: y`). Read on, it would take that name along and leave its value.
+ */
+const WORD = String.raw`(?:[^\s\\]+|\\(?!n(?:(?:[\w-]{1,64}-)?Authorization\s*:|[\w-]{0,64}(?:token|secret|password|passwd|key|credential)[\w-]{0,64}\s*[:=]>?)\s*\S))+`;
+/** Not a map with a credential's name first (`{'credentials': {'password': 'x'}}`): that name is no value, and its own value is matched next. Nor the `>` of a `=>` in front of one. */
+const NOT_INNER = String.raw`(?!(?<==)>|[[{(]+\\*["']?[\w.-]{0,64}(?:token|secret|password|passwd|key|credential)[\w-]{0,64}(?:\\*["'])?\s*[:=]>?\s*\S)`;
+
+/**
  * Credential shapes in a command text, identified by name: a secret-bearing flag
  * (`--auth-token X`, `--api-key=X`, `--token "a b"`), a bare `name=value` assignment
  * (`TOKEN=x cmd`), and an `Authorization: Bearer/Basic` header value. The flag
@@ -25,15 +33,15 @@ import { headChars, tailChars } from "./text.ts";
  * compound credential-key spellings (`apikey`, `private-key`, `access_key_id`).
  */
 /** Separator: a spaced `=`/`:` (`TOKEN = x`, `x-api-key : x`) must be consumed as separator, never as the value — a bare `\s+` alternative would match the `=`/`:` token itself as the value and leave the secret (`api-key [redacted] hunter2`). The alternative with the sign therefore precedes bare whitespace, and `:=`, `=>`, `==` and `===` are read whole. The `{0,64}` bounds on the name runs beside the credential word are a timing bound, not a name-length policy: unbounded runs backtrack quadratically on a long word repeating the credential word (`a-token-…=v` stalls the event loop for seconds on remote text). For the same reason the name and URL patterns start at the credential word or `://`, not at the run before it: that run is kept text either way, and matching it from every word boundary rescanned the line. A flag looks behind for its dash. In a double-quoted value `\"` does not end the value. A quote still open where the text ends holds a value that was cut: it goes whole. A `Bearer` in front of the value goes with it: taken as the value itself it would leave the credential behind (`token: Bearer x`). At the end of a line it is `SECRET_BEARER`'s, which reads on. A flag in front of another such flag is a switch with no value (`--use_auth_token --hub_token x`). A command wrapped after a flag has a `\` before the value. A name before `=` may end in a quote and a bracket (`"password"=>"x"` as Ruby prints a hash, `environ["TOKEN"] = "x"` in a traceback). A bracket without a quote belongs to the name only as PHP and bash print an array (`[password] => x`, `[password]="x"`): `d[key] = value` is an index in ordinary code. `Secret ID    = x` is how `nomad acl` prints a token. */
-const SECRET_FLAG = /(?<=-[\w-]{0,64})((?:token|secret|password|passwd|key|credential)[\w-]{0,64}?)(\s*(?:={1,3}>?|:=?)\s*|\s+(?!--?[\w-]{0,64}?(?:token|secret|password|passwd|key|credential)[\w-]{0,64}[\s=:])(?:\\\s+(?!-))?)(?!Bearer[ \t]*[\r\n])(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\\+"[^"\n]*(?:"|$)|\S+)/gi;
-const SECRET_ASSIGN = /((?:token|secret(?: id)?|password|passwd|key|credential)[\w-]{0,64}?(?:\\*["']\]?|\](?=\s*=>|="))?\s*={1,3}>?\s*)(?!Bearer[ \t]*[\r\n])(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\\+"[^"\n]*(?:"|$)|\S+)/gi;
+const SECRET_FLAG = new RegExp(String.raw`(?<=-[\w-]{0,64})((?:token|secret|password|passwd|key|credential)[\w-]{0,64}?)(\s*(?:={1,3}>?|:=?)\s*|\s+(?!--?[\w-]{0,64}?(?:token|secret|password|passwd|key|credential)[\w-]{0,64}[\s=:])(?:\\\s+(?!-))?)(?!Bearer[ \t]*[\r\n])(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\\+"[^"\n]*(?:"|$)|${WORD})`, "gi");
+const SECRET_ASSIGN = new RegExp(String.raw`((?:token|secret(?: id)?|password|passwd|key|credential)[\w-]{0,64}?(?:\\*["']\]?|\](?=\s*=>|="))?\s*={1,3}>?\s*)(?!Bearer[ \t]*[\r\n])${NOT_INNER}(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\\+"[^"\n]*(?:"|$)|${WORD})`, "gi");
 /**
  * A flag and its value as two quoted words of an argument list: `['push', '--token', 'x y']` in a Python error, `["--api-key","x"]`
  * in a container's JSON, `"--token" "x"` from Rust. A next word with a dash in front is another flag.
  */
 const SECRET_QUOTED_FLAG = /(?<=["']--?[\w-]{0,64})((?:token|secret|password|passwd|key|credential)[\w-]{0,64}(\\*["']),?\s*\2)(?!-)(?:(?!\2)(?:\\.|[^\n]))+/gi;
 /** `Authorization: <scheme> <value>`: a scheme missing here is itself redacted as the value (`SECRET_BARE_HEADER`) and the credential after it stays, so both patterns share the list. Also as Go prints a header map (`map[Authorization:[Bearer x]]`), as `OTEL_EXPORTER_OTLP_HEADERS` takes it (`authorization=Bearer%20x`), and after a line break written out in a JSON or bytes string (`\r\nAuthorization: Basic x`), where `\b` sees the word go on. */
-const SECRET_HEADER = /(?:\b|(?<=\\[nrt]))(Authorization(?:\s*:\s*\[?(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:\s+|%20)|=(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:[ \t]+|%20)))(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
+const SECRET_HEADER = new RegExp(String.raw`(?:\b|(?<=\\[nrt]))(Authorization(?:\s*:\s*\[?(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:\s+|%20)|=(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:[ \t]+|%20)))(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|${WORD})`, "gi");
 /**
  * `Authorization` in quotes with a quoted value, scheme and all: a Python dict (`{'Authorization': 'Basic x'}`), a JSON list
  * (`{"Authorization":["Basic x"]}`), JSON inside a JSON string, or `headers["Authorization"] = "Basic x"`. The value ends at the
@@ -41,8 +49,8 @@ const SECRET_HEADER = /(?:\b|(?<=\\[nrt]))(Authorization(?:\s*:\s*\[?(?:Bearer|B
  */
 const SECRET_QUOTED_HEADER = /(Authorization(\\*["'])\]?\s*(?::|={1,3}>?)\s*(?:\[\s*)?\2)(?:(?!\2)(?:\\.|[^\n]))+/gi;
 /** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). The colon needs no following space (`password:x` is as much a header/JSON pair). The key's closing quote may be double (`"password":"x"`), single (a Python dict) or escaped (JSON inside a JSON string, whose value then ends at the next quote). JSON numbers, `true`, `false` and `null` are skipped: `SECRET_JSON_NUMBER` has already replaced the numbers that may be a credential. */
-const SECRET_BARE_HEADER = /(?:\b|(?<=\\[nrt]))(Authorization\s*:\s*)(?!\[?(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:\s+|%20|$))(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
-const SECRET_COLON = /((?![\w-]{0,80}\\*["']\s*:\s*(?:-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null)(?=\s|[}\]](?!\w)|,(?:[\s"'\\]|$)|$))(?:token|secret|password|passwd|key|credential)[\w-]{0,64}?(?:\\*["'])?\s*:=?\s*)(?!Bearer[ \t]*[\r\n])(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\]|\\[^])*"|"(?:[^"\\\n]|\\.)*\\?$|'[^'\n]*(?:'|$)|\\+"[^"\n]*(?:"|$)|\S+)/gi;
+const SECRET_BARE_HEADER = new RegExp(String.raw`(?:\b|(?<=\\[nrt]))(Authorization\s*:\s*)(?!\[?(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:\s+|%20|$))(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|${WORD})`, "gi");
+const SECRET_COLON = new RegExp(String.raw`((?![\w-]{0,80}\\*["']\s*:\s*(?:-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null)(?=\s|[}\]](?!\w)|,(?:[\s"'\\]|$)|$))(?:token|secret|password|passwd|key|credential)[\w-]{0,64}?(?:\\*["'])?\s*:=?\s*)(?!Bearer[ \t]*[\r\n])${NOT_INNER}(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\]|\\[^])*"|"(?:[^"\\\n]|\\.)*\\?$|'[^'\n]*(?:'|$)|\\+"[^"\n]*(?:"|$)|${WORD})`, "gi");
 /**
  * A JSON number under a credential name (`{"password": 123456}`). Only the number goes: `SECRET_COLON`
  * would take the comma or brace after it along. Under a plural `tokens…` name (`tokens_per_s`) a number
@@ -50,7 +58,7 @@ const SECRET_COLON = /((?![\w-]{0,80}\\*["']\s*:\s*(?:-?\d+(?:\.\d+)?(?:e[+-]?\d
  */
 const SECRET_JSON_NUMBER = /((?!tokens)(?:token|secret|password|passwd|key|credential)[\w-]{0,64}?\\*["']\s*:\s*)-?\d+(?:\.\d+)?(?:e[+-]?\d+)?(?=\s|[}\]](?!\w)|,(?:[\s"'\\]|$)|$)/gi;
 /** A bare `Bearer <value>` with no header name in front of it, or after a written-out line break. */
-const SECRET_BEARER = /(?:\b|(?<=\\[nrt]))(Bearer\s+)(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
+const SECRET_BEARER = new RegExp(String.raw`(?:\b|(?<=\\[nrt]))(Bearer\s+)(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|${WORD})`, "gi");
 /** Password in a URL authority (`scheme://user:pass@host`, `redis://:pass@host`): the password is the only credential-shaped part. It runs to the last `@` before the path, as URL parsers read it, but never past a quote or comma into a second `@` elsewhere on the line. */
 const SECRET_URL_PASSWORD = /([\w+.-]:\/\/[^/\s:@]*:)([^/\s@]+(?:@[^/\s@"',]*)*)(@)/g;
 /** `curl -u user:pass` and its attached/long spellings (`-uuser:pass`, `--user user:pass`): only the password half is a credential. */

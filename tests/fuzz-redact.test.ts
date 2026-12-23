@@ -279,6 +279,38 @@ test("redact hides a value inside quoted text: an argument list, a JSON string",
   }
 });
 
+test("redact hides both of two credentials joined by a written-out line break", () => {
+  for (const [text, clean] of [
+    // `http.client` and Go's `%q` of a request, then a YAML and an AWS credentials file in a JSON string.
+    ["send: b'GET / HTTP/1.1\\r\\nAuthorization: Bearer hunter2\\r\\nX-Api-Key: hunter3\\r\\n\\r\\n'", "send: b'GET / HTTP/1.1\\r\\nAuthorization: Bearer [redacted]\\nX-Api-Key: [redacted]"],
+    ['"Authorization: hunter2\\r\\nX-Auth-Token: hunter3 x"', '"Authorization: [redacted]\\nX-Auth-Token: [redacted] x"'],
+    ['{"text":"api_key: hunter2\\npassword: hunter3 x"}', '{"text":"api_key: [redacted]\\npassword: [redacted] x"}'],
+    ['{"text":"aws_access_key_id = hunter2\\naws_secret_access_key = hunter3 x"}', '{"text":"aws_access_key_id = [redacted]\\naws_secret_access_key = [redacted] x"}'],
+    ['{"cmd":"curl --token hunter2\\nAPI_KEY=hunter3 x"}', '{"cmd":"curl --token [redacted]\\nAPI_KEY=[redacted] x"}'],
+    ['{"text":"use Bearer hunter2\\ntoken: hunter3 x"}', '{"text":"use Bearer [redacted]\\ntoken: [redacted] x"}'],
+    // No credential name after the break: it belongs to the value.
+    ["password: hunter\\n2 x", "password: [redacted] x"],
+    ["password: hunter2\\nbrokey x", "password: [redacted] x"],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
+test("redact does not take a credential's name inside a map for the value", () => {
+  for (const [text, clean] of [
+    ["{'credentials': {'password': 'hunter2'}, 'a': 1}", "{'credentials': {'password': [redacted]}, 'a': 1}"],
+    ["KeyError: {'password': 'hunter2 x'}", "KeyError: {'password': [redacted]}"],
+    ['{credentials: {password: "hunter2"}, "keys" => {"secret" => "hunter2 x"}}', '{credentials: {password: [redacted]}, "keys" => {"secret" => [redacted]}}'],
+    // A value that only starts with a bracket.
+    ["password: {hunter2 x", "password: [redacted] x"],
+    ["token=[hunter2] x", "token=[redacted] x"],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
 test("redact hides a value on the line after its name", () => {
   for (const [text, clean] of [
     // `Bearer` or the `\` of a wrapped command was taken as the value, and the value after it stayed.

@@ -149,6 +149,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - Saving a profile on a full disk no longer leaves an empty or cut copy in the profile trash.
 - [Security] Redaction hides an `Authorization` value in more of the forms programs print: `OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20…`, which is how `docs/agents.md` has a launch pass this server's ingest token, a Go header map (`Authorization:[Bearer …]`), a Python dict, a JSON list or JSON inside a string, `headers["Authorization"] = "Basic …"`, and a request printed with its line breaks written out (`\r\nAuthorization: Basic …`).
 - [Security] Redaction hides a credential inside quoted text in more places: a flag and its value as two words of an argument list (`['--token', 'x']` in a Python error, `"--api-key","x"` in a container's JSON), a token or a bare `Bearer` after a line break written out in a JSON string (`\nghp_…`), every word of a value in escaped quotes (`--token \"two words\"`), and the `Secret ID` that `nomad acl` prints.
+- [Security] Redaction no longer takes the name of a second credential as the value of the first, which left the second value in view: two headers or settings joined by a line break written out in a string (`Authorization: Bearer x\r\nX-Api-Key: y` in Python and Go request dumps, `api_key: x\npassword: y` in an agent's session log), and a map inside a map (`{'credentials': {'password': 'x'}}`, `KeyError: {'password': 'x'}`).
 
 ## [0.15.0] - 2026-12-23
 
