@@ -351,19 +351,11 @@ let telemetryView: ReturnType<TelemetryModule["mountTelemetry"]> | null = null;
 /** Samples that arrived while the telemetry chunk was loading: replayed in order once it lands, so deferring the chunk loses no sample (the first paint is the fleet list, never telemetry). Bounded to the chart's own window (`HISTORY`, `viz/model.ts`): a chunk that never lands (offline, failed load) must not buffer one sample per tick for the page's life, and replaying more than the window would only be shifted out of `TelemetryHistory` anyway. */
 let telemetryBuffer: Metrics[] = [];
 const TELEMETRY_BUFFER_MAX = 150;
-let telemetryFailed = false;
-function telemetryMissing(): void {
-  if (telemetryFailed) return;
-  telemetryFailed = true;
-  telemetryBuffer = [];
-  setStatus("telemetry-state", "Telemetry chart failed to load. Pick the machine again to retry.", "bad");
-}
 function ensureTelemetry(): Promise<void> {
   telemetryPromise ??= import("./telemetry.ts").then((mod) => {
     telemetryMod = mod;
     telemetry = new mod.TelemetryHistory();
     telemetryView = mod.mountTelemetry($("scope"));
-    telemetryFailed = false;
     if (selected) {
       telemetry?.select(selected);
       const buffered = telemetryBuffer;
@@ -373,12 +365,12 @@ function ensureTelemetry(): Promise<void> {
   }, (e: unknown) => {
     // A rejected chunk load must not cache forever: drop the promise (like
     // dock()/insightsModule()) so the next pick retries the import instead of
-    // replaying the same rejection while telemetryFailed stays set for the
-    // page's life. Name the cause in the console beside the status line:
-    // telemetryMissing() itself records only the visible outcome.
+    // replaying the same rejection. Every failed pick says so: the pick reset
+    // the line to "Opening telemetry…".
     telemetryPromise = null;
+    telemetryBuffer = [];
     console.warn("sortie-manager: telemetry chart import failed", e);
-    telemetryMissing();
+    setStatus("telemetry-state", "Telemetry chart failed to load. Pick the machine again to retry.", "bad");
   });
   return telemetryPromise;
 }
@@ -1051,7 +1043,7 @@ function clearFilters() {
     return;
   }
   stateFilter = null;
-  view.value = "";
+  activeView = view.value = "";
   setFilter("");
   $<HTMLInputElement>("fleet-filter").focus();
 }
@@ -1324,8 +1316,8 @@ async function refreshGauntlet() {
   if (gen !== gauntletGen) return;
   runs = r.machines;
   agentTraces = r.traces;
-  box.hidden = false;
   const f = r.fleet;
+  box.hidden = !f.machines; // no machine answered: the note says so, and zeros would read as measured
   $("totals-rate").textContent = tok(f.live ?? f.tokPerS);
   const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
   const note = failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`;
@@ -1585,8 +1577,7 @@ function watchStats(id: string) {
   statsWS?.close();
   telemetry?.select(id);
   void ensureTelemetry().then(() => {
-    if (selected !== id || telemetryFailed) return;
-    if (telemetry && telemetryMod) drawScope();
+    if (selected === id && telemetry && telemetryMod) drawScope();
   });
   clearLiveTelemetry();
   $("kernel").replaceChildren();
@@ -2759,7 +2750,6 @@ async function saveProfile(remove: boolean) {
   const delBtn = $<HTMLButtonElement>("profile-delete");
   if (saveBtn.disabled) return;
   saveBtn.disabled = delBtn.disabled = true;
-  $("profile-unsaved-row").hidden = true;
   const form = $<HTMLFormElement>("profiles-form");
   const nameEl = form.elements.namedItem("name") as HTMLInputElement;
   const name = nameEl.value.trim();
@@ -2768,7 +2758,12 @@ async function saveProfile(remove: boolean) {
   const busyLabel = busyBtn.textContent;
   busyBtn.setAttribute("aria-busy", "true");
   busyBtn.textContent = remove ? "Deleting…" : "Saving…";
-  const unbusy = () => { busyBtn.removeAttribute("aria-busy"); busyBtn.textContent = busyLabel; };
+  const unbusy = () => {
+    busyBtn.removeAttribute("aria-busy");
+    busyBtn.textContent = busyLabel;
+    saveBtn.disabled = false;
+    delBtn.disabled = !name;
+  };
   // Save/Delete are button clicks, so the name pattern never runs natively (unlike the
   // launch submit path): name the first validity failure in the live status, mark the
   // field invalid, and focus it instead of round-tripping a server reject (WCAG 3.3.1/3.3.3).
@@ -2782,8 +2777,6 @@ async function saveProfile(remove: boolean) {
     describeByStatus(nameEl, "profile-status");
     nameEl.focus();
     unbusy();
-    saveBtn.disabled = false;
-    delBtn.disabled = !name;
     return;
   }
   try {
@@ -2794,11 +2787,9 @@ async function saveProfile(remove: boolean) {
         describeByStatus(nameEl, "profile-status");
         nameEl.focus();
         unbusy();
-        saveBtn.disabled = false;
-        delBtn.disabled = !name;
         return;
       }
-      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); saveBtn.disabled = false; delBtn.disabled = !name; setStatus("profile-status", `Delete cancelled. The profile ${name} is kept. Press Delete profile to delete it.`); return; }
+      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); setStatus("profile-status", `Delete cancelled. The profile ${name} is kept. Press Delete profile to delete it.`); return; }
       const delPayload = "{}";
       await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "idempotency-key": submitKey(profileSubmits, `profile-delete:${name}`, delPayload) }, body: delPayload });
       clearSubmitKey(profileSubmits, `profile-delete:${name}`);
@@ -2822,25 +2813,20 @@ async function saveProfile(remove: boolean) {
     // Delete: focus was on the clicked Delete button, which the catch re-enables
     // below; leaving it there keeps the retry one press away, so only save moves.
     if (!remove) {
-      const nameEl = form.elements.namedItem("name") as HTMLInputElement;
       nameEl.setAttribute("aria-invalid", "true");
       describeByStatus(nameEl, "profile-status");
       nameEl.focus();
     }
-    saveBtn.disabled = false;
-    delBtn.disabled = !name;
     unbusy();
     return;
   }
   unbusy();
-  saveBtn.disabled = false;
   // Stay in the editor with the saved script; closing first would strand the user at the fleet.
   if (remove) {
-    profileLoaded = null;
-    (form.elements.namedItem("name") as HTMLInputElement).value = "";
+    nameEl.value = "";
     (form.elements.namedItem("script") as HTMLTextAreaElement).value = "#!/usr/bin/env bash\nset -euo pipefail\n";
     delBtn.disabled = true;
-  } else delBtn.disabled = false;
+  }
   syncProfileUnsaved();
   await openProfiles(true);
 }
@@ -3053,7 +3039,12 @@ async function boot() {
   topoHost.addEventListener("focusout", () => { topoFocus = null; topo?.onFocus?.(null); $("topo-tip").hidden = true; $("topo-live").textContent = ""; });
   topoHost.addEventListener("focus", () => { if (topoFocus) topo?.onFocus?.(topoFocus); });
   $("topology").addEventListener("mousemove", hoverTopology);
-  $("topology").addEventListener("mouseleave", () => ($("topo-tip").hidden = true));
+  $("topology").addEventListener("mouseleave", () => {
+    // A frame still pending from the last move would show the tip again after the pointer left.
+    if (hoverFrame !== null) cancelAnimationFrame(hoverFrame);
+    hoverFrame = null;
+    $("topo-tip").hidden = true;
+  });
   // "/" jumps to the filter, Escape clears it, and the arrow keys walk the list from there.
   document.addEventListener("keydown", (e) => {
     // Single-character shortcut (WCAG 2.1.4): never hijack a modified keystroke (Ctrl+/ etc.).

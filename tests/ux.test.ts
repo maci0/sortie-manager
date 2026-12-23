@@ -928,3 +928,13 @@ test("a launch sortie refused gets a fresh key, and one with no answer keeps its
   expect(launch).toContain("const lost = code === null || code > 127;");
   expect(launch).toContain('if (!lost) clearSubmitKey(launchSubmit, "launch");');
 });
+
+test("totals without one answering machine stay hidden instead of reading zero", () => {
+  expect(fnBody("async function refreshGauntlet(")).toContain("box.hidden = !f.machines;");
+});
+
+test("a refused view change keeps the cleared view, and a failed save keeps the unsaved marker", () => {
+  expect(fnBody("function clearFilters(")).toContain('activeView = view.value = "";');
+  // A failed or declined save leaves the edits unsaved: only openProfile's own check hides the marker.
+  expect(fnBody("async function saveProfile(")).not.toContain('$("profile-unsaved-row").hidden = true');
+});
