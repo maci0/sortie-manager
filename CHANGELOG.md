@@ -190,6 +190,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] After a launch failed with its terminal tab closed, **Launch** works again at once. The page never saw the exit code, kept its key and said to press **Launch**, and the server refused that key for ten minutes. `sortie`'s own failure (exit 1 to 127) now frees it; a client killed by a signal still holds it, since the machine may have started (`src/server.ts`).
 - [Internal] `make demo` lists all five processes of a machine. Four of them got a new start time with every sample, so the page took them for new ones and left them out (`scripts/demo-sortie`).
 - [Internal] `make demo` answers in every terminal, for artifacts and with a machine budget. **Attach**, **Logs**, **Shell**, **Session shell**, **Kernel log** and a commit ended in a raw usage error, **Preview** and **Download** of a listed artifact answered 502, and every launch with `SORTIE_MANAGER_MAX_MACHINES` answered 503. Logs now stay open, and a shell tab says that the demo has none. The `status` of a `shell` machine is `disabled`, as `sortie` prints it (`scripts/demo-sortie`).
+- [Fixed] The fleet `/metrics` page describes `sortie_manager_machine_info` with a `# HELP` line, so `promtool check metrics` no longer rejects the page over it.
 
 ## [0.15.0] - 2026-12-23
 

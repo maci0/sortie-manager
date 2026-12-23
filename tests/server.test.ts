@@ -583,7 +583,7 @@ test("/metrics without the cookie serves only this process's series; with it, th
   expect(r.status).toBe(200);
   expect(r.headers.get("content-type")).toStartWith("text/plain; version=0.0.4");
   const body = await r.text();
-  expect(body).toMatch(/sortie_manager_machine_info\{[^}]*machine="20261211-122115"[^}]*\} 1/);
+  expect(body).toMatch(/^# HELP sortie_manager_machine_info \S.*\n# TYPE sortie_manager_machine_info gauge\nsortie_manager_machine_info\{[^}]*machine="20261211-122115"[^}]*\} 1$/m);
   expect(body).toContain('sortie_manager_scrape_up{machine="20261211-122115",repo="o/r"} 1');
   expect(body).toContain('gauntlet_tokens_total{machine="20261211-122115",repo="o/r",gen_ai_agent_name="microagent",gauntlet_review="r",gauntlet_token_type="output"} 1200');
   // The server's own RED and SSH series ride the same page, unlabelled by machine.

@@ -824,7 +824,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     reg.renderInto(self);
     let inventory = inventoryMemo?.fleet === fleet ? inventoryMemo.body : null;
     if (inventory === null) {
-      const page: Page = new Map();
+      const page: Page = new Map([["sortie_manager_machine_info", { help: "Always 1: one series per machine in the fleet, with its backend, profile and state.", type: "gauge", samples: [] }]]);
       for (const i of fleet) {
         addPage(page, "# TYPE sortie_manager_machine_info gauge\nsortie_manager_machine_info 1\n", {
           machine: i.id, backend: i.backend ?? "unknown", profile: i.profile, state: i.machine,
