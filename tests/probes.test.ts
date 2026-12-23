@@ -657,3 +657,15 @@ test("a result field named like a credential hides its value", () => {
   expect(raw).toContain("token=[redacted]");
   expect(raw).not.toContain("abc123");
 });
+
+test("the k0s probe does not list its own shell or take it for a tailscaled", async () => {
+  // sshd runs the probe as `$SHELL -c SCRIPT`, so ps shows the script text, which names both
+  // `kubelet` and `tailscaled`: three rows of it per panel, and a `tailscale: not found` card.
+  const id = "20261211-122115";
+  const script = defined(probeScript("k0s", id));
+  const ps = `cat <<'ROWS'\n  PID ELAPSED COMMAND\n  700    5000 /usr/bin/kubelet --node-ip=10.0.0.2\n  900       0 bash -c ${script}\nROWS`;
+  const cards = await runProbe("k0s", { bin: { ps, tailscale: "echo called" } });
+  const rows = cardOf(cards, "Processes");
+  expect(rows?.kind === "lines" ? rows.lines.map((l) => l.trim()) : null).toEqual(["700    5000 /usr/bin/kubelet --node-ip=10.0.0.2"]);
+  expect(cardOf(cards, "Tailscale paths")).toBeUndefined();
+});

@@ -64,8 +64,9 @@ const TAILSCALE_STATUS = [
   // `ps -eo args` is procps/BSD; BusyBox ps has no `-o` on common builds (it
   // prints usage, the grep finds nothing, the card stays empty forever), so
   // fall back to bare `ps` (same dialect split as PSLIST below, one tier less:
-  // no etimes column is needed here, only the args line).
-  "tsd=$(ps -eo args 2>/dev/null | grep '[t]ailscaled' | head -n 1); [ -n \"$tsd\" ] || tsd=$(ps 2>/dev/null | grep '[t]ailscaled' | head -n 1);",
+  // no etimes column is needed here, only the args line). `grep -v '@@'` drops the login shell
+  // running this very script, whose text names tailscaled.
+  "tsd=$(ps -eo args 2>/dev/null | grep '[t]ailscaled' | grep -v '@@' | head -n 1); [ -n \"$tsd\" ] || tsd=$(ps 2>/dev/null | grep '[t]ailscaled' | grep -v '@@' | head -n 1);",
   'if [ -n "$tsd" ]; then',
   // `ps` output is remote and untrusted: any local process can carry a tailscaled-looking args line, so the
   // beside-daemon client is trusted only when ps names an absolute daemon path and that client file is owned
@@ -123,7 +124,8 @@ export function probeScript(profile: string, id: string): string | null {
       break;
     case "k0s":
       body = [
-        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | cut -c1-${PS_ARGS_CHARS} | head -n 10;`,
+        // `grep -v '@@'`: this script's own shell names the kubelet section.
+        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | grep -v '@@' | cut -c1-${PS_ARGS_CHARS} | head -n 10;`,
         `echo @@kubelet; ${fetchCmd(KUBELET_HEALTHZ)};`,
         `echo @@datadir; ls ${K0S_DATA_DIR} 2>&1 | head -n 20;`,
         TAILSCALE_STATUS,
