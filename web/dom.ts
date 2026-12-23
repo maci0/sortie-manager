@@ -74,15 +74,15 @@ export function refocus(before: HTMLElement | null, container: ParentNode): void
 }
 
 /** The control that held focus when it was disabled, or that opened a dialog and is disabled as it closes. */
-let parked: Element | undefined;
-/** Disabling the focused control drops keyboard focus to body (WCAG 2.4.3): hand it back once the control is enabled, unless focus moved on. */
+let parked: HTMLElement | undefined;
+/** Disabling the focused control drops keyboard focus to body (WCAG 2.4.3): hand it back once the control, or its successor from a rebuild meanwhile, is enabled, unless focus moved on. */
 export function keepFocus(): void {
   new MutationObserver((records) => {
     for (const { target } of records) {
       const t = target as HTMLButtonElement;
       if (t.disabled) {
         if (t === document.activeElement) parked = t;
-      } else if (t === parked) {
+      } else if (t === parked || (t.dataset.focusKey && t.dataset.focusKey === parked?.dataset.focusKey)) {
         parked = undefined;
         if (document.activeElement === document.body) t.focus({ preventScroll: true });
       }
