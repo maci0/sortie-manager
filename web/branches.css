@@ -5,6 +5,10 @@
 .deck [role="separator"] { color: var(--hair); }
 .deck [role="separator"]:is(:hover, :focus-visible) { color: var(--route); }
 .deck [role="separator"] span { border-radius: var(--radius); }
+/* A focus ring reaches 3px past its control. What scrolls cuts it off at the edge, so leave room for it or draw it inside. */
+.machine, .machine-head { padding-inline: 3px; margin-inline: -3px; }
+.machine, .fleet-list, #lanes { scroll-padding-bottom: 3px; }
+.fleet-list:focus-visible, .activity-list button:focus-visible, .commits .sha:focus-visible { outline-offset: -2px; }
 /* Beside a terminal in a low window a resized map leaves the machine no more height than its header needs. */
 @media (max-height: 48rem) {
   .deck:has(~ .dock.open:not(.folded)) .machine { scroll-padding-top: 0; }

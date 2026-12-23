@@ -700,3 +700,12 @@ test("a release of many machines shows its question, not only the end of the ses
   expect(html).toContain('<p id="confirm-text"></p>');
   expect(readFileSync("web/branches.css", "utf8")).toContain("#confirm-text { max-height: 40dvh; overflow: auto; }");
 });
+
+test("focus rings are whole at the edges of what scrolls", () => {
+  // A ring reaches 3px past its control. The machine panel cut the side off its name and buttons, and its sticky
+  // header must cover the added strip. The list and its full-width entries have no room, so theirs lies inside.
+  const branches = readFileSync("web/branches.css", "utf8");
+  expect(branches).toContain("\n.machine, .machine-head { padding-inline: 3px; margin-inline: -3px; }");
+  expect(branches).toContain("\n.machine, .fleet-list, #lanes { scroll-padding-bottom: 3px; }");
+  expect(branches).toContain("\n.fleet-list:focus-visible, .activity-list button:focus-visible, .commits .sha:focus-visible { outline-offset: -2px; }");
+});
