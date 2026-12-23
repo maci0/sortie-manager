@@ -52,6 +52,7 @@ import { routeOf } from "./route.ts";
 import { Registry, type SshKind } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
 
+/** The session cookie is `sortie_manager_<port>`: a browser shares cookies between the ports of a host, so under one name two servers sign each other out. The bare name is accepted too, for a script that sends it. */
 const COOKIE = "sortie_manager";
 const TOKEN_BYTES = 32;
 /** Upper bound on one ssh probe; the remote scripts' own curls carry shorter deadlines. */
@@ -865,7 +866,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** True only for a valid, unexpired session cookie (Host/Origin checked separately by the caller). */
   function hasSession(req: Request): boolean {
     if (sessionExpired()) return false;
-    const c = cookieOf(req.headers.get("cookie"), COOKIE);
+    const header = req.headers.get("cookie");
+    const c = cookieOf(header, `${COOKIE}_${serverPort}`) ?? cookieOf(header, COOKIE);
     return !!c && timingSafeEqual(digestOf(c), tokenDigest);
   }
 
@@ -1115,9 +1117,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (acts && (origin === null || !originAllowed(origin))) return deny(bad("cross-origin request refused", 403), "bad origin");
     if (!acts && origin !== null && !originAllowed(origin)) return deny(bad("cross-origin request refused", 403), "bad origin");
     if (crossSiteFetch(req)) return deny(bad("cross-origin request refused", 403), "bad origin");
-    if (sessionExpired()) return deny(json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401), "no session");
-    const c = cookieOf(req.headers.get("cookie"), COOKIE);
-    if (!c || !timingSafeEqual(digestOf(c), tokenDigest)) return deny(json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401), "no session");
+    if (!hasSession(req)) return deny(json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401), "no session");
     return null;
   }
 
@@ -1840,7 +1840,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           logLine("info", "login accepted", { rid }, undefined, ts);
           return new Response(null, {
             status: 303,
-            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Max-Age=${SESSION_COOKIE_MAX_AGE_S}; Path=/`, ...secHeaders },
+            headers: { location: "/", "set-cookie": `${COOKIE}_${serverPort}=${token}; HttpOnly; SameSite=Strict; Max-Age=${SESSION_COOKIE_MAX_AGE_S}; Path=/`, ...secHeaders },
           });
         }
         if (req.method !== "GET") return finish(bad("no such endpoint", 404));

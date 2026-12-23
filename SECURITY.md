@@ -22,7 +22,7 @@ See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the
 risk-ranked model, entry points, and known gaps; this file makes no claim
 beyond that document.
 
-The session token grants shell access to every fleet machine. Never share the printed login link or `sortie_manager` cookie. Keep the port on loopback. For remote access, forward it yourself over SSH, for example.
+The session token grants shell access to every fleet machine. Never share the printed login link or `sortie_manager_<port>` cookie. Keep the port on loopback. For remote access, forward it yourself over SSH, for example.
 
 ## Reporting a vulnerability
 
