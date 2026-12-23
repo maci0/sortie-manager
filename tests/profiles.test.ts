@@ -504,6 +504,8 @@ test("listProfiles logs each silent skip form with its reason, so a missing prof
   mk(join(d, "squat"+"."+"sh"), { recursive: true });
   wf(join(d, "big"+"."+"sh"), `#!/bin/sh\n${"x".repeat(256 * 1024)}\n`);
   wf(join(d, "plain"+"."+"sh"), "echo hi\n");
+  wf(join(d, "gpu_setup.sh"), "#!/bin/sh\n");
+  wf(join(d, "README.md"), "my scripts\n");
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const listed = await listProfiles(d);
@@ -515,7 +517,9 @@ test("listProfiles logs each silent skip form with its reason, so a missing prof
   expect(byFile("big.sh")?.msg).toBe("custom profile skipped: oversize");
   expect(Number(byFile("big.sh")?.size)).toBeGreaterThan(256 * 1024);
   expect(byFile("plain.sh")?.msg).toBe("custom profile skipped: no shebang");
-  for (const o of [byFile("squat.sh"), byFile("big.sh"), byFile("plain.sh")]) expect(o?.level).toBe("warn");
+  expect(byFile("gpu_setup.sh")?.msg).toBe("custom profile skipped: names are 1-40 lowercase letters, digits and hyphens");
+  expect(byFile("README.md")).toBeUndefined();
+  for (const o of [byFile("squat.sh"), byFile("big.sh"), byFile("plain.sh"), byFile("gpu_setup.sh")]) expect(o?.level).toBe("warn");
 });
 test("custom profile skip lines carry the request rid when listed inside a request", async () => {
   const d = dir();
