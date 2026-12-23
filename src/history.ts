@@ -72,8 +72,8 @@ export function historyConfig(file: string | undefined, watch: string | undefine
   // with `O_NOFOLLOW` and refuses it ELOOP only after `Bun.serve` has bound:
   // refuse it here, at loadConfig naming the variable, like the directory
   // case below — `lstatSync` never follows, so the link itself is refused
-  // even when its target is a private regular file.
-  if (st !== undefined && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a symlink");
+  // even when its target is a private regular file or does not exist.
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a symlink");
   if (st !== undefined && !st.isFile()) {
     throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a directory");
   }

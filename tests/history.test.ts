@@ -601,6 +601,9 @@ test("history rejects invalid filters and private file violations", () => {
     writeFileSync(linkTarget, "", { mode: 0o600 });
     symlinkSync(linkTarget, join(dir, "linked.db"));
     expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "linked.db") })).toThrow(/SORTIE_MANAGER_HISTORY must name a regular file, not a symlink/);
+    // A dangling link too: its target is absent to `statSync`, but the open refuses it ELOOP all the same.
+    symlinkSync(join(dir, "absent.db"), join(dir, "dangling.db"));
+    expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "dangling.db") })).toThrow(/SORTIE_MANAGER_HISTORY must name a regular file, not a symlink/);
     expect(loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "ok.db") }).history?.file).toBe(join(dir, "ok.db"));
     for (const params of [{ metric: "cpu FROM elsewhere" }, { range: "constructor" }, { ids: "invalid" }, { workload: "worker" }]) {
       expect(parseHistoryQuery(new URLSearchParams({ ids: a, ...params }))).toBeNull();
