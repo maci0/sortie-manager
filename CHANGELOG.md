@@ -189,6 +189,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine missing from the fleet because `sortie` cannot read its session file is no longer missing without a reason. This happens when a newer `sortie` wrote the file, or when it was cut short. A line above the machine list names the session and the cause for as long as it lasts, the log names them once, and `GET /api/sessions` has them in `warnings` (`src/sortie.ts`, `src/server.ts`, `web/app.ts`).
 - [Fixed] Preflight shows sortie's hint about a missing GitHub token in full: `no GitHub token: set GH_TOKEN or run gh auth login`. Redaction took `set` for the token.
 - [Fixed] A queued launch shows what `sortie` warned about, in the provisioning queue and in the log. When GitHub refuses a deploy key, a Grok machine loses its access to the repository an hour after boot, and only a launch in a terminal said so (`src/server.ts`, `src/provisioning.ts`).
+- [Fixed] **Clone** of a machine that runs a script asks you to pick the script. sortie lists every script as `custom`, so the form said that "custom is no longer offered", or silently chose a saved script that happens to be named `custom`.
+- [Fixed] The **Checkout** of a session registered with `sortie session import` reads `n/a`. Such a session has no local path, and the value was empty.
 
 ## [0.15.0] - 2026-12-23
 
