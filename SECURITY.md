@@ -150,7 +150,7 @@ moving to a current release. There is no backport promise.
   most 18,433 held (`src/spawn.ts`); the desktop pipe pauses on socket
   backpressure and a reader that never drains is torn down after 30 s
   (`wsDesktopSend`/`DESKTOP_STALL_MS` in `src/desktopws.ts`); a backpressured
-  terminal send pauses and arms the same 30 s bound (`termStall`/`TERM_STALL_MS`
+  terminal send arms the same 30 s bound (`termStall`/`TERM_STALL_MS`
   in `src/desktopws.ts`, cleared on drain/close/exit/stop) so a non-draining
   reader cannot pin its stream slot for the socket's life, and every collector
   `awk` leg redirects `</dev/null` (`collectorScript`, `src/stats.ts`) so an
