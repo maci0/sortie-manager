@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { getuid } from "node:process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInRequest } from "../src/requestctx.ts";
@@ -143,23 +143,36 @@ test("listProfiles returns every profile in name order past the read-pool width"
   expect(listed.map((p) => p.script)).toEqual(names.map((n) => `#!/bin/sh\necho ${n}\n`));
 });
 
-test("listProfiles tolerates a profile deleted after the directory read", async () => {
+test("listProfiles skips a profile deleted after the directory read, silently", async () => {
   const d = dir();
-  await saveProfile(d, "gone", "#!/bin/sh\necho hi\n");
   await saveProfile(d, "kept", "#!/bin/sh\necho kept\n");
-  // Delete between readdir and read is the race; drive it deterministically by
-  // interposing many saves/deletes of another name while listing.
+  // A dangling link answers like a file deleted mid-list: named by readdir, ENOENT from stat.
+  symlinkSync("deleted.sh", join(d, "gone.sh"));
+  const cap = captureStderr();
+  try {
+    expect((await listProfiles(d)).map((p) => p.name)).toEqual(["kept"]);
+  } finally {
+    cap.restore();
+  }
+  expect(cap.lines).toEqual([]);
+});
+
+test("listProfiles reads whole scripts while a profile is being overwritten", async () => {
+  const d = dir();
+  await saveProfile(d, "busy", "#!/bin/sh\necho hi\n");
+  await saveProfile(d, "kept", "#!/bin/sh\necho kept\n");
   const jobs: Promise<unknown>[] = [];
   for (let i = 0; i < 10; i++) {
     jobs.push(listProfiles(d));
-    jobs.push(saveProfile(d, "gone", `#!/bin/sh\necho v${i}\n`).catch(() => {}));
+    jobs.push(saveProfile(d, "busy", `#!/bin/sh\necho v${i}\n`));
   }
-  const listed = await Promise.all(jobs);
-  // Exactly the 10 list results assert; a non-array (a rejected list) fails here
-  // instead of being silently skipped by a conditional assertion.
-  const lists = listed.filter((l): l is CustomProfile[] => Array.isArray(l));
+  const lists = (await Promise.all(jobs)).filter((l): l is CustomProfile[] => Array.isArray(l));
   expect(lists).toHaveLength(10);
-  for (const l of lists) expect(l.every((p) => p.script.startsWith("#!"))).toBe(true);
+  // The rename is atomic: the name never goes missing and no read is torn.
+  for (const l of lists) {
+    expect(l.map((p) => p.name)).toEqual(["busy", "kept"]);
+    expect(defined(l[0]).script).toMatch(/^#!\/bin\/sh\necho (hi|v\d)\n$/);
+  }
 });
 
 test("saveProfile overwrite preserves the prior version in .trash for rename-back restore", async () => {
