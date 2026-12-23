@@ -192,6 +192,9 @@ def assert_presented_canvas(page: Page, host_name: str) -> None:
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
+# For a step that waits on sortie or a machine: the server gives one SSH answer 60 s, while
+# the defaults (5 s to expect, 10 s to act) fit what the page does by itself.
+ANSWER_MS = 60_000
 
 
 def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) -> None:
@@ -199,7 +202,8 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         page.screenshot(path=output / f"{name}.png", animations="disabled")
 
     assert page.request.get(base + "/api/sessions").status == 401
-    page.goto(f"{base}/login#{token}")
+    with page.expect_response("**/api/sessions", timeout=ANSWER_MS):  # after the first request built the page
+        page.goto(f"{base}/login#{token}")
     expect(page).to_have_url(base + "/")
     expect(page.locator("#fleet .pick")).to_have_count(6)
     expect(page.locator("#dashboard svg")).to_have_count(2)
@@ -210,15 +214,14 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#visible-count")).to_have_text("6")
     expect(page.locator("#sync-time")).to_contain_text("Updated")
     bars = page.locator("#lanes .bar-meter > span")
-    # Rates come from one journal probe per machine, which the server gives 60 s, not the default 5.
-    expect(bars).to_have_count(6, timeout=60_000)
+    expect(bars).to_have_count(6, timeout=ANSWER_MS)
     assert bars.evaluate_all("els => Math.max(...els.map(el => parseFloat(el.style.width))) === 100")
     tiles.first.hover()
     expect(page.locator("#lanes path.highlight")).to_have_count(1)
     page.mouse.move(0, 0)
-    with page.expect_response("**/api/sessions"):
+    with page.expect_response("**/api/sessions", timeout=ANSWER_MS), page.expect_request("**/api/sessions"):
         page.get_by_role("button", name="Refresh fleet").click()
-    expect(page.locator("#refresh-fleet")).to_be_enabled()
+    expect(page.locator("#refresh-fleet")).to_be_enabled(timeout=ANSWER_MS)
     capture("01-fleet")
     sidebar = page.locator(".fleet")
     machine_toggle = page.get_by_role("button", name=re.compile(r"^(Show|Hide) Machines panel$"))
@@ -322,7 +325,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         expect(page.locator("#topo-live")).to_contain_text("ledger")
         host.press("Enter")
         expect(page.locator("#machine-title")).to_contain_text("ledger")
-        expect(page.locator("#v-mem")).to_contain_text("GiB")
+        expect(page.locator("#v-mem")).to_contain_text("GiB", timeout=ANSWER_MS)
         assert_presented_canvas(page, "scope")
         page.locator("#back-to-summary").click()
         expect(host).to_be_focused()
@@ -429,14 +432,15 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.locator("#fleet .pick").press("Enter")
     expect(page.locator("#machine-title")).to_be_focused()
     expect(page.locator("#machine-title")).to_be_in_viewport()
-    expect(page.locator("#v-mem")).to_contain_text("GiB")
+    expect(page.locator("#v-mem")).to_contain_text("GiB", timeout=ANSWER_MS)
     page.locator("#machine").evaluate("el => el.scrollIntoView({behavior: 'instant', block: 'start'})")
     capture("09-mobile-detail")
     expect(page.locator("#run-card .kpi")).to_have_count(8)
     expect(page.locator("#run-traces .kpi-value")).to_have_text(["1", "2", "1"])
-    run = page.request.get(base + "/api/gauntlet?ids=20261101-090000").json()["machines"]["20261101-090000"]
+    run = page.request.get(base + "/api/gauntlet?ids=20261101-090000", timeout=ANSWER_MS).json()["machines"]["20261101-090000"]
     rate = run["live"] if run["live"] is not None else run["tokPerS"]
-    expect(page.locator("#run-card .kpi-value").first).to_have_text(str(int(rate + 0.5)))
+    # The rate may have changed since the page last asked, and it asks once a minute.
+    expect(page.locator("#run-card .kpi-value").first).to_have_text(str(int(rate + 0.5)), timeout=2 * ANSWER_MS)
     page.locator("#run-card").screenshot(path=output / "10-mobile-metrics.png")
     for width in (320, 390):
         page.set_viewport_size({"width": width, "height": 844})
@@ -455,7 +459,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.set_viewport_size({"width": 1440, "height": 960})
     page.locator("#fleet .pick").click()
     expect(page.locator("#machine-title")).to_contain_text("ledger")
-    expect(page.locator("#v-mem")).to_contain_text("GiB")
+    expect(page.locator("#v-mem")).to_contain_text("GiB", timeout=ANSWER_MS)
     page.locator("#jump-telemetry").click()
     expect(page.locator("#telemetry-title")).to_be_focused()
     expect(page.locator("#telemetry-title")).to_be_in_viewport()
@@ -464,15 +468,15 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#fleet-filter")).to_have_value("acme/ledger")
     page.locator("#fleet .pick").click()
     page.get_by_text("Job timeline", exact=True).click()
-    expect(page.locator("#job-timeline-results")).to_contain_text("started")
+    expect(page.locator("#job-timeline-results")).to_contain_text("started", timeout=ANSWER_MS)
 
     page.get_by_role("button", name="Open artifacts for ledger", exact=True).click()
     artifacts = page.get_by_role("dialog", name="Session artifacts")
-    expect(artifacts.get_by_label("File")).to_have_value("report.txt")
+    expect(artifacts.get_by_label("File")).to_have_value("report.txt", timeout=ANSWER_MS)
     artifacts.get_by_role("button", name="Preview text").click()
-    expect(page.locator("#artifact-preview")).to_have_text("fixture report ok")
+    expect(page.locator("#artifact-preview")).to_have_text("fixture report ok", timeout=ANSWER_MS)
     capture("03-artifact")
-    with page.expect_download() as received:
+    with page.expect_download(timeout=ANSWER_MS) as received:
         artifacts.get_by_role("button", name="Download").click()
     download = received.value
     assert download.suggested_filename == "report.txt"
@@ -494,10 +498,10 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#launch-attach")).to_be_disabled()
     launch.get_by_role("button", name="Launch", exact=True).click()
     queue = page.get_by_role("dialog", name="Provisioning queue")
-    expect(queue.get_by_text("0 queued, 0 running, 2 started, 0 failed, 0 cancelled")).to_be_visible()
+    expect(queue.get_by_text("0 queued, 0 running, 2 started, 0 failed, 0 cancelled")).to_be_visible(timeout=ANSWER_MS)
     capture("04-provisioning")
 
-    sessions = page.request.get(base + "/api/sessions").json()
+    sessions = page.request.get(base + "/api/sessions", timeout=ANSWER_MS).json()
     for n, item in enumerate(sessions["items"], 1):
         item.update(profile="blender", name=f"render-{n:02}", machine="running")
         started, total = [(0, 25), (8, 10), (12, 25), (16, 25), (24, 40), (0, 0)][n - 1]
@@ -514,7 +518,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.get_by_text("60 / 125", exact=True)).to_be_visible(timeout=30000)
     expect(farm.get_by_text("Frame range n/a")).to_have_count(1)
     workers = page.get_by_label("Render workers", exact=True)
-    workers.select_option("Waiting for first frame")
+    workers.select_option("Waiting for first frame", timeout=30000)  # disabled until the first scan ends
     expect(farm.locator("tbody tr:visible")).to_have_count(1)
     expect(farm.locator("tbody tr:visible")).to_contain_text("render-01")
     workers.select_option("No frame range")
@@ -551,7 +555,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(farm.locator("th[aria-sort=ascending]")).to_contain_text("CPU")
     farm.get_by_role("button", name="Sort by CPU, ascending", exact=True).click()
     expect(farm.locator("tbody tr").first).to_contain_text("render-06")
-    page.get_by_role("button", name="Refresh readings").click()
+    page.get_by_role("button", name="Refresh readings").click(timeout=30000)  # disabled while a scan runs
     expect(page.locator('svg[aria-label^="CPU averages by scan"]')).to_be_visible(timeout=30000)
     expect(page.locator('svg[aria-label^="GPU averages by scan"]')).to_have_count(0)
     map_toggle.click()
@@ -885,7 +889,7 @@ def main() -> None:
                 assert server.stdout is not None
                 with selectors.DefaultSelector() as ready:
                     ready.register(server.stdout, selectors.EVENT_READ)
-                    if not ready.select(timeout=20):
+                    if not ready.select(timeout=120):
                         raise RuntimeError("Fixture server did not become ready")
                 port = server.stdout.readline().strip()
                 if not port.isdecimal():
