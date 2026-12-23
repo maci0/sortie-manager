@@ -12,6 +12,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Gauntlet totals are hidden when no machine answered, instead of reading zero. The telemetry line says so each time the chart fails to load, not only the first. **Clear filters** followed by a refused view change keeps the cleared view. A failed or declined profile save keeps the unsaved-edits marker. A topology tip no longer reappears after the pointer left (`web/app.ts`).
 - [Fixed] A machine you pick while its launch is still finishing, or while the page is still loading, stays picked and the launch attaches to it. It was deselected instead. If several machines appeared during the launch, the page asks you to pick yours rather than attaching to the first (`web/app.ts`).
 - [Fixed] Opening **Launch** after a launch no longer keeps the last session name, arguments and copy count, and **Clone** starts at one copy with no lifetime. `sortie` refuses a session name twice, and a clone could start as many machines as the last draft asked for (`web/app.ts`).
+- [Fixed] Enter in a confirmation acts only on the focused button. After a click on the text it ran the action, so Enter could release a machine although **Cancel** is the default (`web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 

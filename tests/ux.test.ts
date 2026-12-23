@@ -956,3 +956,9 @@ test("a refused view change keeps the cleared view, and a failed save keeps the 
   // A failed or declined save leaves the edits unsaved: only openProfile's own check hides the marker.
   expect(fnBody("async function saveProfile(")).not.toContain('$("profile-unsaved-row").hidden = true');
 });
+
+test("Enter confirms only on the focused button, never from the text of a confirm", () => {
+  // Clicking the text focuses the dialog; its Enter shortcut then ran the release that Cancel guards.
+  for (const id of ["launch", "profiles", "doctor"]) expect(app).toContain(`bindDialogKey($<HTMLDialogElement>("${id}")`);
+  expect(app).not.toContain('bindDialogKey($<HTMLDialogElement>("confirm")');
+});

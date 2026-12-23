@@ -3231,7 +3231,6 @@ async function boot() {
   bindDialogKey($<HTMLDialogElement>("launch"), "launch-go");
   bindDialogKey($<HTMLDialogElement>("profiles"), "profile-save");
   bindDialogKey($<HTMLDialogElement>("doctor"), "doctor-run");
-  bindDialogKey($<HTMLDialogElement>("confirm"), "confirm-ok");
   $("back-to-summary").onclick = async () => {
     const pending = deselect();
     const before = document.activeElement;
