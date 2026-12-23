@@ -773,6 +773,8 @@ function groupOf(i: Item): string {
 
 /** Bumped per poll: a slow earlier `sessions`/`gauntlet` answer must not overwrite a newer one once it lands. */
 let fleetGen = 0;
+/** Poll whose answer is on screen. An older one still paints until a newer one lands: a launch looks for its machine in its own answer. */
+let fleetShown = 0;
 let gauntletGen = 0;
 /** Set when boot's meta fetch fails: the startup-failed line owns #fleet-count, so fleet polls stop writing it. */
 let bootFailed = false;
@@ -792,7 +794,8 @@ async function refreshFleet(withStats = false) {
     // below, and announce "0 machines" for a server that answered garbage.
     if (!Array.isArray(body.items)) throw new ApiError("sessions: response has no items array", "protocol");
     const fresh = body.items;
-    if (gen !== fleetGen) return;
+    if (gen < fleetShown) return;
+    fleetShown = gen;
     was = current(); // read as the answer lands: the pick may have moved since the request
     items = fresh;
     // NFC-folded (see `queried`): one option per profile, not per spelling.

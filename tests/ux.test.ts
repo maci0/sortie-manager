@@ -909,9 +909,11 @@ test("an action that ends after the pick moved names its machine and leaves the 
   expect(act).toContain("`Pulled ${r.refs.length} refs from ${shortName(i)}: ");
   expect(act.slice(act.indexOf('case "pull": {'), act.indexOf('case "release"'))).not.toContain("if (selected === i.id) setStatus(");
   expect(fnBody("async function endProcess(")).toContain("`Sent SIGTERM to ${comm} (pid ${pid}) on ${shortName(i)}`");
+  // An answer older than one already shown is dropped, one merely overtaken by a newer question is not:
+  // a launch picks its machine out of its own list, and a poll starting meanwhile used to discard it.
   // The toast for a machine that left names the pick as the answer lands, not as the request went out.
   const refresh = fnBody("async function refreshFleet(");
-  expect(refresh.indexOf("was = current()")).toBeGreaterThan(refresh.indexOf("if (gen !== fleetGen) return;"));
+  expect(refresh.indexOf("was = current()")).toBeGreaterThan(refresh.indexOf("if (gen < fleetShown) return;"));
   expect(refresh.indexOf("was = current()")).toBeLessThan(refresh.indexOf("items = fresh;"));
 });
 
