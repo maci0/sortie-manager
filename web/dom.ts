@@ -3,6 +3,30 @@ import { pctOf } from "../pct.ts";
 /** Locale-aware numeric comparator shared by fleet sorting (`dashboard.ts` breakdown ties keep it here so `resources.ts`/`lanes.ts` need no dashboard import for sorting). */
 export const natural: (a: string, b: string) => number = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
+/** `text` without one final period, for error text whose caller adds its own; an ellipsis stays. */
+export const dropPeriod = (text: string): string => text.replace(/(?<!\.)\.$/, "");
+
+/** `text` with no-break spaces inside each comma-separated item, so it wraps only after a comma. */
+export const keepItems = (text: string): string => text.replace(/(?<!,) /g, "\u00a0");
+
+/** The class that dims `text` when it is a missing reading. */
+export const missing = (text: string): string => text === "n/a" ? "missing" : "";
+
+/** A numeric table cell. */
+export const num = (text: string): HTMLElement => el("td", { className: `num ${missing(text)}` }, text);
+
+/** A fact value. */
+export const dd = (text: string): HTMLElement => el("dd", { className: missing(text) }, text);
+
+/** Fills the body of table `id` with `rows`, or one dim n/a cell across every header column. */
+export function fillRows(id: string, rows: HTMLElement[]): void {
+  const table = byId(id);
+  table.querySelector("tbody")?.replaceChildren(...(rows.length ? rows : [el("tr", {}, el("td", { className: "hint", colSpan: table.querySelectorAll("th").length }, "n/a"))]));
+}
+
+/** Whether every line is a `ps` row: pid, seconds, command. */
+export const isProcessList = (lines: string[]): boolean => lines.every((l) => /^\s*\d+\s+\d+\s/.test(l));
+
 /** The element with id `id`, typed as `T` (the cast is unverifiable: the page markup is the contract). Throws when absent — every caller names an id its own markup just inserted. */
 export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -127,8 +151,10 @@ export function remoteText<E extends HTMLElement>(e: E, label?: string): E {
 }
 
 /** Install a lazy view's styles once when its module loads. */
+const adopted = new Set<string>();
 export function adoptStyles(css: string): void {
-  if (typeof document === "undefined" || !("adoptedStyleSheets" in document)) return;
+  if (typeof document === "undefined" || !("adoptedStyleSheets" in document) || adopted.has(css)) return;
+  adopted.add(css);
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(css);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];

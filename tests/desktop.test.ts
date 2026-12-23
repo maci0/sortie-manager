@@ -160,7 +160,7 @@ test("desktop script connects through python3 where bash is absent, and fails cl
   }
   for (const pid of readdirSync("/proc")) {
     if (!/^\d+$/.test(pid)) continue;
-    let cmd = "";
+    let cmd: string;
     try { cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { continue; }
     if (/vnc[\s\S]*-rfbport/.test(cmd)) {
       console.error(`SKIP desktop python3-fallback: host already runs a VNC server (pid ${pid}); its cmdline would win discovery over the fake`);

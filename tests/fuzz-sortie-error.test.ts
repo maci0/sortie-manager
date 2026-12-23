@@ -73,7 +73,7 @@ test("fuzz: parseSortieError never throws, keeps kind/message lone-surrogate-fre
     try {
       r = parseSortieError(stderr, exitCode);
     } catch (e) {
-      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\nstderr:\n${JSON.stringify(stderr.slice(0, 500))}`);
+      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\nstderr:\n${JSON.stringify(stderr.slice(0, 500))}`, { cause: e });
     }
     const where = `iter ${i} seed ${SEED}`;
     expect(r.ok, `${where} ok`).toBe(false);

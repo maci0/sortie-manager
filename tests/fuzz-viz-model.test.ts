@@ -72,7 +72,7 @@ test("fuzz: layout of a finite scene at a finite size places finite plates, pick
     try {
       L = layout({ machines: items, selected: null, activity: null }, w, h);
     } catch (e) {
-      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     const uniqueIds = new Set(items.map((m) => m.id));
     expect(L.machines.size, `${where} every unique id placed`).toBe(uniqueIds.size);
@@ -128,11 +128,11 @@ test("fuzz: layout of a finite scene at a finite size places finite plates, pick
     // Hostile sizes must not throw (geometry may leave the canvas; the draw
     // guards on measured sizes, and a throw here would take the frame down).
     const hw = fuzzNum(rand), hh = fuzzNum(rand);
-    let hostile: ReturnType<typeof layout> | null = null;
+    let hostile: ReturnType<typeof layout>;
     try {
       hostile = layout({ machines: items, selected: null, activity: null }, hw, hh);
     } catch (e) {
-      throw new Error(`${where} hostile ${String(hw)}x${String(hh)} threw: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`${where} hostile ${String(hw)}x${String(hh)} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     expect(hostile.machines.size, `${where} hostile still places every id`).toBe(uniqueIds.size);
     expect(pickMachine(hostile, 0, 0) === null || hostile.machines.has(pickMachine(hostile, 0, 0) as string), `${where} hostile pick`).toBe(true);
@@ -146,11 +146,11 @@ test("fuzz: link curves clamp steps, stay finite for finite endpoints, and hit b
     const b = { x: fuzzNum(rand), y: fuzzNum(rand) };
     const steps = fuzzPick(rand, [0, 1, 2, 3, 4, -1, -100, 2.7, 0.5, NaN, Infinity, -Infinity, 5, 8] as const);
     const where = `iter ${i} seed ${SEED} a ${JSON.stringify(a)} b ${JSON.stringify(b)} steps ${String(steps)}`;
-    let pts: { x: number; y: number }[] = [];
+    let pts: { x: number; y: number }[];
     try {
       pts = link(a, b, steps);
     } catch (e) {
-      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     const wantN = Number.isFinite(steps) ? Math.min(1_000_000, Math.max(1, Math.floor(steps))) : 1;
     expect(pts.length, `${where} clamped count`).toBe(wantN + 1);
@@ -285,11 +285,11 @@ test("fuzz: diffFleet names only real changes, NFC-folded ids count once, no eve
     const prev = rand() < 0.15 ? null : Array.from({ length: Math.floor(rand() * 5) }, () => fuzzEntry(rand, fuzzPick(rand, IDS)));
     const cur = Array.from({ length: Math.floor(rand() * 5) }, () => fuzzEntry(rand, fuzzPick(rand, IDS)));
     const where = `iter ${i} seed ${SEED} prev ${JSON.stringify(prev)} cur ${JSON.stringify(cur)}`;
-    let events: ReturnType<typeof diffFleet> = [];
+    let events: ReturnType<typeof diffFleet>;
     try {
       events = diffFleet(prev, cur);
     } catch (e) {
-      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     if (prev === null) {
       expect(events.length, `${where} first poll silent`).toBe(0);
@@ -360,11 +360,11 @@ test("fuzz: troubles survives hostile health readings and only fires on real thr
     const oom = numOrNull();
     const prevOom = numOrNull();
     const where = `iter ${i} seed ${SEED} fs ${JSON.stringify(fs)} psi ${String(psi)} oom ${String(oom)} prev ${String(prevOom)}`;
-    let out: Map<string, string> = new Map();
+    let out: Map<string, string>;
     try {
       out = troubles({ fs, psiMemory: psi, oomKills: oom }, prevOom);
     } catch (e) {
-      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     for (const [key, msg] of out) {
       expect(typeof key === "string" && key.length > 0, `${where} key`).toBe(true);

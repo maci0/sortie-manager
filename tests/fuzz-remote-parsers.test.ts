@@ -99,7 +99,7 @@ test("fuzz: gauntlet journal parser never throws, poisons totals, or pollutes pr
     try {
       out = parseJournal(input);
     } catch (e) {
-      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${input}`);
+      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${input}`, { cause: e });
     }
     if (out !== null && !("error" in out)) assertRunStats(out, `iter ${i}`);
     // Pair: aggregate of the parsed stats must satisfy the same invariants.
@@ -107,7 +107,7 @@ test("fuzz: gauntlet journal parser never throws, poisons totals, or pollutes pr
       try {
         assertRunStats({ ...aggregate([out, out]), started: out.started, tokPerAgentS: null } as RunStats, `iter ${i} aggregate`);
       } catch (e) {
-        throw new Error(`iter ${i} aggregate failed: ${e}\ninput:\n${input}`);
+        throw new Error(`iter ${i} aggregate failed: ${e}\ninput:\n${input}`, { cause: e });
       }
     }
     assertNoPollution(`iter ${i}`);
@@ -204,7 +204,7 @@ test("fuzz: probe card parser never throws and only emits string rows", () => {
     try {
       cards = parseProbe(profile, out);
     } catch (e) {
-      throw new Error(`iter ${i} seed ${SEED} profile ${profile} threw: ${e}\ninput:\n${out}`);
+      throw new Error(`iter ${i} seed ${SEED} profile ${profile} threw: ${e}\ninput:\n${out}`, { cause: e });
     }
     assertCards(cards, `iter ${i} ${profile}`);
     assertNoPollution(`iter ${i}`);
@@ -264,7 +264,7 @@ test("fuzz: telemetry frame parser never throws and keeps every counter finite",
       const f2 = splitFrames(second).frames[0];
       sample2 = f2 ? parseSample(f2, sample1, 4) : null;
     } catch (e) {
-      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${text}`);
+      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${text}`, { cause: e });
     }
     // Pair assertion across the parse boundary: in-process sample and its wire form agree.
     if (sample2) {
@@ -345,7 +345,7 @@ test("fuzz: Prometheus page merge never throws, never pollutes, and renders pars
       counterSum(text, "gauntlet_tokens_total", { gauntlet_token_type: "output" });
       counterSum(text, "x", {});
     } catch (e) {
-      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${text}`);
+      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${text}`, { cause: e });
     }
     const rendered = render(page);
     // Pair assertion: rendered output re-parses to itself (no invalid line escapes the merge).
@@ -446,7 +446,7 @@ test("fuzz: text cuts never split a cluster or pair, never exceed the limit, and
       expect(!joined || s.trim().endsWith(joined), `${where} lastLines is a suffix`).toBe(true);
     } catch (e) {
       if (e instanceof Error && e.message.startsWith("expect")) throw e;
-      throw new Error(`${where} threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`, { cause: e });
     }
     assertNoPollution(`iter ${i}`);
   }

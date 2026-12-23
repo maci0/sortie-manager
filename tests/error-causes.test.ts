@@ -190,7 +190,9 @@ test("nomad per-read timeout, paseo tunnel probe log, and components bound name 
   const server = readFileSync("src/server.ts", "utf8");
   expect(server).toContain('"paseo tunnel probe unparseable"');
   expect(server).toContain("const COMPONENTS_TIMEOUT_MS = 10 * 60_000");
-  expect(server).toContain('"components", false, undefined, COMPONENTS_TIMEOUT_MS');
+  expect(server).toContain('"components", undefined, COMPONENTS_TIMEOUT_MS');
+  expect(server).toContain("const PULL_TIMEOUT_MS = 20 * 60_000");
+  expect(server).toContain('{ logFailure: true, timeoutMs: PULL_TIMEOUT_MS }');
 });
 
 // A tmp-handle finally close used to replace a failed profile write/sync

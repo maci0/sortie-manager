@@ -79,7 +79,7 @@ test("fuzz: parsePresets accepts only valid stored lists, byte-stable across the
     try {
       list = parsePresets(raw);
     } catch (e) {
-      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${raw.slice(0, 500)}`);
+      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${raw.slice(0, 500)}`, { cause: e });
     }
     assertStoredList(list, `iter ${i}`);
     // No prototype pollution through a hostile name or extra form key.

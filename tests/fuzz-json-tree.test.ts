@@ -132,6 +132,7 @@ test("fuzz: JSON tree cleaners never throw, keep __proto__ as data, and hold the
 		} catch (e) {
 			throw new Error(
 				`${where} threw: ${e instanceof Error ? e.message : String(e)}`,
+				{ cause: e },
 			);
 		}
 		const proto = Object.prototype as Record<string, unknown>;
@@ -202,6 +203,7 @@ test("fuzz: deeply nested documents (arrays and objects) survive every cleaner w
 			} catch (e) {
 				throw new Error(
 					`${where} threw: ${e instanceof Error ? e.message : String(e)}`,
+					{ cause: e },
 				);
 			}
 			assertNoLone(out, `${where} lone-free`);

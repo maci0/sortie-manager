@@ -29,9 +29,8 @@ import { closeSync, constants, fsyncSync, openSync, readFileSync, utimesSync, wr
 import { codepoint } from "../codepoint.ts";
 import { expandSeparator, rawArgv, suggestedFlag } from "../src/argv.ts";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const root = join(import.meta.dir, "..");
 // Explicit UTF-8, fatal and BOM-tolerant like every other JSON boundary here
 // (`src/nomad.ts`, `src/server.ts` version reads): `readFileSync(..., "utf8")` kept a
 // BOM as U+FEFF so `JSON.parse` died on an editor-saved package.json, and silently
@@ -156,12 +155,12 @@ const purl = (name: string, version: string) => `pkg:npm/${name.replace("@", "%4
 // the whole inventory rather than emit a non-conforming hash.
 function sha512Hex(integrity: string): string {
   const b64 = integrity.slice(7);
-  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const bytes = Uint8Array.fromBase64(b64, { lastChunkHandling: "strict" });
   if (bytes.length !== 64) {
     cliWrite(2, `sbom: sha512 integrity for a locked package decodes to ${bytes.length} bytes, expected 64; lockfile shape changed, refusing to emit a partial inventory\n`);
     process.exit(1);
   }
-  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return bytes.toHex();
 }
 
 // A license string that is no SPDX id (`UNLICENSED`, `NOASSERTION`)
@@ -186,26 +185,24 @@ interface Component {
 }
 
 const components: Component[] = [];
-let pkgLines = 0;
-// Dev-only reachability over the locked dependency graph: seed with
-// the direct devDependencies and walk each locked package's declared
-// dependencies, so a transitive reachable only through dev tooling
-// (Biome/TypeScript platform binaries, type-only packages) still
-// carries the `development` scope instead of reading as required.
-// The graph comes from the `dependencies` each lock entry echoes;
-// an alias target keeps its own entry and scope.
+const lock = Bun.JSONC.parse(read("bun.lock")) as { packages?: Record<string, unknown> };
+const lockEntries = lock && typeof lock === "object" && lock.packages && typeof lock.packages === "object" && !Array.isArray(lock.packages)
+  ? Object.entries(lock.packages)
+  : [];
+const pkgLines = lockEntries.length;
 const devOnly = new Set<string>();
 {
   const graph = new Map<string, string[]>();
-  // `\r?\n`: a CRLF checkout (editor on Windows before eol=lf lands) would
-  // glue `\r` onto every lock entry and refuse a well-formed lockfile.
-  for (const line of read("bun.lock").split(/\r?\n/)) {
-    const gm = /^ {4}"([^"]+)": \[/.exec(line);
-    if (!gm) continue;
-    const depNames = [...line.matchAll(/"(?:optionalD|d)ependencies": \{([^}]*)\}/g)].flatMap((dm) =>
-      [...(dm[1] ?? "").matchAll(/"([^"]+)":/g)].map((nm) => nm[1] ?? "")
-    );
-    graph.set(gm[1] ?? "", depNames);
+  for (const [key, entry] of lockEntries) {
+    if (!Array.isArray(entry)) continue;
+    const meta = entry[2];
+    const depNames: string[] = [];
+    if (meta && typeof meta === "object") {
+      const m = meta as { dependencies?: Record<string, unknown>; optionalDependencies?: Record<string, unknown> };
+      if (m.dependencies && typeof m.dependencies === "object") depNames.push(...Object.keys(m.dependencies));
+      if (m.optionalDependencies && typeof m.optionalDependencies === "object") depNames.push(...Object.keys(m.optionalDependencies));
+    }
+    graph.set(key, depNames);
   }
   const queue = [...devDirect].filter((n) => graph.has(n));
   const seen = new Set(queue);
@@ -220,15 +217,14 @@ const devOnly = new Set<string>();
   }
   for (const name of seen) if (!Object.hasOwn(pkg.dependencies ?? {}, name)) devOnly.add(name);
 }
-for (const line of read("bun.lock").split(/\r?\n/)) {
-  // Count every package entry before the integrity shape is tested, so a
-  // lockfile-format change that drops the sha512 shape fails here (naming
-  // the mismatch) instead of emitting a plausible SBOM with silently
-  // missing components and exit 0.
-  if (/^ {4}"[^"]+": \[/.test(line)) pkgLines++;
-  const m = /^ {4}"([^"]+)": \["([^"]+@[^"]+)", .*?, "(sha512-[^"]+)"\]/.exec(line);
-  if (!m) continue;
-  const [, key = "", resolved = "", integrity = ""] = m;
+for (const [key, entry] of lockEntries) {
+  // Validate tuple shape and integrity for every package entry so a
+  // lockfile-format change fails here (naming the mismatch) instead of
+  // emitting a plausible SBOM with silently missing components and exit 0.
+  if (!Array.isArray(entry)) continue;
+  const resolved = typeof entry[0] === "string" ? entry[0] : "";
+  const integrity = typeof entry[3] === "string" ? entry[3] : "";
+  if (!resolved.includes("@") || !integrity.startsWith("sha512-")) continue;
   const at = resolved.lastIndexOf("@");
   const rName = resolved.slice(0, at);
   const lic = licenseFor(key);

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { dd, dropPeriod, fillRows, isProcessList, num } from "../web/dom.ts";
 
 // Goal: pin the friction fixes from the UX pass so a rebuild cannot silently
 // reintroduce them. Static source pins (the harness has no DOM), in the style
@@ -38,7 +39,19 @@ test("boot fetches meta in parallel with the first fleet paint, not before it", 
   expect(boot).toContain("const metaReady = (async");
   expect(boot.indexOf("bootMeta = metaReady")).toBeGreaterThan(boot.indexOf("const metaReady = (async"));
   expect(boot.indexOf("await refreshFleet()")).toBeLessThan(boot.indexOf("await metaReady"));
-  expect(app).toContain(`meta ? \`\${items.length} machine`);
+  expect(app).toContain('${meta ? ` · v${meta.version}` : ""}`');
+});
+
+test("the fleet count gains its version whichever of meta and the first fleet read lands last", () => {
+  // One writer. Before a fleet has loaded it leaves "reading the fleet" alone, and after a failed boot the startup-failed line.
+  expect(app).toContain('function showFleetCount() {\n  if (fleetLoaded && !bootFailed) $("fleet-count").textContent = `${items.length} machine');
+  expect(app.split("showFleetCount();")).toHaveLength(3);
+  // Meta first: the fleet read writes the line, after it marks the fleet loaded.
+  const read = app.slice(app.indexOf("async function refreshFleet"), app.indexOf("let lastTicked"));
+  expect(read.indexOf("fleetLoaded = true;")).toBeGreaterThan(-1);
+  expect(read.indexOf("showFleetCount();")).toBeGreaterThan(read.indexOf("fleetLoaded = true;"));
+  // Fleet first: meta repaints it on arrival.
+  expect(app).toContain('meta = await api<Meta>("meta");\n      showFleetCount();');
 });
 
 test("api joins a caller signal with its timeout instead of letting the caller signal replace it", () => {
@@ -79,8 +92,8 @@ test("bulk button titles track the live disabled reason", () => {
 });
 
 test("dialog-open failures reach the fleet status line, not a closed dialog", () => {
-  expect(app).toContain('guard(openProfiles(), "action-status")');
-  expect(app).toContain('guard(openLaunch(), "action-status")');
+  expect(app).toContain('guard(openProfiles(false, e.currentTarget as HTMLElement), "action-status")');
+  expect(app).toContain('guard(openLaunch(e.currentTarget as HTMLElement), "action-status")');
 });
 
 test("check and update are offered only on a running gauntlet machine", () => {
@@ -228,6 +241,19 @@ const history = readFileSync("web/history.ts", "utf8");
 const doctor = readFileSync("web/doctor.ts", "utf8");
 const resources = readFileSync("web/resources.ts", "utf8");
 
+test("a cancelled bulk confirm leaves with the selection; results and progress stay", () => {
+  const sync = app.slice(app.indexOf("function syncBulk()"), app.indexOf("const BULK_BTN"));
+  const source = /if \(!checked\.size && \/(.+)\/\.test\(\$\("bulk-status"\)\.textContent\)\) setStatus\("bulk-status", ""\);/.exec(sync)?.[1];
+  expect(source).toBeDefined();
+  const cleared = new RegExp(source ?? "");
+  expect("Release cancelled — 6 machines keep running. Press Release to release them.").toMatch(cleared);
+  expect("Update cancelled — nothing sent to 6 machines.").toMatch(cleared);
+  for (const kept of ["Released 6 of 6", "Released 2 of 6. Cancelled with 4 not started", "releasing: 2 of 6", "Stopping after active requests: 2 of 6"]) expect(kept).not.toMatch(cleared);
+  // The KPI sub text goes through the same item rule; the prose sub text does not.
+  expect(app).toContain("return keepItems(parts.filter(");
+  expect(app).toContain("keepItems(agents.map(");
+});
+
 test("boot failure and refused attach launches name the recovery instead of reading forever", () => {
   // A boot failure stops the polls that would retry: the fleet list must stop
   // claiming "Reading…" and name Retry/reload, and the attached-launch failure
@@ -236,28 +262,21 @@ test("boot failure and refused attach launches name the recovery instead of read
   expect(app).toContain('fleetFailed = bootFailed || !fleetLoaded');
   expect(app).toContain('"Could not read the fleet because startup failed. Press Retry in the header or reload the page."');
   expect(app).toContain('"Launch outcome unknown — the terminal closed without reporting.');
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the launch template verbatim
   expect(app).toContain('`Launch failed (exit ${code}) — see the terminal output.');
   // Declining the process-kill confirm names what did not happen, like Prune and Nomad.
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
   expect(app).toContain('`End cancelled — ${comm} (pid ${pid}) keeps running on ${shortName(i)}');
   // Every other confirm-decline names what was kept and the button that still acts: bulk and
   // single release/update, prune, preset/profile delete, and the discard-edits doors.
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status templates verbatim
   expect(app).toContain("`Release cancelled — ${targets.length} machine");
   expect(app).toContain("Update cancelled — nothing sent to");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
   expect(app).toContain("`Release cancelled — ${shortName(i)} keeps running.");
   expect(app).toContain("Prune cancelled — nothing pruned.");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
   expect(app).toContain("`Delete cancelled — preset ${name} is still listed.");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
   expect(app).toContain("`Delete cancelled — the profile ${name} is kept.");
   expect(app).toContain("Close cancelled — the unsaved profile edits are kept.");
   expect(app).toContain("`Load cancelled — the unsaved profile edits are kept.");
   // A launch terminal that throws before any socket existed names itself on the fleet page
   // instead of vanishing into the submit caller's generic catch.
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
   expect(app).toContain('`Could not launch — ${errMessage(e)}. Press Launch to try again.`');
   // Changing a preflight choice after a run marks the rows stale, not silently current.
   expect(doctor).toContain('"Checks are stale — press Run checks to check the current choices."');
@@ -505,7 +524,7 @@ test("remaining fleet-page failures name the action and the retry, not a bare ca
   expect(app).toContain("Could not read gauntlet stats —");
   expect(app).toContain("This refreshes automatically; if it persists, check the manager logs.");
   expect(app).toContain("Could not launch —");
-  expect(app).toContain("Fix the problem above, then press Launch again.");
+  expect(app).toContain("Press Launch machine to reopen the form, correct it and submit again.");
   expect(app).toContain("Could not prune old sessions —");
   expect(app).toContain("Press Prune old sessions to try again.");
   expect(app).not.toContain("gauntlet stats unavailable:");
@@ -514,6 +533,27 @@ test("remaining fleet-page failures name the action and the retry, not a bare ca
   expect(paseoWeb).toContain("Could not change the Paseo forward —");
   expect(artifacts).toContain("Preview truncated — download the file to see the rest.");
   expect(artifacts).not.toContain('"Preview truncated."');
+});
+
+test("error text drops one final period and keeps an ellipsis", () => {
+  expect(dropPeriod("Wait before retrying.")).toBe("Wait before retrying");
+  for (const text of ["no period", "still going...", "still going…", "sortie 0.29"]) expect(dropPeriod(text)).toBe(text);
+  expect(app).toContain("=> dropPeriod(e instanceof Error ? e.message : String(e));");
+  expect(prov).toContain("=> dropPeriod(");
+  expect(ops).toContain("dropPeriod(e.message)");
+  expect(artifacts).toContain('${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}. ${');
+  expect(nomad).toContain("status.textContent = `Could not read this allocation log —");
+});
+
+test("dialog failures use the bad tone and the footer comes last", () => {
+  for (const source of [nomad, prov, ops, artifacts, readFileSync("web/resources.ts", "utf8")]) {
+    expect(source).toMatch(/[sS]tatus\.classList\.add\("bad"\);\s+\w*[sS]tatus\.textContent = (notice \? )?`/);
+    expect(source).toMatch(/[sS]tatus\.classList\.remove\("bad"\)/);
+  }
+  const doctor = html.slice(html.indexOf('<dialog id="doctor"'));
+  expect(doctor.indexOf('id="doctor-checks"')).toBeLessThan(doctor.indexOf('class="row end"'));
+  expect(artifacts.indexOf('id="artifact-preview"')).toBeLessThan(artifacts.indexOf('class="row end"'));
+  expect(artifacts.split('class="row end"')).toHaveLength(2);
 });
 
 test("resources refresh shows sampling state and names failed samples", () => {
@@ -555,7 +595,6 @@ test("failed status, probe, kill, preflight-load and gauntlet reads name the nex
   expect(app).toContain("Could not read the " + "${" + "profile} profile —");
   expect(app).toContain("It retries automatically; pick the machine again to retry now");
   expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}) —");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching source verbatim
   expect(app).toContain('Press End ${comm}, pid ${pid} to try again');
   expect(app).toContain("Could not load preflight —");
   expect(app).toContain("Press Run checks to try again");
@@ -606,7 +645,7 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   expect(insights).toContain("more.textContent = open ? `Fold to " + "$" + "{DASH_ROWS} rows` : collapsed;");
   expect(insights).not.toContain('"Show less"');
   expect(insights).toContain("const dashExpanded = new Set<string>();");
-  expect(insights).toContain('`and ' + '$' + '{h.restGroups} more with ' + '$' + '{h.restMachines} machines`');
+  expect(insights).toContain('`and ' + '$' + '{h.restGroups} more with ' + '$' + '{h.restMachines} ' + '$' + '{h.restMachines === 1 ? "machine" : "machines"}`');
   expect(insights).toContain('`and ' + '$' + '{rest.length} more`');
   expect(insights).not.toContain('el("li", { className: "hint" }, ' + '`and `');
   expect(doctor).toContain('runBtn.textContent = "Checking…"');
@@ -615,7 +654,7 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   expect(wall).toContain('toggle.textContent = "Connecting to live desktops…"');
   expect(pv).toContain("more — open this machine for the rest");
   expect(pv).not.toContain("more in details");
-  expect(css).toContain(".dash-more { margin-left: 0; }");
+  expect(readFileSync("web/insights.css", "utf8")).toContain(".dash-more { margin-left: 0; }");
   expect(css).toContain(".profiles-split { grid-template-columns: minmax(0, 1fr); }");
 });
 
@@ -628,7 +667,6 @@ test("desktop tools, provisioning retry, log-search buttons, preset import and t
   // added count; a wall overflow hint naming no action that walls the rest.
   const desktop = readFileSync("web/desktop.ts", "utf8");
   const wall = readFileSync("web/wall.ts", "utf8");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the desktop screenshot template verbatim
   expect(desktop).toContain('refused.textContent = `Screenshot saved as desktop-${id}.png.`;');
   expect(desktop).toContain("No screenshot: the desktop gave no image. Press Screenshot to try again once connected.");
   expect(desktop).toContain("Clipboard text sent to the machine.");
@@ -640,9 +678,7 @@ test("desktop tools, provisioning retry, log-search buttons, preset import and t
   expect(prov).toContain('retry.addEventListener("click", () => void refresh());');
   expect(ops).toContain('searchBtn.textContent = "Searching…";');
   expect(ops).toContain('timelineBtn.textContent = "Reading…";');
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template strings verbatim
   expect(app).toContain("Imported presets: ${merged.length} saved (${added} added).");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
   expect(wall).toContain("Showing the first ${WALL_MAX} of ${running.length} running machines. Tick or filter in the fleet list to wall the others.");
 });
 
@@ -663,7 +699,6 @@ test("wall hide-before-reshow, thumbnail failure wording, and history/artifacts/
   expect(wall).toContain('"Check again"');
   expect(wall).toContain("hideWall(); toggle.click();");
   expect(wall).toContain("then press Check again.");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
   expect(app).toContain('${thumbnail ? "Show desktops" : "Desktop"}');
   expect(hist).toContain('refresh.textContent = "Reading…"');
   expect(hist).toContain('refresh.setAttribute("aria-busy", "true")');
@@ -695,9 +730,7 @@ test("profile and stored-choice identities fold to NFC at every select/path comp
   expect(apply).toContain("instanceof HTMLSelectElement");
   expect(apply).toContain('.value.normalize("NFC") !== p.form[k].normalize("NFC")');
   expect(apply).not.toContain("value !== p.form[k]");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template strings verbatim
   expect(app).toContain('`custom:${c.name}`.normalize("NFC") === profile.normalize("NFC")');
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
   expect(app).not.toContain("`custom:${c.name}` === profile");
 });
 
@@ -766,4 +799,75 @@ test("shift-click range ticking is named in the hint and Escape filter-clear nam
   const esc = app.slice(app.indexOf("const hadQuery"), app.indexOf("showing all machines."));
   expect(esc).toContain("const hadQuery = Boolean(fleetQuery);");
   expect(app).toContain('if (hadQuery) $("fleet-live").textContent = "Filter cleared — showing all machines.";');
+});
+
+test("an empty machine table reads n/a across its own header columns, and rows replace it", () => {
+  type Cell = { tag: string; className?: string; colSpan?: number; kids: unknown[]; append(...kids: unknown[]): void };
+  const had = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const createElement = (tag: string): Cell => ({ tag, kids: [], append(...kids) { this.kids.push(...kids); } });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement } });
+  try {
+    for (const columns of [3, 6]) {
+      let shown: unknown[] = [];
+      const body = { replaceChildren: (...rows: unknown[]) => { shown = rows; } };
+      const table = { querySelector: () => body, querySelectorAll: () => ({ length: columns }) } as unknown as HTMLElement;
+      Object.assign(document, { getElementById: () => table });
+      fillRows("processes", []);
+      expect(shown).toHaveLength(1);
+      expect(shown).toMatchObject([{ tag: "tr", kids: [{ tag: "td", className: "hint", colSpan: columns, kids: ["n/a"] }] }]);
+      const row = createElement("tr") as unknown as HTMLElement;
+      fillRows("processes", [row]);
+      expect(shown).toEqual([row]);
+    }
+  } finally {
+    if (had) Object.defineProperty(globalThis, "document", had);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+  for (const key of ["filesystems", "processes", "ifaces"]) expect(app).toContain(`fillRows("${key}", m.`);
+});
+
+test("only process listings keep their lines whole; logs and git status still wrap", () => {
+  expect(isProcessList(["  412 93 gauntlet run --push", "10733 5 claude -p"])).toBe(true);
+  for (const lines of [["(no output)"], [" M web/app.ts"], ["412 93 gauntlet run", "done"], ["2026-12-23 10:00:01 started"]]) expect(isProcessList(lines), lines.join()).toBe(false);
+  expect(app).toContain('if (isProcessList(lines)) pre.style.whiteSpace = "pre";');
+  expect(readFileSync("web/style.css", "utf8")).toMatch(/\.card pre \{[^}]*white-space: pre-wrap;/);
+  // An unwrapped line that runs past the card shows that it continues.
+  expect(readFileSync("web/style.css", "utf8")).toMatch(/\.card pre \{[^}]*overflow: auto; text-overflow: ellipsis;/);
+});
+
+test("the telemetry average counts one sample in the singular", () => {
+  expect(app).toContain('(${samples} sample${samples === 1 ? "" : "s"})');
+});
+
+test("machine page readings are dim only when they are exactly n/a, never for zero", () => {
+  type Made = { tag: string; className: string; kids: unknown[]; append(...kids: unknown[]): void };
+  const had = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const createElement = (tag: string): Made => ({ tag, className: "", kids: [], append(...kids) { this.kids.push(...kids); } });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement } });
+  try {
+    expect(num("n/a") as unknown).toMatchObject({ tag: "td", className: "num missing", kids: ["n/a"] });
+    expect(dd("n/a") as unknown).toMatchObject({ tag: "dd", className: "missing", kids: ["n/a"] });
+    for (const text of ["0%", "0 B/s", "0", "sortie 0.29.0, gauntlet n/a"]) {
+      expect(num(text) as unknown, text).toMatchObject({ className: "num ", kids: [text] });
+      expect(dd(text) as unknown, text).toMatchObject({ className: "", kids: [text] });
+    }
+  } finally {
+    if (had) Object.defineProperty(globalThis, "document", had);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+  const tables = app.slice(app.indexOf('$("pressure").replaceChildren('), app.indexOf("refocus(statsFocus"));
+  expect(tables).toContain("dd(v)");
+  expect(tables).not.toContain('className: "num"');
+  expect(app).toContain("remoteText(dd(v))");
+  // The machine page never loads panels.css, so the one colour rule is in style.css.
+  expect(readFileSync("web/style.css", "utf8")).toContain("td.missing, dd.missing { color: var(--dim); }");
+  for (const lazy of ["panels", "insights"]) expect(readFileSync(`web/${lazy}.css`, "utf8")).not.toContain("td.missing");
+});
+
+test("chart frames cover canvas marks outside their corners, and two dialogs keep their status line", () => {
+  const css = readFileSync("web/style.css", "utf8");
+  expect(css).toMatch(/\.scope-row \{[^}]*box-shadow: 0 0 0 4px var\(--night\);/);
+  expect(css).toContain("#profile-status, #nomad-status { position: static; min-height: 1lh;");
+  // Every other dialog still collapses an empty line.
+  expect(css).toContain("dialog .status-line:empty { position: absolute; }");
 });

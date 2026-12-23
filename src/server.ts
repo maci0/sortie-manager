@@ -7,18 +7,19 @@ import { MetricHistory, parseHistoryQuery, verifyHistoryFile } from "./history.t
 import { readArtifacts } from "./artifacts.ts";
 import { nomad, nomadLog } from "./nomad.ts";
 import type { Server, ServerWebSocket, Subprocess } from "bun";
-import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, statSync, writeSync } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
+import { existsSync, statSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { assetResponse as assetResponseBase, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
+import { IS_EMBEDDED, loadEmbeddedAssets } from "./embedded.ts";
 import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
 import { childEnv, scrubOtlpEnv, sessionEnv } from "./childenv.ts";
 import { ageOf, durationMsOf, monoClock, pastMs, wallClock } from "./clock.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { TERM_STALL_MS, clearTermStall, termStall, wsDesktopSend } from "./desktopws.ts";
 import { LOGIN_PAGE } from "./loginpage.ts";
-import { launchArgv } from "./launch.ts";
+import { launchArgv, PROVIDER_NAME, validateHost } from "./launch.ts";
 import { termArgv } from "./termargv.ts";
 import { cookieOf, dim, MAX_BODY_BYTES, parseBody as body } from "./httpbody.ts";
 import { LaunchError } from "./launcherror.ts";
@@ -56,6 +57,8 @@ const TOKEN_BYTES = 32;
 const SSH_PROBE_TIMEOUT_MS = 60_000;
 /** Bound on one components check/update run (two binary downloads remote-side). The 60 s probe bound would cut a slow-but-healthy download mid-rename; no bound at all pins the dedup claim (refreshed for its life), the fleet slot and an ssh slot on a hung remote curl. */
 const COMPONENTS_TIMEOUT_MS = 10 * 60_000;
+/** Bound on one `sortie pull` call. `sortie` 0.29 allows up to 15 minutes for local bundle fetch on top of stall-bounded remote bundle transfer; the default 10-minute `sortieJSON` bound would cut a healthy large pull mid-fetch. */
+const PULL_TIMEOUT_MS = 20 * 60_000;
 /** Kept output per probe. The scrape script caps its page at 2 MB remotely; a journal's 5,000 tail events are the largest answer. */
 const SSH_STDOUT_KEEP_BYTES = 8 * 1024 * 1024;
 const DEFAULT_COLS = 120;
@@ -194,8 +197,8 @@ class ManagedNomadStart extends Error {
 /** Digest of a presented credential, compared against the server token's precomputed digest.
  * Hashing first keeps the compare constant-time at every input length: timingSafeEqual
  * needs equal lengths, and a length short-circuit would leak the token length by timing. */
-function digestOf(a: string): Buffer {
-  return createHash("sha256").update(a).digest();
+function digestOf(a: string): Uint8Array {
+  return new Bun.CryptoHasher("sha256").update(a).digest();
 }
 
 /** Dedup hash over one logical launch (`{argv, cwd, count}`): NFC-normalized, so the NFC
@@ -205,7 +208,7 @@ function digestOf(a: string): Buffer {
  * the /ws/launch terminal) hash through here so the cross-transport guard compares like
  * with like. */
 function launchHash(argv: string[], cwd: string, count: number): string {
-  return createHash("sha256")
+  return new Bun.CryptoHasher("sha256")
     .update(JSON.stringify({ argv: argv.map((a) => a.normalize("NFC")), cwd: cwd.normalize("NFC"), count }))
     .digest("hex");
 }
@@ -263,7 +266,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // whose If-None-Match matches answers 304 (empty body, ETag + Cache-Control kept).
     if (req && req.method === "GET" && status === 200) {
       const bytes = encoder.encode(JSON.stringify(body));
-      const etag = `"${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
+      const etag = `"${new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
       const headers = new Headers({ "cache-control": "private, no-cache", etag, vary: "Accept-Encoding", ...secHeaders });
       if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
       headers.set("content-type", "application/json");
@@ -306,6 +309,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // per encoding exactly like a compressed one; POST replies never negotiated.
   const compressJson = async (req: Request, res: Response, rid?: string): Promise<Response> => {
     if (req.method !== "GET" || res.status === 304) return res;
+    const ct = res.headers.get("content-type") ?? "";
+    if (!ct.includes("application/json") && !ct.includes("text/")) return res;
     try {
       const bytes = new Uint8Array(await res.clone().arrayBuffer());
       const { body, encoding } = await negotiateJson(req, bytes, ts);
@@ -427,8 +432,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const sshWaiting: (() => void)[] = [];
   let sshHead = 0;
   const sshWaitingCount = (): number => sshWaiting.length - sshHead;
-  /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
-  async function sshProbe(id: string, script: string, kind: SshKind = "probe", requireSession = false, input?: string, probeTimeoutMs: number = SSH_PROBE_TIMEOUT_MS): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
+  /** One `sortie ssh ID -- SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
+  async function sshProbe(id: string, script: string, kind: SshKind = "probe", input?: string, probeTimeoutMs: number = SSH_PROBE_TIMEOUT_MS): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
     // Captured here, not re-read per log line: the probe may outlive the wait below.
     const probeRid = ridField();
     if (sshFree > 0 && sshWaitingCount() === 0) sshFree--;
@@ -485,7 +490,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     try {
       let proc: Subprocess<"ignore" | Blob, "pipe", "pipe">;
       try {
-        proc = Bun.spawn([cfg.sortie, "ssh", ...(requireSession ? ["--"] : []), id, script], { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
+        proc = Bun.spawn([cfg.sortie, "ssh", id, "--", script], { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
       } catch (e) {
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
         // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
@@ -679,7 +684,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (hit) return hit;
     // Identity-checked delete: a finally that runs after a successor entry for this key
     // was installed must not evict the successor's in-flight probe (the ttlCached rule).
-    const request = sshProbe(id, script, paseo ? "paseo" : "probe", paseo)
+    const request = sshProbe(id, script, paseo ? "paseo" : "probe")
       .finally(() => { if (pendingProbes.get(key) === request) pendingProbes.delete(key); });
     pendingProbes.set(key, request);
     return request;
@@ -687,7 +692,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   const paseoTunnels = new PaseoTunnels(cfg.sortie, undefined, ts, timers);
   const readPaseo = async (id: string) => {
-    const r = await sshProbe(id, paseoProbe(id), "paseo", true);
+    const r = await sshProbe(id, paseoProbe(id), "paseo");
     const info = r.code === 0 ? parsePaseoProbe(r.out) : null;
     // The forward-start path folds every probe failure (non-zero exit, timeout,
     // unparseable line when the daemon is up) into its bare 502; name the cause
@@ -772,7 +777,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       items.forEach((i, n) => {
         const labels = { machine: i.id, repo: i.repo ?? "" };
         addPage(page, `# TYPE sortie_manager_scrape_up gauge\nsortie_manager_scrape_up ${up[n]}\n`, labels);
-        if (up[n]) addPage(page, defined(texts[n]), labels);
+        if (up[n]) addPage(page, defined(texts[n]), labels, "sortie_manager_");
       });
       body = render(page);
       fleetMemo = { texts, up, ids, repos, body };
@@ -861,14 +866,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // would hold one copy of the same bytes per distinct URL without bound (unbounded copies of three files).
   // The canonical file is also the asset-cache key, so ETag/304 identity is unchanged.
   const fontBytes = new Map<string, Uint8Array>();
-  function fontFile(pathname: string): Uint8Array | null {
+  async function fontFile(pathname: string): Promise<Uint8Array | null> {
     const base = pathname.split("/").pop() ?? "";
     const file = fontBaseOf(base) ?? (FONTS[pathname] ? defined(FONTS[pathname]?.split("/").pop()) : null);
     if (!file) return null;
     const cached = fontBytes.get(file);
     if (cached) return cached;
     try {
-      const bytes = readFileSync(join(import.meta.dir, "..", "web", "fonts", file));
+      const bytes = IS_EMBEDDED
+        ? (await loadEmbeddedAssets())?.fonts.get(file)
+        : await Bun.file(join(import.meta.dir, "..", "web", "fonts", file)).bytes();
+      if (!bytes) throw new Error(`embedded font ${file} missing`);
       fontBytes.set(file, bytes);
       return bytes;
     } catch (e) {
@@ -881,7 +889,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   }
 
   // Static files read once: xterm.css ships with the checkout, noVNC's version is pinned by bun.lock.
-  let xtermCss: Buffer | null = null;
+  let xtermCss: Uint8Array | null = null;
   let novncVersion: string | null = null;
   // noVNC module bytes by captured module path: the allowlist regex bounds the key set to the
   // package's own modules, and serving from memory avoids an exists()+read() pair per request.
@@ -900,7 +908,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const build = (async (): Promise<string> => {
       // Bundle HTML references chunks relatively ("./chunk-x.js"); the page is served at "/", so make them absolute.
       const built = await bundle();
-      pageHtmlCache = built.html
+      let html = built.html
         .replaceAll('href="./chunk-', 'href="/chunk-')
         .replaceAll('src="./chunk-', 'src="/chunk-')
         .replaceAll('href="./fonts/', 'href="/fonts/')
@@ -920,7 +928,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // covers its full static closure (from-imports and side-effect imports,
       // transitively): importing the chunk executes them all, so leaving any out
       // would reintroduce the waterfall one hop deeper.
-      const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(pageHtmlCache)?.[1];
+      const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(html)?.[1];
       if (entryChunk) {
         // The entry lazy-imports both chunks (`import("./chunk-….js")`) among many, so
         // pick them out of the built graph by the markup they render ("#map-view" for
@@ -988,10 +996,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         const hints = [...new Set(hintNames)].sort(codepoint).map(preloadLow).join("");
         const tag = `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${hints}`;
-        pageHtmlCache = pageHtmlCache.replace(/<script type="module"[^>]*>/, `${tag}$&`);
+        html = html.replace(/<script type="module"[^>]*>/, `${tag}$&`);
       }
-      pageHtmlBytes = new TextEncoder().encode(pageHtmlCache);
-      return pageHtmlCache;
+      const bytes = new TextEncoder().encode(html);
+      pageHtmlBytes = bytes;
+      pageHtmlCache = html;
+      return html;
     })();
     pageHtmlPromise = build;
     // Drop the rejected promise so the next request retries. That drop is all
@@ -1158,7 +1168,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // the guarded run, so a replay never starts it again either. A refused managed
           // start throws inside the guard and maps to its own 502 below.
           const actKey = `nomad:${job.ID}:${action}`;
-          const actHash = createHash("sha256").update(JSON.stringify({ op: "nomad", job: job.ID, action })).digest("hex");
+          const actHash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "nomad", job: job.ID, action })).digest("hex");
           const clientKey = idempotencyKey(req.headers);
           const runAction = async (): Promise<Awaited<ReturnType<typeof nomad>>> => {
             if (cfg.nomad?.managed) {
@@ -1235,7 +1245,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
     if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", "--", id], undefined, { logFailure: true }), req);
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "artifacts") {
-      const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", true, input), ts);
+      const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", input), ts);
       if ("error" in result) return bad(result.error, result.status);
       if ("bytes" in result) {
         // The filename is the remote file's basename (already `validPath`-checked and
@@ -1320,7 +1330,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // re-running would fetch again into the same checkout; a failed pull frees its key.
       const pullKey = idempotencyKey(req.headers);
       const pullHash = `pull:${id}`;
-      const pullRes = await fleetActions.guarded(pullKey, pullHash, pullHash, async () => sortieJSON(cfg, ["pull", "--", id], undefined, { logFailure: true }));
+      const pullRes = await fleetActions.guarded(pullKey, pullHash, pullHash, async () => sortieJSON(cfg, ["pull", "--", id], undefined, { logFailure: true, timeoutMs: PULL_TIMEOUT_MS }));
       if (pullRes.kind === "mismatch") return bad(pullKey ? "idempotency-key was already used with a different pull" : "pull already in progress for this machine", 409);
       if (pullKey && !pullRes.value.ok) fleetActions.forget(pullKey, pullRes.value);
       lsBust();
@@ -1355,7 +1365,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return r;
       };
       const key = idempotencyKey(req.headers);
-      const hash = createHash("sha256").update(JSON.stringify({ op: "release", id, force: b.force === true })).digest("hex");
+      const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "release", id, force: b.force === true })).digest("hex");
       const done = await fleetActions.guarded(key, `release:${id}:${hash}`, hash, runRelease);
       if (done.kind === "mismatch") return bad("idempotency-key was already used with a different release", 409);
       // A failed rm may have done nothing (machine unreachable, refused): replaying that
@@ -1369,7 +1379,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const mode = ((await body(req)) as { mode?: unknown }).mode;
       if (mode !== "check" && mode !== "update") return bad('mode must be "check" or "update"');
       const run = async () => {
-        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components", false, undefined, COMPONENTS_TIMEOUT_MS);
+        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components", undefined, COMPONENTS_TIMEOUT_MS);
         // Bytes, not code units, and never a split character at the cut.
         const output = truncateUtf8(redact(lastLines(`${out}${err}`, COMPONENTS_LINES)), COMPONENTS_BYTES);
         return JSON.stringify({ ok: code === 0, output });
@@ -1427,7 +1437,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // replays the settled outcome (a second `sortie prune` can only forget sessions
       // archived between the two runs); a failed prune frees its key.
       const pruneKey = idempotencyKey(req.headers);
-      const done = await fleetActions.guarded(pruneKey, "prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
+      const done = await fleetActions.guarded(pruneKey, "op:prune", "op:prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
       if (done.kind === "mismatch") return bad(pruneKey ? "idempotency-key was already used with a different prune" : "prune already in progress", 409);
       if (pruneKey && !done.value.ok) fleetActions.forget(pruneKey, done.value);
       lsBust();
@@ -1465,10 +1475,22 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (m === "GET" && route === "doctor") {
       const args = ["doctor"];
       const backendIn = url.searchParams.get("backend");
+      let backend: string | undefined;
       if (backendIn) {
-        const backend = schema.backends.find((b) => b.normalize("NFC") === backendIn.normalize("NFC"));
+        backend = schema.backends.find((b) => b.normalize("NFC") === backendIn.normalize("NFC"));
         if (!backend) return bad("unknown backend");
         args.push(`--backend=${backend}`);
+      }
+      const hostIn = url.searchParams.get("host");
+      if (hostIn) {
+        if (backend !== "ssh") return bad("host applies to the ssh backend only");
+        args.push(`--host=${validateHost(hostIn)}`);
+      }
+      const providerIn = url.searchParams.get("provider");
+      if (providerIn) {
+        if (backend !== "provider") return bad("provider applies to the provider backend only");
+        if (!PROVIDER_NAME.test(providerIn)) return bad("provider must be lowercase letters, digits and hyphens");
+        args.push(`--provider=${providerIn}`);
       }
       const profileIn = url.searchParams.get("profile");
       if (profileIn) {
@@ -1509,7 +1531,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // composition (double redaction is idempotent by design in `redact.ts`). The `r.ok`
       // data was already surrogate-cleaned inside `sortieJSON`, and re-cleaning is idempotent.
       if (r.ok) return json(redactDeep(cleanDoctorReport(r.data)));
-      if (r.exitCode === 1 && r.kind === "error" && r.stdout) {
+      if (r.exitCode === 1 && (r.kind === "check_failed" || r.kind === "error") && r.stdout) {
         try {
           const report: unknown = JSON.parse(r.stdout);
           // Same stringification ceiling `sortieJSON` refuses on the success path:
@@ -1531,7 +1553,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (m === "POST" && (route === "launch" || route === "provisioning")) {
       const b = ((await body(req)) ?? {}) as { spec?: unknown; count?: unknown };
       const count = copyCount(b.count);
-      const { argv, cwd } = launchArgv(b.spec, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds });
+      const { argv, cwd } = launchArgv(b.spec, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds, count });
       const hash = launchHash(argv, cwd, count);
       // Cross-transport guard (count 1 only, the shape a terminal launch carries): an
       // attached launch of this spec already running owns the logical launch, so this
@@ -1568,14 +1590,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (m === "PUT" && p.length === 2) {
         const script = ((await body(req)) as { script?: unknown }).script;
         const key = idempotencyKey(req.headers);
-        const hash = createHash("sha256").update(JSON.stringify({ op: "profile-put", name, script: typeof script === "string" ? script : null })).digest("hex");
+        const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "profile-put", name, script: typeof script === "string" ? script : null })).digest("hex");
         const done = await profileActions.guarded(key, `profile-put:${name}:${hash}`, hash, async () => JSON.stringify(await saveProfile(cfg.profilesDir, name, script, cfg.tmpName, ts)));
         if (done.kind === "mismatch") return bad(key ? "idempotency-key was already used with a different profile save" : "profile save already in progress", 409);
         return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
       }
       if (m === "DELETE" && p.length === 2) {
         const key = idempotencyKey(req.headers);
-        const hash = createHash("sha256").update(JSON.stringify({ op: "profile-delete", name })).digest("hex");
+        const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "profile-delete", name })).digest("hex");
         const done = await profileActions.guarded(key, `profile-delete:${name}:${hash}`, hash, async () => { await deleteProfile(cfg.profilesDir, name, ts); return JSON.stringify({ deleted: name }); });
         if (done.kind === "mismatch") return bad(key ? "idempotency-key was already used with a different profile delete" : "profile delete already in progress", 409);
         return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
@@ -1594,8 +1616,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // identity-checked: a first build that fails late, after bundlePromise was already
     // replaced by a retry's build, must not clear the retry's promise.
     if (!bundlePromise) {
-      let buildingPromise!: Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }>;
-      buildingPromise = buildPage().catch((e: unknown) => {
+      const buildingPromise: Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }> = buildPage().catch((e: unknown) => {
         if (bundlePromise === buildingPromise) bundlePromise = null;
         logLine("error", "page bundle failed, next request retries", { route: "/", ...errFields(e) }, undefined, ts);
         throw e;
@@ -1773,7 +1794,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const no = denied(req, false);
         if (no) return finish(no);
         try {
-          xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
+          xtermCss ??= IS_EMBEDDED
+            ? defined((await loadEmbeddedAssets())?.xtermCss)
+            : await Bun.file(join(import.meta.dir, "..", "web", "xterm.css")).bytes();
           // Unhashed URL: max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged) and changed bytes after an upgrade are never served stale. Loaders use this stable URL (web/term.ts).
           return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, defined(xtermCss), "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css", ts), "xterm_css"));
         } catch (e) {
@@ -1787,7 +1810,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const name = url.pathname.slice(1);
         let bytes: Uint8Array | undefined;
         try {
-          bytes = (await bundle()).assets.get(name) ?? fontFile(url.pathname) ?? undefined;
+          bytes = (await bundle()).assets.get(name) ?? (await fontFile(url.pathname)) ?? undefined;
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
@@ -1804,7 +1827,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (!file) return finish(bad("not found", 404));
         let bytes: Uint8Array | null = null;
         try {
-          bytes = (await bundle()).fonts.get(file) ?? fontFile(url.pathname);
+          bytes = (await bundle()).fonts.get(file) ?? (await fontFile(url.pathname));
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
@@ -1819,19 +1842,28 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const mod = defined(novnc[1]);
         let bytes = novncBytes.get(mod);
         if (!bytes) {
-          const file = Bun.file(join(NOVNC_ROOT, ...mod.split("/")));
-          if (!(await file.exists())) return finish(bad("not found", 404));
-          try {
-            novncVersion ??= new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(NOVNC_ROOT, "package.json"))).match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
-          } catch (e) {
-            return fail500(`cannot read noVNC version for ${mod}`, e, "novnc_version");
+          if (IS_EMBEDDED) {
+            const embedded = await loadEmbeddedAssets();
+            const found = embedded?.novnc.get(mod);
+            if (!found) return finish(bad("not found", 404));
+            novncVersion ??= embedded?.novncVersion ?? "unknown";
+            bytes = found;
+            novncBytes.set(mod, bytes);
+          } else {
+            const file = Bun.file(join(NOVNC_ROOT, ...mod.split("/")));
+            if (!(await file.exists())) return finish(bad("not found", 404));
+            try {
+              novncVersion ??= new TextDecoder("utf-8", { fatal: true }).decode(await Bun.file(join(NOVNC_ROOT, "package.json")).bytes()).match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
+            } catch (e) {
+              return fail500(`cannot read noVNC version for ${mod}`, e, "novnc_version");
+            }
+            try {
+              bytes = await file.bytes();
+            } catch (e) {
+              return fail500(`cannot read noVNC module ${mod}`, e, "novnc_module");
+            }
+            novncBytes.set(mod, bytes);
           }
-          try {
-            bytes = await file.bytes();
-          } catch (e) {
-            return fail500(`cannot read noVNC module ${mod}`, e, "novnc_module");
-          }
-          novncBytes.set(mod, bytes);
         }
         // Unhashed module URLs (versioned only by the pinned package): max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged), never stale across an upgrade.
         return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`, ts), "novnc_module"));
@@ -1937,6 +1969,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (data.kind === "term") {
           data.provisionSlot?.();
           if (data.launchScopeKey) wsLaunches.release(data.launchScopeKey, data.claimToken);
+          if (data.idempotencyKey) wsLaunches.release(data.idempotencyKey, data.claimToken);
           if (data.coalesceKey) componentUpdates.release(data.coalesceKey, data.coalesceToken);
           if (data.componentsKey) componentUpdates.release(data.componentsKey, data.coalesceToken);
         }
@@ -2129,7 +2162,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // Raw RFB both ways: the page's VNC client talks to the machine's server through this pipe.
           let vnc: Subprocess<"pipe", "pipe", "pipe">;
           try {
-            vnc = Bun.spawn([cfg.sortie, "ssh", "--", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
+            vnc = Bun.spawn([cfg.sortie, "ssh", d.id, "--", DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
           } catch (e) {
             streamDone();
             // Counted like the collector's spawn failure (collector.ts): the attempt is in the
@@ -2213,6 +2246,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           reg.streamRefused("terminal");
           d.provisionSlot?.();
           if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
+          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
           logLine("warn", "terminal stream refused: streaming cap reached", { ...ridField(), argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
@@ -2328,6 +2362,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           d.provisionSlot?.();
           // The launch never started, so its key is free for the caller's retry.
           if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
+          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
           logLine("error", "terminal spawn failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(e) }, undefined, ts);
@@ -2356,7 +2391,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // in the log or socket half must not skip the stream-slot release and
           // strand the counter at its cap for the server's life. The send arm
           // already handles its own throw; the outer catch reports the rest.
-          let slotReleased = false;
           try {
             if (provisionTimer) timers.clearTimeout(provisionTimer);
             d.provisionSlot?.();
@@ -2385,29 +2419,26 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           } catch (e) {
             logLine("error", "terminal exit cleanup failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code, ...errFields(e) }, undefined, ts);
           } finally {
-            if (!slotReleased) {
-              slotReleased = true;
-              reg.streamEnd("terminal", code === 0 ? "ok" : "error");
-              streamDone();
-              if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
-              // The dedup window runs from exit, not from claim: a launch client reaped at
-              // the provisioning cap would otherwise leave its claim already TTL-expired at
-              // exit, so the next retry under the same key provisions a second machine.
-              // Refreshing the pair re-stamps the client key (the retained window) and the
-              // hash guard in one stamp; the guard's twin entry is then freed so a later
-              // deliberate relaunch runs again while the keyed retry still replays as a hit.
-              if (d.idempotencyKey) wsLaunches.refresh(d.idempotencyKey, d.claimToken);
-              if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
-              if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-              // A keyed update's outcome replaces its client twin (like a guarded replay):
-              // the window runs from exit, so a lost-socket retry under the same key replays
-              // the outcome instead of installing again, while the op guard frees above so a
-              // later deliberate update runs again. A failed outcome frees the key instead,
-              // like the HTTP twin, so the holder's retry re-runs.
-              if (d.componentsKey && d.id) {
-                if (code === 0) { componentUpdates.release(d.componentsKey, d.coalesceToken); componentUpdates.seedReplay(d.componentsKey, `components:${d.id}:update`, JSON.stringify({ ok: true, output: "" })); }
-                else componentUpdates.release(d.componentsKey, d.coalesceToken);
-              }
+            reg.streamEnd("terminal", code === 0 ? "ok" : "error");
+            streamDone();
+            if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
+            // The dedup window runs from exit, not from claim: a launch client reaped at
+            // the provisioning cap would otherwise leave its claim already TTL-expired at
+            // exit, so the next retry under the same key provisions a second machine.
+            // Refreshing the pair re-stamps the client key (the retained window) and the
+            // hash guard in one stamp; the guard's twin entry is then freed so a later
+            // deliberate relaunch runs again while the keyed retry still replays as a hit.
+            if (d.idempotencyKey) wsLaunches.refresh(d.idempotencyKey, d.claimToken);
+            if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
+            if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
+            // A keyed update's outcome replaces its client twin (like a guarded replay):
+            // the window runs from exit, so a lost-socket retry under the same key replays
+            // the outcome instead of installing again, while the op guard frees above so a
+            // later deliberate update runs again. A failed outcome frees the key instead,
+            // like the HTTP twin, so the holder's retry re-runs.
+            if (d.componentsKey && d.id) {
+              if (code === 0) { componentUpdates.release(d.componentsKey, d.coalesceToken); componentUpdates.seedReplay(d.componentsKey, `components:${d.id}:update`, JSON.stringify({ ok: true, output: "" })); }
+              else componentUpdates.release(d.componentsKey, d.coalesceToken);
             }
           }
         });
@@ -2422,19 +2453,25 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // A write to a just-exited proc's stdin must not throw out of message()
           // (Bun logs it uncaught and the socket may stay half-open): the exited
           // path owns closing it, so a write failure here is expected-close noise.
+          const onDesktopWriteErr = (e: unknown) => {
+            logLine("warn", "desktop input write failed, dropping frame", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
+          };
           try {
+            let wrote: number | Promise<number>;
             if (d.viewOnly) {
               // Thumbnails are view-only: drop RFB input (keys, pointer, clipboard) before the pipe.
               const { fwd, carry } = viewOnlyFilter(msg, d.carry);
               d.carry = carry;
               if (!fwd.length) return;
-              d.proc.stdin.write(fwd);
+              wrote = d.proc.stdin.write(fwd);
             } else {
-              d.proc.stdin.write(msg);
+              wrote = d.proc.stdin.write(msg);
             }
-            d.proc.stdin.flush();
+            if (typeof wrote !== "number") void wrote.catch(onDesktopWriteErr);
+            const flushed = d.proc.stdin.flush();
+            if (typeof flushed !== "number") void flushed.catch(onDesktopWriteErr);
           } catch (e) {
-            logLine("warn", "desktop input write failed, dropping frame", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
+            onDesktopWriteErr(e);
           }
           return;
         }
@@ -2457,19 +2494,27 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // A write/resize to a just-exited terminal must not throw out of message()
         // (Bun logs it uncaught): the exited path owns closing the socket, so a
         // failure here is the same expected-close noise as the desktop write above.
+        const onTermWriteErr = (e: unknown) => {
+          logLine("warn", "terminal input write failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+        };
         try {
           // Piped fallback has no terminal: input goes to stdin, resize is a
           // no-op (a pipe carries no window size; the remote client reads its
           // own defaults). The pty arm is untouched.
           if (d.pipeTerm) {
-            if (m.t === "i" && typeof m.d === "string" && typeof termProc.stdin === "object") termProc.stdin.write(m.d);
+            if (m.t === "i" && typeof m.d === "string" && typeof termProc.stdin === "object") {
+              const wrote = termProc.stdin.write(m.d);
+              if (typeof wrote !== "number") void wrote.catch(onTermWriteErr);
+              const flushed = termProc.stdin.flush();
+              if (typeof flushed !== "number") void flushed.catch(onTermWriteErr);
+            }
           } else if (termProc.terminal) {
             const term = termProc.terminal;
             if (m.t === "i" && typeof m.d === "string") term.write(m.d);
             else if (m.t === "r") term.resize(dim(String(m.c), d.cols), dim(String(m.r), d.rows));
           }
         } catch (e) {
-          logLine("warn", "terminal input write failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+          onTermWriteErr(e);
         }
       },
       close(ws) {
@@ -2734,7 +2779,7 @@ async function main() {
     logLine("error", "cannot read sortie schema", { sortie: cfg.sortie, ...errFields(e) }, undefined, ts);
     process.exit(1);
   }
-  const token = Buffer.from(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))).toString("base64url");
+  const token = crypto.getRandomValues(new Uint8Array(TOKEN_BYTES)).toBase64({ alphabet: "base64url", omitPadding: true });
   let server: ManagerServer;
   try {
     server = startServer(cfg, schema, token);

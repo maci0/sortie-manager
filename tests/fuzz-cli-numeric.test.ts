@@ -130,11 +130,11 @@ test("fuzz: parseCliArgs and suggestedFlag match the independent model on genera
   for (let i = 0; i < ITERS; i++) {
     const args = fuzzArgs(rand);
     const where = `iter ${i} seed ${SEED} args ${JSON.stringify(args).slice(0, 200)}`;
-    let got: CliParse | null = null;
+    let got: CliParse;
     try {
       got = parseCliArgs(args);
     } catch (e) {
-      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     expect(got, where).toEqual(modelCli(args));
     kinds.add(got.kind);
@@ -201,11 +201,11 @@ test("fuzz: collectorScript splices exactly the safe interval, stallMsFor stays 
     // collectorScript: a safe positive integer splices its decimal spelling
     // into `sleep N;` (never another number's rounding); anything else throws.
     if (modelIntervalOk(n)) {
-      let script = "";
+      let script: string;
       try {
         script = collectorScript(n);
       } catch (e) {
-        throw new Error(`${where} collectorScript refused a valid interval: ${e instanceof Error ? e.message : String(e)}`);
+        throw new Error(`${where} collectorScript refused a valid interval: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
       }
       expect(script, `${where} sleep splice`).toContain(`sleep ${n};`);
       spliced++;

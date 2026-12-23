@@ -2,6 +2,7 @@
 import { codepoint } from "../codepoint.ts";
 import { suggestedFlag } from "./argv.ts";
 import { BIND_HOST, type Config } from "./config.ts";
+import { EMBEDDED_VERSION } from "./embedded.ts";
 import { errFields, logLine, logUnhandled } from "./log.ts";
 import type { Schema } from "./sortie.ts";
 import { readFileSync } from "node:fs";
@@ -41,6 +42,7 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
  * cannot drift from the manifest (`tests/release.test.ts` pins the manifest).
  */
 export function packageVersion(): string {
+  if (EMBEDDED_VERSION !== null) return EMBEDDED_VERSION;
   try {
     const pkg = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(import.meta.dir, "..", "package.json")))) as { version?: unknown };
     // A manifest that parses but carries no usable version is a broken

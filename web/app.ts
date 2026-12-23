@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, el, meter, natural, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepItems, meter, missing, natural, num, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -36,7 +36,20 @@ const NO_PICK_TITLE = "Fleet summary";
 const PICK_HINT = "Select a machine for details.";
 
 type Status = { run: string | null; machine: string; machine_error: string | null };
-type Meta = { workloadTTL?: boolean; launchLimits?: { maxMachines?: number; maxTtlSeconds?: number }; metricHistory?: boolean; nomadJobs?: string[]; version: string; profiles: string[]; backends: string[]; intervalS: number };
+type Meta = {
+  launch?: "run" | "up";
+  workloadTTL?: boolean;
+  sessionName?: boolean;
+  labels?: boolean;
+  rendezvous?: string[];
+  launchLimits?: { maxMachines?: number; maxTtlSeconds?: number };
+  metricHistory?: boolean;
+  nomadJobs?: string[];
+  version: string;
+  profiles: string[];
+  backends: string[];
+  intervalS: number;
+};
 type Custom = { name: string; path: string; script: string };
 
 type Metrics = TelemetrySample & {
@@ -72,8 +85,8 @@ class ApiError extends Error {
   }
 }
 
-/** `e` as a displayable message without trusting its shape: Error message, else String(e). */
-const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** `e` as a displayable message without trusting its shape: Error message, else String(e). No final period: callers add their own. */
+const errMessage = (e: unknown): string => dropPeriod(e instanceof Error ? e.message : String(e));
 
 const serverClock = new ServerClock();
 
@@ -167,8 +180,8 @@ function storedPresets(): { list: ReturnType<typeof import("./presets.ts")["pars
   const raw = storeGet(PRESETS_KEY);
   if (raw === null) return { list: [], corrupt: false };
   const list = parsePresets(raw);
-  // `[]` is a valid empty store; anything else that parses to empty is corrupt data.
-  const corrupt = list.length === 0 && raw.trim() !== "[]";
+  // `[]` (with optional whitespace) is a valid empty store; anything else that parses to empty is corrupt data.
+  const corrupt = list.length === 0 && !/^\[\s*\]$/.test(raw.trim());
   if (corrupt) console.warn(`sortie-manager: stored presets for ${PRESETS_KEY} are unreadable; refusing to treat them as empty`);
   return { list, corrupt };
 }
@@ -275,7 +288,12 @@ function ask(title: string, text: string, okLabel: string, danger = false): Prom
   const d = $<HTMLDialogElement>("confirm");
   if (d.open) return Promise.resolve(false);
   $("confirm-title").textContent = title;
-  $("confirm-text").textContent = text;
+  // Session ids stay on one line: they would otherwise break at their hyphen.
+  $("confirm-text").replaceChildren(...text.split(/(\d+-\d{6})/).map((part, n) => {
+    const span = el("span", {}, part);
+    if (n % 2) span.style.whiteSpace = "nowrap";
+    return span;
+  }));
   const ok = $("confirm-ok");
   ok.textContent = okLabel || "Confirm";
   ok.className = danger ? "danger" : "primary";
@@ -297,7 +315,7 @@ function icon(d: string): SVGElement {
 
 /** One figure with its name, and a line of detail under it. */
 function kpi(value: string, name: string, sub = "", symbol?: string): HTMLElement {
-  return el("div", { className: "kpi" }, el("span", { className: "kpi-value" }, value), el("span", { className: "kpi-name" }, ...(symbol ? [icon(symbol)] : []), name), ...(sub ? [el("span", { className: "kpi-sub" }, sub)] : []));
+  return el("div", { className: "kpi" }, el("span", { className: value === na ? "kpi-value missing" : "kpi-value" }, value), el("span", { className: "kpi-name" }, ...(symbol ? [icon(symbol)] : []), name), ...(sub ? [el("span", { className: "kpi-sub" }, sub)] : []));
 }
 
 function setStatus(id: string, text: string, tone: "" | "good" | "bad" = "") {
@@ -596,7 +614,7 @@ function drawTopology() {
 
 function topologyName(i: Item) {
   const rate = tokRate(i.id);
-  return [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" · ");
+  return [shortName(i), i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" · ");
 }
 
 /** Names the machine under the pointer: the packed grid draws no labels. */
@@ -634,7 +652,7 @@ function drawScope() {
   const { seconds, samples, means } = telemetry.summary();
   const elapsed = seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds);
   telemetryView.history.textContent = samples
-    ? `Average over ${elapsed} (${samples} samples) · CPU ${pct(means.cpu)} · Memory ${pct(means.mem)} · GPU ${pct(means.gpu)} · Network in ${formatBytes(means.rx, "/s")}, out ${formatBytes(means.tx, "/s")} · Disk read ${formatBytes(means.rd, "/s")}, write ${formatBytes(means.wr, "/s")}`
+    ? `Average over ${elapsed} (${samples} sample${samples === 1 ? "" : "s"}) · CPU ${pct(means.cpu)} · Memory ${pct(means.mem)} · GPU ${pct(means.gpu)} · Network in ${formatBytes(means.rx, "/s")}, out ${formatBytes(means.tx, "/s")} · Disk read ${formatBytes(means.rd, "/s")}, write ${formatBytes(means.wr, "/s")}`
     : "";
   scope?.render(charts, charts.map((c: { key: string }) => defined(document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`))));
 }
@@ -646,9 +664,11 @@ type SortBy = (typeof SORTS)[number];
 const stored = <T extends string>(key: string, allowed: readonly T[]): T => (allowed.find((a) => a === storeGet(key)) ?? allowed[0]) as T;
 
 const view = $<HTMLSelectElement>("fleet-view");
+let activeView = "";
 
 function changeView(profile: string) {
-  if (bulking) { view.value = profile; setStatus("bulk-status", "a bulk action is already running; wait for it to finish", "bad"); return; }
+  if (bulking) { view.value = activeView; setStatus("bulk-status", "a bulk action is already running; wait for it to finish", "bad"); return; }
+  activeView = profile;
   view.value = profile;
   visibleMemo = null;
   stateFilter = null;
@@ -761,6 +781,11 @@ let gauntletGen = 0;
 /** Set when boot's meta fetch fails: the startup-failed line owns #fleet-count, so fleet polls stop writing it. */
 let bootFailed = false;
 
+/** Fleet size and version; meta and the first fleet read land in either order, so each calls it. */
+function showFleetCount() {
+  if (fleetLoaded && !bootFailed) $("fleet-count").textContent = `${items.length} machine${items.length === 1 ? "" : "s"}${meta ? ` · v${meta.version}` : ""}`;
+}
+
 async function refreshFleet(withStats = false) {
   const gen = ++fleetGen;
   const goneName = selected ? shortName(items.find((i) => i.id === selected) ?? { repo: null, id: selected } as Item) : null;
@@ -781,8 +806,7 @@ async function refreshFleet(withStats = false) {
     view.value = active;
     fleetLoaded = true;
     fleetFailed = false;
-    const time = dateOf(serverClock.now(browserClocks.wall(), browserClocks.mono()))?.toLocaleTimeString() ?? na;
-    $("sync-time").textContent = `Updated ${time}`;
+    $("sync-time").textContent = `Updated ${dateOf(serverClock.now(browserClocks.wall(), browserClocks.mono()))?.toLocaleTimeString() ?? na}`;
   } catch (e) {
     if (gen !== fleetGen) return;
     // A boot failure stops the polls that would retry, so the list must stop
@@ -794,15 +818,13 @@ async function refreshFleet(withStats = false) {
     if (!bootFailed) $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)} (retrying automatically)`;
     return;
   }
-  if (!bootFailed) $("fleet-count").textContent = meta ? `${items.length} machine${items.length === 1 ? "" : "s"} · v${meta.version}` : `${items.length} machine${items.length === 1 ? "" : "s"}`;
+  showFleetCount();
   // One id set per poll: membership per checked id was O(checked x fleet) on every 15 s poll.
   const present = new Set(items.map((i) => i.id));
-  for (const id of checked) if (!present.has(id)) checked.delete(id);
   // A failed release keeps its submit key for the retry; once the machine leaves
   // the fleet there is nothing left to retry, so its entry goes with it. Pull
   // scopes are bare ids and kill scopes are `kill:<id>` (see `submitKey` calls).
-  for (const id of releaseSubmits.keys()) if (!present.has(id)) releaseSubmits.delete(id);
-  for (const id of updateSubmits.keys()) if (!present.has(id)) updateSubmits.delete(id);
+  for (const kept of [checked, releaseSubmits, updateSubmits]) for (const id of kept.keys()) if (!present.has(id)) kept.delete(id);
   for (const scope of pullSubmits.keys()) if (!present.has(scope.startsWith("kill:") ? scope.slice(5) : scope)) pullSubmits.delete(scope);
   // Collapsed groups are panel state, not fleet state: drop names no current group produces,
   // or the set only grows across groupBy switches and repo renames for the page life.
@@ -845,7 +867,7 @@ function fleetRow(i: Item): HTMLLIElement {
     else syncBulk();
   });
   const b = el("button", { type: "button", className: "pick" });
-  b.setAttribute("aria-label", `${shortName(i)}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}${i.id === selected ? ", currently selected" : ""}`);
+  b.setAttribute("aria-label", `${shortName(i)}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}${i.labels?.length ? `, labels ${i.labels.join(", ")}` : ""}${i.id === selected ? ", currently selected" : ""}`);
   // No title on the pick button: it duplicated the aria-label on hover (WCAG 4.1.2),
   // like the End button; the clipped-spans tooltip below stays on non-interactive text.
   b.dataset.id = i.id;
@@ -857,11 +879,12 @@ function fleetRow(i: Item): HTMLLIElement {
   // element itself, like the resources row label (resources.ts).
   const repoSpan = el("span", { className: "repo" }, shortName(i));
   repoSpan.title = shortName(i);
-  const rateSpan = el("span", { className: `rate ${lamp}` }, lamp !== "running" ? i.machine :
+  const rateSpan = el("span", { className: `rate ${lamp}${lamp === "running" && rate !== null ? " live" : ""}` }, lamp !== "running" ? i.machine :
       rate !== null ? `${tok(rate)} tok/s` : i.profile === "gauntlet" ? na : i.id);
   if (lamp !== "running") rateSpan.title = i.machine;
   else if (rate === null && i.profile !== "gauntlet") rateSpan.title = i.id;
-  const profileSpan = el("span", { className: "profile" }, `${i.profile} · ${hubOf(i)}${i.branch ? ` · ${i.branch}` : ""}`);
+  const profileParts = [i.name && i.repo ? i.repo : "", i.profile, hubOf(i), i.branch ?? ""].filter(Boolean).join(" · ");
+  const profileSpan = el("span", { className: "profile" }, profileParts);
   profileSpan.title = profileSpan.textContent ?? "";
   b.append(state,
     el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }),
@@ -1094,6 +1117,8 @@ function syncBulk() {
   all.checked = shown.length > 0 && visibleChecked === shown.length;
   all.indeterminate = visibleChecked > 0 && !all.checked;
   $("bulk").classList.toggle("has-selection", checked.size > 0);
+  // A cancelled confirm names a button that an empty selection hides.
+  if (!checked.size && /^\w+ cancelled/.test($("bulk-status").textContent)) setStatus("bulk-status", "");
   const hiddenChecked = checked.size - visibleChecked;
   const selection = `${visibleChecked} of ${shown.length} visible selected${hiddenChecked ? `, plus ${hiddenChecked} hidden` : ""}`;
   $("bulk-count").textContent = checked.size ? selection : "Select all visible";
@@ -1129,7 +1154,8 @@ function syncBulk() {
   const releaseReason = wait || (ticked.length ? "" : "Tick machines first, then Release.");
   // Name the exact missing step in the hint itself while gated, so a screen-reader
   // user who lands on an aria-disabled button hears its reason without activating it.
-  const dynamic = [wait, needsRunning, pullReason, releaseReason].filter(Boolean).join(" ");
+  // A shared reason (one bulk action running) is said once.
+  const dynamic = [...new Set([wait, needsRunning, pullReason, releaseReason])].filter(Boolean).join(" ");
   $("bulk-hint").textContent = `Pull, Check and Update need gauntlet machines (Check/Update also need them running); Release works on any ticked machine.${dynamic ? ` ${dynamic}` : ""}`;
 }
 
@@ -1167,7 +1193,7 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
     setStatus("bulk-status", verb === "release" ? "Select at least one machine to release" : verb === "pull" ? "Select a gauntlet machine to pull work from" : "Select a running gauntlet machine", "bad");
     return;
   }
-  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Sessions: ${targets.map((i) => i.id).join(", ")}.`, "Release", true))) { setStatus("bulk-status", `Release cancelled — ${targets.length} machine${targets.length === 1 ? "" : "s"} keeps running. Press Release to release ${targets.length === 1 ? "it" : "them"}.`); return; }
+  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Sessions: ${targets.map((i) => i.id).join(", ")}.`, "Release", true))) { setStatus("bulk-status", `Release cancelled — ${targets.length} machine${targets.length === 1 ? " keeps" : "s keep"} running. Press Release to release ${targets.length === 1 ? "it" : "them"}.`); return; }
   if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { setStatus("bulk-status", `Update cancelled — nothing sent to ${targets.length} machine${targets.length === 1 ? "" : "s"}. Press Update to install the latest gauntlet and microagent.`); return; }
   // Import before asking would fail atomically; after the confirm, a failed chunk
   // must still name itself, or the generic catch below reads as a fleet failure.
@@ -1257,7 +1283,7 @@ const tok = formatCount;
 /** "X ok, Y failed, …" omits zero counts. */
 function outcomes(s: { ok: number; failed: number; timeouts: number; skipped: number; other: number }): string {
   const parts = [["ok", s.ok], ["failed", s.failed], ["timed out", s.timeouts], ["skipped", s.skipped], ["other", s.other]] as const;
-  return parts.filter(([, n]) => n > 0).map(([label, n]) => `${n} ${label}`).join(", ");
+  return keepItems(parts.filter(([, n]) => n > 0).map(([label, n]) => `${n} ${label}`).join(", "));
 }
 
 async function refreshGauntlet() {
@@ -1319,12 +1345,17 @@ function renderRunCard() {
   box.hidden = !r;
   const traces = selected ? agentTraces[selected] : undefined;
   const traceBox = $("run-traces");
-  traceBox.hidden = !r;
-  traceBox.replaceChildren(
-    kpi(String(traces?.reviews ?? na), "Gauntlet review spans"),
-    kpi(String(traces?.microagentRuns ?? na), "microagent runs"),
-    kpi(String(traces?.linkedRuns ?? na), "linked microagent runs", "OTLP spans from the last 30 minutes"),
-  );
+  const hasTraces = Boolean(r && traces && (traces.reviews !== null || traces.microagentRuns !== null || traces.linkedRuns !== null));
+  traceBox.hidden = !hasTraces;
+  if (hasTraces && traces) {
+    traceBox.replaceChildren(
+      kpi(String(traces.reviews ?? na), "Gauntlet review spans"),
+      kpi(String(traces.microagentRuns ?? na), "microagent runs"),
+      kpi(String(traces.linkedRuns ?? na), "linked microagent runs", "OTLP spans from the last 30 minutes"),
+    );
+  } else {
+    traceBox.replaceChildren();
+  }
   if (!r) return;
   if ("error" in r) {
     box.replaceChildren(el("p", { className: "status-line bad" }, r.error));
@@ -1339,8 +1370,8 @@ function renderRunCard() {
     kpi(String(r.reviews), "reviews done", `${outcomes(r)}${r.truncated ? "; newest reviews only (long journal)" : ""}`),
     kpi(String(r.inFlight), "in flight"),
     kpi(linesChanged(r), "lines changed"),
-    kpi(String(agents.length), agents.length === 1 ? "agent" : "agents", agents.map(([n, a]) => `${n} ${tok(a.tokens)}`).join(", ")),
-    kpi(r.started ? since(r.started) : na, "run age", r.started ? localTime(r.started) : "no run yet"),
+    kpi(String(agents.length), agents.length === 1 ? "agent" : "agents", keepItems(agents.map(([n, a]) => `${n} ${tok(a.tokens)}`).join(", "))),
+    kpi(r.started ? since(r.started) : na, "run age", r.started ? localTime(r.started).replace(/ (?=[AP]M)/i, "\u00a0") : "no run yet"),
   );
 }
 
@@ -1429,30 +1460,40 @@ function renderFacts(status?: Status) {
   $("paseo-controls").hidden = i.profile !== "paseo";
   const connect = document.querySelector<HTMLButtonElement>("#paseo-connect");
   if (connect && i.profile === "paseo" && i.machine !== "running") connect.disabled = true;
-  const rows: [string, string][] = [
+  const rows: [string, string | Node[]][] = [
     ["Session ID", i.id],
-    ["Labels", i.labels?.join(", ") || na],
+    ...(i.name ? [["Name", i.name] as [string, string]] : []),
+    ["Labels", i.labels?.length ? i.labels.map((l) => el("span", { className: "label-chip", lang: "und", dir: "auto" }, l)) : na],
     ["Checkout", i.dir ?? na],
     ["Machine", status?.machine_error ? `${i.machine} — status check failed: ${status.machine_error}. The fleet state above is still listed; reload the page to re-check.` : i.machine],
     ["Run", status?.run ?? "asking"],
     ["Started", `${localTime(i.created)} (${age(i.created)})`],
     ["Versions", `sortie ${i.sortie_version ?? na}, gauntlet ${i.gauntlet_version ?? na}, microagent ${i.microagent_version ?? na}`],
   ];
-  $("facts").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+  $("facts").replaceChildren(
+    ...rows.map(([k, v]) =>
+      el(
+        "div",
+        { className: "fact" },
+        el("dt", {}, k),
+        Array.isArray(v) ? el("dd", { className: "label-chips" }, ...v) : remoteText(dd(v)),
+      ),
+    ),
+  );
 }
 
 let openerKey: string | undefined;
 
 function select(id: string, focusDetail = false) {
   if (id === selected) { deselect(); return; }
+  const i = items.find((x) => x.id === id);
+  if (!i) return;
   openerKey = document.activeElement?.getAttribute("data-focus-key") ?? undefined;
   selected = id;
   $<HTMLDetailsElement>("job-timeline").open = false;
   document.getElementById("job-timeline-results")?.replaceChildren();
   const timelineStatus = document.getElementById("job-timeline-status");
   if (timelineStatus) timelineStatus.textContent = "";
-  const i = current();
-  if (!i) return;
   $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "visually-hidden" }, `${i.machine}: `), shortName(i));
   // Keyboard selection (map Enter, dashboard/launch flows) moves focus to the detail heading so the
   // new content is in reading order; a plain fleet-row click keeps focus on the row the user is on (WCAG 2.4.3).
@@ -1584,16 +1625,16 @@ function clearLiveTelemetry() {
 }
 
 function renderInfo(i: Info) {
-  const osCell = el("dd", {}, ...(i.os ? [i.os] : [na]));
+  const osCell = remoteText(dd(i.os || na));
   $("kernel").replaceChildren(
     el("dt", {}, "Host"),
-    el("dd", {}, i.hostname),
+    el("dd", { lang: "und", dir: "auto" }, i.hostname),
     el("dt", {}, "Kernel"),
-    el("dd", {}, i.kernel),
+    el("dd", { lang: "und", dir: "auto" }, i.kernel),
     el("dt", {}, "OS"),
     osCell,
     el("dt", {}, "CPU"),
-    el("dd", {}, `${i.cpus} x ${i.cpuModel ?? "unknown model"}`),
+    el("dd", { lang: "und", dir: "auto" }, `${i.cpus} x ${i.cpuModel ?? "unknown model"}`),
   );
   // The distro mark table (~23 KB) loads only when a machine's detail first needs it;
   // the OS name is already on screen, and the icon swaps in beside it on arrival.
@@ -1626,6 +1667,8 @@ function pctText(v: number): string {
   return `${Math.round(Number.isFinite(p) ? p : v > 0 ? Number.MAX_SAFE_INTEGER : 0)}% full`;
 }
 
+const killing = new Set<string>();
+
 async function endProcess(pid: number, started: number, comm: string) {
   const i = current();
   if (!i || !(await ask(`End ${comm} (pid ${pid}) on ${shortName(i)}?`, "Sends SIGTERM. The process may ignore it; nothing is restarted.", "End process", true))) {
@@ -1639,9 +1682,16 @@ async function endProcess(pid: number, started: number, comm: string) {
   }
   // The confirm awaited: if the user switched machines meanwhile, the kill must not land on the new one.
   if (selected !== i.id) return;
-  const btn = document.querySelector<HTMLElement>(`[data-focus-key="end-${pid}"]`);
-  btn?.setAttribute("aria-busy", "true");
-  btn?.setAttribute("disabled", "");
+  const killId = `${i.id}:${pid}:${started}`;
+  if (killing.has(killId)) return;
+  killing.add(killId);
+  const syncBtn = (busy: boolean) => {
+    const btn = document.querySelector<HTMLButtonElement>(`[data-focus-key="end-${pid}"]`);
+    if (!btn) return;
+    if (busy) { btn.setAttribute("aria-busy", "true"); btn.disabled = true; }
+    else { btn.removeAttribute("aria-busy"); btn.disabled = false; }
+  };
+  syncBtn(true);
   try {
     // The row's starttime rides along: if this pid was recycled while the confirm was open,
     // the server refuses instead of signalling the new process that inherited the number.
@@ -1655,8 +1705,8 @@ async function endProcess(pid: number, started: number, comm: string) {
     releaseSubmitKey(pullSubmits, `kill:${i.id}`, e);
     setStatus("action-status", `Could not end ${comm} (pid ${pid}) — ${errMessage(e)}. Press End ${comm}, pid ${pid} to try again.`, "bad");
   } finally {
-    btn?.removeAttribute("aria-busy");
-    btn?.removeAttribute("disabled");
+    killing.delete(killId);
+    syncBtn(false);
   }
 }
 
@@ -1665,6 +1715,10 @@ function endButton(pid: number, started: number, comm: string): HTMLElement {
   const b = el("button", { type: "button", className: "close" }, "×");
   b.setAttribute("aria-label", `End ${comm}, pid ${pid}`);
   b.dataset.focusKey = `end-${pid}`;
+  if (selected && killing.has(`${selected}:${pid}:${started}`)) {
+    b.setAttribute("aria-busy", "true");
+    b.disabled = true;
+  }
   b.addEventListener("click", () => void endProcess(pid, started, comm));
   return b;
 }
@@ -1721,7 +1775,7 @@ function renderMetrics(m: Metrics, counted = false) {
     }),
   );
   const pressure: [string, string][] = [
-    ["Load", m.load.map((x) => x.toFixed(2)).join(", ")],
+    ["Load", m.load.map((x) => (Number.isFinite(x) ? x.toFixed(2) : na)).join(", ")],
     ["Tasks", m.procsRunning === null || m.procsTotal === null ? na : `${m.procsRunning} running of ${m.procsTotal}`],
     ["Context switches", m.ctxtPerS === null ? na : `${Math.round(m.ctxtPerS)}/s`],
     ["CPU pressure", m.psi.cpu === null || m.psi.cpu === undefined ? na : `${m.psi.cpu}% (10s)`],
@@ -1733,27 +1787,21 @@ function renderMetrics(m: Metrics, counted = false) {
     ["OOM kills", m.oomKills === null ? na : `${m.oomKills} since boot`],
     ["Uptime", duration(m.uptimeS)],
   ];
-  $("pressure").replaceChildren(...pressure.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
-  tbody("filesystems").replaceChildren(
-    ...m.fs.map((f) =>
-      el(
-        "tr",
-        {},
-        el("td", {}, f.mount),
-        el("td", {}, f.type),
-        el("td", {}, meter(f.sizeKiB ? f.usedKiB / f.sizeKiB : 0), el("span", { className: "visually-hidden" }, `${pctText(f.sizeKiB ? f.usedKiB / f.sizeKiB : Number.NaN)} `), kib(f.usedKiB)),
-        el("td", { className: "num" }, kib(f.sizeKiB)),
-      ),
+  $("pressure").replaceChildren(...pressure.flatMap(([k, v]) => [el("dt", {}, k), dd(v)]));
+  fillRows("filesystems", m.fs.map((f) =>
+    el(
+      "tr",
+      {},
+      el("td", {}, f.mount),
+      el("td", {}, f.type),
+      el("td", { className: missing(kib(f.usedKiB)) }, meter(f.sizeKiB ? f.usedKiB / f.sizeKiB : 0), el("span", { className: "visually-hidden" }, `${pctText(f.sizeKiB ? f.usedKiB / f.sizeKiB : Number.NaN)} `), kib(f.usedKiB)),
+      num(kib(f.sizeKiB)),
     ),
-  );
-  tbody("processes").replaceChildren(
-    ...m.top.map((p) =>
-      el("tr", {}, el("td", { className: "num" }, String(p.pid)), el("td", {}, p.comm), el("td", { className: "num" }, `${p.cpu}%`), el("td", { className: "num" }, p.mem === null ? na : `${p.mem}%`), el("td", { className: "num" }, duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm))),
-    ),
-  );
-  tbody("ifaces").replaceChildren(
-    ...m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), el("td", { className: "num" }, formatBytes(f.rxBps, "/s")), el("td", { className: "num" }, formatBytes(f.txBps, "/s")))),
-  );
+  ));
+  fillRows("processes", m.top.map((p) =>
+    el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), num(Number.isFinite(p.cpu) ? `${p.cpu}%` : na), num(p.mem === null || !Number.isFinite(p.mem) ? na : `${p.mem}%`), num(duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm))),
+  ));
+  fillRows("ifaces", m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), num(formatBytes(f.rxBps, "/s")), num(formatBytes(f.txBps, "/s")))));
   refocus(statsFocus, $("machine"));
   drawScope();
   drawTopology();
@@ -1776,7 +1824,10 @@ function linesBody(lines: string[]): HTMLElement {
     );
   // Scrollable card text is keyboard-reachable (WCAG 2.1.1), like the peer-table region.
   // Remote lines carry no known language (WCAG 3.1.2): undetermined + auto direction.
-  return el("pre", { tabIndex: 0, role: "region", "aria-label": "Machine output", lang: "und", dir: "auto" }, lines.join("\n") || "(no output)");
+  const pre = el("pre", { tabIndex: 0, role: "region", "aria-label": "Machine output", lang: "und", dir: "auto" }, lines.join("\n") || "(no output)");
+  // Wrapping would split flags and break the pid columns; the region scrolls sideways instead.
+  if (isProcessList(lines)) pre.style.whiteSpace = "pre";
+  return pre;
 }
 
 /** Bumped per probe ask: the 30 s interval can overlap a slow probe, and only the newest may paint. */
@@ -1913,7 +1964,7 @@ async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boole
 function term(kind: string, extra: Record<string, string> = {}) {
   const i = current();
   if (!i) return Promise.resolve(null);
-  const name = i.repo ? shortName(i) : i.id;
+  const name = shortName(i);
   // Null prototype: a stray kind (`constructor`, `toString`) must fall through to the kind itself, never an inherited member stringified into the terminal title.
   const titles: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { attach: "attach", logs: "logs", shell: "shell", "session-shell": "session shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" });
   return dock().then(
@@ -1956,7 +2007,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       openDesktop(`desktop ${shortName(i)}`, i.id);
       return;
     case "clone": {
-      await openLaunch();
+      if (!(await openLaunch(opener))) return;
       const form = $<HTMLFormElement>("launch-form");
       // Path identity folds NFC like every other profile identity here: a macOS profiles dir
       // lists NFD (`listProfiles` readdir) while sortie may report the NFC spelling, and a
@@ -1964,9 +2015,26 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       // cloning with no profile instead of the custom one.
       const custom = customs.find((c) => c.path.normalize("NFC") === i.profile.normalize("NFC")) ?? (meta?.profiles.some((p) => p.normalize("NFC") === i.profile.normalize("NFC")) ? undefined : customs.find((c) => c.name.normalize("NFC") === i.profile.normalize("NFC")));
       const profile = custom ? `custom:${custom.name}` : (meta?.profiles.find((p) => p.normalize("NFC") === i.profile.normalize("NFC")) ?? i.profile);
-      for (const [k, v] of Object.entries({ dir: i.dir ?? "", backend: i.backend, host: i.host ?? "", profile })) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement).value = v;
+      for (const [k, v] of Object.entries({
+        dir: i.dir ?? "",
+        backend: i.backend,
+        host: i.host ?? "",
+        provider: "",
+        profile,
+        name: "",
+        labels: i.labels?.join("\n") ?? "",
+        rendezvous: "",
+        envFile: "",
+        image: "",
+        message: "",
+        args: "",
+      })) {
+        const ctl = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
+        if (ctl) ctl.value = v;
+      }
       const offers = $<HTMLSelectElement>("launch-profile").value === profile;
       syncLaunchFields();
+      syncLaunchCount();
       setStatus("launch-status", offers ? `Cloning ${shortName(i)}` : `${i.profile} is no longer offered; pick a profile before launching`, offers ? "" : "bad");
       return;
     }
@@ -2090,10 +2158,19 @@ function launchProfiles(): [string, string][] {
   return [...(meta?.profiles ?? []).map((p) => [p, p] as [string, string]), ...customs.map((c) => [`custom:${c.name}`, `${c.name} (yours)`] as [string, string])];
 }
 
-// sortie rejects --env-file/--image for gauntlet and shell (internal/cli/cli.go), and --message
-// for the ssh and provider backends, so the dialog shows each only where it applies.
+// sortie rejects --image for gauntlet/shell/docker, --env-file for shell (and gauntlet on
+// pre-0.17 `up`), profile args for shell/docker on `run`, and --message/--rendezvous for ssh/provider.
 function scriptProfile(profile: string): boolean {
   return profile !== "gauntlet" && profile !== "shell";
+}
+function supportsEnvFile(profile: string): boolean {
+  return meta?.launch === "up" ? scriptProfile(profile) : profile !== "shell";
+}
+function supportsImage(profile: string): boolean {
+  return scriptProfile(profile) && profile !== "docker";
+}
+function supportsArgs(profile: string): boolean {
+  return meta?.launch === "up" || (profile !== "shell" && profile !== "docker");
 }
 function cloudBackend(backend: string): boolean {
   return backend !== "ssh" && backend !== "provider";
@@ -2107,25 +2184,43 @@ function syncLaunchFields() {
   // or a hidden required field would strand submission on an unfocusable control.
   (document.querySelector<HTMLInputElement>("#launch-form [name=host]") as HTMLInputElement).required = backend === "ssh";
   for (const l of document.querySelectorAll<HTMLElement>("[data-for-backend]")) l.hidden = l.dataset.forBackend !== backend;
-  for (const l of document.querySelectorAll<HTMLElement>("[data-script-only]")) l.hidden = !scriptProfile(profile);
+  for (const l of document.querySelectorAll<HTMLElement>("[data-env-file]")) l.hidden = !supportsEnvFile(profile);
+  for (const l of document.querySelectorAll<HTMLElement>("[data-image]")) l.hidden = !supportsImage(profile);
+  for (const l of document.querySelectorAll<HTMLElement>("[data-args]")) l.hidden = !supportsArgs(profile);
   for (const l of document.querySelectorAll<HTMLElement>("[data-cloud-only]")) l.hidden = !cloudBackend(backend);
+  const nameLabel = document.querySelector<HTMLElement>('[data-feature="sessionName"]');
+  if (nameLabel) nameLabel.hidden = !meta?.sessionName;
+  const labelsLabel = document.querySelector<HTMLElement>('[data-feature="labels"]');
+  if (labelsLabel) labelsLabel.hidden = !meta?.labels;
+  const rdvLabel = document.querySelector<HTMLElement>('[data-feature="rendezvous"]');
+  if (rdvLabel) {
+    const showRdv = Boolean(meta?.rendezvous?.length && cloudBackend(backend));
+    rdvLabel.hidden = !showRdv;
+    const sel = document.getElementById("launch-rendezvous") as HTMLSelectElement | null;
+    if (sel) {
+      for (const opt of sel.options) {
+        if (opt.value === "tailnet") opt.disabled = backend === "agy";
+      }
+      if (backend === "agy" && sel.value === "tailnet") sel.value = "";
+    }
+  }
 }
 
 const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile", "image"] as const;
 const LAUNCH_DRAFT_KEY = "sortie-manager.launch-draft";
 /** Text fields kept across a closed launch dialog (a failed validation or an accidental close must not wipe a half-typed spec). */
-const LAUNCH_DRAFT_FIELDS = ["dir", "host", "provider", "envFile", "image", "message", "args", "count", "ttlSeconds"] as const;
+const LAUNCH_DRAFT_FIELDS = ["dir", "host", "provider", "name", "labels", "rendezvous", "envFile", "image", "message", "args", "count", "ttlSeconds"] as const;
 
 function storeLaunchDraft(): void {
   const f = $<HTMLFormElement>("launch-form");
   const d: Record<string, string> = {};
-  for (const k of LAUNCH_DRAFT_FIELDS) d[k] = (f.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | null)?.value ?? "";
+  for (const k of LAUNCH_DRAFT_FIELDS) d[k] = (f.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null)?.value ?? "";
   storeSet(LAUNCH_DRAFT_KEY, JSON.stringify(d));
 }
 
 let launchPresets: typeof import("./presets.ts");
 
-async function openLaunch() {
+async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   const gen = ++customsGen;
   customs = [];
   try {
@@ -2145,9 +2240,13 @@ async function openLaunch() {
     // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
     console.warn("sortie-manager: invalid launch choices", e);
   }
-  if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad"); return; }
+  if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad"); return false; }
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
   fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
+  const rdvSel = document.getElementById("launch-rendezvous") as HTMLSelectElement | null;
+  if (rdvSel && meta.rendezvous?.length) {
+    fillSelect(rdvSel, [["", "Default"], ...meta.rendezvous.map((v) => [v, v] as [string, string])], "");
+  }
   const form = $<HTMLFormElement>("launch-form");
   launchPresets = await import("./presets.ts");
   // The budget setup creates the TTL input, so it runs before the draft fill below can
@@ -2162,7 +2261,7 @@ async function openLaunch() {
     console.warn("sortie-manager: invalid launch draft", e);
   }
   for (const k of LAUNCH_DRAFT_FIELDS) {
-    const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement;
+    const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!input) continue;
     // A non-empty draft value reopens verbatim; an emptied draft field falls back to the remembered launch.
     const fromDraft = typeof draft[k] === "string" ? draft[k] : "";
@@ -2174,8 +2273,9 @@ async function openLaunch() {
   syncLaunchCount();
   setStatus("launch-status", "");
   const dialog = $<HTMLDialogElement>("launch");
-  showDialogRestoringFocus(dialog);
+  showDialogRestoringFocus(dialog, opener);
   (form.elements.namedItem("dir") as HTMLInputElement).focus();
+  return true;
 }
 
 function launchSpec(f: HTMLFormElement): Record<string, unknown> {
@@ -2183,6 +2283,7 @@ function launchSpec(f: HTMLFormElement): Record<string, unknown> {
   const s = (k: string) => String(d.get(k) ?? "").trim();
   const backend = s("backend");
   const profile = s("profile");
+  const count = Number(d.get("count") ?? 1);
   // NFC-folded like the clone lookup above: the select value is built from the current
   // `customs` names, but a value carried in from a preset/clone spelling (NFD) must still
   // resolve to its profileFile instead of launching with neither profile nor file.
@@ -2194,12 +2295,15 @@ function launchSpec(f: HTMLFormElement): Record<string, unknown> {
     provider: backend === "provider" ? s("provider") : "",
     profile: custom ? "" : profile,
     profileFile: custom?.path ?? "",
-    envFile: scriptProfile(profile) ? s("envFile") : "",
-    image: scriptProfile(profile) ? s("image") : "",
+    envFile: supportsEnvFile(profile) ? s("envFile") : "",
+    image: supportsImage(profile) ? s("image") : "",
     message: cloudBackend(backend) ? s("message") : "",
+    name: meta?.sessionName && count === 1 ? s("name") : "",
+    labels: meta?.labels && s("labels") ? s("labels").split("\n").map((x) => x.trim()).filter(Boolean) : [],
+    rendezvous: meta?.rendezvous?.length && cloudBackend(backend) ? s("rendezvous") : "",
     keep: d.get("keep") === "on",
     ttlSeconds: s("ttlSeconds") ? Number(s("ttlSeconds")) : undefined,
-    args: s("args") ? s("args").split("\n").map((x) => x.trim()).filter(Boolean) : [],
+    args: supportsArgs(profile) && s("args") ? s("args").split("\n").map((x) => x.trim()).filter(Boolean) : [],
   };
 }
 
@@ -2338,15 +2442,23 @@ async function queueLaunch(spec: Record<string, unknown>, count: number) {
   } catch (e) {
     releaseSubmitKey(launchSubmit, "launch", e);
     // The launch dialog already closed, so the next step is reopening it; a network/protocol failure keeps the submit key, so the resubmit replays instead of provisioning twice.
-    setStatus("fleet-action-status", `Could not launch — ${errMessage(e)}. Fix the problem above, then press Launch again. Press Launch to reopen the form and resubmit.`, "bad");
+    setStatus("fleet-action-status", `Could not launch — ${errMessage(e)}. Press Launch machine to reopen the form, correct it and submit again.`, "bad");
   }
 }
 
 function presetForm(): PresetForm {
-  const { PRESET_TEXT_FIELDS } = launchPresets;
+  const { PRESET_TEXT_FIELDS, PRESET_OPTIONAL_TEXT_FIELDS } = launchPresets;
   const d = new FormData($<HTMLFormElement>("launch-form"));
   const s = (k: string) => String(d.get(k) ?? "");
-  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, s(k)])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: d.get("keep") === "on", count: Number(d.get("count")), attach: $<HTMLInputElement>("launch-attach").checked, ...(s("ttlSeconds") ? { ttlSeconds: Number(s("ttlSeconds")) } : {}) };
+  const optional = Object.fromEntries(PRESET_OPTIONAL_TEXT_FIELDS.flatMap((k) => (s(k) ? [[k, s(k)]] : []))) as Partial<Record<(typeof PRESET_OPTIONAL_TEXT_FIELDS)[number], string>>;
+  return {
+    ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, s(k)])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>),
+    ...optional,
+    keep: d.get("keep") === "on",
+    count: Number(d.get("count")),
+    attach: $<HTMLInputElement>("launch-attach").checked,
+    ...(s("ttlSeconds") ? { ttlSeconds: Number(s("ttlSeconds")) } : {}),
+  };
 }
 
 function fillPresets(chosen: string) {
@@ -2357,7 +2469,7 @@ function fillPresets(chosen: string) {
 }
 
 function applyPreset(name: string) {
-  const { parsePresets, presetName, PRESET_TEXT_FIELDS } = launchPresets;
+  const { parsePresets, presetName, PRESET_TEXT_FIELDS, PRESET_OPTIONAL_TEXT_FIELDS } = launchPresets;
   $<HTMLButtonElement>("preset-delete").disabled = !name;
   const p = parsePresets(storeGet(PRESETS_KEY)).find((x) => presetName(x.name) === presetName(name));
   if (!name || !p) { setStatus("launch-status", ""); return; }
@@ -2369,6 +2481,10 @@ function applyPreset(name: string) {
     const elx = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
     const offered = elx instanceof HTMLSelectElement ? [...elx.options].map((o) => o.value).find((v) => v.normalize("NFC") === p.form[k].normalize("NFC")) : undefined;
     elx.value = offered ?? p.form[k];
+  }
+  for (const k of PRESET_OPTIONAL_TEXT_FIELDS) {
+    const elx = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
+    if (elx) elx.value = p.form[k] ?? "";
   }
   (form.elements.namedItem("keep") as HTMLInputElement).checked = p.form.keep;
   $<HTMLInputElement>("launch-count").value = String(p.form.count ?? 1);
@@ -2516,7 +2632,9 @@ async function importPresets(file: File) {
   // Preserve the live form an import overwrites (import wins by name): trash it
   // first, and refuse the import whole if that write fails (docs/recovery.md).
   // Identical forms trash nothing.
-  const overwritten = storedPresets().list.filter((p) => {
+  const existingBefore = storedPresets().list;
+  const before = new Set(existingBefore.map((p) => presetName(p.name)));
+  const overwritten = existingBefore.filter((p) => {
     const incoming = merged.find((q) => presetName(q.name) === presetName(p.name));
     return incoming && JSON.stringify(incoming.form) !== JSON.stringify(p.form);
   });
@@ -2536,8 +2654,7 @@ async function importPresets(file: File) {
   // The merged count alone read as "this file added N" for a backup that only
   // restated what is already saved; naming how many names were new (merge by
   // name, lib presets.ts `mergePresets`) says what the import actually did.
-  const before = new Set(storedPresets().list.map((p) => p.name));
-  const added = merged.filter((p) => !before.has(p.name)).length;
+  const added = merged.filter((p) => !before.has(presetName(p.name))).length;
   setStatus("launch-status", `Imported presets: ${merged.length} saved (${added} added).`, "good");
 }
 
@@ -2554,6 +2671,8 @@ function syncLaunchCount() {
   const hint = $("launch-attach-hint");
   hint.hidden = !attach.disabled;
   hint.textContent = timed ? "Timed workloads start detached." : "Attach needs one machine: with several, no terminals open.";
+  const nameInput = document.getElementById("launch-name") as HTMLInputElement | null;
+  if (nameInput) nameInput.disabled = many;
 }
 
 /** The script/name as last loaded or saved; null means the blank starter. Dirty edits name themselves here. */
@@ -2564,12 +2683,12 @@ function syncProfileUnsaved() {
   const form = $<HTMLFormElement>("profiles-form");
   const name = (form.elements.namedItem("name") as HTMLInputElement).value;
   const script = (form.elements.namedItem("script") as HTMLTextAreaElement).value;
-  const dirty = profileLoaded ? name !== profileLoaded.name || script !== profileLoaded.script : script !== "#!/usr/bin/env bash\nset -euo pipefail\n";
+  const dirty = profileLoaded ? name !== profileLoaded.name || script !== profileLoaded.script : name.trim() !== "" || script !== "#!/usr/bin/env bash\nset -euo pipefail\n";
   row.hidden = !dirty;
   return dirty;
 }
 
-async function openProfiles(keepEdit = false) {
+async function openProfiles(keepEdit = false, opener?: HTMLElement | null) {
   const gen = ++customsGen;
   const r = await api<{ builtin: string[]; custom: Custom[] }>("profiles");
   if (gen !== customsGen) return; // a newer fetch owns `customs` now
@@ -2615,7 +2734,7 @@ async function openProfiles(keepEdit = false) {
   );
   const dialog = $<HTMLDialogElement>("profiles");
   if (!dialog.open) {
-    showDialogRestoringFocus(dialog);
+    showDialogRestoringFocus(dialog, opener);
   }
   (form.elements.namedItem("name") as HTMLInputElement).focus();
 }
@@ -2639,8 +2758,8 @@ async function saveProfile(remove: boolean) {
   // launch submit path): name the first validity failure in the live status, mark the
   // field invalid, and focus it instead of round-tripping a server reject (WCAG 3.3.1/3.3.3).
   // Delete with no name keeps its pick-a-profile wording below, so only these gates run here.
-  if ((remove ? name : name || script) && !nameEl.checkValidity()) {
-    const why = nameEl.validity.valueMissing ? "is required"
+  if ((!remove && !name) || ((remove ? name : name || script) && !nameEl.checkValidity())) {
+    const why = !name || nameEl.validity.valueMissing ? "is required"
       : nameEl.validity.patternMismatch ? "must be lowercase letters, digits and hyphens, up to 40 characters, starting with a letter or digit"
       : "is not valid yet";
     setStatus("profile-status", `Profile name ${why} — fix it, then ${remove ? "delete" : "save"} again.`, "bad");
@@ -2771,8 +2890,9 @@ async function boot() {
   const metaReady = (async (): Promise<boolean> => {
     try {
       meta = await api<Meta>("meta");
+      showFleetCount();
       if (meta.metricHistory) {
-        const button = el("button", { type: "button" }, "History");
+        const button = el("button", { type: "button" }, icon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2"), "History");
         // Mount once, like Nomad/Resources/Provisioning: a remount per first
         // click would append a fresh dialog (and its ResizeObserver, which
         // disconnects only on close) to the body on every reopen cycle the
@@ -2955,24 +3075,25 @@ async function boot() {
     );
     showResources(resourcesBtn);
   }), "fleet-action-status"));
-  $("open-launch").addEventListener("click", () => void guard(openLaunch(), "action-status"));
+  $("open-launch").addEventListener("click", (e) => void guard(openLaunch(e.currentTarget as HTMLElement), "action-status"));
   $("launch-count").addEventListener("input", syncLaunchCount);
   $<HTMLSelectElement>("launch-preset").addEventListener("change", (e) => applyPreset((e.target as HTMLSelectElement).value));
   // A hidden-only field left filled when the backend/profile changes is dropped by launchSpec:
-  // name it (and clear it) instead of surfacing the loss only as a server-side error at launch.
+  // name it (and clear it when resolved) instead of surfacing the loss only as a server-side error at launch.
   const syncLaunchStale = () => {
     syncLaunchFields();
-    const stale = (["host", "provider", "envFile", "image", "message"] as const).filter((k) => {
-      const el = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
-      return el?.closest("label")?.hidden && (el as HTMLInputElement).value.trim();
+    const stale = (["host", "provider", "rendezvous", "envFile", "image", "message", "args"] as const).filter((k) => {
+      const elx = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
+      return elx?.closest("label")?.hidden && (elx as HTMLInputElement).value.trim();
     });
-    const shown = { host: "SSH host", provider: "Provider", envFile: "Env file", image: "Container image", message: "Instructions" } as const;
+    const shown = { host: "SSH host", provider: "Provider", rendezvous: "Rendezvous", envFile: "Env file", image: "Container image", message: "Instructions", args: "Profile arguments" } as const;
     if (stale.length) setStatus("launch-status", `Not sent on launch (hidden for this choice): ${stale.map((k) => shown[k]).join(", ")}. Switch back to send them, or clear them now.`, "bad");
+    else if ($("launch-status").textContent?.startsWith("Not sent on launch")) setStatus("launch-status", "");
   };
   for (const f of ["launch-backend", "launch-profile"] as const) $(f).addEventListener("change", syncLaunchStale);
-  for (const k of ["host", "provider", "envFile", "image", "message"] as const) {
-    const el = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
-    el?.addEventListener("input", syncLaunchStale);
+  for (const k of ["host", "provider", "rendezvous", "envFile", "image", "message", "args"] as const) {
+    const elx = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
+    elx?.addEventListener("input", syncLaunchStale);
   }
   // Toggle like the dashboard overflow/wall siblings: pressing Save as preset with the
   // name row already open folded it instead of silently discarding the typed name and
@@ -3052,18 +3173,27 @@ async function boot() {
     }
     void guard(launch(f), "launch-status");
   });
-  $("open-profiles").addEventListener("click", () => void guard(openProfiles(), "action-status"));
+  $("open-profiles").addEventListener("click", (e) => void guard(openProfiles(false, e.currentTarget as HTMLElement), "action-status"));
   $("profile-save").addEventListener("click", () => void guard(saveProfile(false), "profile-status"));
   $("profile-delete").addEventListener("click", () => void guard(saveProfile(true), "profile-status"));
-  $("open-doctor").addEventListener("click", async () => {
+  const syncDoctorFields = () => {
+    const backend = $<HTMLSelectElement>("doctor-backend").value;
+    for (const l of document.querySelectorAll<HTMLElement>("[data-doctor-backend]")) l.hidden = l.dataset.doctorBackend !== backend;
+  };
+  $("doctor-backend").addEventListener("change", syncDoctorFields);
+  $("open-doctor").addEventListener("click", async (e) => {
+    const opener = e.currentTarget as HTMLElement;
     if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Preflight options did not load. Press Preflight again.", "bad"); return; }
     fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, $<HTMLSelectElement>("launch-backend").value || undefined, "grok"));
     fillSelect($("doctor-profile"), meta.profiles.map((p) => [p, p]), pickOption(meta.profiles, $<HTMLSelectElement>("launch-profile").value || undefined, "gauntlet"));
     const picked = current();
     const dirEl = $<HTMLInputElement>("doctor-dir");
     if (picked?.dir && !dirEl.value) dirEl.value = picked.dir;
+    const hostEl = document.getElementById("doctor-host") as HTMLInputElement | null;
+    if (hostEl && picked?.host && !hostEl.value) hostEl.value = picked.host;
+    syncDoctorFields();
     const dialog = $<HTMLDialogElement>("doctor");
-    showDialogRestoringFocus(dialog);
+    showDialogRestoringFocus(dialog, opener);
     $(
       "doctor-dir",
     ).focus();

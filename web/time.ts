@@ -23,7 +23,7 @@ const ASCTIME_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|
 export function parseHttpDateMs(header: string | null): number | null {
   if (header === null) return null;
   const s = header.trim();
-  let day = 0, mon = 0, year = 0, hh = 0, mm = 0, ss = 0;
+  let day: number, mon: number, year: number, hh: number, mm: number, ss: number;
   const fix = IMF_FIXDATE.exec(s);
   if (fix) {
     day = Number(fix[1]); mon = HTTP_MONTHS[fix[2] as keyof typeof HTTP_MONTHS]; year = Number(fix[3]);

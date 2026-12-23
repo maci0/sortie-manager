@@ -22,8 +22,8 @@ test("artifact browsing is authenticated, scoped to one session and bounded", as
   symlinkSync(join(home, ".sortie", id), join(root, "escape"));
   linkSync(secret, join(root, "hardlink"));
   writeFileSync(sortie, `#!/usr/bin/env bun
-const [op, sep, id, script] = process.argv.slice(2);
-if (op !== "ssh" || sep !== "--" || id !== ${JSON.stringify(id)} || !script) process.exit(2);
+const [op, id, sep, script] = process.argv.slice(2);
+if (op !== "ssh" || id !== ${JSON.stringify(id)} || sep !== "--" || !script) process.exit(2);
 const child = Bun.spawn(["sh", "-c", script], {
   env: { ...process.env, HOME: ${JSON.stringify(home)} }, stdin: "inherit", stdout: "inherit", stderr: "inherit",
 });
@@ -165,8 +165,8 @@ test("artifact preview/download resolve the other normalization spelling on a by
   writeFileSync(join(root, dirNfd, nfdFile), "bonjour\n");
   writeFileSync(join(root, "caf\u00e9.txt"), "nfc-file\n"); // NFC on disk
   writeFileSync(sortie, `#!/usr/bin/env bun
-const [op, sep, id, script] = process.argv.slice(2);
-if (op !== "ssh" || sep !== "--" || id !== ${JSON.stringify(id)} || !script) process.exit(2);
+const [op, id, sep, script] = process.argv.slice(2);
+if (op !== "ssh" || id !== ${JSON.stringify(id)} || sep !== "--" || !script) process.exit(2);
 const child = Bun.spawn(["sh", "-c", script], {
   env: { ...process.env, HOME: ${JSON.stringify(home)} }, stdin: "inherit", stdout: "inherit", stderr: "inherit",
 });

@@ -2,8 +2,11 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { showDesktop } from "./desktop.ts";
-import { el } from "./dom.ts";
+import { adoptStyles, el } from "./dom.ts";
+import panels from "./panels.css" with { type: "text" };
 import { COLORS } from "./viz/model.ts";
+
+adoptStyles(panels);
 
 /** Xterm's stylesheet, loaded with this chunk so the first paint does not pay for it. */
 let xtermCssLoaded = false;
@@ -76,7 +79,7 @@ const THEME = {
 };
 
 /** `shown` runs when the tab comes to the front; `dispose` ends its connection. */
-type Tab = { tab: HTMLElement; pane: HTMLElement; shown: () => void; dispose: () => void };
+type Tab = { tab: HTMLElement; pane: HTMLElement; shown: (focus?: boolean) => void; dispose: () => void };
 
 export class Dock {
   private readonly tabs = new Map<number, Tab>();
@@ -240,9 +243,9 @@ export class Dock {
         console.warn("sortie-manager: WebGL renderer unavailable, using the DOM renderer", e);
       }
     }
-    entry.shown = () => {
+    entry.shown = (focus = true) => {
       fit.fit();
-      term.focus();
+      if (focus) term.focus();
     };
     this.activate(n);
     fit.fit();
@@ -265,6 +268,7 @@ export class Dock {
 
     return new Promise((resolve) => {
       let code: number | null = null;
+      let waiting = true;
       ws.addEventListener("message", (e) => {
         if (typeof e.data === "string") {
           let m: { t?: string; code?: number };
@@ -280,6 +284,9 @@ export class Dock {
           if (m.t === "exit") code = m.code ?? null;
           return;
         }
+        // The first output replaces the "Connecting to…" line instead of running on after it.
+        if (waiting) term.write("\r\x1b[2K");
+        waiting = false;
         term.write(new Uint8Array(e.data as ArrayBuffer));
       });
       ws.addEventListener("error", () => {
@@ -295,20 +302,21 @@ export class Dock {
         const detached = params.kind === "components" && params.mode !== "check";
         const why = code === null ? (e.reason || `connection closed (${e.code})`) : `exited ${code}`;
         const hint = detached && code === null ? " The update keeps running without this tab; reopen it from the machine to watch it." : code === null ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
-        term.write(`\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
+        // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
+        term.write(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         resolve(code);
       });
     });
   }
 
-  private activate(n: number) {
+  private activate(n: number, focusTerm = true) {
     for (const [k, t] of this.tabs) {
       t.pane.hidden = k !== n;
       const sel = t.tab.querySelector<HTMLElement>(".tab-select");
       sel?.setAttribute("aria-selected", String(k === n));
       sel?.setAttribute("tabindex", k === n ? "0" : "-1");
     }
-    requestAnimationFrame(() => this.tabs.get(n)?.shown());
+    requestAnimationFrame(() => this.tabs.get(n)?.shown(focusTerm));
   }
 
   private close(n: number) {
@@ -327,7 +335,7 @@ export class Dock {
       this.root.classList.remove("open");
       if (hadFocus) this.toggle.focus();
     } else {
-      this.activate(next);
+      this.activate(next, !hadFocus);
       if (hadFocus) this.tabs.get(next)?.tab.querySelector<HTMLButtonElement>(".tab-select")?.focus();
     }
   }

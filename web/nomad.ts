@@ -1,5 +1,6 @@
 import { graphemeSegmenter } from "../grapheme.ts";
-import { byId, remoteText, showDialogRestoringFocus } from "./dom.ts";
+import panels from "./panels.css" with { type: "text" };
+import { adoptStyles, byId, remoteText, showDialogRestoringFocus } from "./dom.ts";
 import { everyMs, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 /** First 8 graphemes: `slice(0, 8)` counts UTF-16 units and can cut an astral
@@ -18,24 +19,32 @@ const head8 = (s: string): string => {
   return out;
 };
 
+adoptStyles(panels);
+
 const markup = `<dialog id="nomad" aria-labelledby="nomad-title">
   <form method="dialog">
-    <h2 id="nomad-title">Nomad jobs</h2>
+    <div class="map-head">
+      <h2 id="nomad-title">Nomad jobs</h2>
+      <button type="button" id="nomad-close">Close</button>
+    </div>
     <label>Job <select id="nomad-job"></select></label>
-    <button type="button" id="nomad-run">Submit job</button>
-    <button type="button" id="nomad-stop">Stop job</button>
-    <button type="button" id="nomad-refresh">Refresh</button>
-    <button type="button" id="nomad-close">Close</button>
-    <p role="status" id="nomad-status"></p>
+    <div class="row">
+      <button type="button" class="primary" id="nomad-run">Submit job</button>
+      <button type="button" class="danger" id="nomad-stop">Stop job</button>
+      <button type="button" id="nomad-refresh">Refresh</button>
+    </div>
+    <p class="status-line" role="status" id="nomad-status"></p>
     <pre id="nomad-rows" lang="und" dir="auto" tabindex="0" role="region" aria-label="Nomad jobs"></pre>
     <details id="nomad-logs" hidden>
       <summary>Allocation logs</summary>
-      <label>Allocation task <select id="nomad-task"></select></label>
-      <label>Stream <select id="nomad-stream">
-        <option value="stdout">stdout</option>
-        <option value="stderr">stderr</option>
-      </select></label>
-      <button type="button" id="nomad-read-log" disabled>Read log</button>
+      <div class="row">
+        <label>Allocation task <select id="nomad-task"></select></label>
+        <label>Stream <select id="nomad-stream">
+          <option value="stdout">stdout</option>
+          <option value="stderr">stderr</option>
+        </select></label>
+        <button type="button" id="nomad-read-log" disabled>Read log</button>
+      </div>
       <pre id="nomad-log-text" lang="und" dir="auto" tabindex="0" role="region" aria-label="Allocation log" aria-live="polite"></pre>
     </details>
   </form>
@@ -81,11 +90,23 @@ export function mountNomad(
   let pendingText = "";
   let pendingChoices: [string, string][] | null = null;
   let logRequest = 0;
+  // A log read failure stays in the status line until the next read, choice or load.
+  let logFailed = false;
+  function clearFailure() {
+    logFailed = false;
+    status.classList.remove("bad");
+  }
+  function clearLog() {
+    logText.textContent = "";
+    if (!logFailed) return;
+    clearFailure();
+    status.textContent = notice;
+  }
   function resetLog() {
     logRequest++;
     readLog.disabled = true;
     task.replaceChildren();
-    logText.textContent = "";
+    clearLog();
   }
   // In-flight label like Submit/Stop above: this read changed only the log pane,
   // so a slow fetch left the pressed button reading "Read log" (clickable again,
@@ -105,6 +126,7 @@ export function mountNomad(
     readLog.disabled = true;
     readLog.setAttribute("aria-busy", "true");
     readLog.textContent = "Reading…";
+    clearLog();
     logText.textContent = "Reading allocation log…";
     const query = new URLSearchParams({ job: select.value, allocation, task: name, stream: stream.value });
     try {
@@ -112,14 +134,19 @@ export function mountNomad(
       if (request === logRequest && dialog.open) logText.textContent =
         (r.text || "No complete log output available.") + (r.truncated ? "\n[Output truncated]" : "");
     } catch (e) {
-      if (request === logRequest && dialog.open) logText.textContent = `Could not read this allocation log — ${errMessage(e)}. Try again, or pick another allocation.`;
+      if (request === logRequest && dialog.open) {
+        logText.textContent = "";
+        logFailed = true;
+        status.classList.add("bad");
+        status.textContent = `Could not read this allocation log — ${errMessage(e)}. Try again, or pick another allocation.`;
+      }
     } finally {
       // A superseded read leaves its button to the newer read (or the change
       // handler's idle reset below): restoring here would re-enable mid-flight.
       if (mine === logFlight) idleReadLog();
     }
   };
-  task.onchange = stream.onchange = () => { logRequest++; logFlight++; logText.textContent = ""; idleReadLog(); };
+  task.onchange = stream.onchange = () => { logRequest++; logFlight++; clearLog(); idleReadLog(); };
   async function update(action?: "run" | "stop") {
     if (busy || !dialog.open) return;
     // Busy disables the other actions too: a queued refresh/submit during a slow round-trip
@@ -138,12 +165,13 @@ export function mountNomad(
     // writing "Reading Nomad jobs…"/"" into the role=status region twice per poll would flood a
     // screen reader reading allocations (WCAG 4.1.3). Polls stay silent; real changes
     // are written below only when the snapshot actually differs.
+    if (!polling) clearFailure();
     if (!action && !polling) status.textContent = notice || "Reading Nomad jobs…";
     const job = select.value;
     try {
       if (action) {
         status.textContent = action === "run" ? `Submitting ${job} to Nomad…` : `Stopping ${job} in Nomad…`;
-        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { notice = action === "run" ? `Submit cancelled — nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled — the job keeps running. Press Stop job to stop ${job}.`; status.textContent = notice; return; }
+        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { clearFailure(); notice = action === "run" ? `Submit cancelled — nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled — the job keeps running. Press Stop job to stop ${job}.`; status.textContent = notice; return; }
         const payload = JSON.stringify({ job, action });
         // Held across any failure (cleared only below, on success): a lost
         // response retries under this key and replays server-side instead of
@@ -151,6 +179,7 @@ export function mountNomad(
         // retry re-runs there.
         const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}:${action}`, payload) }, body: payload });
         notice = action === "run" ? `Submitted ${job} to Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.` : `Stopped ${job} in Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.`;
+        clearFailure();
         status.textContent = notice;
         clearSubmitKey(`nomad:${job}:${action}`);
       }
@@ -159,7 +188,11 @@ export function mountNomad(
       type Scheduling = { reason: string; failures: { group: string; exhausted: number | null; constraints: Count[]; resources: Count[] }[] };
       const r = await api<{ allocations: Row[]; total: number; scheduling: Scheduling | null }>(`nomad?job=${encodeURIComponent(job)}`);
       if (!dialog.open) return;
-      if (!action && !polling) status.textContent = notice;
+      // A successful poll also clears an earlier load failure.
+      if (!logFailed && ((!action && !polling) || status.classList.contains("bad"))) {
+        clearFailure();
+        status.textContent = notice;
+      }
       const text = [
         r.scheduling?.reason || (r.scheduling ? "" : "Scheduling details unavailable"),
         ...(r.scheduling?.failures ?? []).map(f => [
@@ -188,14 +221,18 @@ export function mountNomad(
         const choices: [string, string][] = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${head8(a.id)} · ${t}`]));
         const previous = task.value;
         fillSelect(task, choices, previous);
-        if (previous && previous !== task.value) { logRequest++; logText.textContent = ""; }
+        if (previous && previous !== task.value) { logRequest++; clearLog(); }
         readLog.disabled = logs.hidden = !choices.length;
       }
     } catch (e) {
       // A polling failure announces once, not every 5s; a user-initiated failure always names the retry.
       // A submit/stop that already landed keeps its outcome beside the load failure:
       // naming only the load read as if the job had never been sent.
-      if (dialog.open && (!polling || status.textContent === "")) status.textContent = notice ? `${notice} The allocation list could not be reloaded — ${errMessage(e)}. Press Refresh to try again.` : `Could not load Nomad jobs — ${errMessage(e)}. Press Refresh to try again.`;
+      if (dialog.open && (!polling || logFailed || status.textContent === "")) {
+        logFailed = false;
+        status.classList.add("bad");
+        status.textContent = notice ? `${notice} The allocation list could not be reloaded — ${errMessage(e)}. Press Refresh to try again.` : `Could not load Nomad jobs — ${errMessage(e)}. Press Refresh to try again.`;
+      }
       rows.textContent = "";
       resetLog();
       logs.hidden = true;
@@ -241,7 +278,7 @@ export function mountNomad(
       pendingChoices = null;
       const previous = task.value;
       fillSelect(task, choices, previous);
-      if (previous && previous !== task.value) { logRequest++; logText.textContent = ""; }
+      if (previous && previous !== task.value) { logRequest++; clearLog(); }
       readLog.disabled = logs.hidden = !choices.length;
     }
   });

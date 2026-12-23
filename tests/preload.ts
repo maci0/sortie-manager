@@ -10,6 +10,6 @@
 // install, exactly like the `make test-one` pre-install whitelist.
 import { existsSync } from "node:fs";
 
-if (!existsSync("node_modules/typescript")) {
+if (!existsSync("node_modules/@novnc/novnc")) {
   console.error("bun test: node_modules missing; run 'make install' first (pure suites like tests/text.test.ts, tests/frames.test.ts still run; page-building suites fail until then)");
 }

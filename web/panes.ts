@@ -98,8 +98,8 @@ export function mountPanes(): void {
     toggle.onclick = () => { target.hidden = !target.hidden; layout(); };
     grip.ondblclick = reset;
     grip.onkeydown = e => {
-      if (e.key === "Home") return reset();
-      if (e.key === "End") { size = max(); layout(); save(); return; }
+      if (e.key === "Home") { e.preventDefault(); reset(); return; }
+      if (e.key === "End") { e.preventDefault(); size = max(); layout(); save(); return; }
       const k = e.key;
       const dir = k === "PageDown" || k === (side ? "ArrowRight" : "ArrowDown") ? 1 : k === "PageUp" || k === (side ? "ArrowLeft" : "ArrowUp") ? -1 : 0;
       if (!dir) return;

@@ -11,10 +11,19 @@ import { MAX_TTL_SECONDS } from "../launchlimits.ts";
  */
 
 export const PRESET_TEXT_FIELDS = ["dir", "backend", "host", "provider", "profile", "envFile", "image", "message", "args"] as const;
+export const PRESET_OPTIONAL_TEXT_FIELDS = ["name", "labels", "rendezvous"] as const;
 const MAX_PRESET_NAME = 64;
 const MAX_PRESETS = 200;
 
-export type PresetForm = Record<(typeof PRESET_TEXT_FIELDS)[number], string> & { keep: boolean; count?: number; attach?: boolean; ttlSeconds?: number };
+export type PresetForm = Record<(typeof PRESET_TEXT_FIELDS)[number], string> & {
+  keep: boolean;
+  count?: number;
+  attach?: boolean;
+  ttlSeconds?: number;
+  name?: string;
+  labels?: string;
+  rendezvous?: string;
+};
 
 function validTtl(ttl: unknown): ttl is number {
   return typeof ttl === "number" && Number.isInteger(ttl) && ttl >= 1 && ttl <= MAX_TTL_SECONDS;
@@ -28,6 +37,7 @@ function isPreset(v: unknown): v is Preset {
   if (typeof p.form !== "object" || p.form === null) return false;
   const f = p.form as Record<string, unknown>;
   return typeof f.keep === "boolean" && PRESET_TEXT_FIELDS.every((k) => typeof f[k] === "string") &&
+    PRESET_OPTIONAL_TEXT_FIELDS.every((k) => f[k] === undefined || typeof f[k] === "string") &&
     (f.count === undefined || validCount(f.count)) && (f.attach === undefined || typeof f.attach === "boolean") &&
     (f.ttlSeconds === undefined || validTtl(f.ttlSeconds));
 }
@@ -96,7 +106,16 @@ function validCount(count: unknown): count is number {
 function pickForm(f: PresetForm): PresetForm {
   if (f.count !== undefined && !validCount(f.count)) throw new Error("Machine count must be from 1 to 20");
   if (f.ttlSeconds !== undefined && !validTtl(f.ttlSeconds)) throw new Error(`Workload lifetime must be from 1 to ${MAX_TTL_SECONDS} seconds`);
-  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, f[k]])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: f.keep, ...(f.count === undefined ? {} : { count: f.count }), ...(f.attach === undefined ? {} : { attach: f.attach }), ...(f.ttlSeconds === undefined ? {} : { ttlSeconds: f.ttlSeconds }) };
+  return {
+    ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, f[k]])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>),
+    keep: f.keep,
+    ...(f.count === undefined ? {} : { count: f.count }),
+    ...(f.attach === undefined ? {} : { attach: f.attach }),
+    ...(f.ttlSeconds === undefined ? {} : { ttlSeconds: f.ttlSeconds }),
+    ...(f.name === undefined ? {} : { name: f.name }),
+    ...(f.labels === undefined ? {} : { labels: f.labels }),
+    ...(f.rendezvous === undefined ? {} : { rendezvous: f.rendezvous }),
+  };
 }
 
 /** Insert or replace `name` with `form` and return the list sorted by name. Names store as NFC. */

@@ -142,7 +142,7 @@ export class PaseoTunnels {
           this.stop(id);
           return;
         }
-        const proc = Bun.spawn([this.sortie, "port", "--", id, `${local}:${port}`], {
+        const proc = Bun.spawn([this.sortie, "port", id, `${local}:${port}`], {
           stdin: "ignore", stdout: "ignore", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env),
         });
         tunnel.proc = proc;
@@ -189,8 +189,11 @@ export class PaseoTunnels {
               // A CRLF startup line (pty/ssh translation) carries one CR before
               // the LF: fold that pair out before the prefix/equality check,
               // as `splitFrames` does, or every forward reads as a mismatch.
+              // Also hold a single trailing CR across a chunk boundary before
+              // the LF arrives so CRLF split between chunks does not fail early.
               if (end !== -1 && line.endsWith("\r")) line = line.slice(0, -1);
-              if (!expected.startsWith(line) || (end !== -1 && (line !== expected || end > 256))) {
+              const prefix = end === -1 && line.endsWith("\r") ? line.slice(0, -1) : line;
+              if (!expected.startsWith(prefix) || (end !== -1 && (line !== expected || end > 256))) {
                 // Name the mismatch (line capped to the 256 already read): a
                 // silent stop here left a failed start with only the caller's 502.
                 logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, localPort: local, remotePort: port, line: headChars(line, 256) }, undefined, this.ts);

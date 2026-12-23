@@ -172,7 +172,16 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
 }
 
 /** `launch` is the installed sortie's launch command: `run PROFILE` (0.17 on) or `up --profile` (0.15, 0.16). */
-export type Schema = { version: string; launch: "run" | "up"; workloadTTL?: boolean; profiles: string[]; backends: string[] };
+export type Schema = {
+  version: string;
+  launch: "run" | "up";
+  workloadTTL?: boolean;
+  sessionName?: boolean;
+  labels?: boolean;
+  rendezvous?: string[];
+  profiles: string[];
+  backends: string[];
+};
 
 type SchemaArg = { name?: unknown; enum?: unknown };
 type SchemaCommand = { name?: unknown; args?: SchemaArg[] };
@@ -289,8 +298,23 @@ export function parseSchema(doc: unknown): Schema {
   if (typeof d.version !== "string" || d.version.trim() === "") throw new Error("sortie schema: no version");
   const has = (name: string) => Array.isArray(d.commands) && d.commands.some((c) => c !== null && typeof c === "object" && c.name === name);
   const run = Array.isArray(d.commands) ? d.commands.find((c) => c?.name === "run") : undefined;
-  const workloadTTL = Array.isArray(run?.args) && run.args.some((a) => a?.name === "--ttl");
-  if (has("run")) return { version: d.version, launch: "run", ...(workloadTTL ? { workloadTTL } : {}), profiles: enumOf(d, "doctor", "--profile"), backends: enumOf(d, "run", "--backend") };
+  const runArgs = Array.isArray(run?.args) ? run.args : [];
+  const workloadTTL = runArgs.some((a) => a?.name === "--ttl");
+  const sessionName = runArgs.some((a) => a?.name === "--name");
+  const labels = runArgs.some((a) => a?.name === "--label");
+  const rendezvous = runArgs.some((a) => a?.name === "--rendezvous") ? enumOf(d, "run", "--rendezvous") : undefined;
+  if (has("run")) {
+    return {
+      version: d.version,
+      launch: "run",
+      ...(workloadTTL ? { workloadTTL } : {}),
+      ...(sessionName ? { sessionName } : {}),
+      ...(labels ? { labels } : {}),
+      ...(rendezvous ? { rendezvous } : {}),
+      profiles: enumOf(d, "doctor", "--profile"),
+      backends: enumOf(d, "run", "--backend"),
+    };
+  }
   if (has("up")) return { version: d.version, launch: "up", profiles: enumOf(d, "up", "--profile"), backends: enumOf(d, "up", "--backend") };
   throw new Error("sortie schema: no run or up command");
 }

@@ -88,7 +88,7 @@ test("the log ring stores a __proto__ field as data on a null-prototype row, nev
   const [row] = search.search(defined(logQuery(new URLSearchParams())));
   expect(row && Object.getPrototypeOf(row)).toBeNull();
 expect(row && Object.hasOwn(row, "__proto__")).toBe(true);
-  // biome-ignore lint/complexity/useLiteralKeys lint/suspicious/noProto: reading the stored data key back, not the prototype accessor
+  // eslint-disable-next-line no-proto -- reading the stored data key back, not the prototype accessor
   expect(JSON.parse(JSON.stringify(row))["__proto__"]).toEqual({ polluted: 1 });
   expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 });

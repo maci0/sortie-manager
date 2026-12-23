@@ -27,7 +27,9 @@ test("terminal links open only http(s), in a new tab without an opener", () => {
     ]);
     // Remote terminal output chooses these URIs: none may execute in this origin.
     for (const uri of [
+      // eslint-disable-next-line no-script-url -- hostile remote terminal URIs under test
       "javascript:fetch('/api/launch',{method:'POST'})",
+      // eslint-disable-next-line no-script-url -- hostile remote terminal URIs under test
       "JaVaScRiPt:alert(1)",
       " javascript:alert(1)",
       "data:text/html,<script>alert(1)</script>",
@@ -57,4 +59,9 @@ test("a failed terminal stylesheet names itself in the pane instead of silently 
   // A stylesheet warmed in parallel with the chunk is adopted, not duplicated,
   // and a failure that fired before construction still names itself.
   expect(term).toContain("warmed.dataset.xtermCssFailed");
+});
+
+test("the line that ends a session also hides the terminal cursor", () => {
+  const term = readFileSync("web/term.ts", "utf8");
+  expect(term).toContain("term.write(`\\x1b[?25l\\r\\n\\x1b[2m[${why}]");
 });

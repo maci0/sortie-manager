@@ -162,7 +162,7 @@ test("fuzz: DedupLedger honours once/claimScoped against an independent model ov
         }
       } catch (e) {
         if (e instanceof Error && (e.message.includes("expect") || e.message.startsWith("expect"))) throw e;
-        throw new Error(`${trace.join("\n")}\nthrew: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+        throw new Error(`${trace.join("\n")}\nthrew: ${e instanceof Error ? e.stack ?? e.message : String(e)}`, { cause: e });
       }
     }
     // No prototype pollution from hostile keys, ever.

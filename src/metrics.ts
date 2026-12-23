@@ -70,8 +70,8 @@ const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
  * (the unescape placeholder), so copying them verbatim would emit raw control bytes the
  * slow path never emits. The `-u` hint subsumes the attached `-uuser:pass` spelling.
  */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
-const NEEDS_REESCAPE = /\\|\r|\x00|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u/iu;
+// eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
+const NEEDS_REESCAPE = /\\|\r|\x00|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA/iu;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
 const VALUE_AT = /(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:[ \t]+-?\d+)?$/y;
 /** Prometheus sample timestamps are epoch milliseconds. A modern seconds-range
@@ -252,7 +252,7 @@ const unescapeLabel = (v: string): string => {
  * labels that conflict with `labels` to `exported_<name>`, following Prometheus target-label
  * handling so one machine cannot invalidate the page.
  */
-export function addPage(into: Page, text: string, labels: Record<string, string>): void {
+export function addPage(into: Page, text: string, labels: Record<string, string>, skipPrefix?: string): void {
   // Name order, not caller key order: the same label set spelled in any order
   // renders byte-identically, and the fast/slow paths share one ordering.
   const extra = Object.entries(labels).sort(([a], [b]) => codepoint(a, b)).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
@@ -279,6 +279,10 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
       const meta = META_LINE.exec(line);
       if (meta) {
         const [, kind, name = "", rest = ""] = meta;
+        if (skipPrefix && name.startsWith(skipPrefix)) {
+          if (kind === "TYPE") current = "";
+          continue;
+        }
         const f = fam(name);
         // HELP text folds to NFC like label values (escapeLabel): two machines spelling the
         // same help NFD/NFC would otherwise render whichever spelling scraped first, making
@@ -302,6 +306,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
       const braceAt = fast.series.indexOf("{");
       const nm = braceAt >= 0 ? fast.series.slice(0, braceAt) : fast.series;
       const owner = current && (nm === current || FAMILY_SUFFIXES.some((x) => nm === current + x)) ? current : nm;
+      if (skipPrefix && (nm.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
       const f = fam(owner);
       f.seen ??= new Set();
       if (f.seen.has(fast.series)) continue;
@@ -312,6 +317,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     const s = parseSample(line);
     if (!s) continue;
     const owner = current && (s.name === current || FAMILY_SUFFIXES.some((x) => s.name === current + x)) ? current : s.name;
+    if (skipPrefix && (s.name.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
     // Own label values fold to NFC like the injected ones (escapeLabel): gauntlet pages are
     // UTF-8 text a writer may spell NFD, and Prometheus keys series by exact label bytes, so
     // one agent name in two spellings would otherwise stay two series for one identity. The

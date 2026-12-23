@@ -28,7 +28,6 @@
     <h1 class="mark"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M1 17 12 3h17L18 17h-7l7-9h-3l-7 9zM1 27l6-7h10l-6 7z"/></svg><span class="mark-name">sortie <span>manager</span></span></h1>
     <p class="fleet-count" id="fleet-count">reading the fleet</p>
   </div>
-  <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
   <div class="bar-actions" role="group" aria-label="Fleet actions">
     <button type="button" id="overview" aria-current="page">Fleet</button>
     <button type="button" id="open-resources">Resources</button>
@@ -46,7 +45,7 @@
     <div class="fleet-heading"><h2 id="fleet-title">Machines <span id="visible-count"></span></h2>
     <select id="fleet-view" class="fleet-filter" aria-label="Profile view"></select></div>
     <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
-    <span class="visually-hidden" id="fleet-filter-hint">Matching is case-insensitive over repo, profile, backend, branch, gauntlet version, host and id. Press slash to jump here, Escape to clear. The clear button inside the search box only clears the text.</span>
+    <span class="visually-hidden" id="fleet-filter-hint">Matching is case-insensitive over name, labels, repo, profile, backend, branch, gauntlet version, host and id. Press slash to jump here, Escape to clear. The clear button inside the search box only clears the text.</span>
     <div class="search"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" aria-keyshortcuts="/" placeholder="Search machines…"><kbd aria-hidden="true">/</kbd></div>
     <p class="visually-hidden" id="fleet-live" role="status"></p>
     <div class="fleet-tools">
@@ -85,8 +84,6 @@
     </div>
     <p class="status-line" id="bulk-status" role="status"></p>
     <p class="status-line" id="fleet-action-status" role="status"></p>
-    <!-- biome-ignore lint/a11y/useSemanticElements: scrollable named region, not a section -->
-    <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard scroll region (WCAG 2.1.1) -->
     <ul id="fleet" class="fleet-list" tabindex="0" role="region" aria-label="Machines list. Scrollable; tab to a machine row to select it."></ul>
     <button type="button" id="prune" aria-describedby="prune-hint">Prune old sessions</button>
     <p class="visually-hidden" id="prune-hint">Forget archived or cancelled sessions.</p>
@@ -99,8 +96,6 @@
         </button>
         <label class="activity-notify"><input type="checkbox" id="activity-notify"> Notify</label>
       </div>
-      <!-- biome-ignore lint/a11y/useSemanticElements: scrollable named region, not a section -->
-      <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard scroll region (WCAG 2.1.1) -->
       <ol id="activity-list" class="activity-list" tabindex="0" role="region" aria-label="Fleet changes, newest first. Scrollable." hidden></ol>
     </div>
   </section>
@@ -121,24 +116,20 @@
         <label><input type="radio" name="render" value="auto" aria-describedby="render-mode-hint"> Full</label>
         <label><input type="radio" name="render" value="potato" aria-describedby="render-mode-hint"> Plain</label>
         <span class="visually-hidden" id="render-mode-hint">Full: 3D map and charts; falls back to plain if unavailable. Plain: 2D map and charts; lighter on this computer.</span>
-        <output id="renderer"></output>
       </fieldset>
     </div>
-    <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
     <div id="lanes" class="topology" role="group" aria-label="Machine groups"></div>
-    <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
-    <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: arrow keys navigate the interactive canvas -->
     <div hidden id="topology" class="topology" role="group" tabindex="0" aria-label="Connections. Arrows to move, Home and End to jump, Enter or Space to select, Escape to clear." aria-describedby="topo-live"></div>
     <p class="topo-tip" id="topo-tip" hidden></p>
     <p class="visually-hidden" id="topo-live" role="status" aria-live="polite"></p>
     <div class="map-foot">
-      <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
       <div class="state-chips" id="state-chips" role="group" aria-label="Filter fleet by machine state">
         <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running" aria-hidden="true"></span><span class="n">0</span> running</button>
         <button type="button" data-lamp="caution" aria-pressed="false" aria-describedby="state-chip-hint"><span class="lamp caution" aria-hidden="true"></span><span class="n">0</span> finished / unknown</button>
         <button type="button" data-lamp="failed" aria-pressed="false" aria-describedby="state-chip-hint"><span class="lamp failed" aria-hidden="true"></span><span class="n">0</span> failed</button>
         <button type="button" data-lamp="idle" aria-pressed="false"><span class="lamp idle" aria-hidden="true"></span><span class="n">0</span> stopped</button>
       </div>
+      <output id="renderer"></output>
       <span id="sync-time"></span>
       <button type="button" id="refresh-fleet" aria-label="Refresh fleet" title="Refresh fleet" disabled></button>
     </div>
@@ -152,7 +143,6 @@
         <p class="hint" id="machine-hint" role="status">Select a machine for details.</p>
         <button type="button" class="mini" id="back-to-summary" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4l7-7m-7 7 7 7"/></svg>Back to summary</button>
       </div>
-      <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
       <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
         <button type="button" data-act="attach" class="primary"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h7"/></svg>Attach</button>
         <button type="button" data-act="logs">Logs</button>
@@ -173,8 +163,6 @@
       <div class="kpis" id="totals" hidden>
         <div class="kpi lead"><span class="kpi-value" id="totals-rate">n/a</span><span class="kpi-name">Gauntlet tok/s</span></div>
         <div class="kpi-tiles" id="totals-list"></div>
-        <!-- biome-ignore lint/a11y/useSemanticElements: scrollable named region, not a section -->
-        <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard scroll region (WCAG 2.1.1) -->
         <ul class="agent-tokens" id="agent-tokens" tabindex="0" role="region" aria-label="Token totals by agent. Scrollable."></ul>
       </div>
       <p class="status-line" id="totals-note" role="status"></p>
@@ -195,14 +183,12 @@
       </div>
 
       <div class="titled"><h3 tabindex="-1" id="telemetry-title">Telemetry</h3><p class="hint" id="telemetry-state" role="status">Connecting…</p><button type="button" class="mini" data-act="dmesg">Kernel log</button></div>
-      <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
       <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart">
         <div class="scope-row" data-chart="cpu"><span class="scope-name">CPU</span><span class="scope-value" id="v-cpu">n/a</span></div>
         <div class="scope-row" data-chart="mem"><span class="scope-name">Memory</span><span class="scope-value" id="v-mem">n/a</span></div>
         <div class="scope-row" data-chart="net"><span class="scope-name">Network</span><span class="scope-value" id="v-net">n/a</span></div>
         <div class="scope-row" data-chart="disk"><span class="scope-name">Disk I/O</span><span class="scope-value" id="v-disk">n/a</span></div>
       </div>
-      <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
       <div class="cores" id="cores" role="group" aria-label="Per-core load"></div>
 
       <div class="readouts">
@@ -272,19 +258,24 @@
       <button type="button" id="preset-name-save" class="primary">Save preset</button>
       <button type="button" id="preset-name-cancel">Cancel</button>
     </div>
-    <label><span>Checkout on this computer <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span></span> <input name="dir" required aria-describedby="launch-dir-hint" placeholder="/home/you/src/project" autocomplete="off"></label>
+    <label>Checkout on this computer <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span> <input name="dir" required aria-describedby="launch-dir-hint" placeholder="/home/you/src/project" autocomplete="off"></label>
     <p class="hint" id="launch-dir-hint">Required. Absolute path to the checkout this computer shares with the new machine.</p>
     <div class="row">
       <label>Backend <select name="backend" id="launch-backend"></select></label>
       <label>Profile <select name="profile" id="launch-profile"></select></label>
-      <label><span>Machines <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span></span> <input type="number" name="count" id="launch-count" min="1" max="20" value="1" required aria-describedby="launch-count-hint"></label>
+      <label>Machines <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span> <input type="number" name="count" id="launch-count" min="1" max="20" value="1" required aria-describedby="launch-count-hint"></label>
     </div>
     <label data-for-backend="ssh">SSH host <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span> <input name="host" placeholder="user@host:22" autocomplete="off" required></label>
     <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
-    <label data-script-only>Env file <span class="hint">(optional)</span> <input name="envFile" placeholder="/home/you/project.env" autocomplete="off"></label>
-    <label data-script-only>Container image <span class="hint">(optional)</span> <input name="image" placeholder="ghcr.io/you/dev:latest" autocomplete="off"></label>
+    <div class="row">
+      <label data-feature="sessionName" hidden>Session name <span class="hint">(optional; single machine)</span> <input name="name" id="launch-name" pattern="[a-zA-Z][a-zA-Z0-9_.\-]{0,62}" placeholder="worker-1" autocomplete="off"></label>
+      <label data-feature="rendezvous" hidden>Rendezvous <select name="rendezvous" id="launch-rendezvous"></select></label>
+    </div>
+    <label data-feature="labels" hidden>Labels, one KEY=VALUE per line <span class="hint">(optional)</span> <textarea name="labels" rows="2" placeholder="role=worker&#10;project=demo"></textarea></label>
+    <label data-env-file>Env file <span class="hint">(optional)</span> <input name="envFile" placeholder="/home/you/project.env" autocomplete="off"></label>
+    <label data-image>Container image <span class="hint">(optional)</span> <input name="image" placeholder="ghcr.io/you/dev:latest" autocomplete="off"></label>
     <label data-cloud-only>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="e.g. run the review and leave the tree clean"></textarea><span class="hint">The provider reads this — do not put secrets here.</span></label>
-    <label>Profile arguments, one per line <textarea name="args" rows="3" placeholder="--flag=value"></textarea></label>
+    <label data-args>Profile arguments, one per line <textarea name="args" rows="3" placeholder="--flag=value"></textarea></label>
     <div class="row checks">
       <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
       <span class="attach-group">
@@ -336,13 +327,15 @@ set -euo pipefail
       <label>Backend <select id="doctor-backend"></select></label>
       <label>Profile <select id="doctor-profile"></select></label>
     </div>
+    <label data-doctor-backend="ssh" hidden>SSH host <span class="hint">(required for ssh backend)</span> <input id="doctor-host" placeholder="user@host:22" autocomplete="off"></label>
+    <label data-doctor-backend="provider" hidden>Provider <span class="hint">(optional)</span> <input id="doctor-provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
     <p class="hint">Custom profiles are not checked here; open the Launch form to run one.</p>
+    <p class="visually-hidden" id="doctor-status" role="status"></p>
+    <ul id="doctor-checks" class="checks-list"></ul>
     <div class="row end">
       <button type="button" id="doctor-close-top">Close</button>
       <button type="button" id="doctor-run" class="primary">Run checks</button>
     </div>
-    <p class="visually-hidden" id="doctor-status" role="status"></p>
-    <ul id="doctor-checks" class="checks-list"></ul>
   </form>
 </dialog>
 </body>

@@ -66,7 +66,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offs
     fail("Could not clear the sign-in token from the address bar. Close this tab and use a fresh startup link.");
     return;
   }
-  if (!t) { fail("Open the link sortie-manager printed at startup — append its token after #, e.g. /login#…token…, then press Try again (or paste the whole startup link into the address bar)."); return; }
+  if (!t) { fail("Open the link sortie-manager printed at startup\u00a0— append its token after #, e.g. /login#…token…, then press Try again (or paste the whole startup link into the address bar)."); return; }
   // Bounded like every /api call: a wedged server must fail as a network error
   // naming the retry, not hang on "Signing in…" forever or misname the refusal.
   var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;

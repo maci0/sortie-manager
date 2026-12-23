@@ -84,7 +84,7 @@ test("a queued ssh probe whose slot never frees is refused at the wait bound, no
 let a = process.argv.slice(2); if (a[0] === "-o") a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id] = a;
 if (a[0] === "-o" || cmd !== "ssh") { console.log("{}"); process.exit(0); }
 require("node:fs").appendFileSync(import.meta.dir + "/started", "s");
-await new Promise(() => {});
+await Bun.sleep(60_000);
 `, { mode: 0o700 });
   const fake = fakeTimers();
   const { advance } = fake;

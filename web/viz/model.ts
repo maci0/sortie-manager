@@ -44,7 +44,11 @@ export const COLORS = {
   hair: "#7c879f",
   selection: "#24294a",
   grid: "#808ba4",
+  /** Scope gridline: `grid` at GRID_ALPHA over `night`, premixed because the GPU blends in linear light and came out brighter. */
+  gridline: "#343a48",
   rule: "#929db5",
+  /** Connector in the packed grid: `rule` at 0.5 over `night`, premixed for the same reason as `gridline`. */
+  ruleFaint: "#4f5666",
   text: "#f2f5ff",
   dim: "#a6b0c6",
   cyan: "#70ccff",
@@ -57,6 +61,9 @@ export const COLORS = {
   trace2: "#f2f5ff",
   trace3: "#b1e1ff",
 } as const;
+
+/** Gridline opacity in the session chart; the scope renderers draw the premixed `COLORS.gridline`. */
+export const GRID_ALPHA = 0.35;
 
 /** Non-finite or non-positive chart scale becomes no drawable range: callers skip the series and the grid. */
 export function chartScale(max: number): number {
@@ -194,13 +201,13 @@ export function layout(g: Graph, wIn: number, hIn: number): Layout {
   const gaps = (ordered.length - 1) * GROUP_GAP_PX;
   const minBlock = Math.min(MIN_BLOCK_PX, (room - gaps) / ordered.length); // many hubs in a short panel share what there is
   let cell = MAX_CELL_PX;
-  let cols = 1;
+  let cols: number;
   // Per-group lengths are frame-constant: reused across the <=28 probe cells instead of
   // re-reading `ms.length` through a closure per group per cell. Expressions verbatim:
   // `Math.ceil(len / cols) * cell`, then the same left-to-right sum seeded with `gaps`.
   const lengths = ordered.map((ms) => ms.length);
   const blocks = new Array<number>(ordered.length);
-  let height = gaps;
+  let height: number;
   for (; ; cell--) {
     cols = Math.max(1, Math.floor(gw / cell));
     height = gaps;
@@ -290,13 +297,25 @@ function displayColumns(s: string): number {
   return cols;
 }
 
+/** Widest column B612 needs at the 13px label size. */
+const CAPTION_COLUMN_PX = 7;
+
 /** Compact labels keep the running count on screen when the transport cannot fit. */
 export function routeCaption(name: string, nodes: MachineNode[], width: number): string {
   const running = nodes.filter(m => m.lamp === "running").length;
   const count = `${running}/${nodes.length}`;
   const full = `${name} · ${hubCaption(name, running)}/${nodes.length} running`;
-  return displayColumns(full) * 8 <= width ? full : `${count} · ${name}`;
+  return displayColumns(full) * CAPTION_COLUMN_PX <= width ? full : `${count} · ${name}`;
 }
+
+/** Connector stroke widths in CSS pixels: a machine's link, the selected route, and a packed-grid row. */
+export const LINK_PX = { link: 1.25, route: 2, dense: 1 } as const;
+/** Hub square: centre to the middle of its outline, and the outline's width. */
+export const HUB_HALF_PX = 9;
+export const HUB_STROKE_PX = 1.5;
+
+/** Marker centre to the near edge of its label text, for hubs and machines alike. */
+export const LABEL_GAP_PX = 16;
 
 const PICK_HALF_ROW_PX = 14;
 const LABEL_REACH_PX = 280;
@@ -512,6 +531,21 @@ export function watchScale(draw: () => void): () => void {
     disposed = true;
     query?.removeEventListener("change", onChange);
   };
+}
+
+/**
+ * Top inset (CSS px) below a scope row's header text (`.scope-name`/`.scope-value`),
+ * shared by both `gpu.ts` and `potato.ts` so wrapped readouts on narrow viewports never
+ * collide with the chart gridlines or traces. Falls back to 20 when unmeasured.
+ */
+export function scopeHeaderInset(row: HTMLElement, rowTop: number): number {
+  let bottom = rowTop + 20;
+  for (const child of row.children) {
+    const cr = child.getBoundingClientRect();
+    if (Number.isFinite(cr.bottom) && cr.bottom > bottom) bottom = cr.bottom;
+  }
+  const inset = Math.ceil(bottom - rowTop) + 4;
+  return Number.isFinite(inset) && inset > 20 ? inset : 20;
 }
 
 export interface TopologyView {

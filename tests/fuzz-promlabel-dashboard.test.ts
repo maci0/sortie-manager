@@ -90,8 +90,8 @@ test("fuzz: escLabel escapes exactly backslash/quote/LF/CR and round-trips", () 
   }
 });
 
-const LAMPS = ["running", "caution", "failed", "idle"] as const;
-const LAMP_OF: Record<string, (typeof LAMPS)[number]> = {
+type Lamp = "running" | "caution" | "failed" | "idle";
+const LAMP_OF: Record<string, Lamp> = {
   running: "running",
   finished: "caution",
   unknown: "caution",
@@ -124,7 +124,7 @@ test("fuzz: breakdown recounts, head partitions, compareCreated orders by instan
       // for `__proto__`/`constructor` states (the prod lamp lookup is a
       // `Record<MachineState, Lamp>` over a closed set plus a guard).
       const lamp = Object.hasOwn(LAMP_OF, it.machine) ? LAMP_OF[it.machine] : "caution";
-      row.lamps[lamp as (typeof LAMPS)[number]] = (row.lamps[lamp as (typeof LAMPS)[number]] ?? 0) + 1;
+      row.lamps[lamp as Lamp] = (row.lamps[lamp as Lamp] ?? 0) + 1;
       model.set(key, row);
     }
     const expected = [...model.values()].sort((a, b) => b.total - a.total || natural(a.key, b.key) || codepoint(a.key, b.key));

@@ -71,7 +71,7 @@ function fuzzValidishSpec(rand: () => number): Record<string, unknown> {
   return out;
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
+// eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 function assertArgv(spec: Record<string, unknown>, argv: string[], schema: Schema, where: string): void {
@@ -83,7 +83,7 @@ function assertArgv(spec: Record<string, unknown>, argv: string[], schema: Schem
   }
   // Every option element is a known option with its value glued on: no user value
   // may smuggle a bare flag element outside the argument tail.
-  const known = new Set(["--backend=", "--host=", "--provider=", "--provider-opt=", "--profile=", "--profile-file=", "--env-file=", "--image=", "--message=", "--keep", "--detach"]);
+  const known = new Set(["--backend=", "--host=", "--provider=", "--provider-opt=", "--profile=", "--profile-file=", "--env-file=", "--image=", "--message=", "--name=", "--label=", "--rendezvous=", "--ttl=", "--keep", "--detach"]);
   const tailAt = schema.launch === "up" ? argv.indexOf("--") : argv.indexOf(argv.find((el) => schema.profiles.includes(el) || el.startsWith("/") || el === spec.profileFile) ?? "");
   argv.forEach((el, i) => {
     if (schema.launch === "up" && tailAt >= 0 && i > tailAt) return; // user args after --

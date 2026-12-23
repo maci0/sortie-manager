@@ -161,7 +161,7 @@ test("fuzz: loadConfig matches an independent model and sessionEnv strips exactl
         // `ensureUsableDir` judges an existing dir on disk (group/other refusal);
         // the value-only model cannot see it, so that one refusal is in-contract.
         if (e instanceof ConfigError && e.message.includes("is not a private directory")) continue;
-        throw new Error(`${where} model accepts but loadConfig threw: ${e}`);
+        throw new Error(`${where} model accepts but loadConfig threw: ${e}`, { cause: e });
       }
       expect([cfg.port, cfg.intervalS, cfg.sortie, cfg.profilesDir], `${where} accepted config`).toEqual([want.port, want.intervalS, want.sortie, want.profilesDir]);
     } else {

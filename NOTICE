@@ -66,15 +66,10 @@ Production dependencies (bundled or served as-is):
 
 Development-only dependencies (never bundled or served):
 
-- typescript 7.0.2 — Apache-2.0.
-- @biomejs/biome 2.6.11 — MIT OR Apache-2.0. Copyright (c) 2023 Biome
-  Developers and Contributors. Lint/format tooling only; its per-platform
-  `@biomejs/cli-*` 2.6.11 binaries are optional dependencies, one of which
-  installs per platform.
-- @types/bun 1.4.5 — MIT. Type
+- @types/bun 1.5.0 — MIT. Type
   declarations only; it also pulls type-only transitive packages that
   no runtime code loads. @types/three 0.187.0 — MIT. Type declarations
-  only: three 0.187.0 ships no types of its own, so `tsc` needs them.
+  only: three 0.187.0 ships no types of its own, so `bun check` needs them.
   Its declared runtime transitives (rapier3d-compat, tween.js, fflate,
   meshoptimizer) are never loaded by page code and are aliased by
   `overrides` in `package.json` to the types-only `@types/stats.js`
@@ -82,7 +77,7 @@ Development-only dependencies (never bundled or served):
   `tests/release.test.ts`).
 - Type-only transitive packages (declarations only, pinned exactly by
   `overrides` in `package.json` so a lockfile regeneration cannot float
-  them): bun-types 1.4.5 — MIT (via @types/bun; ships its MIT terms in
+  them): bun-types 1.5.0 — MIT (via @types/bun; ships its MIT terms in
   `package.json`, with no separate license file); @types/node 26.6.12 —
   MIT (via bun-types); undici-types 8.9.0 — MIT (via bun-types and
   @types/node); @types/webxr 0.5.24 — MIT (via @types/three);

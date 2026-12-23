@@ -104,11 +104,11 @@ test("fuzz: resourceSample admits only finite percents/rates and restates the wi
   for (let i = 0; i < ITERS; i++) {
     const wire = fuzzWire(rand);
     const where = `iter ${i} seed ${SEED} wire ${JSON.stringify(wire)?.slice(0, 300)}`;
-    let got: Measure | null = null;
+    let got: Measure;
     try {
       got = resourceSample(wire);
     } catch (e) {
-      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     expect(got, where).toEqual(modelMeasure(wire));
     for (const k of ["cpu", "gpu", "memory", "disk"] as const) {
@@ -149,11 +149,11 @@ test("fuzz: sortResources is a permutation, missing/non-finite last both ways, t
     const ascending = rand() < 0.5;
     const where = `iter ${i} seed ${SEED} field ${field} asc ${ascending} rows ${JSON.stringify(rows).slice(0, 400)}`;
     const before = rows.map((r) => r.id);
-    let got: Row[] = [];
+    let got: Row[];
     try {
       got = sortResources(rows, field as never, ascending);
     } catch (e) {
-      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     // Permutation: same multiset of ids, input array untouched.
     expect(got.map((r) => r.id).sort(), `${where} permutation`).toEqual([...before].sort());
@@ -301,7 +301,7 @@ const HTTP_MONTHS: Record<string, number> = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, Ma
 function modelHttpDate(header: string | null): number | null {
   if (header === null) return null;
   const s = header.trim();
-  let day = 0, mon = 0, year = 0, hh = 0, mm = 0, ss = 0;
+  let day: number, mon: number, year: number, hh: number, mm: number, ss: number;
   const fix = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(s);
   if (fix) { day = Number(fix[1]); mon = HTTP_MONTHS[fix[2] as string] ?? 0; year = Number(fix[3]); hh = Number(fix[4]); mm = Number(fix[5]); ss = Number(fix[6]); }
   else {
@@ -326,11 +326,11 @@ test("fuzz: parseHttpDateMs restates the three GMT forms and never rolls a date 
     const s = fuzzHttpDate(rand);
     const where = `iter ${i} seed ${SEED} header ${JSON.stringify(s)?.slice(0, 160)}`;
     const t0 = Date.now();
-    let got: number | null = null;
+    let got: number | null;
     try {
       got = parseHttpDateMs(s);
     } catch (e) {
-      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     expect(got, where).toBe(modelHttpDate(s));
     if (got !== null) {
@@ -391,11 +391,11 @@ test("fuzz: TelemetryHistory keeps points bounded, means finite-or-null, charts 
       else {
         const sample = fuzzTelemetry(rand);
         const health = pick(rand, HEALTH_POOL);
-        let alerts: string[] = [];
+        let alerts: string[];
         try {
           alerts = hist.record(sample, health);
         } catch (e) {
-          throw new Error(`${where} step ${s} sample ${JSON.stringify(sample)} threw: ${e instanceof Error ? e.message : String(e)}`);
+          throw new Error(`${where} step ${s} sample ${JSON.stringify(sample)} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
         }
         for (const a of alerts) expect(typeof a, `${where} alert string`).toBe("string");
       }

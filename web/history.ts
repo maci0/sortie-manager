@@ -1,9 +1,12 @@
 import { defined } from "../defined.ts";
 import { meanStep } from "./mean.ts";
 import { dateOf } from "./time.ts";
-import { showDialogRestoringFocus } from "./dom.ts";
-import { COLORS, canvasScale, watchScale } from "./viz/model.ts";
+import panels from "./panels.css" with { type: "text" };
+import { adoptStyles, showDialogRestoringFocus } from "./dom.ts";
+import { COLORS, GRID_ALPHA, canvasScale, watchScale } from "./viz/model.ts";
 import { SERIES } from "./series.ts";
+adoptStyles(panels);
+
 type Result = {
   sessions: { id: string }[];
   workloads: { name: string }[];
@@ -38,7 +41,7 @@ function label(text: string, field: HTMLElement): HTMLLabelElement {
   return node;
 }
 
-function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: number): void {
+export function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: number): void {
   const width = canvas.clientWidth;
   if (!Number.isFinite(width) || width <= 0) return;
   const height = 230;
@@ -52,13 +55,27 @@ function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: num
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(scale, 0, 0, scale, 0, 0); // not ctx.scale: a repaint must not compound the transform
-  ctx.strokeStyle = COLORS.rule;
-  ctx.strokeRect(1, 1, width - 2, height - 2);
+  ctx.strokeStyle = COLORS.grid;
+  ctx.globalAlpha = GRID_ALPHA;
+  ctx.lineWidth = 1;
+  for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+    const y = Math.round(3 + (height - 6) * f) + 0.5; // half pixel keeps a 1px line crisp
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
   for (const [index, id] of ids.entries()) {
     ctx.fillStyle = ctx.strokeStyle = defined(SERIES[index]);
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 2;
     ctx.beginPath();
     let last = -2;
+    let run = 0;
+    let lastX = 0;
+    let lastY = 0;
+    // A segment with one reading has no line to stroke: mark it with a square.
+    const markLone = () => { if (run === 1) ctx.fillRect(lastX - 2, lastY - 2, 4, 4); };
     for (const point of result.points) {
       // A non-finite value plots at NaN/Infinity and breaks the stroke past it (both scope
       // renderers skip such samples; load() filters them for scale/summary, so this guard
@@ -66,11 +83,17 @@ function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: num
       if (point.id !== id || point.value === null || !Number.isFinite(point.value)) continue;
       const x = 2 + (width - 4) * point.bucket / Math.max(1, result.buckets - 1);
       const y = height - 3 - (height - 6) * (point.value / max);
-      ctx.fillRect(x - 1, y - 1, 2, 2);
-      if (point.bucket !== last + 1) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      if (point.bucket !== last + 1) {
+        markLone();
+        run = 0;
+        ctx.moveTo(x, y);
+      } else ctx.lineTo(x, y);
+      run++;
       last = point.bucket;
+      lastX = x;
+      lastY = y;
     }
+    markLone();
     ctx.stroke();
   }
 }
@@ -95,6 +118,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
   const refresh = make("button", "Refresh");
   refresh.type = "button";
   const status = make("p");
+  status.className = "status-line";
   status.setAttribute("role", "status");
   const graph = make("canvas");
   graph.className = "history-graph";
@@ -106,10 +130,17 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
   graph.height = 230;
   graph.hidden = true;
   const summary = make("ul");
+  summary.className = "history-list";
   summary.setAttribute("aria-label", "Series summary in selected units");
   const events = make("ul");
-  form.append(heading, label("Sessions (up to eight)", sessions), label("Range", range), label("Workload", workload),
-    label("Metric", metric), refresh, close, status, graph, summary, make("h3", "Recent alerts"), events);
+  events.className = "history-list";
+  const head = make("div");
+  head.className = "map-head";
+  head.append(heading, close);
+  const filters = make("div");
+  filters.className = "row history-filters";
+  filters.append(label("Range", range), label("Workload", workload), label("Metric", metric), refresh);
+  form.append(head, label("Sessions (up to eight)", sessions), filters, status, graph, summary, make("h3", "Recent alerts"), events);
   dialog.append(form);
   document.body.append(dialog);
 
@@ -128,6 +159,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
     const generation = ++revision;
     let ids = [...sessions.selectedOptions].map((item) => item.value);
     if (ids.length > 8) {
+      status.className = "status-line bad";
       status.textContent = `Select up to eight sessions — ${ids.length} are selected. Deselect the extra ${ids.length - 8}, then Refresh.`;
       // Clear the previous chart like a failed load does: keeping it would let the
       // blocked selection read as the series still on screen.
@@ -144,6 +176,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       refresh.textContent = "Refresh";
       return;
     }
+    status.className = "status-line";
     status.textContent = "Reading history…";
     // In-flight label like Doctor/Resources/Operations: the status line alone
     // left a slow Refresh reading as a click that changed nothing on the button.
@@ -203,7 +236,11 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
         return make("li", agg ? `Series ${i + 1} · ${id} · average ${meanText} · peak ${agg.peak.toPrecision(3)}` : `Series ${i + 1} · ${id} · n/a`);
       }));
       events.replaceChildren(...result.events.map(({ at, id, detail }) => make("li", `${time(at)} · ${id} · ${detail}`)));
-      if (!result.events.length) events.append(make("li", "No alerts in this selection."));
+      if (!result.events.length) {
+        const empty = make("li", "No alerts in this selection.");
+        empty.className = "hint";
+        events.append(empty);
+      }
       paint = () => draw(graph, result, ids, max);
       graph.hidden = !points.length;
       paint();
@@ -217,6 +254,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       if (generation !== revision) return;
       // A failed load keeps no stale chart: the graph, summary and alerts still described the
       // previous selections, so the next action after a failure read the wrong series as current.
+      status.className = "status-line bad";
       status.textContent = `Could not load history — ${error instanceof Error ? error.message : String(error)}. Press Refresh to try again.`;
       summary.replaceChildren();
       events.replaceChildren();

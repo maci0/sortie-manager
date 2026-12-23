@@ -83,7 +83,15 @@ function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTM
 function breakdownCard(setFilter: (key: string) => void, title: string, rows: Breakdown[], filterOf: (key: string) => string = (k) => k, empty = "sortie ls returned no machines."): HTMLElement {
   const h = head(rows, DASH_ROWS);
   const rest = rows.slice(h.shown.length).map((r) => breakdownRow(r, filterOf(r.key), defined(rows[0]).total, setFilter));
-  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(r, filterOf(r.key), defined(rows[0]).total, setFilter)), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${h.restGroups} more with ${h.restMachines} machines`)] : [])) : el("p", { className: "status-line good" }, empty));
+  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(r, filterOf(r.key), defined(rows[0]).total, setFilter)), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${h.restGroups} more with ${h.restMachines} ${h.restMachines === 1 ? "machine" : "machines"}`)] : [])) : el("p", { className: "status-line good" }, empty));
+}
+
+/** Axis values from 0 in even whole-number steps (1, 2, 5, 10, 20, ...), at most four steps, never above `count`. */
+export function countTicks(count: number): number[] {
+  if (!Number.isFinite(count) || count < 1) return [0];
+  let step = 1;
+  for (let i = 0; Math.floor(count / step) > 4; i++) step = defined([2, 5, 10][i % 3]) * 10 ** Math.floor(i / 3);
+  return Array.from({ length: Math.floor(count / step) + 1 }, (_, i) => i * step);
 }
 
 function timeline(items: Session[], now: number, duration: (seconds: number) => string) {
@@ -106,26 +114,27 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   const chart = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, role: "img",
     "aria-label": `${count} current sessions created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}.` });
   const ticks = el("div", { className: "ticks", "aria-hidden": "true" });
-  const steps = Math.min(3, count);
-  for (let i = 0; i <= steps; i++) {
-    const value = Math.round(count * (1 - i / steps));
+  for (const value of countTicks(count)) {
     const y = 92 - 84 * value / count;
     const tick = el("span", {}, String(value));
     tick.style.top = `${y}%`;
     ticks.append(tick);
-    chart.append(svg("line", { x1: 0, x2: 600, y1: y, y2: y, stroke: "var(--grid)", "stroke-opacity": 0.35, "stroke-dasharray": "3 4" }));
+    chart.append(svg("line", { x1: 0, x2: 600, y1: y, y2: y, stroke: "var(--grid)", "stroke-opacity": 0.35, "stroke-dasharray": "3 4", "vector-effect": "non-scaling-stroke" }));
   }
   // Cumulative starts for sessions still listed, never a reconstruction of historical fleet size.
+  // The trace stops short of the edge so the end marker fits inside a narrow chart.
+  const end = 584;
   let path = "M0 92";
-  for (const [j, age] of ages.entries()) path += `H${Math.round(592 * (1 - (age - latest) / span))}V${(92 - 84 * (j + 1) / count).toFixed(2)}`;
-  path += "H592";
+  for (const [j, age] of ages.entries()) path += `H${Math.round(end * (1 - (age - latest) / span))}V${(92 - 84 * (j + 1) / count).toFixed(2)}`;
+  path += `H${end}`;
   chart.append(svg("path", { d: `${path}V92Z`, fill: defined(SERIES[0]), "fill-opacity": 0.12 }),
     svg("path", { d: path, stroke: defined(SERIES[0]), "stroke-width": 2, "vector-effect": "non-scaling-stroke", fill: "none", "stroke-linejoin": "miter" }),
-    svg("rect", { x: 587, y: 3, width: 10, height: 10, fill: defined(SERIES[0]) }));
+    // The viewBox stretches with the card; a square cap on a non-scaling stroke stays square.
+    svg("path", { d: `M${end} 8h0`, stroke: defined(SERIES[0]), "stroke-width": 9, "stroke-linecap": "square", "vector-effect": "non-scaling-stroke", fill: "none" }));
   const axis = caption(label(latest + span));
   axis.className = "time-axis";
   axis.append(caption(label(latest)));
-  const cursor = svg("line", { y1: 0, y2: 92, stroke: "var(--text)", visibility: "hidden" });
+  const cursor = svg("line", { y1: 0, y2: 92, stroke: "var(--text)", "vector-effect": "non-scaling-stroke", visibility: "hidden" });
   chart.append(cursor);
   const summary = detail.textContent;
   let fraction = 0;
@@ -134,13 +143,13 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
     const age = latest + (1 - fraction) * span;
     const index = ages.findIndex((a) => a < age);
     cursor.setAttribute("visibility", "visible");
-    cursor.setAttribute("x1", String(fraction * 592));
-    cursor.setAttribute("x2", String(fraction * 592));
+    cursor.setAttribute("x1", String(fraction * end));
+    cursor.setAttribute("x2", String(fraction * end));
     detail.textContent = `${label(age)} · ${index < 0 ? count : index} of ${count} already created`;
   };
   chart.onpointermove = (e) => {
     const rect = chart.getBoundingClientRect();
-    showAt((e.clientX - rect.left) / rect.width * 600 / 592);
+    showAt((e.clientX - rect.left) / rect.width * 600 / end);
   };
   chart.onpointerleave = () => { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); };
   // Keyboard cursor: the pointer sweep above is the only way to read a point on the
@@ -236,7 +245,7 @@ export function overview(items: Item[], ctx: Context): HTMLElement[] {
     nameSpan.title = shortName(i);
     const whereSpan = el("span", { className: "where" }, hubOf(i));
     whereSpan.title = hubOf(i);
-    const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), nameSpan, whereSpan, el("span", { className: "num" }, figure));
+    const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), nameSpan, whereSpan, el("span", { className: figure === i.machine ? `num ${lampOf(i.machine)}` : "num" }, figure));
     b.dataset.focusKey = `machine:${i.id}`;
     b.addEventListener("click", (e) => select(i.id, e.detail === 0));
     return el("li", {}, b);
@@ -251,15 +260,17 @@ export function overview(items: Item[], ctx: Context): HTMLElement[] {
   const attention = items.filter((i) => ["failed", "caution"].includes(lampOf(i.machine))).sort((a, b) => sorters.state(a, b) || codepoint(a.id, b.id));
   const fastest = items.filter((i) => tokRate(i.id) !== null).sort((a, b) => sorters.rate(a, b) || codepoint(a.id, b.id));
   const oldest = [...items].sort((a, b) => sorters.oldest(a, b) || codepoint(a.id, b.id));
+  const labeled = items.flatMap((i) => (i.labels ?? []).map((label) => ({ machine: i.machine, label })));
   return [
     ...(view ? profilePanel(view, items, runs, select, ctx) : []),
     insights(view, items, now, duration, view ? setFilter : changeView),
     ...(attention.length ? [machineCard("Needs attention", attention, (i) => i.machine, "")] : []),
     breakdownCard(setFilter, "Backends", breakdown(items, hubOf), (k) => k.split(" ").pop() ?? k),
     breakdownCard(setFilter, "Repositories", breakdown(items, (i) => i.repo ?? "no repo")),
+    ...(labeled.length ? [breakdownCard(setFilter, "Labels", breakdown(labeled, (x) => x.label))] : []),
     ...(items.some((i) => i.profile === "gauntlet") || fastest.length ? [
       machineCard("Top throughput", fastest, (i) => `${tok(tokRate(i.id) ?? 0)} tok/s`, "No gauntlet rates yet."),
-      breakdownCard(setFilter, "gauntlet versions", breakdown(items.filter((i) => i.gauntlet_version), (i) => i.gauntlet_version ?? "n/a"), undefined, "No gauntlet versions reported."),
+      breakdownCard(setFilter, "Gauntlet versions", breakdown(items.filter((i) => i.gauntlet_version), (i) => i.gauntlet_version ?? "n/a"), undefined, "No gauntlet versions reported."),
       machineCard(
         "Idle gauntlet machines",
         items.filter((i) => {

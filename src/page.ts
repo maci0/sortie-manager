@@ -5,8 +5,8 @@ import { defined } from "../defined.ts";
  * font pinning. Extracted from `src/server.ts` beside `src/assets.ts` (serving those bytes):
  * the entry file owns auth, routing and wiring, not the bundler. No imports from `server.ts`.
  */
-import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
+import { IS_EMBEDDED, loadEmbeddedAssets } from "./embedded.ts";
 
 /**
  * The built document and its chunks by file name. Built once at startup so the first request pays nothing.
@@ -29,6 +29,11 @@ export type BuiltPage = { html: string; assets: Map<string, Uint8Array>; fonts: 
 
 /** Builds `web/index.html` and its chunks for serving (minified, code-split, vendored fonts stripped from the CSS). Returns the page HTML plus the asset and font maps `assetResponse` serves. */
 export async function buildPage(): Promise<BuiltPage> {
+  if (IS_EMBEDDED) {
+    const embedded = await loadEmbeddedAssets();
+    if (!embedded) throw new Error("page build failed: embedded assets missing");
+    return { html: embedded.html, assets: embedded.assets, fonts: embedded.fonts };
+  }
   const result = await Bun.build({
     entrypoints: [join(import.meta.dir, "..", "web", "index.html")],
     target: "browser",
@@ -81,7 +86,7 @@ export async function buildPage(): Promise<BuiltPage> {
         if (!file) throw new Error(`page build: inlined woff2 of ${size} bytes has no web/fonts file; update fontFiles in buildPage`);
         return `url(/fonts/${file})`;
       });
-      text = text.replace(/,url\(data:font\/woff;base64,[A-Za-z0-9+/=]+\)format\(woff\)/g, "");
+      text = text.replace(/,url\(data:font\/woff;base64,[A-Za-z0-9+/=]+\)format\("?woff"?\)/g, "");
       const seenFaces = new Set<string>();
       text = text.replace(/@font-face\{[^}]+\}/g, (face) => {
         const key = face.replace(/src:[^;]+;/, "");
@@ -94,7 +99,7 @@ export async function buildPage(): Promise<BuiltPage> {
   }
   if (!raw.has("index.html")) throw new Error("page build produced no index.html");
   const REF = "__REF__";
-  const hash8 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 8);
+  const hash8 = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex").slice(0, 8);
   const bareHash = (name: string) => name.match(/-([a-z0-9]+)\./)?.[1];
   const canonical = (text: string): string => {
     let t = text;

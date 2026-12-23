@@ -117,6 +117,5 @@ export function sessionEnv(env: Record<string, string | undefined>): Record<stri
  * mechanism: every spawn passes childEnv/sessionEnv at spawn.
  */
 export function scrubOtlpEnv(env: Record<string, string | undefined>): void {
-  // biome-ignore lint/nursery/noDynamicDelete: the folded spelling is the point; the exact name cannot be enumerated
   for (const k of Object.keys(env)) if (foldedManagerKey(k) === "SORTIE_MANAGER_OTLP_TOKEN") delete env[k];
 }

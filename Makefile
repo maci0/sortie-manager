@@ -50,13 +50,13 @@ define check_bun_recipe
 @test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; install bun $(PINNED_BUN) (https://bun.sh, or mise/asdf via .tool-versions)" >&2; exit 2; }
 endef
 
-.PHONY: help check-bun check-deps check-tools install run check verify test test-one test-browser typecheck validate demo shellcheck sbom clean
+.PHONY: help check-bun check-deps check-tools install build run check verify test test-one test-browser typecheck validate fmt demo shellcheck sbom clean
 
 check-bun:
 	$(check_bun_recipe)
 
 check-deps:
-	@test -d node_modules/typescript || { echo "check-deps: node_modules missing; run 'make install' first" >&2; exit 2; }
+	@test -d node_modules/@novnc/novnc || { echo "check-deps: node_modules missing; run 'make install' first" >&2; exit 2; }
 
 check-tools:
 	@command -v python3 >/dev/null 2>&1 || { echo "check-tools: python3 not found on PATH; install python3 (tests spawn it: JSON-depth fixture, desktop fallback)" >&2; exit 2; }
@@ -69,15 +69,17 @@ help:
 	@printf '%s\n' \
 	  'Usage: make [target]   (no target runs this help; exit 0)' \
 	  'make install     bun install --frozen-lockfile only (CI sets MAKE_INSTALL_FROZEN_ONLY=1 to refuse it; bun pinned in .bun-version; a lock mismatch fails naming the regen)' \
+	  'make build       compile single native AOT binary to dist/sortie-manager (Bun 1.5 AOT + trim)' \
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
 	  'make test        bun test (all tests; needs make install first; TEST_ARGS=-t <name-regex> runs matching tests only)' \
 	  'make test-one FILE=tests/text.test.ts   one test file (also FILE=tests/text, FILE=text, FILE=text.test, FILE=text.test.ts; a name matching several files refuses naming them; TEST_ARGS=-t <regex> filters within it)' \
 	  'make test-browser  Chromium E2E against local fixtures (see docs/browser-e2e.md)' \
-	  'make typecheck   tsc --noEmit' \
-	  'make check       tsc --noEmit, bun test, bun audit, bash/shellcheck lint (see AGENTS.md Gates)' \
+	  'make typecheck   bun check (built-in TypeScript checker)' \
+	  'make check       bun check, bun test, bun audit, bash/shellcheck lint (see AGENTS.md Gates)' \
 	  'make verify      make check + make validate + make sbom (full pre-commit gate; mirrors CI)' \
-	  'make validate    Biome lint on TypeScript, HTML, CSS and JSON' \
+	  'make validate    bun lint --max-warnings=0 (built-in linter)' \
+	  'make fmt         bun fmt (built-in formatter)' \
 	  'make shellcheck  bash -n plus shellcheck when installed' \
 	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked; regenerates over an existing one)' \
 	  'make clean       remove generated artifacts (sbom.cdx.json; node_modules stays)'
@@ -100,6 +102,9 @@ install: check-bun
 	@rm -rf node_modules
 	@_t0=$$(date +%s); bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || _rc=$$?; echo "gate-step: install $$(( $$(date +%s) - _t0 ))s" >&2; test $${_rc:-0} -eq 0 || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock — regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit $$_rc; }
 
+build: check-bun check-deps
+	@_t0=$$(date +%s); LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/compile.ts || _rc=$$?; echo "gate-step: build $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
+
 run: check-bun check-deps
 	bun start
 
@@ -119,7 +124,7 @@ test-one: check-bun
 	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=tests/text, FILE=text, FILE=text.test, FILE=text.test.ts)' >&2; exit 2; }
 	@f="$(FILE)"; case "$$f" in tests/browser/*|*run.py) echo "test-one: FILE=$$f launches the browser harness, not a bun test file; use 'make test-browser' for tests/browser/run.py" >&2; exit 2 ;; esac
 	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; esac; case "$$f" in */*) test -f "$$f" || { echo "test-one: no such test file: $$f (try FILE=tests/text.test.ts; patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac; case "$$f" in *.test.ts) ;; *.test) f="$$f.ts" ;; *) test -f "tests/$$f" || ls tests/*"$$f"*.test.ts >/dev/null 2>&1 || { echo "test-one: no test file matches FILE=$$f; a name pattern must match a basename under tests/ (e.g. FILE=text or FILE=tests/text)" >&2; exit 2; } ;; esac; case "$$f" in *.test.ts) ;; *) if test ! -f "tests/$$f" && test ! -f "tests/$$f.test.ts"; then n=$$(ls tests/*"$$f"*.test.ts 2>/dev/null | wc -l); if test "$$n" -gt 1; then echo "test-one: FILE=$$f matches several test files: $$(ls tests/*"$$f"*.test.ts | tr '\n' ' '); name one exactly, e.g. FILE=tests/server.test.ts" >&2; exit 2; fi; fi ;; esac
-	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; esac; if test ! -d node_modules/typescript; then case "$$f" in tests/text.test.ts|tests/frames.test.ts|tests/session.test.ts|tests/childenv.test.ts|tests/termargv.test.ts|tests/*[Tt]ext*|text|text.test|text.test.ts) ;; *) echo "test-one: node_modules missing; run 'make install' first (pure suites like tests/text.test.ts, tests/frames.test.ts, tests/session.test.ts run before install; page-building suites need it)" >&2; exit 2 ;; esac; fi
+	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; esac; if test ! -d node_modules/@novnc/novnc; then case "$$f" in tests/text.test.ts|tests/frames.test.ts|tests/session.test.ts|tests/childenv.test.ts|tests/termargv.test.ts|tests/*[Tt]ext*|text|text.test|text.test.ts) ;; *) echo "test-one: node_modules missing; run 'make install' first (pure suites like tests/text.test.ts, tests/frames.test.ts, tests/session.test.ts run before install; page-building suites need it)" >&2; exit 2 ;; esac; fi
 	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; *.test) f="$$f.ts" ;; esac; case "$$f" in */*) ;; *) if test -f "tests/$$f.test.ts"; then f="tests/$$f.test.ts"; elif test -f "tests/$$f"; then f="tests/$$f"; fi ;; esac; _t0=$$(date +%s); NODE_ENV=test BUN_ENV=test bun --no-env-file test $$f $(TEST_ARGS) || _rc=$$?; echo "gate-step: test-one $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
 test-browser: check-bun check-deps
@@ -135,8 +140,10 @@ typecheck: check-bun check-deps
 	NODE_ENV=test BUN_ENV=test bun --no-env-file run typecheck
 
 validate: check-bun check-deps
-	@test -x node_modules/.bin/biome || { echo "validate: Biome missing, run make install" >&2; exit 2; }
 	bun --no-env-file run validate
+
+fmt: check-bun
+	bun --no-env-file run fmt
 
 demo: check-bun check-deps
 	SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
@@ -173,6 +180,6 @@ sbom: check-bun check-deps
 # it is a full reset (rm -rf node_modules), after which make install is
 # required - the other gates name that.
 clean:
-	rm -f sbom.cdx.json
+	rm -f sbom.cdx.json dist/sortie-manager
 	@rm -rf .scratch/browser-e2e-* .scratch/uv-cache .scratch/ms-playwright .scratch/pycache .scratch/collector-* .scratch/copies-* .scratch/desktop-* .scratch/fetch-* .scratch/journal-home* .scratch/native-telemetry-* .scratch/ps-* .scratch/scrape-* .scratch/test-* .scratch/ts-probe* .scratch/counting-* .scratch/*-home .scratch/server-clock .scratch/sortie-fake .scratch/repro-profiles
 	@echo "clean: removed sbom.cdx.json, browser-e2e dirs, uv/playwright caches, harness bytecode and gate .scratch state (node_modules stays; rm -rf node_modules for a full reset)"

@@ -1,8 +1,8 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { sessionAges } from "../web/insights.ts";
-import { compareReading, profileFocus, renderTotals } from "../web/profile-views.ts";
+import { countTicks, sessionAges } from "../web/insights.ts";
+import { compareReading, noReading, profileFocus, renderTotals } from "../web/profile-views.ts";
 import { meanStep } from "../web/mean.ts";
 import { breakdown, head, compareCreated } from "../web/dashboard.ts";
 import { natural } from "../web/dom.ts";
@@ -110,4 +110,23 @@ test("workload metric sorting keeps zero and puts missing samples last in both d
     expect(compareReading(5, bad, false)).toBeLessThan(0);
     expect(compareReading(bad, null, true)).toBe(0);
   }
+});
+
+test("table cells are marked missing only while they hold no reading, never for a real 0", () => {
+  for (const lines of [["n/a"], ["Review data n/a"], ["Frame range n/a", "Probe unavailable"]]) expect(noReading(lines), lines.join()).toBe(true);
+  for (const lines of [[], ["0%"], ["0 B/s"], ["0.0 °C"], ["0 active · 0 completed"], ["bench-1", "Probe unavailable"], ["n/a", "Run · 12"]]) expect(noReading(lines), lines.join()).toBe(false);
+  // Both painters toggle, so the mark goes when a reading arrives.
+  const src = readFileSync("web/profile-views.ts", "utf8");
+  expect(src).toContain('cell.classList.toggle("missing", noReading([cell.textContent]))');
+  expect(src).toContain('info.classList.toggle("missing", noReading(');
+  expect(src).toContain('el("td", { className: "num missing" }, "n/a")');
+});
+
+test("creation timeline ticks are even whole numbers up to the fleet size", () => {
+  const expected: [number, number[]][] = [
+    [1, [0, 1]], [3, [0, 1, 2, 3]], [4, [0, 1, 2, 3, 4]], [6, [0, 2, 4, 6]], [7, [0, 2, 4, 6]],
+    [9, [0, 2, 4, 6, 8]], [46, [0, 10, 20, 30, 40]], [60, [0, 20, 40, 60]], [250, [0, 100, 200]], [0, [0]], [Infinity, [0]],
+  ];
+  for (const [count, ticks] of expected) expect(countTicks(count), String(count)).toEqual(ticks);
+  expect(readFileSync("web/insights.ts", "utf8")).toContain("for (const value of countTicks(count)) {");
 });

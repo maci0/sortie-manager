@@ -124,7 +124,6 @@ test("startServer drops the ingest token from the process env so inherited-env s
   } finally {
     if (saved === undefined) delete process.env.SORTIE_MANAGER_OTLP_TOKEN;
     else process.env.SORTIE_MANAGER_OTLP_TOKEN = saved;
-    // biome-ignore lint/nursery/noDynamicDelete: test cleanup for the folded spelling under test
     if (savedFolded === undefined) delete process.env[folded];
     else process.env[folded] = savedFolded;
   }

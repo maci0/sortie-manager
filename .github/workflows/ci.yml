@@ -205,7 +205,7 @@ jobs:
         timeout-minutes: 10
         run: |
           _t0=$(date +%s); make check || _rc=$?; echo "gate-step: make check $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
-      - name: Validate (Biome lint)
+      - name: Validate (Bun lint)
         timeout-minutes: 5
         run: |
           _t0=$(date +%s); make validate || _rc=$?; echo "gate-step: make validate $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}

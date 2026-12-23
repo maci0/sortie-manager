@@ -1,6 +1,9 @@
 import { defined } from "../defined.ts";
-import { showDialogRestoringFocus } from "./dom.ts";
+import panels from "./panels.css" with { type: "text" };
+import { adoptStyles, dropPeriod, showDialogRestoringFocus } from "./dom.ts";
 import { everyMs, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
+adoptStyles(panels);
+
 const markup = `<dialog id="provisioning" aria-labelledby="provisioning-title">
   <div class="map-head">
     <h2 id="provisioning-title">Provisioning queue</h2>
@@ -28,6 +31,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
   // this remembered line a successful cancel read as silence (and a failure vanished
   // at the next tick before the user could read the retry).
   let notice = "";
+  let noticeBad = false;
   // The retry that replaces this line's old "Reopen this dialog": the 1 s poll stopped
   // by the dialog's close handler, so reopening alone never re-read the queue — the
   // button does, in place, like Artifacts' Retry listing.
@@ -38,7 +42,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
   retry.hidden = true;
   retry.addEventListener("click", () => void refresh());
   status.after(retry);
-  const errText = (e: unknown) => e instanceof Error && e.message ? e.message : String(e);
+  const errText = (e: unknown) => dropPeriod(e instanceof Error && e.message ? e.message : String(e));
 
   async function refresh() {
     // Background ticks while the tab is hidden fetch nothing; the visibility
@@ -48,7 +52,10 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
     if (pending) return;
     pending = true;
     retry.hidden = true;
-    if (!rendered) status.textContent = "Reading provisioning jobs…";
+    if (!rendered) {
+      status.classList.remove("bad");
+      status.textContent = "Reading provisioning jobs…";
+    }
     try {
       const { jobs } = await api<{ jobs: Job[] }>("provisioning");
       if (!dialog.open) return;
@@ -58,6 +65,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
         changed();
       }
       const snapshot = JSON.stringify(jobs);
+      status.classList.toggle("bad", noticeBad);
       status.textContent = notice || (jobs.length ? "" : "No provisioning jobs. Launch machines to fill the queue.");
       if (snapshot === rendered) return;
       rendered = snapshot;
@@ -65,13 +73,11 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
       list.replaceChildren(...jobs.map((job) => {
         const li = document.createElement("li");
         li.className = "card";
-        li.style.display = "block";
         const counts = (state: Copy["state"]) => job.copies.filter((copy) => copy.state === state).length;
         const queued = counts("queued");
         const running = counts("running");
         const progress = document.createElement("progress");
-        progress.style.width = "100%";
-        progress.style.accentColor = "var(--cyan)";
+        progress.className = "js-progress-skin";
         progress.max = job.copies.length;
         progress.value = progress.max - queued - running;
         progress.setAttribute("aria-label", "Provisioning copies finished");
@@ -100,6 +106,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
       if (focused) (list.querySelector<HTMLButtonElement>(`[data-cancel="${CSS.escape(focused)}"]`) ?? dialog.querySelector("form button"))?.focus();
     } catch (error) {
       if (dialog.open) {
+        status.classList.add("bad");
         status.textContent = `Could not load provisioning jobs — ${errText(error)}. Press Retry loading jobs to try again.`;
         retry.hidden = false;
         // Focus the retry only while focus sits on the dialog's own chrome: stealing
@@ -122,6 +129,8 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
     // itself, not only in the status line the next 1 s poll rewrites.
     button.setAttribute("aria-busy", "true");
     notice = "Cancelling queued copies…";
+    noticeBad = false;
+    status.classList.remove("bad");
     status.textContent = notice;
     try {
       await api(`provisioning/${encodeURIComponent(job)}`, { method: "DELETE" });
@@ -132,6 +141,8 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
       await refresh();
     } catch (error) {
       notice = `Could not cancel queued copies — ${errText(error)}. Press Cancel queued copies to try again.`;
+      noticeBad = true;
+      status.classList.add("bad");
       status.textContent = notice;
       button.disabled = false;
       button.removeAttribute("aria-busy");
@@ -146,13 +157,15 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
     // shows; the next open re-reads from "Reading provisioning jobs…".
     retry.hidden = true;
     status.textContent = "";
+    status.classList.remove("bad");
+    noticeBad = false;
     rendered = "";
     notice = "";
   });
   const onVisible = () => { if (!document.hidden && dialog.open) void refresh(); };
-  document.addEventListener("visibilitychange", onVisible);
   return (opener?: HTMLElement | null) => {
     showDialogRestoringFocus(dialog, opener);
+    document.addEventListener("visibilitychange", onVisible);
     if (stopPoll === undefined) stopPoll = everyMs(timers, () => { if (!document.hidden) void refresh(); }, 1_000);
     void refresh();
   };

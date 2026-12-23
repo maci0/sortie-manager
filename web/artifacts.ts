@@ -1,20 +1,18 @@
 import { defined } from "../defined.ts";
-import { remoteText, showDialogRestoringFocus } from "./dom.ts";
+import { dropPeriod, remoteText, showDialogRestoringFocus } from "./dom.ts";
 import { REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.ts";
 const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
   <form method="dialog">
     <div class="map-head"><h2 id="artifact-title">Session artifacts</h2><button>Close</button></div>
     <p class="hint" id="artifact-session"></p>
     <label>File <select id="artifact-file" disabled></select></label>
+    <p class="status-line" id="artifact-status" role="status"></p>
+    <div class="card" hidden><pre id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview" lang="und" dir="auto"></pre></div>
     <div class="row end">
+      <button type="button" id="artifact-retry" class="mini" hidden>Retry listing</button>
       <button type="button" id="artifact-download" disabled>Download</button>
       <button type="button" class="primary" id="artifact-read" disabled>Preview text</button>
     </div>
-    <div class="row end">
-      <button type="button" id="artifact-retry" class="mini" hidden>Retry listing</button>
-    </div>
-    <p class="status-line" id="artifact-status" role="status"></p>
-    <div class="card" hidden><pre id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview" lang="und" dir="auto"></pre></div>
   </form>
 </dialog>`;
 
@@ -82,6 +80,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
     busy = true;
     if (mode === "list") listFailed = false;
     controls(mode);
+    status.classList.remove("bad");
     status.textContent = mode === "list" ? "Reading artifacts…" : mode === "preview" ? `Reading ${path}…` : `Downloading ${path.split("/").at(-1) ?? "artifact"}…`;
     try {
       const res = await request(mode, mode === "list" ? undefined : path);
@@ -117,7 +116,9 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
       // A non-Error throw reads as the bare fallback below, so warn with the
       // value: nothing else on that path names what actually failed.
       if (!(e instanceof Error)) console.warn(`sortie-manager: artifact ${mode} failed (non-Error)`, e);
-      if (!closed.signal.aborted) status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts — ${e instanceof Error ? e.message : "Artifact request failed."} ${mode === "list" ? "Press Retry listing to try again." : "Press the same button to try again, or close and reopen."}`;
+      if (closed.signal.aborted) return;
+      status.classList.add("bad");
+      status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts — ${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}. ${mode === "list" ? "Press Retry listing to try again." : "Press the same button to try again, or close and reopen."}`;
     } finally {
       busy = false;
       if (!closed.signal.aborted) controls();
@@ -128,7 +129,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
   preview.textContent = "";
   listFailed = false;
   retry.hidden = true;
-  files.onchange = () => { preview.textContent = ""; status.textContent = ""; controls(); };
+  files.onchange = () => { preview.textContent = ""; status.textContent = ""; status.classList.remove("bad"); controls(); };
   show.onclick = () => { preview.textContent = ""; void load("preview"); };
   download.onclick = () => void load("download");
   retry.onclick = () => void load("list");

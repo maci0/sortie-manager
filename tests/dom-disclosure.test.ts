@@ -6,7 +6,7 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { disclosure } from "../web/disclosure.ts";
-import { el, svg } from "../web/dom.ts";
+import { el, keepItems, svg } from "../web/dom.ts";
 
 type FakeEl = {
   tag: string;
@@ -107,7 +107,6 @@ test("disclosure remembers a folded card across rebuilds, by title, until re-ope
   expect(first.tag).toBe("details");
   expect(first.className).toBe("card");
   expect(first.open).toBe(true);
-  expect(first.style.alignSelf).toBe("start");
   const summary = first.children[0] as FakeEl;
   expect(summary.tag).toBe("summary");
   expect(summary.dataset.focusKey).toBe("card:DomTest Card");
@@ -143,4 +142,9 @@ test("disclosure remembers a folded card across rebuilds, by title, until re-ope
   nfdFolded.open = false;
   nfdFolded.listeners.toggle?.();
   expect((disclosure("DomTest Caf\u00e9") as unknown as FakeEl).open).toBe(false);
+});
+
+test("keepItems wraps only after a comma, never inside an item", () => {
+  expect(keepItems("216 ok, 6 timed out, 18 skipped")).toBe("216\u00a0ok, 6\u00a0timed\u00a0out, 18\u00a0skipped");
+  expect(keepItems("")).toBe("");
 });

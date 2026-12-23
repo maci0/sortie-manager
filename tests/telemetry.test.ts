@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { splitFrames } from "../src/frames.ts";
 import { parseSample, toMetrics } from "../src/stats.ts";
-import { gpuReadout, TelemetryHistory, type TelemetrySample } from "../web/telemetry.ts";
+import { gpuReadout, markMissing, TelemetryHistory, type TelemetrySample } from "../web/telemetry.ts";
 import { pctOf } from "../pct.ts";
 import { HISTORY } from "../web/viz/model.ts";
 
@@ -123,11 +123,27 @@ test("pctOf is the one percent rule: null for missing/non-finite operands, clamp
 });
 
 test("gpuReadout names non-finite readings n/a, and VRAM share clamps to the 0-100 axis", () => {
-  expect(gpuReadout({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: Number.POSITIVE_INFINITY })).toBe("n/a · VRAM n/a · n/a");
+  expect(gpuReadout({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: Number.POSITIVE_INFINITY })).toBe("n/a");
+  expect(gpuReadout({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: 50 })).toBe("n/a · VRAM n/a · 50 °C");
   const history = new TelemetryHistory();
   history.select("a");
   history.record({ ...sample, gpuMemoryUsedMiB: 150, gpuMemoryTotalMiB: 100 }, health);
   history.record({ ...sample, uptimeS: 12, gpuMemoryUsedMiB: -50, gpuMemoryTotalMiB: 100 }, health);
   // 150% and -50% clamp to 100 and 0, so the mean is 50, never outside the axis.
   expect(history.summary().means.vram).toBe(50);
+});
+
+test("readouts without a single number are marked missing, and unmarked once one arrives", () => {
+  const readout = (textContent: string) => {
+    const on = new Set<string>();
+    return { textContent, on, classList: { toggle: (name: string, set: boolean) => (set ? on.add(name) : on.delete(name)) } };
+  };
+  const none = readout("n/a");
+  const allMissing = readout("in n/a, out n/a, TCP n/a");
+  const partial = readout("0% busy, n/a iowait");
+  markMissing([none, allMissing, partial]);
+  expect([none, allMissing, partial].map((r) => r.on.has("missing"))).toEqual([true, true, false]);
+  none.textContent = "12% busy";
+  markMissing([none]);
+  expect(none.on.has("missing")).toBe(false);
 });

@@ -305,11 +305,6 @@ export class Registry {
       const n = this.sshInFlightByKind.get(kind) ?? 0;
       if (n > 0) lines.push(`sortie_manager_ssh_probes_in_flight{kind="${escLabel(kind)}"} ${n}`);
     }
-    // Per-kind waiting, same rule: a journal queue behind a scrape storm reads apart from the total. The queue is one FIFO, so kinds wait in arrival order; this splits depth by kind, not service order.
-    for (const kind of [...this.sshWaitByKind.keys()].sort(codepoint)) {
-      const n = this.sshWaitByKind.get(kind) ?? 0;
-      if (n > 0) lines.push(`sortie_manager_ssh_probes_waiting{kind="${escLabel(kind)}"} ${n}`);
-    }
     if (this.streamTotal.size) {
       lines.push(`# HELP sortie_manager_streams_total Streaming spawns finished, by kind and outcome.`, `# TYPE sortie_manager_streams_total counter`);
       for (const [key, n] of [...this.streamTotal].sort(([a],[b])=>codepoint(a,b))) {
@@ -338,6 +333,13 @@ export class Registry {
       `# HELP sortie_manager_ssh_probes_waiting sortie ssh probes queued behind the concurrency bound.`,
       `# TYPE sortie_manager_ssh_probes_waiting gauge`,
       `sortie_manager_ssh_probes_waiting ${this.sshWait}`,
+    );
+    // Per-kind waiting immediately under the family's HELP/TYPE so exposition stays grouped.
+    for (const kind of [...this.sshWaitByKind.keys()].sort(codepoint)) {
+      const n = this.sshWaitByKind.get(kind) ?? 0;
+      if (n > 0) lines.push(`sortie_manager_ssh_probes_waiting{kind="${escLabel(kind)}"} ${n}`);
+    }
+    lines.push(
       // Streaming spawns alive now (`/ws/term`, `/ws/desktop`, collector streams): the saturation
       // gauge behind the 256 cap, always present like the ssh gauges so a scraper alerting on a
       // missing series pages instead of going quiet.

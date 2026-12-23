@@ -32,9 +32,12 @@ export function cancelReader(reader: { cancel(): Promise<unknown>; releaseLock()
   }
 }
 
-/** End a child's stdin, swallowing an already-closed pipe. */
-export function endStdin(proc: { stdin: { end(): void } }): void {
-  try { proc.stdin.end(); } catch { /* already closed */ }
+/** End a child's stdin, swallowing an already-closed pipe (sync throw or async rejection). */
+export function endStdin(proc: { stdin: { end(): number | Promise<number> | void } }): void {
+  try {
+    const r = proc.stdin.end();
+    if (r !== undefined && typeof r !== "number") void r.catch(() => {});
+  } catch { /* already closed */ }
 }
 
 /**
@@ -136,9 +139,7 @@ export async function collectOutput(
               // cut sequence is dropped whole instead of flushing as a manufactured U+FFFD.
               // Re-decode the buffered kept bytes from scratch: the live streaming decoder
               // holds a split sequence's prefix and would flush it as one U+FFFD at the cap.
-              const joined = new Uint8Array(state.kept + take);
-              let off = 0;
-              for (const chunk of keptChunks) { joined.set(chunk, off); off += chunk.byteLength; }
+              const joined = new Uint8Array(Bun.concatArrayBuffers(keptChunks));
               const n = completePrefixLen(joined, joined.byteLength);
               state.text = new TextDecoder("utf-8").decode(joined.subarray(0, n));
             } else {

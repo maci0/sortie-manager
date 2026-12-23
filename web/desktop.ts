@@ -17,11 +17,14 @@ const NOVNC_URL = "/novnc/core/rfb.js";
  * Draws machine `id`'s desktop into `target`, scaled to fit. `thumbnail` is view-only and low quality.
  * Returns the function that ends the connection.
  */
+let desktopSeq = 0;
+
 export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean, timers: BrowserTimers = REAL_BROWSER_TIMERS): () => void {
+  const seq = ++desktopSeq;
   const note = document.createElement("p");
   note.className = "desktop-note";
   note.setAttribute("role", "status");
-  note.id = `desktop-note-${id}`;
+  note.id = `desktop-note-${id}-${seq}`;
   note.textContent = `Connecting to the desktop of ${id}…`;
   const screen = document.createElement("div");
   screen.className = "desktop-screen";
@@ -34,7 +37,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
   const altNote = thumbnail ? null : document.createElement("p");
   if (altNote) {
     altNote.className = "visually-hidden";
-    altNote.id = `desktop-alt-${id}`;
+    altNote.id = `desktop-alt-${id}-${seq}`;
     altNote.textContent = `The desktop of machine ${id} is shown as an image. Its contents have no text alternative and are not announced. Use Shell or Logs for text access to this machine.`;
   }
   if (thumbnail) {

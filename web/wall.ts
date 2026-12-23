@@ -101,8 +101,8 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
     toggle.setAttribute("aria-label", "Hide live desktops");
     if (!running.length) wall.ends.push(() => {});
   });
-  wall.card = dashCard("Desktops", grid);
+  const bar = el("div", { className: "row wall-bar" }, toggle);
+  wall.card = dashCard("Desktops", bar, grid);
   wall.card.classList.add("wide");
-  wall.card.querySelector("h3")?.after(toggle);
   return wall.card;
 }

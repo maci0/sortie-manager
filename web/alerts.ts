@@ -222,9 +222,22 @@ export class Activity {
     const dismiss = () => { this.clearToastTimer(t); t.remove(); };
     const hold = toastHold();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let hovered = false;
+    let focused = false;
     if (Number.isFinite(hold)) { timer = this.timers.setTimeout(dismiss, hold); this.toastTimers.set(t, timer); }
-    const pause = () => { if (timer !== undefined) this.timers.clearTimeout(timer); timer = undefined; this.toastTimers.delete(t); };
-    const resume = () => {
+    const pause = (e: Event) => {
+      if (e.type === "mouseenter") hovered = true;
+      else if (e.type === "focusin") focused = true;
+      if (timer !== undefined) this.timers.clearTimeout(timer);
+      timer = undefined;
+      this.toastTimers.delete(t);
+    };
+    const resume = (e: Event) => {
+      if (e.type === "mouseleave") hovered = false;
+      else if (e.type === "focusout") focused = false;
+      if (hovered || focused) return;
+      if (timer !== undefined) this.timers.clearTimeout(timer);
+      timer = undefined;
       const h = toastHold();
       if (!Number.isFinite(h)) return;
       timer = this.timers.setTimeout(dismiss, h);

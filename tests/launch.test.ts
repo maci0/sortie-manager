@@ -70,11 +70,14 @@ test("a minimal spec is just up", () => {
 
 test("run puts options first, then the profile, then its arguments verbatim", () => {
   const { argv } = launchArgv(
-    { dir, backend: "ssh", host: "me@box:22", profile: "k0s", envFile: import.meta.path, keep: true, detach: true, message: "x; rm -rf /", args: ["--", "--labels", "a=b c"] },
+    { dir, backend: "grok", profile: "k0s", envFile: import.meta.path, keep: true, detach: true, message: "x; rm -rf /", args: ["--", "--labels", "a=b c"] },
     runSchema,
   );
   // detach is not from the spec: every caller adds it after the command, so launchArgv never emits it.
-  expect(argv).toEqual(["run", "--backend=ssh", "--host=me@box:22", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "k0s", "--", "--labels", "a=b c"]);
+  expect(argv).toEqual(["run", "--backend=grok", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "k0s", "--", "--labels", "a=b c"]);
+  expect(launchArgv({ dir, backend: "ssh", host: "me@box:22", profile: "k0s" }, runSchema).argv).toEqual(["run", "--backend=ssh", "--host=me@box:22", "k0s"]);
+  expect(() => launchArgv({ dir, backend: "ssh", host: "me@box:22", profile: "k0s", message: "hello" }, runSchema)).toThrow("cloud backends only");
+  expect(() => launchArgv({ dir, backend: "provider", profile: "k0s", message: "hello" }, runSchema)).toThrow("cloud backends only");
   expect(() => launchArgv({ dir, backend: "grok", profile: "shell", providerOpts: ["size=s"] }, runSchema)).toThrow("provider backend only");
   expect(launchArgv({ dir, profile: "gauntlet" }, runSchema).argv).toEqual(["run", "gauntlet"]);
 });
@@ -156,4 +159,51 @@ test("an NFD spelling of a schema profile/backend matches by NFC identity and ar
   expect(nfd).not.toBe("caf\u00e9");
   expect(launchArgv({ dir, profile: nfd, backend: "docke\u0301r" }, accentedSchema).argv).toEqual(["run", "--backend=dock\u00e9r", "caf\u00e9"]);
   expect(() => launchArgv({ dir, profile: "nope" }, accentedSchema)).toThrow("profile must be one of");
+});
+
+test("sortie 0.28 schema capabilities and run validation: name, labels, rendezvous, gauntlet envFile, docker/shell rules", () => {
+  const doc = {
+    version: "0.28.1",
+    commands: [
+      {
+        name: "run",
+        args: [
+          { name: "--backend", enum: ["agy", "grok", "provider", "ssh"] },
+          { name: "--ttl" },
+          { name: "--name" },
+          { name: "--label" },
+          { name: "--rendezvous", enum: ["ntfy", "gitref", "tailnet"] },
+          { name: "PROFILE" },
+        ],
+      },
+      { name: "doctor", args: [{ name: "--profile", enum: ["gauntlet", "shell", "docker", "k0s"] }] },
+    ],
+  };
+  const s = parseSchema(doc);
+  expect(s).toEqual({
+    version: "0.28.1",
+    launch: "run",
+    workloadTTL: true,
+    sessionName: true,
+    labels: true,
+    rendezvous: ["ntfy", "gitref", "tailnet"],
+    profiles: ["gauntlet", "shell", "docker", "k0s"],
+    backends: ["agy", "grok", "provider", "ssh"],
+  });
+  expect(
+    launchArgv(
+      { dir, backend: "grok", profile: "gauntlet", envFile: import.meta.path, name: "worker-1", labels: ["role=worker", "project=demo"], rendezvous: "tailnet" },
+      s,
+    ).argv,
+  ).toEqual([
+    "run", "--backend=grok", `--env-file=${import.meta.path}`, "--name=worker-1", "--label=role=worker", "--label=project=demo", "--rendezvous=tailnet", "gauntlet",
+  ]);
+  expect(() => launchArgv({ dir, backend: "grok", profile: "gauntlet", name: "bc-reserved" }, s)).toThrow("excluding bc-");
+  expect(() => launchArgv({ dir, backend: "grok", profile: "gauntlet", name: "worker-1" }, s, { ttlLimit: undefined, count: 2 })).toThrow("copies = 1");
+  expect(() => launchArgv({ dir, backend: "grok", profile: "gauntlet", labels: ["badlabel"] }, s)).toThrow("KEY=VALUE");
+  expect(() => launchArgv({ dir, backend: "agy", profile: "gauntlet", rendezvous: "tailnet" }, s)).toThrow("grok backend");
+  expect(() => launchArgv({ dir, backend: "ssh", host: "box", profile: "gauntlet", rendezvous: "ntfy" }, s)).toThrow("cloud backends only");
+  expect(() => launchArgv({ dir, backend: "grok", profile: "docker", image: "alpine" }, s)).toThrow("script profiles only");
+  expect(() => launchArgv({ dir, backend: "grok", profile: "docker", args: ["--x"] }, s)).toThrow("takes no arguments");
+  expect(() => launchArgv({ dir, backend: "grok", profile: "shell", args: ["--x"] }, s)).toThrow("takes no arguments");
 });

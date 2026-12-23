@@ -4,7 +4,6 @@
  * chunks and fonts. Precompressed variants are built once per asset.
  * `src/server.ts` owns auth and routing; this module only turns bytes into replies.
  */
-import { createHash } from "node:crypto";
 import { errFields, logLine } from "./log.ts";
 
 /** Cached assets and the document compress at level 9 (gzip 9, zstd 19 — built once, served forever). The document's bytes are fixed per server, so its variants join the same cached path: zstd 19 on the ~19 KB document costs ~5 ms once and saves ~250 B on every first navigation. */
@@ -29,7 +28,7 @@ const etagMemo = new WeakMap<Uint8Array, string>();
 function etagOf(bytes: Uint8Array): string {
   let etag = etagMemo.get(bytes);
   if (!etag) {
-    etag = `"${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
+    etag = `"${new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
     etagMemo.set(bytes, etag);
   }
   return etag;
@@ -68,13 +67,13 @@ function acceptedEncodings(req: Request): string[] {
 }
 
 function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Array {
-  if (encoding === "gzip") return Bun.gzipSync(Buffer.from(bytes), { level: Math.max(0, Math.min(9, level)) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 });
+  if (encoding === "gzip") return Bun.gzipSync(bytes as Uint8Array<ArrayBuffer>, { level: Math.max(0, Math.min(9, level)) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 });
   // Level is the floor: zstd 19 for level-9 callers (cached assets and the document, above). One recorded sizing
   // (zstd 9→19, local build): entry 23,275 → 22,619 B; GPU 237,521 → 219,346 B; xterm
   // 105,096 → 97,540 B. The input bytes are not kept in the repo, so those figures are a
   // sizing note, not a rerunnable verdict. What tests pin is that every level round-trips
   // byte-identically (tests/assets.test.ts).
-  if (encoding === "zstd") return Bun.zstdCompressSync(Buffer.from(bytes), { level: level >= 9 ? 19 : Math.min(level, 19) });
+  if (encoding === "zstd") return Bun.zstdCompressSync(bytes, { level: level >= 9 ? 19 : Math.min(level, 19) });
   // Brotli has no Bun sync API; CompressionStream is async, so assetResponse avoids it on the hot path.
   return bytes;
 }

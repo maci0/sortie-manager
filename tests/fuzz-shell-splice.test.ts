@@ -79,11 +79,11 @@ function modelArgv(kind: string, id: string, mode: string | null): string[] | nu
   switch (kind) {
     case "attach": return ["attach", id];
     case "logs": return ["logs", id];
-    case "shell": return ["ssh", "--", id];
-    case "session-shell": return ["ssh", "--", id, `cd "$HOME/.sortie/${id}" && exec "\${SHELL:-sh}" -l`];
-    case "components": return mode === "check" || mode === "update" ? ["ssh", "--", id, componentsScript(id, mode === "check")] : null;
-    case "dmesg": return ["ssh", "--", id, "dmesg --follow 2>/dev/null || dmesg -w 2>/dev/null || dmesg"];
-    case "show": return mode !== null && COMMIT.test(mode) ? ["ssh", "--", id, `git --no-pager show --stat --patch --color=always ${mode}`] : null;
+    case "shell": return ["ssh", id];
+    case "session-shell": return ["ssh", id, "--", `cd "$HOME/.sortie/${id}" && exec "\${SHELL:-sh}" -l`];
+    case "components": return mode === "check" || mode === "update" ? ["ssh", id, "--", componentsScript(id, mode === "check")] : null;
+    case "dmesg": return ["ssh", id, "--", "dmesg --follow 2>/dev/null || dmesg -w 2>/dev/null || dmesg"];
+    case "show": return mode !== null && COMMIT.test(mode) ? ["ssh", id, "--", `git --no-pager show --stat --patch --color=always ${mode}`] : null;
     default: return null;
   }
 }
@@ -96,11 +96,11 @@ test("fuzz: termArgv builds exactly the model argv, and no accepted argv carries
     const id = fuzzId(rand);
     const mode = fuzzMode(rand);
     const where = `iter ${i} seed ${SEED} kind=${JSON.stringify(kind)} id=${JSON.stringify(id)} mode=${JSON.stringify(mode)}`;
-    let got: string[] | null = null;
+    let got: string[] | null;
     try {
       got = termArgv(kind, id, mode);
     } catch (e) {
-      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     expect(got, where).toEqual(modelArgv(kind, id, mode));
     if (got !== null) {
@@ -144,11 +144,11 @@ test("fuzz: every remote-script builder refuses non-session ids and splices vali
     ];
     for (const [name, build] of builders) {
       if (SESSION_ID.test(id)) {
-        let script: string | null = null;
+        let script: string | null;
         try {
           script = build();
         } catch (e) {
-          throw new Error(`${where} ${name} refused a valid id: ${e instanceof Error ? e.message : String(e)}`);
+          throw new Error(`${where} ${name} refused a valid id: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
         }
         if (script !== null) {
           expect(script, `${where} ${name} carries the session dir`).toContain(`.sortie/${id}`);

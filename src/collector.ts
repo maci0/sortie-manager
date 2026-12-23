@@ -67,7 +67,9 @@ export class Collector {
   /** Cancels this stream's stderr reader; set on spawn, run by stop() and by the exit path. */
   private stderrStop: (() => void) | null = null;
   private stopped = false;
+  private mode: StatsMode = "full";
   private interactive = false;
+  private armStallFn: (() => void) | null = null;
   waiting = false;
   // Consecutive failures since the stream last went healthy, so a flapping machine reads as
   // attempt N in the log instead of N identical "telemetry stream ended" lines. The first
@@ -180,22 +182,27 @@ export class Collector {
     if (!this.interactive || !this.proc || (!detail && !this.waiting)) return;
     if (this.waiting) this.prev = this.last = null;
     this.waiting = false;
-    if (detail) this.interactive = false;
+    if (detail) {
+      this.interactive = false;
+      this.mode = "full";
+    }
+    this.armStallFn?.();
     const proc = this.proc;
-    try {
-      defined(proc.stdin).write(detail ? "detail\n" : "next\n");
-      const flushed = defined(proc.stdin).flush();
-      if (typeof flushed !== "number") void flushed.catch((e: unknown) => {
-        logLine("warn", "telemetry stream resume failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
-        if (this.proc === proc) killGroup(proc);
-      });
-    } catch (e) {
+    const onErr = (e: unknown) => {
       logLine("warn", "telemetry stream resume failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
-      killGroup(proc);
+      if (this.proc === proc) killGroup(proc);
+    };
+    try {
+      const wrote = defined(proc.stdin).write(detail ? "detail\n" : "next\n");
+      if (typeof wrote !== "number") void wrote.catch(onErr);
+      const flushed = defined(proc.stdin).flush();
+      if (typeof flushed !== "number") void flushed.catch(onErr);
+    } catch (e) {
+      onErr(e);
     }
   }
 
-  start(mode: StatsMode = "full"): void {
+  start(mode: StatsMode = this.mode): void {
     // One live stream per machine: a retry must not overlap a running proc, or two
     // readers race on prev/info/last and the orphaned proc is never tracked or killed.
     if (this.proc) return;
@@ -204,6 +211,7 @@ export class Collector {
       this.retry = null;
     }
     this.stopped = false;
+    this.mode = mode;
     this.interactive = mode === "watch";
     this.waiting = false;
     if (!this.takeSlot()) {
@@ -221,7 +229,7 @@ export class Collector {
     }
     let proc: Subprocess<"ignore" | "pipe", "pipe", "pipe">;
     try {
-      proc = Bun.spawn([this.cfg.sortie, "ssh", "--", this.id, collectorScript(this.cfg.intervalS, mode)], {
+      proc = Bun.spawn([this.cfg.sortie, "ssh", this.id, "--", collectorScript(this.cfg.intervalS, mode)], {
         stdin: this.interactive ? "pipe" : "ignore",
         stdout: "pipe",
         stderr: "pipe",
@@ -270,6 +278,7 @@ export class Collector {
         killGroup(proc);
       }, this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS));
     };
+    this.armStallFn = armStall;
     armStall();
     const drained = drainStderr(proc.stderr, () => this.proc === proc, (e) => logLine("error", "telemetry stderr read failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg)));
     this.stderrStop = drained.cancel;
@@ -296,9 +305,18 @@ export class Collector {
             }
             const sample = parseSample(f, this.prev, this.info?.pageKiB ?? null);
             if (!sample) continue;
-            armStall();
             this.failures = 0;
             this.waiting = this.interactive && f.has("ready");
+            if (this.waiting) {
+              // Watch mode intentionally pauses on `read` until the next `resume()`: clear the
+              // stall watchdog so idle watch streams are not killed between ticks.
+              if (this.stall) {
+                this.timers.clearTimeout(this.stall);
+                this.stall = null;
+              }
+            } else {
+              armStall();
+            }
             this.last = toMetrics(sample, this.prev);
             this.prev = sample;
             this.notify(this.last);
@@ -341,7 +359,7 @@ export class Collector {
       // Only the stream that still owns the collector may schedule the retry; a superseded
       // one must not clear the current proc. The dead proc is detached before the wait so
       // the retry's start() is not blocked by its own guard, nor by a re-entrant start().
-      if (this.proc === proc) { this.proc = null; this.waiting = false; }
+      if (this.proc === proc) { this.proc = null; this.waiting = false; this.armStallFn = null; }
       else return;
       const tail = tailChars(lastLines(drained.text(), 3), STDERR_KEEP);
       // The stream is down: drop its readings before `down` (and before the retry's
@@ -369,6 +387,7 @@ export class Collector {
   stop(): void {
     this.stopped = true;
     this.waiting = false;
+    this.armStallFn = null;
     // A stopped stream has no fresh state to replay: clearing here means a later watcher
     // on this collector (parked in the map after a send()-stop) cannot be replayed stale
     // info if its restart's spawn throws before `start` clears.

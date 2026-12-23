@@ -14,7 +14,6 @@ export function disclosure(title: string, ...content: HTMLElement[]): HTMLDetail
   summary.dataset.focusKey = `card:${title}`;
   summary.style.lineHeight = "1.6rem";
   const card = el("details", { className: "card", open: !folded.has(key) }, summary, ...content);
-  card.style.alignSelf = "start";
   card.addEventListener("toggle", () => {
     if (!card.isConnected) return;
     if (card.open) folded.delete(key);

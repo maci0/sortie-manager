@@ -58,14 +58,14 @@ export function historyConfig(file: string | undefined, watch: string | undefine
   try {
     st = statSync(file);
   } catch (e) {
-    if (errnoCode(e) !== "ENOENT") throw new Error(`SORTIE_MANAGER_HISTORY is not a usable database path (${errnoCode(e) ?? "error"})`);
+    if (errnoCode(e) !== "ENOENT") throw new Error(`SORTIE_MANAGER_HISTORY is not a usable database path (${errnoCode(e) ?? "error"})`, { cause: e });
     try {
-      if (!statSync(dirname(file)).isDirectory()) throw new Error("SORTIE_MANAGER_HISTORY parent is not a directory");
-    } catch (e) {
+      if (!statSync(dirname(file)).isDirectory()) throw new Error("SORTIE_MANAGER_HISTORY parent is not a directory", { cause: e });
+    } catch (parentErr) {
       // Name the inner cause when it is not our own "not a directory" verdict:
       // a permission or loop failure reads differently from a missing parent.
-      const inner = e instanceof Error && e.message !== "SORTIE_MANAGER_HISTORY parent is not a directory" ? e.message : null;
-      throw new Error(inner ? `SORTIE_MANAGER_HISTORY parent directory does not exist (${inner})` : "SORTIE_MANAGER_HISTORY parent directory does not exist");
+      const inner = parentErr instanceof Error && parentErr.message !== "SORTIE_MANAGER_HISTORY parent is not a directory" ? parentErr.message : null;
+      throw new Error(inner ? `SORTIE_MANAGER_HISTORY parent directory does not exist (${inner})` : "SORTIE_MANAGER_HISTORY parent directory does not exist", { cause: parentErr });
     }
   }
   // A symlink names its target's file to `statSync` but `MetricHistory` opens
@@ -243,7 +243,7 @@ const percent = (used: number | null, total: number | null) =>
 const finiteOrNull = (v: number | null): number | null => (v !== null && Number.isFinite(v) ? v : null);
 // C1 (U+0080-U+009F) too, like the control checks in `launch.ts`: a remote comm or
 // mount carrying U+0085 (NEL) must not store a label no other path can spell back.
-// biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
+// eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
 const stripControls = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
 // Clean lone surrogates before folding, like the stored side (`label()` cuts via
 // `truncateUtf8`, which replaces them): a lookup term still carrying one must fold to the

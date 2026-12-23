@@ -226,7 +226,6 @@ test("fuzz: termStall arms once per stall, clearTermStall disarms, teardown fire
     if (deadline !== null) {
       timers.advance(Math.max(0, deadline - simNow));
       expectedStalls++;
-      deadline = null;
     }
     expect(stalls, `${where} final stall count`).toBe(expectedStalls);
     expect(d.stallTimer === undefined || d.stallTimer === null, `${where} no live handle at rest`).toBe(true);

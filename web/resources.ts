@@ -1,9 +1,12 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
-import { el, meter, natural, showDialogRestoringFocus } from "./dom.ts";
+import panels from "./panels.css" with { type: "text" };
+import { adoptStyles, el, meter, natural, showDialogRestoringFocus } from "./dom.ts";
 import { lampOf } from "./viz/model.ts";
 import { formatBytes } from "./bytes.ts";
 import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
+
+adoptStyles(panels);
 
 const markup = `<dialog id="resources" aria-labelledby="resources-title">
   <div class="map-head">
@@ -235,6 +238,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
       }
       for (const rate of [row.read, row.write, row.receive, row.send]) tr.insertCell().textContent = formatRate(rate);
       formatRow(tr);
+      for (const cell of [...tr.cells].slice(3)) cell.classList.toggle("missing", cell.textContent === "n/a");
       return tr;
     }));
   }
@@ -265,6 +269,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
       done();
       if (!cancel.signal.aborted) {
         console.error("sortie-manager: resource scan failed", e);
+        status.classList.add("bad");
         status.textContent = `Resource sampling failed — ${e instanceof Error ? e.message : String(e)}. Press Refresh samples to try again.`;
       }
     };
@@ -273,7 +278,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
     const targets = rows.filter((row) => row.machine === "running");
     let next = 0, finished = 0;
     const failedNames: string[] = [];
-    const report = () => { status.textContent = targets.length ? `Resource probes finished: ${finished} of ${targets.length}` : "No running machines to sample. Start a machine, then Refresh samples."; };
+    const report = () => { status.classList.remove("bad"); status.textContent = targets.length ? `Resource probes finished: ${finished} of ${targets.length}` : "No running machines to sample. Start a machine, then Refresh samples."; };
     report();
     render();
     await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
@@ -296,7 +301,10 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!cancel.signal.aborted) render(); });
       }
     }));
-    if (failedNames.length && !cancel.signal.aborted) status.textContent = `Could not sample ${failedNames.join(", ")} — shown as n/a. Press Refresh samples to try again.`;
+    if (failedNames.length && !cancel.signal.aborted) {
+      status.classList.add("bad");
+      status.textContent = `Could not sample ${failedNames.join(", ")} — shown as n/a. Press Refresh samples to try again.`;
+    }
     done();
     })().catch(failScan);
   }

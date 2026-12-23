@@ -56,7 +56,7 @@ export class Provisioning {
   // `ts` is the wall clock stamping log lines — `now` above measures retention on a monotonic
   // clock and must never stamp a log line (see clock.ts); it defaults to the real wall clock
   // (ALS-bound per-request `ts` still wins inside a request via logLine's bound clock).
-  constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID(), ts: () => number = () => Date.now(), timers?: CollectTimers) {
+  constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => Bun.randomUUIDv7(), ts: () => number = () => Date.now(), timers?: CollectTimers) {
     // The slot cap and the queue-wait bound are this aggregate's own invariants, guarded here
     // like `bounded()` guards its parallel: a NaN parallel admits unlimited terminal slots
     // (`active >= NaN` never holds), a fractional one admits its ceiling, and a non-positive
@@ -73,22 +73,26 @@ export class Provisioning {
   }
 
   submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true } | { kind: "full" | "mismatch" | "budget" } {
+    let hashMatch: [string, Job] | undefined;
     for (const [id, j] of this.jobs) {
-      if (j.settled !== undefined && pastMs(this.now(), j.settled, RETAIN_MS)) this.jobs.delete(id);
-      // Key and hash are separate scopes and either can join an overlapping job: a keyed
-      // launch is held by the page across retries, so an unkeyed retry of the same spec
-      // (second tab, curl) must join its in-flight copies, not provision a second fleet;
-      // a keyed retry of an unkeyed in-flight job likewise joins it and adopts the key,
-      // so a later keyed retry still replays the settled job within retention. Every
-      // key that joins in flight is remembered, not only the first: a second tab's
-      // distinct key must replay too, or its lost-response retry after settle would
-      // provision a second fleet under the same logical operation.
-      else if (key ? j.key === key || j.keys?.has(key) || (j.hash === hash && j.settled === undefined) : j.hash === hash && j.settled === undefined) {
+      if (j.settled !== undefined && pastMs(this.now(), j.settled, RETAIN_MS)) {
+        this.jobs.delete(id);
+        continue;
+      }
+      // Check key identity across every live/retained job first so a reused key with a
+      // different hash always returns `mismatch`, never shadowed by an unrelated in-flight
+      // job that happens to share the new hash.
+      if (key && (j.key === key || j.keys?.has(key))) {
         if (j.hash !== hash) return { kind: "mismatch" };
-        if (key && !j.key) j.key = key;
-        if (key) { j.keys ??= new Set(); j.keys.add(key); }
         return { kind: "ok", id, done: j.done, replay: true };
       }
+      if (!hashMatch && j.hash === hash && j.settled === undefined) hashMatch = [id, j];
+    }
+    if (hashMatch) {
+      const [id, j] = hashMatch;
+      if (key && !j.key) j.key = key;
+      if (key) { j.keys ??= new Set(); j.keys.add(key); }
+      return { kind: "ok", id, done: j.done, replay: true };
     }
     if (!admitted) return { kind: "budget" };
     if (!Number.isInteger(count) || count < 1 || count > 20 || this.controller.signal.aborted || this.jobs.size >= MAX_JOBS) return { kind: "full" };

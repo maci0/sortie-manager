@@ -3,9 +3,10 @@
  * loopback with no password (`-localhost -SecurityTypes None`), so the SSH session is the only way in.
  */
 import { dirname } from "node:path";
+import { IS_EMBEDDED } from "./embedded.ts";
 
-/** The noVNC package directory; `/novnc/` serves its modules from here. */
-export const NOVNC_ROOT: string = dirname(dirname(Bun.resolveSync("@novnc/novnc", import.meta.dir)));
+/** The noVNC package directory; `/novnc/` serves its modules from here (empty in AOT standalone builds, where modules are embedded). */
+export const NOVNC_ROOT: string = IS_EMBEDDED ? "" : dirname(dirname(Bun.resolveSync("@novnc/novnc", import.meta.dir)));
 /** The only paths `/novnc/` serves: noVNC's own modules and the pako it vendors. */
 export const NOVNC_MODULE: RegExp = /^\/novnc\/((?:core|vendor)(?:\/[\w-]+)+\.js)$/;
 

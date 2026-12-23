@@ -84,6 +84,12 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const preview = 4;
   const tree = rows.length > 0 && rows.length <= 2 && graph.machines.length <= 7 && rows.every(([, machines]) => machines.length <= preview + 1);
   const fragment = el("div", { className: tree ? "branches" : "" });
+  if (tree) {
+    // A one-tile lane spans 11rem to 18rem so its hub text fits. Other lanes get 13rem per tile.
+    const weights = rows.map(([, machines]) => machines.length === 1 ? 18 / 13 : machines.length);
+    fragment.style.setProperty("--lanes", weights.map(w => `minmax(${w < 2 ? "11rem" : 0}, ${w}fr)`).join(" "));
+    fragment.style.setProperty("--total", String(weights.reduce((sum, w) => sum + w, 0)));
+  }
   let focus: HTMLButtonElement | undefined;
   for (const [name, machines] of rows) {
     const counts = { running: 0, failed: 0, caution: 0, idle: 0 };
@@ -95,13 +101,13 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       const segment = el("span", { className: lamp });
       segment.style.width = `${100 * counts[lamp] / graph.machines.length}%`;
       bar.append(segment);
-      summary.push(`${counts[lamp]} ${LAMP_NAME[lamp]}`);
+      summary.push(`${counts[lamp]}\u00a0${LAMP_NAME[lamp]}`);
     }
     const first = defined(machines[0]);
     const backend = mode === "profile" && machines.every(m => m.backend === first.backend) ? first.backend : "";
     const heading = el("div", { className: "group-headline" }, el("strong", { lang: "und", dir: "auto" }, name),
-      backend ? el("span", { className: "hint" }, ` · ${backend}`) : "", bar,
-      el("div", { className: "hint" }, mode === "state" ? `${machines.length} of ${items.length}` : summary.join(" · ")));
+      backend ? el("span", { className: "hint" }, backend) : "", bar,
+      el("div", { className: "hint" }, mode === "state" ? `${machines.length} of ${items.length}` : summary.join("\u00a0· ")));
     const tiles = el("div", { className: "nodes" });
     const group = `${mode}:${name}`;
     const extra: HTMLButtonElement[] = [];
@@ -111,7 +117,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       const button = el("button", { type: "button", className: "mini", "aria-label": title,
         "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}`, "aria-hidden": "true" }), " ",
         m.label);
-      if (detail) button.append(el("br"), el("span", { className: "hint" }, detail));
+      if (detail) button.append(el("br"), el("span", { className: typeof m.rate === "number" && detail === m.detail ? "hint live" : "hint" }, detail));
       const percent = tree ? pctOf(m.rate, peak) : null;
       if (percent !== null && detail === m.detail) {
         button.append(share(percent / 100));

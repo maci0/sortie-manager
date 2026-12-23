@@ -1,0 +1,166 @@
+#!/usr/bin/env bun
+/**
+ * Compile `sortie-manager` into a single native AOT executable using Bun 1.5
+ * (`Bun.build` with `compile: { aot: true, trim, disallowCodeGenerationFromStrings: "strict" }`).
+ *
+ * Prebuilds the browser bundle (`buildPage()`), fonts, `xterm.css` and allowed
+ * `@novnc/novnc` modules into one zstd-19 embedded pack so the resulting binary
+ * runs standalone anywhere without `web/`, `node_modules/` or `package.json`,
+ * and Bun's AOT trimmer strips the bundler/transpiler/JIT/CLI out of the binary.
+ */
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { codepoint } from "../codepoint.ts";
+import { expandSeparator, rawArgv, suggestedFlag } from "../src/argv.ts";
+import { NOVNC_MODULE, NOVNC_ROOT } from "../src/desktop.ts";
+import { packEmbeddedAssets } from "../src/embedded.ts";
+import { buildPage } from "../src/page.ts";
+
+const root = join(import.meta.dir, "..");
+const HELP = `compile — build sortie-manager as a single Bun 1.5 AOT executable
+
+Usage: bun scripts/compile.ts [OPTIONS] [output]
+       make build                 (same entry point, writes dist/sortie-manager)
+
+Options:
+  -h, --help       Print this help to stdout and exit 0
+  -V, --version    Print the version to stdout and exit 0
+
+Arguments:
+  output           Output binary path (default dist/sortie-manager)
+
+Exit codes: 0 ok/help/version · 1 build failure · 2 usage error.
+`;
+
+function cliWrite(fd: number, text: string): void {
+  try {
+    writeSync(fd, text);
+  } catch (e) {
+    if (!(typeof e === "object" && e !== null && "code" in e && (e as { code: unknown }).code === "EPIPE")) throw e;
+  }
+}
+
+const args = expandSeparator(rawArgv(), process.argv.slice(2));
+if (args.length === 1 && (args[0] === "-h" || args[0] === "--help")) {
+  cliWrite(1, HELP);
+  process.exit(0);
+}
+if (args.length === 1 && (args[0] === "-V" || args[0] === "--version")) {
+  cliWrite(1, "compile 1\n");
+  process.exit(0);
+}
+if (args[0]?.startsWith("-") && !(args[0] === "-h" || args[0] === "--help" || args[0] === "-V" || args[0] === "--version")) {
+  const near = suggestedFlag(args[0], ["--help", "--version", "-h", "-V"]);
+  cliWrite(2, `compile: unknown argument: ${args[0]}${near ? ` (did you mean ${near}?)` : ""}\n${HELP}`);
+  process.exit(2);
+}
+if (args.length > 1) {
+  cliWrite(2, `compile: unexpected argument: ${args[1]}\n${HELP}`);
+  process.exit(2);
+}
+if (args.length === 1 && args[0] === "") {
+  cliWrite(2, `compile: output path must not be empty\n${HELP}`);
+  process.exit(2);
+}
+
+const out = resolve(args[0] ?? join(root, "dist", "sortie-manager"));
+const pkg = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await Bun.file(join(root, "package.json")).bytes())) as { version?: unknown };
+if (typeof pkg.version !== "string" || !pkg.version) {
+  cliWrite(2, "compile: package.json carries no usable version\n");
+  process.exit(1);
+}
+const version = pkg.version;
+
+// 1. Prebuild the browser bundle once at compile time.
+const page = await buildPage();
+
+// 2. Collect all pinned checked-in fonts, xterm.css, and allowed noVNC modules.
+const fonts = new Map<string, Uint8Array>(page.fonts);
+const fontsDir = join(root, "web", "fonts");
+for (const file of readdirSync(fontsDir).filter((f) => f.endsWith(".woff2")).sort(codepoint)) {
+  if (!fonts.has(file)) fonts.set(file, await Bun.file(join(fontsDir, file)).bytes());
+}
+const xtermCss = await Bun.file(join(root, "web", "xterm.css")).bytes();
+const novncPkg = new TextDecoder("utf-8", { fatal: true }).decode(await Bun.file(join(NOVNC_ROOT, "package.json")).bytes());
+const novncVersion = novncPkg.match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
+const novnc = new Map<string, Uint8Array>();
+const walkNovnc = async (rel: string): Promise<void> => {
+  const dir = join(NOVNC_ROOT, ...rel.split("/"));
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => codepoint(a.name, b.name))) {
+    const next = `${rel}/${entry.name}`;
+    if (entry.isDirectory()) await walkNovnc(next);
+    else if (entry.isFile() && NOVNC_MODULE.test(`/novnc/${next}`)) {
+      novnc.set(next, await Bun.file(join(dir, entry.name)).bytes());
+    }
+  }
+};
+for (const top of ["core", "vendor"]) await walkNovnc(top);
+
+const packed = packEmbeddedAssets({
+  html: page.html,
+  assets: page.assets,
+  fonts,
+  xtermCss,
+  novncVersion,
+  novnc,
+});
+
+const stage = mkdtempSync(join(tmpdir(), "sortie-manager-aot-"));
+try {
+  const packFile = join(stage, "assets.zst");
+  writeFileSync(packFile, packed);
+  const embeddedPath = join(root, "src", "embedded.ts");
+  const embeddedSrc = readFileSync(embeddedPath, "utf8");
+  const stubRe = /\/\* __EMBEDDED_STUB_START__ \*\/[\s\S]*\/\* __EMBEDDED_STUB_END__ \*\//;
+  if (!stubRe.test(embeddedSrc)) throw new Error("src/embedded.ts stub markers missing");
+  const replacedSrc = embeddedSrc.replace(
+    stubRe,
+    [
+      `import packPath from ${JSON.stringify(packFile)} with { type: "file" };`,
+      "export const IS_EMBEDDED: boolean = true;",
+      `export const EMBEDDED_VERSION: string | null = ${JSON.stringify(version)};`,
+      "let cached: Promise<EmbeddedAssets> | null = null;",
+      "export function loadEmbeddedAssets(): Promise<EmbeddedAssets | null> {",
+      "  cached ??= Bun.file(packPath).bytes().then(unpackEmbeddedPack);",
+      "  return cached;",
+      "}",
+    ].join("\n"),
+  );
+
+  mkdirSync(dirname(out), { recursive: true });
+  const result = await Bun.build({
+    entrypoints: [join(root, "src", "server.ts")],
+    minify: true,
+    sourcemap: "none",
+    compile: {
+      outfile: out,
+      aot: true,
+      trim: { log: true },
+      disallowCodeGenerationFromStrings: "strict",
+      functionSource: false,
+      autoloadDotenv: true,
+    },
+    plugins: [
+      {
+        name: "embed-prebuilt-assets",
+        setup(build) {
+          build.onLoad({ filter: /[/\\]src[/\\]embedded\.ts$/ }, () => ({
+            contents: replacedSrc,
+            loader: "ts",
+          }));
+        },
+      },
+    ],
+  });
+  for (const log of result.logs) {
+    const level = log.level === "error" ? 2 : 1;
+    if (log.level === "error" || log.message.startsWith("compile.trim:")) cliWrite(level, `${log.message}\n`);
+  }
+  if (!result.success) process.exit(1);
+  const sizeMiB = (Bun.file(out).size / (1024 * 1024)).toFixed(1);
+  const packKiB = (packed.byteLength / 1024).toFixed(1);
+  cliWrite(1, `compile: sortie-manager ${version} (${sizeMiB} MiB, embedded pack ${packKiB} KiB) -> ${out}\n`);
+} finally {
+  rmSync(stage, { recursive: true, force: true });
+}

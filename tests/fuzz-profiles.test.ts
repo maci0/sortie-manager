@@ -94,7 +94,7 @@ test("fuzz: saveProfile writes only accepted names/scripts, inside the dir, byte
       expect(err, `${where} error type`).toBeInstanceOf(ProfileError);
       // Nothing written: no profile, no tmp, nothing outside the dir either.
       expect(readdirSync(parent).filter((f) => f !== "profiles"), `${where} nothing outside the profiles dir`).toEqual([]);
-      let entries: string[] = [];
+      let entries: string[];
       try {
         entries = readdirSync(dir);
       } catch {

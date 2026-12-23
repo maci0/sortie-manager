@@ -2,11 +2,11 @@
 
 /**
  * The request's id: a valid inbound `x-request-id`, else a fresh one. Bounded so a header cannot flood the log.
- * `mint` is the fresh-id source: production defaults to `crypto.randomUUID` (an id is only a
- * log pivot, never a credential — the session token stays on `crypto.getRandomValues`), and a
+ * `mint` is the fresh-id source: production defaults to `Bun.randomUUIDv7` (time-ordered log
+ * pivot, never a credential — the session token stays on `crypto.getRandomValues`), and a
  * test or simulation passes a counter so a replayed run carries the same ids byte-for-byte.
  */
-export function requestId(headers: Headers, mint: () => string = () => crypto.randomUUID()): string {
+export function requestId(headers: Headers, mint: () => string = () => Bun.randomUUIDv7()): string {
   const inbound = headers.get("x-request-id") ?? "";
   return /^[A-Za-z0-9._-]{1,64}$/.test(inbound) ? inbound : mint();
 }

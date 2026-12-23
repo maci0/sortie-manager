@@ -1,8 +1,11 @@
 import { defined } from "../defined.ts";
-import { el, remoteText } from "./dom.ts";
-const timelineMarkup = `<button type="button" id="job-timeline-refresh">Refresh</button>
+import panels from "./panels.css" with { type: "text" };
+import { adoptStyles, dropPeriod, el, remoteText } from "./dom.ts";
+adoptStyles(panels);
+
+const timelineMarkup = `<div class="row"><button type="button" id="job-timeline-refresh">Refresh</button></div>
 <p id="job-timeline-status" class="status-line" role="status"></p>
-<ol id="job-timeline-results"></ol>`;
+<ol id="job-timeline-results" class="ops-list"></ol>`;
 
 // No maxlength on q/rid: the browser counts UTF-16 units while the server caps q at 256
 // UTF-8 bytes of its folded form and rid at 64 ASCII chars (`logQuery` in src/log-search.ts),
@@ -15,10 +18,10 @@ const logMarkup = `<form id="log-search-form" class="row">
   <button type="submit">Search</button>
 </form>
 <p id="log-search-status" class="status-line" role="status"></p>
-<ul id="log-search-results"></ul>`;
+<ul id="log-search-results" class="ops-list"></ul>`;
 
 type Api = <T>(path: string) => Promise<T>;
-const errText = (e: unknown) => e instanceof Error && e.message ? e.message : "the manager did not say why — try again, and check the manager logs if it persists";
+const errText = (e: unknown) => e instanceof Error && e.message ? dropPeriod(e.message) : "the manager did not say why — try again, and check the manager logs if it persists";
 type LogEntry = { ts: string | null; level: string; msg: string; [key: string]: string | number | boolean | null };
 type TimelineEvent = { time: string; action: string; exit_code: number | null };
 
@@ -47,6 +50,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     const params = new URLSearchParams();
     for (const [field, value] of new FormData(form)) if (typeof value === "string" && value.trim()) params.set(field, value.trim());
     logResults.replaceChildren();
+    logStatus.classList.remove("bad");
     logStatus.textContent = "Searching…";
     // In-flight label like Doctor/Resources: a submit that changes nothing on the
     // button left the click reading as silence for the whole round-trip.
@@ -67,7 +71,10 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
         return li;
       }));
     } catch (e) {
-      if (version === searchVersion) logStatus.textContent = `Could not search manager logs — ${errText(e)}. Adjust the filters and search again.`;
+      if (version === searchVersion) {
+        logStatus.classList.add("bad");
+        logStatus.textContent = `Could not search manager logs — ${errText(e)}. Adjust the filters and search again.`;
+      }
     } finally {
       if (version === searchVersion) {
         searchBtn.disabled = false;
@@ -79,6 +86,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
 
   async function refreshTimeline(): Promise<void> {
     const id = selected();
+    timelineStatus.classList.remove("bad");
     if (!id) {
       timelineStatus.textContent = "No machine selected — pick a machine in the fleet list, then press Refresh.";
       return;
@@ -100,7 +108,10 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
         return li;
       }));
     } catch (e) {
-      if (current()) timelineStatus.textContent = `Could not load job timeline — ${errText(e)}. Press Refresh to try again.`;
+      if (current()) {
+        timelineStatus.classList.add("bad");
+        timelineStatus.textContent = `Could not load job timeline — ${errText(e)}. Press Refresh to try again.`;
+      }
     } finally {
       if (current()) {
         timelineBtn.disabled = false;

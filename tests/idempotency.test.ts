@@ -956,7 +956,6 @@ test("web launch and release submits hold one key per logical submit instead of 
   // Nomad run/stop: one key per submit in the lazy module, held across a failed
   // submit, cleared on success; never minted inline per attempt.
   const nomad = readFileSync("web/nomad.ts", "utf8");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the dialog's template-literal call verbatim
   expect(nomad).toContain('"idempotency-key": submitKey(`nomad:${job}:${action}`, payload)');
   expect(nomad).not.toMatch(/nomadSubmit\.key = crypto\.randomUUID\(\)/);
   expect(nomad).not.toMatch(/"idempotency-key": crypto\.randomUUID\(\)/);
@@ -966,13 +965,11 @@ test("web launch and release submits hold one key per logical submit instead of 
   // Nomad run/stop: the dialog holds one key per job+action submit across retries.
   expect(nomad).toContain("submitKey(");
   expect(nomad).toContain("clearSubmitKey(");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the dialog's template-literal scope text verbatim
   expect(nomad).toContain("nomad:${job}:${action}");
   expect(app).toContain("mountNomad(jobs, api, ask, fillSelect, errMessage");
   // A lost Nomad response holds its key: the only clear is after a successful
   // submit above, never in the catch, so the retry replays server-side.
   const submit = nomad.indexOf('"idempotency-key": submitKey(');
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the dialog scope text verbatim
   const cleared = nomad.indexOf("clearSubmitKey(`nomad:${job}:${action}`)");
   const caught = nomad.indexOf("catch (e) {", submit);
   expect(submit).toBeGreaterThan(-1);
@@ -989,7 +986,6 @@ test("a lost response keeps the submit key at every keyed submit, so the retry r
   expect(app).toContain("releaseSubmitKey(updateSubmits, i.id, e)");
   expect(app).toContain("releaseSubmitKey(releaseSubmits, i.id, e)");
   expect(app).toContain("releaseSubmitKey(pullSubmits, i.id, e)");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the kill call template-literal scope verbatim
   expect(app).toContain("releaseSubmitKey(pullSubmits, `kill:${i.id}`, e)");
   expect(app).toContain("releaseSubmitKey(releaseSubmits, i.id, e2)");
   expect(app).toContain('releaseSubmitKey(pruneSubmits, "prune", e)');
@@ -997,9 +993,7 @@ test("a lost response keeps the submit key at every keyed submit, so the retry r
   // The inline predicate is gone: queueLaunch goes through the shared helper.
   expect(app).not.toContain('if (!(e instanceof ApiError) || !["network", "protocol"].includes(e.kind)) clearSubmitKey(launchSubmit, "launch")');
   // Profile save/delete hold one key per logical write, released on failure.
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the scope text verbatim
   expect(app).toContain("submitKey(profileSubmits, `profile-put:${name}`");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the scope text verbatim
   expect(app).toContain("submitKey(profileSubmits, `profile-delete:${name}`");
   expect(app).toContain("releaseSubmitKey(profileSubmits,");
 });

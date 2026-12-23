@@ -445,3 +445,33 @@ test("Nomad optional status reads log their failure instead of vanishing silentl
     restoreStderr();
   }
 });
+
+test("Nomad allocations endpoint accepts replies past 2 MiB (up to 64 MiB) while other JSON reads keep the 2 MiB cap", async () => {
+  const pad = "x".repeat(3000);
+  // 800 allocations × ~3.1 KiB ≈ 2.5 MiB: above the 2 MiB general cap, within the 64 MiB allocations cap.
+  const large = Array.from({ length: 800 }, (_, i) => ({
+    ID: `00000000-0000-0000-0000-${String(i).padStart(12, "0")}`,
+    ClientStatus: "complete",
+    CreateIndex: i + 1,
+    ClientDescription: pad,
+  }));
+  const bigEval = JSON.stringify([{ CreateIndex: 1, Status: "complete", StatusDescription: "y".repeat(2_200_000) }]);
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/allocations")) return Response.json(large);
+    if (path.endsWith("/evaluations")) return new Response(bigEval, { headers: { "content-type": "application/json" } });
+    return Response.json({});
+  }, { preconnect: fetch.preconnect }));
+  try {
+    const status = await nomad(cfg, job, "status");
+    expect(status).toMatchObject({ total: 800, scheduling: null });
+    if (!status || !("allocations" in status)) throw new Error("expected status");
+    expect(status.allocations).toHaveLength(32);
+    expect(status.allocations[0]?.id).toBe("00000000-0000-0000-0000-000000000799");
+    expect(seen.some((l) => l.includes("nomad optional read failed") && l.includes("reply exceeds 2097152 bytes"))).toBe(true);
+  } finally {
+    get.mockRestore();
+    restoreStderr();
+  }
+});

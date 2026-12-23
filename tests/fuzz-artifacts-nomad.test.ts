@@ -209,9 +209,9 @@ test("fuzz: artifact preview/download round-trips base64 and fails closed on jun
 					try {
 						const decoded = new TextDecoder("utf-8", { fatal: true }).decode(raw);
 						if (!decoded.includes("\0")) {
-							// biome-ignore lint/suspicious/noControlCharactersInRegex: restating preview strip at input boundary
+							// eslint-disable-next-line no-control-regex -- restating preview strip at input boundary
 							const ansiClean = decoded.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
-							// biome-ignore lint/suspicious/noControlCharactersInRegex: restating preview strip at input boundary
+							// eslint-disable-next-line no-control-regex -- restating preview strip at input boundary
 							const stripped = ansiClean.replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]/g, "");
 							expectedText = truncateUtf8(redact(stripped), PREVIEW_LIMIT);
 						}

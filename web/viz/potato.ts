@@ -1,12 +1,22 @@
 import { defined } from "../../defined.ts";
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
-import { COLORS, LAMP_COLOR, canvasScale, chartScale, dotRadius, routeCaption, layout, pickMachine, warpRow, watchScale, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, HUB_HALF_PX, HUB_STROKE_PX, LABEL_GAP_PX, LAMP_COLOR, LINK_PX, canvasScale, chartScale, dotRadius, routeCaption, layout, pickMachine, scopeHeaderInset, warpRow, watchScale, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 /** Square plate path centred on (x, y) with the given half-extent: every cockpit
  *  corner is square, so canvas marks are plates, not circles. Callers fill or stroke. */
 function plate(ctx: CanvasRenderingContext2D, x: number, y: number, half: number): void {
   ctx.beginPath();
   ctx.rect(x - half, y - half, half * 2, half * 2);
+}
+
+/** Half-extent of a lone-sample plate. */
+const SAMPLE_HALF_PX = 2.5;
+/** Gap between a lone-sample plate and the plot edges, so the frame's rounded corner does not cut the plate. */
+const SAMPLE_CLEAR_PX = 2;
+/** Centre of a lone-sample plate, moved only as far as keeps it SAMPLE_CLEAR_PX inside lo..hi; a span too small for it centres it. */
+function insidePlot(centre: number, lo: number, hi: number): number {
+  const inset = Math.min(SAMPLE_HALF_PX + SAMPLE_CLEAR_PX, (hi - lo) / 2);
+  return Math.min(Math.max(centre, lo + inset), hi - inset);
 }
 
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
@@ -70,9 +80,6 @@ export class PotatoTopology implements TopologyView {
     const L = passed ?? layout(g, w, h);
     this.layout = L;
     ctx.clearRect(0, 0, w, h);
-    // Label face on the cockpit scale: --step--1 (0.8125rem = 13px) in the pinned mono, like the
-    // GPU renderer's DOM labels (`.topo-label`), not a raw canvas default size.
-    ctx.font = "13px 'B612 Mono', monospace";
     ctx.textBaseline = "middle";
     const curve = (a: Point, b: Point) => {
       ctx.beginPath();
@@ -81,10 +88,13 @@ export class PotatoTopology implements TopologyView {
       ctx.bezierCurveTo(mx, a.y, mx, b.y, b.x, b.y);
       ctx.stroke();
     };
+    // Label sizes on the cockpit scale, like the GPU renderer's DOM labels: machines --step--1
+    // (`.topo-label`, 0.8125rem = 13px), hubs --step--2 (`.topo-label.hub`, 0.75rem = 12px).
     const dense = L.cell !== null;
     const dot = dotRadius(L);
     for (const [name, b] of L.backends) {
       const ms = L.groups.get(name) ?? [];
+      ctx.font = "13px 'B612', system-ui, sans-serif";
       // In packed grids only the first dot in each row needs a connector.
       const firstX = ms.length ? L.machines.get(defined(ms[0]).id)?.x : undefined;
       for (const m of ms) {
@@ -92,14 +102,12 @@ export class PotatoTopology implements TopologyView {
         const sel = m.id === g.selected;
         if (!dense || sel) {
           ctx.strokeStyle = sel ? COLORS.route : COLORS.rule;
-          ctx.lineWidth = sel ? 2 : 1.25;
+          ctx.lineWidth = sel ? LINK_PX.route : LINK_PX.link;
           curve(b, mp);
         } else if (mp.x === firstX) {
-          ctx.strokeStyle = COLORS.rule;
-          ctx.globalAlpha = 0.5;
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = COLORS.ruleFaint;
+          ctx.lineWidth = LINK_PX.dense;
           curve(b, mp);
-          ctx.globalAlpha = 1;
         }
         ctx.fillStyle = LAMP_COLOR[m.lamp];
         plate(ctx, mp.x, mp.y, sel ? dot * 1.3 : dot);
@@ -121,21 +129,25 @@ export class PotatoTopology implements TopologyView {
         if (dense) continue; // Show names on hover to save grid space.
         ctx.fillStyle = sel ? COLORS.route : COLORS.text;
         ctx.textAlign = "left";
-        // `mp.x + 16` is this machine's label start, written for the label and reused for its detail.
-        const labelX = mp.x + 16;
-        ctx.fillText(m.label, labelX, mp.y);
-        ctx.fillStyle = COLORS.dim;
-        ctx.fillText(m.detail, labelX + ctx.measureText(`${m.label} `).width, mp.y);
+        const labelX = mp.x + LABEL_GAP_PX;
+        const avail = Math.max(1, w - labelX - 8);
+        ctx.fillText(m.label, labelX, mp.y, avail);
+        const detailX = labelX + Math.min(avail, ctx.measureText(`${m.label} `).width);
+        if (w - detailX - 8 > 12) {
+          ctx.fillStyle = COLORS.dim;
+          ctx.fillText(m.detail, detailX, mp.y, Math.max(1, w - detailX - 8));
+        }
       }
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = HUB_STROKE_PX;
       ctx.fillStyle = COLORS.night;
       ctx.strokeStyle = COLORS.cyan;
-      plate(ctx, b.x, b.y, 9);
+      plate(ctx, b.x, b.y, HUB_HALF_PX);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = COLORS.cyan;
+      ctx.font = "12px 'B612', system-ui, sans-serif";
+      ctx.fillStyle = COLORS.dim;
       ctx.textAlign = "right";
-      ctx.fillText(routeCaption(name, ms, b.x - 40), b.x - 16, b.y, Math.max(1, b.x - 28));
+      ctx.fillText(routeCaption(name, ms, b.x - 40), b.x - LABEL_GAP_PX, b.y, Math.max(1, b.x - LABEL_GAP_PX - 12));
     }
   }
 
@@ -177,14 +189,15 @@ export class PotatoScope implements ScopeView {
       const row = rows[i];
       if (!row) return;
       const r = row.getBoundingClientRect();
+      const head = scopeHeaderInset(row, r.top);
       const x0 = r.left - base.left + 1;
-      const y0 = r.top - base.top + 20;
+      const y0 = r.top - base.top + head;
       const cw = r.width - 2;
-      const ch = r.height - 22;
+      const ch = r.height - head - 2;
       const scale = chartScale(chart.max);
       if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return; // a collapsed row has no drawable range; the grid still belongs to its box only when it does
       if (!Number.isFinite(x0) || !Number.isFinite(y0)) return; // non-finite row geometry names no drawable box (as the GPU scope guards)
-      ctx.strokeStyle = COLORS.grid;
+      ctx.strokeStyle = COLORS.gridline;
       ctx.lineWidth = 1;
       for (const f of [0.25, 0.5, 0.75]) {
         ctx.beginPath();
@@ -211,7 +224,7 @@ export class PotatoScope implements ScopeView {
           if ((prev === null || prev === undefined || !Number.isFinite(prev)) && (next === null || next === undefined || !Number.isFinite(next))) {
             ctx.fillStyle = s.color;
             ctx.globalAlpha = 1;
-            plate(ctx, x0 + cw * defined(xs[j]), yBase - ch * (Math.min(Math.max(v, 0), scale) / scale), 2.5);
+            plate(ctx, insidePlot(x0 + cw * defined(xs[j]), x0, x0 + cw), insidePlot(yBase - ch * (Math.min(Math.max(v, 0), scale) / scale), y0, yBase), SAMPLE_HALF_PX);
             ctx.fill();
           }
         }

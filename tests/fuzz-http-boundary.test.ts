@@ -168,7 +168,6 @@ test("fuzz: HTTP body reader admits exactly the one-shot model, refuses by class
 		const chunks = chunked(bytes, rand);
 		const expected = modelBody(chunks);
 		let cancelled = false;
-		let released = false;
 		const stream = new ReadableStream<Uint8Array>({
 			start(controller) {
 				for (const c of chunks) controller.enqueue(new Uint8Array(c));
@@ -194,9 +193,7 @@ test("fuzz: HTTP body reader admits exactly the one-shot model, refuses by class
 		}
 		// Lock released on every exit (success and refusal alike).
 		const probe = stream.getReader();
-		released = true;
 		probe.releaseLock();
-		expect(released).toBe(true);
 		expect(req.body?.locked ?? false).toBe(false);
 		if (expected.ok) {
 			expect(thrown, `iter ${i}`).toBeUndefined();

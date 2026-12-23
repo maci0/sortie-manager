@@ -49,12 +49,12 @@ export function profileFocus(name: string): Focus {
 function network(): HTMLElement {
   const card = dashCard("k0s · Grok lab reference architecture");
   card.classList.add("wide");
-  const diagram = svg("svg", { viewBox: "0 0 760 156", width: "100%", role: "img",
+  const diagram = svg("svg", { viewBox: "-20 0 780 156", width: "100%", role: "img",
     "aria-label": "Controller and Tailscale gateway connect directly to workers over UDP. Encrypted worker traffic uses the EC2 peer relay in us-east-1 on UDP 40000, with public DERP fallback." });
   diagram.style.minWidth = "37rem";
   diagram.style.maxHeight = "13rem";
   const blue = "var(--cyan)", signal = "var(--route)", gold = "var(--amber)";
-  // Diagram faces quote the cockpit scale in viewBox px (760 wide): name at --step--1 (13px),
+  // Diagram faces quote the cockpit scale in viewBox px (780 wide): name at --step--1 (13px),
   // detail/edge captions at --step--2 (11px); CSS var() sizes resolve against the rendered
   // width, not the viewBox, so they would not hold the plate proportions.
   function label(x: number, y: number, text: string, color: string, size = 11) {
@@ -62,8 +62,8 @@ function network(): HTMLElement {
     node.textContent = text;
     diagram.append(node);
   }
-  function node(x: number, y: number, name: string, detail: string, color: string) {
-    diagram.append(svg("rect", { x: x - 85, y: y - 23, width: 170, height: 46, fill: "var(--panel)", stroke: color }));
+  function node(x: number, y: number, name: string, detail: string, color: string, width = 170) {
+    diagram.append(svg("rect", { x: x - width / 2, y: y - 23, width, height: 46, fill: "var(--panel)", stroke: color }));
     label(x, y - 3, name, color, 13);
     label(x, y + 13, detail, "var(--dim)");
   }
@@ -72,7 +72,7 @@ function network(): HTMLElement {
     ["M450 30 H504 Q520 30 520 46 V110 Q520 126 504 126 H450 M520 78 H575", signal, "none"],
     ["M450 30 Q470 30 470 60 V96 Q470 126 450 126", gold, "4 4"],
   ] as const) diagram.append(svg("path", { d, stroke, "stroke-width": 2, "stroke-dasharray": dash, fill: "none" }));
-  node(92, 78, "Controller + gateway", "API 26443 · Konnectivity 28132", blue);
+  node(82, 78, "Controller + gateway", "API 26443 · Konnectivity 28132", blue, 190);
   node(365, 30, "Worker A", "Pod bridge", "var(--green)");
   node(365, 126, "Worker B", "Pod bridge", "var(--green)");
   node(660, 78, "EC2 peer relay", "us-east-1 · UDP 40000", signal);
@@ -132,6 +132,18 @@ function metric(key: Metric, value: number | null | undefined): HTMLElement | st
   return meter(`${value.toFixed(0)}%`, value / 100, key === "gpu" || key === "cpu" ? "var(--cyan)" : "var(--route)");
 }
 
+/** Whether every line of a table cell only says its reading is absent. */
+export function noReading(lines: readonly (string | null)[]): boolean {
+  return lines.length > 0 && lines.every((t) => /^(?:(?:Review data |Frame range )?n\/a|Probe unavailable)$/.test(t ?? ""));
+}
+
+/** One summary figure. A meter's bar goes under the detail line, so those lines align across cells with and without one. */
+function summaryCell(name: string, value: HTMLElement | string, sub: string, tone = "", chart?: SVGElement): HTMLElement {
+  const figure = el("div", { className: value === "n/a" ? "kpi-value missing" : "kpi-value" }, value);
+  const bar = figure.querySelector(".progress");
+  return el("div", { className: `kpi${tone}` }, el("div", { className: "kpi-name" }, name), figure, el("div", { className: "kpi-sub" }, sub), ...(bar ? [bar] : []), ...(chart ? [chart] : []));
+}
+
 export function compareReading(a: number | null | undefined, b: number | null | undefined, ascending: boolean): number {
   // A non-finite reading is a missing reading (`metric` renders it "n/a"): last in
   // both directions, like null. `a - b` on NaN would poison the comparator.
@@ -182,8 +194,8 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
   if (i.profile === "gauntlet") {
     if (run) {
       if (run.truncated) line("Recent reviews only");
-      line(`${run.inFlight} active · ${run.reviews} completed`);
-      line(`${run.ok} passed · ${run.failed} failed · ${run.timeouts} timed out`);
+      line(`${run.inFlight}\u00a0active · ${run.reviews}\u00a0completed`);
+      line(`${run.ok}\u00a0passed · ${run.failed}\u00a0failed · ${run.timeouts}\u00a0timed\u00a0out`);
       line(`${(run.live ?? run.tokPerS).toFixed(1)} tok/s${run.live === null || run.live === undefined ? " (10 min)" : ""}`);
     } else line("Review data n/a");
   } else if (daemon) {
@@ -198,7 +210,7 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
   } else if (!profileFocus(i.profile).probe) {
     line(profileFocus(i.profile).field === "Checkout" ? [i.repo, i.branch].filter(Boolean).join(" · ") || "n/a" : i.host || i.backend);
   } else if (!["k0s", "nomad", "bench", "geekbench", "paseo"].includes(i.profile)) {
-    line(i.repo || i.name || i.profile);
+    line(i.name || i.repo || i.profile);
   }
   // Card titles identify server-defined sections. Remote labels and values are display-only.
   for (const card of cards ?? []) {
@@ -235,7 +247,7 @@ let active: { seen: Item[]; reorder: (items: Item[]) => void; panel: HTMLElement
 
 /** The fields the board rebuild keys on, in one tuple per item. `name`/`host` are optional
  *  on the wire type, so absent reads exactly like the JSON this replaced spelled it (`null`). */
-const boardKey = (i: Item): readonly unknown[] => [i.id, i.created, i.profile, i.machine, i.name ?? null, i.host ?? null, i.backend, i.repo, i.branch];
+const boardKey = (i: Item): readonly unknown[] => [i.id, i.created, i.profile, i.machine, i.name ?? null, i.host ?? null, i.backend, i.repo, i.branch, i.labels?.join("\0") ?? ""];
 
 /** Order-insensitive equality of two boards' key fields: same length, and every position
  *  equal in place, or the same tuples sorted. The in-place pass is the common poll shape
@@ -284,9 +296,7 @@ export function profilePanel(profile: string, items: Item[], runs: Record<string
 
 function board(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling, lifetime: AbortSignal) {
   const focus = profileFocus(profile);
-  const summary = el("div", { className: "kpis" });
-  summary.style.display = "grid";
-  summary.style.gridTemplateColumns = "repeat(auto-fit, minmax(min(9rem, 100%), 1fr))";
+  const summary = el("div", { className: "kpis run-card" });
   const status = el("span", { className: "hint", role: "status" });
   const refresh = el("button", { type: "button", className: "mini" }, "Refresh readings");
   const body = el("tbody");
@@ -295,12 +305,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   const header = el("thead", {}, heading);
   const table = el("table", { className: "grid", "aria-label": focus.title }, header, body);
   const scroll = el("div", { tabIndex: 0, role: "region", "aria-label": `${focus.title} readings` }, table);
-  header.style.position = "sticky";
-  header.style.top = "0";
-  header.style.background = "var(--night)";
-  header.style.zIndex = "1";
   scroll.style.overflow = "auto";
-  scroll.style.maxHeight = "24rem";
+  scroll.style.maxHeight = "26rem";
   const panel = dashCard(focus.title, summary, scroll);
   panel.classList.add("wide");
   const rows = new Map<string, HTMLTableRowElement>();
@@ -339,6 +345,9 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     }));
     filterWorkers();
     filters.disabled = false;
+    filters.removeAttribute("aria-describedby");
+    const checkingNote = panel.querySelector<HTMLElement>("#worker-paths-checking");
+    if (checkingNote) checkingNote.hidden = true;
   }
   let fleetOrder = items;
   let sort: Metric | "progress" | undefined;
@@ -366,14 +375,18 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     info.style.whiteSpace = "normal";
     info.style.overflowWrap = "anywhere";
     info.style.minWidth = "10rem";
-    const cells = focus.metrics.map(() => el("td", { className: "num" }, "n/a"));
+    const cells = focus.metrics.map(() => el("td", { className: "num missing" }, "n/a"));
     const row = el("tr", {}, identity, info, ...cells);
     rows.set(i.id, row);
     if ((cluster || profile === "blender") && i.machine !== "running") states.set(i.id, ["Not running"]);
     body.append(row);
     const run = runs[i.id];
     function paint(reading: Reading) {
-      const show = () => info.replaceChildren(details(i, reading, run && !("error" in run) ? run : undefined, cluster ? filters.value : ""));
+      const show = () => {
+        const box = details(i, reading, run && !("error" in run) ? run : undefined, cluster ? filters.value : "");
+        info.replaceChildren(box);
+        info.classList.toggle("missing", noReading([...box.children].map((c) => c.textContent)));
+      };
       if (cluster) peerRows.set(i.id, show);
       show();
     }
@@ -384,13 +397,10 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     summary.remove();
     return { panel, reorder, update() {} };
   }
-  const tools = el("div", { className: "row" }, refresh, status);
+  const tools = el("div", { className: "row readings" }, status, refresh);
   summary.after(tools);
   if (cluster || profile === "blender") {
     if (cluster) tools.before(paths);
-    filters.style.width = "auto";
-    filters.style.maxWidth = "100%";
-    filters.style.marginRight = "auto";
     filters.disabled = true;
     // The disabled reason is visible text, not title-only hover: a keyboard/SR user
     // landing on the disabled select hears why via this note, and sighted users see it
@@ -417,7 +427,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     // glyph stays visual only; the label below replaces it once sorted.
     const button = el("button", { type: "button", className: "mini", "aria-label": `Sort by ${label}` }, `${label} `, el("span", { "aria-hidden": "true" }, "↕"));
     button.dataset.focusKey = `metric:${key}`;
-    button.style.whiteSpace = "nowrap";
+    if (key !== "progress") cell.className = "num";
     cell.replaceChildren(button);
     button.onclick = () => {
       if (sort !== key) { sort = key; ascending = false; }
@@ -478,11 +488,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       summary.replaceChildren();
       if (profile === "blender") {
         const totals = renderTotals(frames);
-        const lead = el("div", { className: "kpi lead" },
-          el("div", { className: "kpi-name" }, "Frames started"),
-          el("div", { className: "kpi-value" }, totals ? meter(`${totals.started} / ${totals.total}`, totals.started / totals.total, "var(--green)") : "n/a"),
-          el("div", { className: "kpi-sub" }, `Ranges summed · ${frames.length} / ${workers.length} reporting`));
-        summary.append(lead);
+        summary.append(summaryCell("Frames started", totals ? meter(`${totals.started} / ${totals.total}`, totals.started / totals.total, "var(--green)") : "n/a",
+          `Ranges summed · ${frames.length} / ${workers.length} reporting`, " lead"));
       }
       focus.metrics.forEach((k, n) => {
         const s = defined(sums[n]);
@@ -492,11 +499,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
           series.push(average);
           if (series.length > 24) series.shift();
         }
-        summary.append(el("div", { className: "kpi" },
-          el("div", { className: "kpi-name" }, `Avg ${metrics[k]}`),
-          el("div", { className: "kpi-value" }, metric(k, average)),
-          ...(series.length > 1 && series.some(v => v !== null) ? [trend(k, series)] : []),
-          el("div", { className: "kpi-sub" }, `${s.count} / ${workers.length} reporting`)));
+        summary.append(summaryCell(`Avg ${metrics[k]}`, metric(k, average), `${s.count} / ${workers.length} reporting`, "",
+          series.length > 1 && series.some(v => v !== null) ? trend(k, series) : undefined));
       });
     }
     const partial = new Set<string>();
@@ -559,7 +563,9 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       readings.set(i.id, { ...sample, progress: readings.get(i.id)?.progress ?? null });
       focus.metrics.forEach((k, n) => {
         const value = sample?.[k];
-        defined(cells[n]).replaceChildren(metric(k, value));
+        const cell = defined(cells[n]);
+        cell.replaceChildren(metric(k, value));
+        cell.classList.toggle("missing", noReading([cell.textContent]));
         if (value !== null && value !== undefined) {
           const total = defined(sums[n]);
           total.count++;

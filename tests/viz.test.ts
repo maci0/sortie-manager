@@ -1,8 +1,12 @@
 import { defined } from "../defined.ts";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { draw } from "../web/history.ts";
 import { SERIES } from "../web/series.ts";
-import { advancePhase, canvasScale, chartScale, COLORS, LAMP_COLOR, layout } from "../web/viz/model.ts";
+import { AdditiveBlending, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, WebGPURenderer } from "three/webgpu";
+import { createGpuScope } from "../web/viz/gpu.ts";
+import { PotatoScope } from "../web/viz/potato.ts";
+import { advancePhase, canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart } from "../web/viz/model.ts";
 
 test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
   // A huge finite tangent squares to Infinity, which passes a bare > 0 check and
@@ -38,6 +42,27 @@ test("the history canvas caps its device-pixel scale like the viz canvases", () 
   expect(history).toContain("if (!Number.isFinite(width) || width <= 0) return;");
 });
 
+test("the history plot has crisp gridlines from its top to its zero line, inside the canvas", () => {
+  const lines: number[][] = [];
+  let from: number[] = [];
+  const ctx = {
+    setTransform() {}, beginPath() {}, stroke() {}, fillRect() {},
+    moveTo(x: number, y: number) { from = [x, y]; },
+    lineTo(x: number, y: number) { lines.push([...from, x, y]); },
+  };
+  const canvas = { clientWidth: 600, width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement;
+  const had = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { value: { devicePixelRatio: 1 }, configurable: true });
+  try {
+    draw(canvas, { sessions: [], workloads: [], points: [], events: [], start: 0, step: 1, buckets: 1 }, [], 1);
+  } finally {
+    if (had) Object.defineProperty(globalThis, "window", had);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+  // A half-pixel centre keeps each 1px line on one pixel row; 3.5 and 227.5 sit inside the 230px canvas.
+  expect(lines).toEqual([3.5, 59.5, 115.5, 171.5, 227.5].map((y) => [0, y, 600, y]));
+});
+
 test("both topology paths draw unselected wires in the one rule colour, selected in route", () => {
   // The model promises one picture across renderers; the GPU path painted unselected
   // wires cyan while potato used the rule grey, so the same fleet read blue-green on
@@ -53,7 +78,7 @@ test("the history canvas repaints on a display-scale change, like the potato vie
   const history = readFileSync("web/history.ts", "utf8");
   // Moving the window across displays fires no ResizeObserver: the bitmap kept the
   // old scale stretched until the next load, unlike the viz canvases' watcher.
-  expect(history).toContain('import { COLORS, canvasScale, watchScale } from "./viz/model.ts";');
+  expect(history).toContain('import { COLORS, GRID_ALPHA, canvasScale, watchScale } from "./viz/model.ts";');
   expect(history).toContain("unwatch ??= watchScale(() => paint?.());");
   expect(history).toContain("unwatch?.(); unwatch = undefined;");
   const model = readFileSync("web/viz/model.ts", "utf8");
@@ -138,7 +163,7 @@ test("the GPU pulse clock is a bounded CPU phase on the selected route only, not
 test("smoothstep edges in gpu.ts are all increasing (low < high)", () => {
   const src = readFileSync("web/viz/gpu.ts", "utf8");
   const calls = [...src.matchAll(/smoothstep\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,/g)];
-  expect(calls.length).toBe(4); // link edge, pulse head/tail, trace edge; a fifth must be checked here too
+  expect(calls.length).toBe(3); // pulse head/tail, trace edge; a fourth must be checked here too
   for (const m of calls) {
     expect(Number(m[1])).toBeLessThan(defined(Number(m[2])));
   }
@@ -209,7 +234,7 @@ test("rounded controls and lamps frame square chart marks in both renderers", ()
   expect(gpu).toContain("new PlaneGeometry(TRACE_WIDTH_PX, TRACE_WIDTH_PX)");
   expect(potato).not.toMatch(/lineJoin = "round"/);
   expect(insights).not.toContain('"stroke-linejoin": "round"');
-  expect(insights).toContain('svg("rect", { x: 587, y: 3, width: 10, height: 10');
+  expect(insights).toContain('"stroke-width": 9, "stroke-linecap": "square", "vector-effect": "non-scaling-stroke"');
 });
 
 test("scope series use the trace colours, never the state or selection colours", () => {
@@ -222,8 +247,8 @@ test("scope series use the trace colours, never the state or selection colours",
 test("scope traces draw flat in both renderers: no halo pass, no glow copy", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   const potato = readFileSync("web/viz/potato.ts", "utf8");
-  // Both scope and link ribbons share the one hard edge; the old exp(-14 d^2) link profile was a glow.
-  expect(gpu.match(/float\(1\)\.sub\(smoothstep\(0\.42, 0\.5, d\)\)/g)?.length).toBe(2);
+  // Only the scope ribbon keeps the hard edge; the old exp(-14 d^2) link profile was a glow.
+  expect(gpu.match(/float\(1\)\.sub\(smoothstep\(0\.42, 0\.5, d\)\)/g)?.length).toBe(1);
   expect(gpu).not.toContain("exp(d.mul(d)");
   expect(gpu).not.toContain("soft halo");
   expect(potato).toContain("ctx.lineWidth = 1.5;");
@@ -289,7 +314,7 @@ test("both scope paths dot a lone finite run, not only a lone-sample series", ()
   // Potato plates the same run: a fresh stream is null-padded to 30 samples, so a whole-array
   // length check lost the first real sample's plate (and placed a sole plate at the right edge
   // instead of its warped x).
-  expect(potato).toContain("plate(ctx, x0 + cw * defined(xs[j])");
+  expect(potato).toContain("plate(ctx, insidePlot(x0 + cw * defined(xs[j]), x0, x0 + cw)");
   expect(potato).not.toContain("n === 1 ? s.values[0]");
 });
 
@@ -385,10 +410,10 @@ test("the GPU scope lone-sample plate sits on its sample and draws at full brigh
   // negating it would mirror the plate to the opposite edge of the chart.
   expect(gpu).toContain("m.position.set(p.x, p.y, 0)");
   expect(gpu).not.toContain("m.position.set(p.x, -p.y, 0)");
-  // A plate's centre uv.x is 0.5, which the ribbon material reads as half-age: the dot variant pins age to newest.
+  // A plate's centre uv.x is 0.5, which the ribbon material reads as half-age: only ribbons take the age fade.
   expect(gpu).toContain("traceMaterial(s.color, true)");
   expect(gpu).toContain(`dot ? \`\${hex} dot\` : hex`);
-  expect(gpu).toContain("const age = dot ? float(1) : uv().x;");
+  expect(gpu).toMatch(/if \(dot\) m\.blending = NormalBlending;\n\s+else \{[^}]*const age = uv\(\)\.x;[^}]*m\.opacityNode = float\(1\)\.sub\(smoothstep\(0\.42, 0\.5, d\)\)\.mul\(mix\(float\(0\.25\), float\(1\), pow\(age, float\(1\.5\)\)\)\);/);
 });
 
 test("the GPU device-loss fallback fires once and goes silent after dispose", () => {
@@ -456,8 +481,18 @@ test("GPU scope grid does not write depth the additive traces test against", () 
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   // Grid lines and traces share z=0; a depth-writing grid punches trace gaps at crossings.
   expect(gpu).toContain("depthWrite: false });");
-  expect(gpu).toContain("const gridMaterial = new LineBasicNodeMaterial({ color: new Color(COLORS.grid), depthWrite: false });");
+  expect(gpu).toContain("const gridMaterial = new LineBasicNodeMaterial({ color: new Color(COLORS.gridline), depthWrite: false });");
+  expect(gpu).toContain("lines.renderOrder = -1;");
   expect(gpu).toContain("GPU device/context lost, using Canvas 2D");
+});
+
+test("both scope renderers draw one opaque gridline colour, the grid token premixed over night", () => {
+  const rgb = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+  const night = rgb(COLORS.night);
+  const mixed = rgb(COLORS.grid).map((c, i) => Math.round(c * GRID_ALPHA + (night[i] ?? 0) * (1 - GRID_ALPHA)));
+  expect(rgb(COLORS.gridline)).toEqual(mixed);
+  expect(readFileSync("web/viz/potato.ts", "utf8")).toContain("ctx.strokeStyle = COLORS.gridline;");
+  for (const f of ["web/viz/gpu.ts", "web/viz/potato.ts"]) expect(readFileSync(f, "utf8")).not.toContain("GRID_ALPHA");
 });
 
 test("GPU topology loop routes every failure to the potato fallback, not only render()", () => {
@@ -542,7 +577,7 @@ test("one night plate carries every surface: dialog scrim is night at 78%, dashb
   const html = readFileSync("web/index.html", "utf8");
   expect(css).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
   expect(css).not.toContain("rgba(4, 9, 18");
-  expect(css).toMatch(/\.dashboard \.card h3 \{[^}]*text-transform: none/);
+  expect(readFileSync("web/insights.css", "utf8")).toMatch(/\.dashboard \.card h3 \{[^}]*text-transform: none/);
   expect(html).not.toContain("\uFF0B");
   expect(html).toContain('id="open-launch"><svg class="icon" aria-hidden="true"');
 });
@@ -572,7 +607,10 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(css).toContain("--step-0: 0.9375rem;");
   expect(css).toContain("--step-1: 1.125rem;");
   expect(css).toContain("--step-2: 1.75rem;");
-  expect(css).toContain('--num: "B612 Mono", ui-monospace, monospace;');
+  // Readings take the text face: its digits are as wide as each other, and the mono's full-cell
+  // period reads "7. 0M". The mono stays on code, ids and logs.
+  expect(css).toContain("--num: var(--ui);");
+  expect(css).toContain('--mono: "B612 Mono", ui-monospace, monospace;');
   // The modal dim is the night plate itself, never an off-palette navy wash.
   expect(css).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
   expect(css).not.toContain("rgba(4, 9, 18");
@@ -638,13 +676,14 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   // The document blocks data: images. Native select arrows remain visible.
   expect(css).not.toContain("data:image/");
   expect(css).toContain('input[type="search"]::-webkit-search-cancel-button {');
-  expect(css).toContain("clip-path: polygon(20% 0, 50% 30%, 80% 0");
-  // Canvas and inline captions quote the same scale: potato labels sit on --step--1
-  // (13px) in the pinned mono like the GPU DOM labels, and dashboard captions name
+  // The cross is painted, not clipped: a clip-path would cut the click target down to its strokes.
+  expect(css.slice(css.indexOf("::-webkit-search-cancel-button {"), css.indexOf("::-webkit-search-cancel-button:hover"))).not.toContain("clip-path:");
+  // Canvas and inline captions quote the same scale: potato machine labels sit on
+  // --step--1 (13px) and hubs on --step--2 (12px) in the text face like the GPU DOM labels, and dashboard captions name
   // the token instead of its raw rem spelling.
   const potato = readFileSync("web/viz/potato.ts", "utf8");
-  expect(potato).toContain('ctx.font = "13px \'B612 Mono\', monospace";');
-  expect(potato).not.toContain('"12px');
+  expect(potato).toContain('ctx.font = "13px \'B612\', system-ui, sans-serif";');
+  expect(potato.match(/ctx\.font = "\d+px/g)).toEqual(['ctx.font = "13px', 'ctx.font = "12px']);
   const insights = readFileSync("web/insights.ts", "utf8");
   expect(insights).toContain('label.style.fontSize = "var(--step--1)";');
   expect(insights).not.toContain('"0.8125rem"');
@@ -744,4 +783,144 @@ test("terminal chunk warms on intent, GPU chunk stays idle-gated", () => {
 test("scope rows leave the shared canvas visible behind their labels", () => {
   const css = readFileSync("web/style.css", "utf8");
   expect(css).toMatch(/\.scope-row\s*\{[^}]*background: transparent;/);
+});
+
+test("topology labels share one gap, hub size and grey hub names in both renderers", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  for (const src of [gpu, potato]) {
+    expect(src).toContain("mp.x + LABEL_GAP_PX");
+    expect(src).toContain("b.x - LABEL_GAP_PX");
+    expect(src).not.toMatch(/\b(?:mp|b)\.x [+-] 16\b/);
+  }
+  const css = readFileSync("web/branches.css", "utf8");
+  expect(css).toMatch(/\.topo-label \{[^}]*padding: 0\.0625rem 0;/);
+  expect(css).toContain(".topo-label.hub { color: var(--dim); font-size: var(--step--2); }");
+  expect(potato).toContain("ctx.font = \"12px 'B612', system-ui, sans-serif\";");
+  expect(potato).not.toContain("fillStyle = COLORS.cyan");
+});
+
+test("topology links and hub squares read one set of widths in both renderers", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  for (const src of [gpu, potato]) {
+    expect(src).toContain("sel ? LINK_PX.route : LINK_PX.link");
+    expect(src).toContain("LINK_PX.dense");
+    expect(src).toContain("COLORS.ruleFaint");
+    expect(src).toContain("HUB_HALF_PX");
+    expect(src).toContain("HUB_STROKE_PX");
+  }
+  // Additive links brighten where they overlap at the hub; only the scope trace adds.
+  expect(gpu.match(/blending: AdditiveBlending/g)?.length).toBe(1);
+  const half = (at: number): number => Math.round((Number.parseInt(COLORS.rule.slice(at, at + 2), 16) + Number.parseInt(COLORS.night.slice(at, at + 2), 16)) / 2);
+  expect<string>(COLORS.ruleFaint).toBe(`#${[1, 3, 5].map((at) => half(at).toString(16).padStart(2, "0")).join("")}`);
+  expect(readFileSync("web/branches.css", "utf8")).toContain(".branches button::before { background: CanvasText; }");
+});
+
+test("a lone sample's plate stays inside the plot and sits on its sample away from the edges, in both renderers", async () => {
+  type Box = { x: number; y: number; half: number };
+  const W = 300;
+  const H = 200;
+  const rects: Box[] = [];
+  const fills: unknown[] = [];
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get: (t, k) => k === "rect" ? (x: number, y: number, w: number) => rects.push({ x: x + w / 2, y: y + w / 2, half: w / 2 }) : k === "fill" ? () => fills.push([t["fillStyle"], t["globalAlpha"]]) : t[String(k)] ?? (() => {}),
+  });
+  const node = () => ({
+    style: { setProperty() {} }, setAttribute() {}, addEventListener() {}, removeEventListener() {}, remove() {}, append() {}, prepend() {},
+    clientWidth: W, clientHeight: H, width: 0, height: 0, getContext: () => ctx,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: W, height: H }),
+  });
+  const stubs: Record<string, unknown> = {
+    document: { createElement: node, createElementNS: node },
+    window: { devicePixelRatio: 1, matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }) },
+    ResizeObserver: class { observe() {} disconnect() {} },
+  };
+  const saved = Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  for (const [k, value] of Object.entries(stubs)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  let scene: Object3D | null = null;
+  const drawn = (): Mesh[] => defined(scene).children.filter((o): o is Mesh => (o as Mesh).isMesh);
+  const spies = [
+    spyOn(WebGPURenderer.prototype, "init").mockImplementation(async function (this: WebGPURenderer) { return this; }),
+    spyOn(WebGPURenderer.prototype, "render").mockImplementation((s) => { scene = s; }),
+    spyOn(WebGPURenderer.prototype, "dispose").mockImplementation(async () => {}),
+  ];
+  try {
+    const host = node() as unknown as HTMLElement;
+    let lost = false;
+    const gpu = await createGpuScope(host, () => { lost = true; });
+    const potato = new PotatoScope(host);
+    const LEFT = 20;
+    const TOP = 30;
+    const HEAD = 24; // scopeHeaderInset with no header children
+    const plates = (width: number, height: number, at: number, value: number): Box[] => {
+      const row = {
+        getBoundingClientRect: () => ({ left: LEFT, top: TOP, width, height, bottom: TOP + height, right: LEFT + width }),
+        querySelectorAll: () => [], children: [], firstElementChild: null, lastElementChild: null,
+      } as unknown as HTMLElement;
+      const values: (number | null)[] = Array(30).fill(null);
+      values[at] = value;
+      const charts: Chart[] = [{ key: "cpu", max: 100, series: [{ label: "busy", color: COLORS.trace, values }] }];
+      rects.length = 0;
+      fills.length = 0;
+      potato.render(charts, [row]);
+      gpu.render(charts, [row]);
+      expect(lost).toBe(false);
+      const meshes = drawn();
+      expect(rects.length).toBe(1);
+      expect(meshes.length).toBe(1);
+      const m = defined(meshes[0]);
+      // Solid series colour over the whole square: no falloff, no fade, no additive brightening.
+      expect(fills).toEqual([[COLORS.trace, 1]]);
+      const paint = m.material as MeshBasicNodeMaterial;
+      expect(paint.opacityNode).toBeNull();
+      expect(paint.opacity).toBe(1);
+      expect(paint.blending).toBe(NormalBlending);
+      m.geometry.computeBoundingBox();
+      const box = defined(m.geometry.boundingBox);
+      expect(box.max.y).toBe(box.max.x);
+      return [defined(rects[0]), { x: m.position.x, y: H - m.position.y, half: box.max.x }];
+    };
+    const x0 = LEFT + 1;
+    const top = TOP + HEAD;
+    const cw = 198;
+    const ch = 58;
+    for (const [value, y] of [[0, top + ch - 4.5], [50, top + ch / 2], [100, top + 4.5]] as const) {
+      for (const p of plates(cw + 2, ch + HEAD + 2, 29, value)) {
+        expect(p.half).toBe(2.5);
+        expect(p.x).toBeCloseTo(x0 + cw - 4.5, 9);
+        expect(p.y).toBeCloseTo(y, 9);
+      }
+    }
+    for (const p of plates(cw + 2, ch + HEAD + 2, 15, 40)) {
+      expect(p.x).toBeCloseTo(x0 + cw * defined(warpRow(30)[15]), 9);
+      expect(p.y).toBeCloseTo(top + ch * 0.6, 9);
+    }
+    // Zero at the newest sample: the plate's outer corner stays inside the frame's bottom right curve,
+    // an 8px radius less its 1px border.
+    for (const p of plates(cw + 2, ch + HEAD + 2, 29, 0)) {
+      const curveX = LEFT + cw + 2 - 8;
+      const curveY = TOP + ch + HEAD + 2 - 8;
+      expect(Math.hypot(p.x + p.half - curveX, p.y + p.half - curveY)).toBeLessThan(7);
+    }
+    // A plot smaller than the plate and its clearance centres it.
+    for (const p of plates(8 + 2, 6 + HEAD + 2, 29, 0)) {
+      expect(p.x).toBeCloseTo(x0 + 4, 9);
+      expect(p.y).toBeCloseTo(top + 3, 9);
+    }
+    for (const p of plates(3 + 2, 2 + HEAD + 2, 29, 100)) {
+      expect(p.x).toBeCloseTo(x0 + 1.5, 9);
+      expect(p.y).toBeCloseTo(top + 1, 9);
+    }
+    // Ribbons keep the falloff and the additive blend.
+    gpu.render([{ key: "cpu", max: 100, series: [{ label: "busy", color: COLORS.trace, values: [10, 20] }] }], [{ getBoundingClientRect: () => ({ left: LEFT, top: TOP, width: cw + 2, height: ch + HEAD + 2 }), children: [] } as unknown as HTMLElement]);
+    const ribbon = defined(drawn()[0]).material as MeshBasicNodeMaterial;
+    expect(ribbon.opacityNode).not.toBeNull();
+    expect(ribbon.blending).toBe(AdditiveBlending);
+    potato.dispose();
+    await gpu.dispose();
+  } finally {
+    for (const s of spies) s.mockRestore();
+    for (const [k, d] of saved) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k);
+  }
 });

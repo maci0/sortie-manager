@@ -32,7 +32,8 @@ export function gpuReadout(m: TelemetrySample): string {
   const busy = m.gpuPct === null || m.gpuPct === undefined || !Number.isFinite(m.gpuPct) ? "n/a" : `${m.gpuPct.toFixed(0)}% busy`;
   const memory = m.gpuMemoryUsedMiB === null || m.gpuMemoryUsedMiB === undefined || m.gpuMemoryTotalMiB === null || m.gpuMemoryTotalMiB === undefined || !Number.isFinite(m.gpuMemoryUsedMiB) || !Number.isFinite(m.gpuMemoryTotalMiB) ? "n/a" : `${m.gpuMemoryUsedMiB}/${m.gpuMemoryTotalMiB} MiB`;
   const heat = m.gpuTemperatureC === null || m.gpuTemperatureC === undefined || !Number.isFinite(m.gpuTemperatureC) ? "n/a" : `${m.gpuTemperatureC} °C`;
-  return `${busy} · VRAM ${memory} · ${heat}`;
+  // No reading at all is one n/a, not three.
+  return [busy, memory, heat].every((v) => v === "n/a") ? "n/a" : `${busy} · VRAM ${memory} · ${heat}`;
 }
 
 type Point = { at: number; values: Record<"cpu" | "iowait" | "mem" | "rx" | "tx" | "rd" | "wr" | "gpu" | "vram", number | null> };
@@ -172,6 +173,11 @@ export class TelemetryHistory {
   }
 }
 
+/** Marks readouts that hold no number ("n/a", "in n/a, out n/a") so they are not painted as measurements. */
+export function markMissing(values: Iterable<{ textContent: string | null; classList: { toggle(name: string, on: boolean): unknown } }>): void {
+  for (const v of values) v.classList.toggle("missing", !/\d/.test(v.textContent ?? ""));
+}
+
 export function mountTelemetry(scope: HTMLElement): { gpu: HTMLElement; history: HTMLElement } {
   const gpuRow = document.createElement("div");
   gpuRow.className = "scope-row";
@@ -184,6 +190,10 @@ export function mountTelemetry(scope: HTMLElement): { gpu: HTMLElement; history:
   gpu.textContent = "n/a";
   gpuRow.append(name, gpu);
   scope.append(gpuRow);
+  // Readouts are written from several places: watch their text, not each writer.
+  const mark = () => markMissing(scope.querySelectorAll<HTMLElement>(".scope-value"));
+  new MutationObserver(mark).observe(scope, { childList: true, characterData: true, subtree: true });
+  mark();
   const history = document.createElement("p");
   history.className = "hint";
   scope.after(history);

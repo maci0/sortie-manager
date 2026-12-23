@@ -407,3 +407,24 @@ test("queue-wait deadline fires off the injected timers, so one seed replays the
     queue.stop();
   }
 });
+
+test("Provisioning.submit checks key identity across all jobs before in-flight hash join", async () => {
+  let releaseB!: () => void;
+  const gateB = new Promise<void>((r) => (releaseB = r));
+  const queue = new Provisioning(2);
+  try {
+    const jobB = queue.submit("hash-B", "key-B", 1, async () => {
+      await gateB;
+      return { ok: true as const, data: { id: "20261212-140000" } };
+    });
+    const jobA = queue.submit("hash-A", "key-A", 1, async () => ({ ok: true as const, data: { id: "20261212-140001" } }));
+    if (jobB.kind !== "ok" || jobA.kind !== "ok") throw new Error("unexpected reject");
+    await jobA.done;
+    // key-A belongs to hash-A (later in map order than in-flight hash-B): reusing key-A with hash-B must mismatch.
+    expect(queue.submit("hash-B", "key-A", 1, async () => ({ ok: true as const, data: {} }))).toEqual({ kind: "mismatch" });
+    releaseB();
+    await jobB.done;
+  } finally {
+    queue.stop();
+  }
+});

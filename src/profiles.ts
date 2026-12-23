@@ -1,7 +1,7 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
 import { defined } from "../defined.ts";
 import { codepoint } from "../codepoint.ts";
-import { chmod, copyFile, mkdir, open, readFile, readdir, rm, stat, rename } from "node:fs/promises";
+import { chmod, copyFile, mkdir, open, readdir, rm, stat, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
@@ -201,12 +201,12 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // trash name the first change created. Only the equality matters here; a
   // read failure other than ENOENT falls through to the preservation block
   // below, which names it and refuses the save like a first overwrite.
-  const lfBytes = Buffer.from(lf);
-  const priorBytes = await readFile(path).catch((e: unknown) => {
+  const lfBytes = new TextEncoder().encode(lf);
+  const priorBytes = await Bun.file(path).bytes().catch((e: unknown) => {
     if (errnoCode(e) === "ENOENT") return undefined;
     return null;
   });
-  if (priorBytes?.equals(lfBytes)) return { name, path, script: lf };
+  if (priorBytes !== undefined && priorBytes !== null && Buffer.compare(priorBytes, lfBytes) === 0) return { name, path, script: lf };
   // Write then rename + fsync(file, dir), so a crash never leaves a half-written or
   // zero-length script for the next launch, and the rename itself survives power loss.
   // Unique per call, not per process: concurrent saves of one name must not share a tmp path (and rename away) one tmp file.
@@ -279,7 +279,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
     logLine("warn", "profile overwrite preservation failed, save refused", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
     throw new ProfileError(`profile overwrite preservation failed, save refused: ${name}`);
   }
-  const tmp = `${path}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${crypto.randomUUID()}`}`;
+  const tmp = `${path}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${Bun.randomUUIDv7()}`}`;
   try {
     const handle = await open(tmp, "w", 0o700);
     // Close in its own catch, not `finally`: a close failure after a failed
@@ -381,7 +381,7 @@ async function pruneTrash(trash: string, name: string, now?: () => number): Prom
     const m = /[-_](\d+)$/.exec(f.slice(name.length + 1, -EXT.length));
     const stampText = m ? f.slice(name.length + 1, -EXT.length - m[0].length) : f.slice(name.length + 1, -EXT.length);
     const stamp = Number.parseInt(stampText, 36);
-    return [Number.isFinite(stamp) ? stamp : -1, m ? Number(m[1]) : 1];
+    return [Number.isFinite(stamp) ? stamp : -1, m ? Number(m[1]) : 0];
   };
   // Decorate-then-sort: `stampOf` slices and regexes its argument, so parsing
   // both operands inside the comparator re-parses every name O(log n) times.

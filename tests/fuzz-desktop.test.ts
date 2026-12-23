@@ -133,7 +133,7 @@ test("fuzz: view-only filter frames identically whole or chunked and forwards on
       assertForwardIsDisplayOnly(whole.fwd, where);
     } catch (e) {
       if (e instanceof Error && e.message.startsWith("expect")) throw e;
-      throw new Error(`${where} threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+      throw new Error(`${where} threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`, { cause: e });
     }
   }
 });

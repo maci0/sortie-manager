@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
 import { Registry } from "../src/registry.ts";
@@ -1075,8 +1076,8 @@ test("stopAll kills live desktop stream processes instead of orphaning them", as
     // The named contract: the live stream process is killed, not orphaned to outlive the server.
     await expectReaped(pid);
   } finally {
-    try { ws.close(); } catch { }
-    try { srv.stop(true); } catch { }
+    try { ws.close(); } catch { /* already closed */ }
+    try { srv.stop(true); } catch { /* already stopped */ }
     rmSync(dir, { recursive: true, force: true });
   }
 }, 15_000);
@@ -1968,7 +1969,7 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
     ws.close();
     await expectReaped(pid);
   } finally {
-    try { srv.stop(true); } catch { }
+    try { srv.stop(true); } catch { /* already stopped */ }
     rmSync(dir, { recursive: true, force: true });
   }
 }, 15_000);
@@ -2059,7 +2060,7 @@ exec '${fake}' "$@"
     first?.close();
     second?.close();
     for (const pid of pids()) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
-    try { statsServer.stop(true); statsServer.stopAll(); } catch { }
+    try { statsServer.stop(true); statsServer.stopAll(); } catch { /* already stopped */ }
     rmSync(dir, { recursive: true, force: true });
   }
 }, 15_000);
@@ -2321,4 +2322,35 @@ test("login page compression failure logs route and cause before serving identit
   const server = readFileSync("src/server.ts", "utf8");
   expect(server).toContain('logLine("warn", "login page compression failed, serving identity"');
   expect(server).toContain('route: "/login", ...errFields(e)');
+});
+
+test("GET /api/doctor forwards validated host/provider and accepts sortie 0.28 check_failed reports", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-doctor-028-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+console.log(JSON.stringify({ ok: false, checks: [{ name: "args", status: "fail", message: args.join(" ") }] }));
+process.stderr.write(JSON.stringify({ error: { kind: "check_failed", message: "a doctor check failed" } }) + "\\n");
+process.exit(1);
+`, { mode: 0o700 });
+  const srv = startServer(
+    { port: 0, sortie, intervalS: 2, profilesDir: dir },
+    { version: "0.28.1", launch: "run", profiles: ["gauntlet"], backends: ["grok", "ssh", "provider"] },
+    "test-token",
+  );
+  const base = `http://127.0.0.1:${srv.port}`;
+  const hdrs = { cookie: "sortie_manager=test-token" };
+  try {
+    const sshRes = await fetch(`${base}/api/doctor?backend=ssh&host=me@box:22&profile=gauntlet`, { headers: hdrs });
+    expect(sshRes.status).toBe(200);
+    expect(await sshRes.json()).toEqual({ ok: false, checks: [{ name: "args", status: "fail", message: "-o json doctor --backend=ssh --host=me@box:22 --profile=gauntlet" }] });
+    const provRes = await fetch(`${base}/api/doctor?backend=provider&provider=hetzner-1`, { headers: hdrs });
+    expect(provRes.status).toBe(200);
+    expect(await provRes.json()).toEqual({ ok: false, checks: [{ name: "args", status: "fail", message: "-o json doctor --backend=provider --provider=hetzner-1" }] });
+    expect((await fetch(`${base}/api/doctor?backend=grok&host=me@box`, { headers: hdrs })).status).toBe(400);
+    expect((await fetch(`${base}/api/doctor?backend=provider&provider=Bad_Name`, { headers: hdrs })).status).toBe(400);
+  } finally {
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

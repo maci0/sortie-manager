@@ -16,3 +16,28 @@ minimumReleaseAge = 604800
 # page suites fail with Cannot find module (gated make/bun run refuse earlier).
 [test]
 preload = ["./tests/preload.ts"]
+
+# Built-in Bun 1.5 linter (`make validate` / `bun run validate` runs with --max-warnings=0).
+[lint]
+
+[lint.rules]
+"eqeqeq" = "error"
+"no-var" = "error"
+"no-eval" = "error"
+"no-implied-eval" = "error"
+"no-debugger" = "error"
+"no-alert" = "error"
+"no-script-url" = "error"
+"no-extend-native" = "error"
+"no-new-func" = "error"
+"no-proto" = "error"
+"no-throw-literal" = "error"
+"no-useless-assignment" = "error"
+"prefer-const" = "error"
+"bun:test/no-disabled-tests" = "error"
+"bun:test/no-focused-tests" = "error"
+"bun:test/no-identical-title" = "error"
+"bun:test/no-duplicate-hooks" = "error"
+"bun:test/no-export" = "error"
+"import/no-self-import" = "error"
+"import/no-cycle" = "error"

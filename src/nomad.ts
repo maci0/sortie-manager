@@ -19,6 +19,8 @@ export type Nomad = { port: number; managed?: boolean; token?: string; tls?: Bun
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 /** Byte cap shared by the catalog file and every credential file it names: past it the file is not a catalog/key this server can use. */
 const MAX_NOMAD_FILE_BYTES = 1_048_576;
+/** Byte cap for `job/<id>/allocations`, matching `sortie` 0.29 (`64 MiB`, ~3 KiB per allocation so jobs with thousands of allocations stay readable). */
+const MAX_NOMAD_ALLOCS_BYTES = 64 * MAX_NOMAD_FILE_BYTES;
 
 function localCredential(path: string, limit = MAX_NOMAD_FILE_BYTES, secret = false): Buffer {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -111,7 +113,7 @@ export function readNomad(path: string): Nomad {
       // A header value, so it must be one a header can carry: no controls (a newline would
       // throw TypeError at the first fetch, past startup) and no lone surrogate (JSON
       // `"\ud800"` reaches here as an unpaired half no UTF-8 encoder accepts as-is).
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
+      // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
       (cfg.token !== undefined && (typeof cfg.token !== "string" || cfg.token === "" || /[\u0000-\u001f\u007f]/.test(cfg.token) || hasLoneSurrogate(cfg.token))) ||
       !Array.isArray(cfg.jobs) || !cfg.jobs.length || cfg.jobs.some(j =>
         typeof j !== "object" || j === null || Array.isArray(j) ||
@@ -228,8 +230,8 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   // tails read as a dead endpoint. Each `read` mints its own timeout signal.
   const origin = `${cfg.tls ? "https" : "http"}://127.0.0.1:${cfg.port}`;
   function clean(value: string): string {
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
-    const text = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+    // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
+    const text = Bun.stripANSI(value).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
     return redact(cfg.token ? text.replaceAll(cfg.token, "[redacted]") : text);
   }
   const description = (value: unknown) => typeof value === "string" ? truncateUtf8(clean(value), 512) : "";
@@ -303,9 +305,9 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
       timers.clearTimeout(deadline);
     }
   }
-  async function call<T>(path: string, method = "GET", body?: string): Promise<T> {
-    const { data, truncated } = await read(path, 2 * MAX_NOMAD_FILE_BYTES, method, body);
-    if (truncated) throw Error(`Nomad ${method} ${path} reply exceeds ${2 * MAX_NOMAD_FILE_BYTES} bytes`);
+  async function call<T>(path: string, method = "GET", body?: string, limit = 2 * MAX_NOMAD_FILE_BYTES): Promise<T> {
+    const { data, truncated } = await read(path, limit, method, body);
+    if (truncated) throw Error(`Nomad ${method} ${path} reply exceeds ${limit} bytes`);
     return JSON.parse(data);
   }
   const path = `job/${job.ID}`;
@@ -315,7 +317,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
       : await call<{ EvalID: string }>(path, "DELETE");
     return { evaluation: typeof result.EvalID === "string" && uuid.test(result.EvalID) ? result.EvalID : null };
   }
-  const list = await call<Allocation[] | null>(`${path}/allocations`);
+  const list = await call<Allocation[] | null>(`${path}/allocations`, "GET", undefined, MAX_NOMAD_ALLOCS_BYTES);
   if (action !== "status") {
     const allocation = list?.find(a => a.ID === action.allocation);
     if (!allocation?.TaskStates || !Object.hasOwn(allocation.TaskStates, action.task)) return null;

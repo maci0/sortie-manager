@@ -144,7 +144,7 @@ const [local, remote] = spec.split(":");
 const grandchild = Bun.spawn(["setsid", "sleep", "30"], { stdout: "ignore", stderr: "inherit" });
 require("node:fs").writeFileSync(import.meta.dir + "/grandchild.pid", String(grandchild.pid));
 process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
-await new Promise(() => {});
+await Bun.sleep(60_000);
 `, { mode: 0o700 });
   const tunnels = new PaseoTunnels(sortie);
   try {
@@ -178,7 +178,7 @@ let a = process.argv.slice(2); const viaJson = a[0] === "-o"; if (viaJson) a = a
 if (cmd !== "port") process.exit(2);
 const [local, remote] = spec.split(":");
 process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
-await new Promise(() => {});
+await Bun.sleep(60_000);
 `, { mode: 0o700 });
   const realSpawn = Bun.spawn;
   const seen: string[] = [];
@@ -391,4 +391,27 @@ test("Paseo remote port invalid names local and remote ports, not a bare port", 
   expect(hits[0]).toMatchObject({ id, localPort: 19001, remotePort: null });
   expect(hits[1]).toMatchObject({ id: second, localPort: 19002, remotePort: 70000 });
   expect(hits[0]?.port).toBeUndefined();
+});
+
+test("PaseoTunnels spawns `port <id> <local>:<remote>` without `--` and tolerates CRLF split across chunks", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-crlf-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+if (args.length !== 3 || args[0] !== "port" || args[1] !== ${JSON.stringify(id)}) process.exit(2);
+const [local, remote] = args[2]!.split(":");
+process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + args[1] + "\\r");
+await new Promise((r) => setTimeout(r, 10));
+process.stderr.write("\\n");
+await Bun.sleep(60_000);
+`, { mode: 0o700 });
+  const local = await reservePort();
+  const tunnels = new PaseoTunnels(sortie);
+  try {
+    expect(await tunnels.start(id, local, async () => 7680)).toBe(true);
+    expect(tunnels.port(id)).toBe(local);
+  } finally {
+    tunnels.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

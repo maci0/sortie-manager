@@ -21,7 +21,7 @@ function validPath(path: unknown): path is string {
   // A literal U+FFFD stays admissible: it is a genuine filename character (bytes EF BF BD,
   // which the python reader lists and `os.fsdecode` round-trips), distinct from the
   // surrogateescape halves rejected above, and dropping it would silently hide a legal file.
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
+  // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
   return typeof path === "string" && utf8ByteLengthCapped(path, 512) <= 512 && !hasLoneSurrogate(path) && !/[\u0000-\u001f\u007f]/.test(path) &&
     path.split("/").every(part => part && part !== "." && part !== "..");
 }
@@ -219,8 +219,8 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
     } catch {
       return { error: "Preview requires a UTF-8 text file", status: 415 };
     }
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
-    const clean = redact(text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]/g, ""));
+    // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
+    const clean = redact(Bun.stripANSI(text).replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]/g, ""));
     const preview = truncateUtf8(clean, PREVIEW_MAX_BYTES);
     return { text: preview, truncated: payload.truncated === true || preview !== clean };
   } catch (e) {

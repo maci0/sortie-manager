@@ -37,7 +37,7 @@ test("concurrency never exceeds parallel and a non-Error failure keeps its strin
     peak = Math.max(peak, active);
     await gate.promise;
     active--;
-    // biome-ignore lint/style/useThrowOnlyError: a non-Error throw is the case under test (String(e) detail)
+    // eslint-disable-next-line no-throw-literal -- a non-Error throw is the case under test (String(e) detail)
     if (target === "b") throw "boom-b";
   });
   await new Promise((r) => setTimeout(r, 0));

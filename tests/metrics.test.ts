@@ -486,3 +486,37 @@ test("render orders samples by code point within one metric family", () => {
   const out = render(page);
   expect(out.indexOf("\uE000")).toBeLessThan(out.indexOf("\u{10000}"));
 });
+
+test("fast-path label scan redacts bare provider tokens and addPage skipPrefix drops reserved families", async () => {
+  const { Registry } = await import("../src/registry.ts");
+  const page: Page = new Map();
+  addPage(
+    page,
+    [
+      "# TYPE gauntlet_run gauge",
+      'gauntlet_run{note="ghp_1234567890abcdefghijklmnop"} 1',
+      'gauntlet_run{note="sk-ant-secretvalue1234567890abcdefghij"} 2',
+      'gauntlet_run{note="AKIA1234567890ABCDEF"} 3',
+      "# TYPE sortie_manager_fake gauge",
+      "sortie_manager_fake 99",
+      "",
+    ].join("\n"),
+    { machine: "m" },
+    "sortie_manager_",
+  );
+  const out = render(page);
+  expect(out).not.toContain("ghp_1234567890");
+  expect(out).not.toContain("sk-ant-secretvalue");
+  expect(out).not.toContain("AKIA1234567890");
+  expect(out).not.toContain("sortie_manager_fake");
+
+  // Per-kind waiting gauge lines must stay grouped directly under their own HELP/TYPE.
+  const reg = new Registry();
+  reg.sshQueued("journal");
+  const lines: string[] = [];
+  reg.renderInto(lines);
+  const typeAt = lines.indexOf("# TYPE sortie_manager_ssh_probes_waiting gauge");
+  const kindAt = lines.indexOf('sortie_manager_ssh_probes_waiting{kind="journal"} 1');
+  expect(typeAt).toBeGreaterThan(-1);
+  expect(kindAt).toBe(typeAt + 2);
+});

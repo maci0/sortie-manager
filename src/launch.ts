@@ -14,8 +14,26 @@ import { headGraphemes } from "./text.ts";
 
 const MAX_FIELD = 4096;
 const MAX_ARGS = 64;
-const PROVIDER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/; // sortie's provider name rule
+const MAX_LABEL_VALUE_BYTES = 256;
+/** sortie's provider name rule (`session.ValidProviderName`). */
+export const PROVIDER_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
+/** sortie's session name & label key rule (`session.ValidName` / `session.ValidLabel`). */
+const SESSION_NAME = /^[a-zA-Z][a-zA-Z0-9_.-]{0,62}$/;
+
+/** Validates an SSH host field (`--host`) for both launch and doctor. */
+export function validateHost(host: string): string {
+  const checked = text("host", host);
+  if (checked === undefined) throw new LaunchError("host is required");
+  if (/\s/.test(checked)) throw new LaunchError("host must not contain spaces");
+  // ZWJ/ZWNJ are allowed inside a value (scripts that need them), but at a host's edge they
+  // join nothing and render as nothing: a leading one shows as no host at all while sortie
+  // receives a different host string. Interior ones stay.
+  if (checked.startsWith("\u200C") || checked.startsWith("\u200D") || checked.endsWith("\u200C") || checked.endsWith("\u200D")) {
+    throw new LaunchError("host must not start or end with a zero-width joiner");
+  }
+  return checked;
+}
 
 function text(name: string, v: unknown, allowEmpty = false): string | undefined {
   if (v === undefined || v === null || (v === "" && !allowEmpty)) return undefined;
@@ -102,7 +120,7 @@ function workloadTTL(spec: Record<string, unknown>, schema: Schema, limit: numbe
 }
 
 /** Returns argv after `sortie` and its working directory. */
-export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: number | undefined; terminal?: boolean }): { argv: string[]; cwd: string } {
+export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: number | undefined; terminal?: boolean; count?: number }): { argv: string[]; cwd: string } {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new LaunchError("launch request must be a JSON object");
   const r = raw as Record<string, unknown>; // narrowed object above; the cast only adds the index signature
   const ttlSeconds = workloadTTL(r, schema, opts?.ttlLimit, opts?.terminal === true);
@@ -118,12 +136,7 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   const host = text("host", r.host);
   if (host !== undefined) {
     if (backend !== "ssh") throw new LaunchError("host applies to the ssh backend only");
-    if (/\s/.test(host)) throw new LaunchError("host must not contain spaces");
-    // ZWJ/ZWNJ are allowed inside a value (scripts that need them), but at a host's edge they
-    // join nothing and render as nothing: a leading one shows as no host at all while sortie
-    // receives a different host string. Interior ones stay.
-    if (host.startsWith("\u200C") || host.startsWith("\u200D") || host.endsWith("\u200C") || host.endsWith("\u200D")) throw new LaunchError("host must not start or end with a zero-width joiner");
-    argv.push(`--host=${host}`);
+    argv.push(`--host=${validateHost(host)}`);
   }
   if (backend === "ssh" && host === undefined) throw new LaunchError("the ssh backend needs a host");
   const provider = text("provider", r.provider);
@@ -147,24 +160,70 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
     if (profile !== undefined) argv.push(`--profile=${profile}`);
     if (profileFile !== undefined) argv.push(`--profile-file=${profileFile}`);
   }
-  // Sortie rejects --env-file/--image for the gauntlet and shell profiles (the dialog hides
-  // each where it does not apply). Refuse them here with the reason instead of forwarding a
-  // launch sortie will refuse.
+  // Sortie rejects --image for gauntlet, shell and docker, and --env-file for shell
+  // (plus gauntlet on the pre-0.17 `up` form). Refuse them here with the reason instead
+  // of forwarding a launch sortie will refuse.
   const scriptProfile = profileFile !== undefined || (profile !== undefined && profile !== "gauntlet" && profile !== "shell");
   const envFile = existing("envFile", text("envFile", r.envFile), "file");
-  if (envFile !== undefined && !scriptProfile) throw new LaunchError("envFile applies to script profiles only, not gauntlet or shell");
-  if (envFile !== undefined) argv.push(`--env-file=${envFile}`);
+  if (envFile !== undefined) {
+    if (schema.launch === "up" && !scriptProfile) throw new LaunchError("envFile applies to script profiles only, not gauntlet or shell");
+    if (schema.launch === "run" && profile === "shell") throw new LaunchError("envFile applies to gauntlet and script profiles only, not shell");
+    argv.push(`--env-file=${envFile}`);
+  }
   const image = text("image", r.image);
-  if (image !== undefined && !scriptProfile) throw new LaunchError("image applies to script profiles only, not gauntlet or shell");
-  if (image !== undefined) argv.push(`--image=${image}`);
+  if (image !== undefined) {
+    if (!scriptProfile || profile === "docker") throw new LaunchError("image applies to script profiles only, not gauntlet, shell or docker");
+    argv.push(`--image=${image}`);
+  }
   const message = text("message", r.message);
-  if (message !== undefined) argv.push(`--message=${message}`);
+  if (message !== undefined) {
+    if (schema.launch === "run" && (backend === "ssh" || backend === "provider")) {
+      throw new LaunchError(`message applies to cloud backends only, not ${backend}`);
+    }
+    argv.push(`--message=${message}`);
+  }
+  const sessionName = text("name", r.name);
+  if (sessionName !== undefined) {
+    if (schema.launch !== "run" || !schema.sessionName) throw new LaunchError("session name requires a sortie build advertising run --name");
+    if (!SESSION_NAME.test(sessionName) || sessionName.startsWith("bc-")) {
+      throw new LaunchError("name must be 1-63 letters, digits, dots, underscores or hyphens, starting with a letter and excluding bc-");
+    }
+    if ((opts?.count ?? 1) > 1) throw new LaunchError("session name requires a single machine (copies = 1)");
+    argv.push(`--name=${sessionName}`);
+  }
+  const labels = list("labels", r.labels);
+  if (labels.length) {
+    if (schema.launch !== "run" || !schema.labels) throw new LaunchError("labels require a sortie build advertising run --label");
+    for (let i = 0; i < labels.length; i++) {
+      const pair = labels[i] ?? "";
+      const eq = pair.indexOf("=");
+      const k = eq > 0 ? pair.slice(0, eq) : "";
+      const v = eq > 0 ? pair.slice(eq + 1) : "";
+      if (eq <= 0 || !SESSION_NAME.test(k) || !v || Buffer.byteLength(v, "utf8") > MAX_LABEL_VALUE_BYTES) {
+        throw new LaunchError(`labels[${i}] must be KEY=VALUE (valid key, non-empty value up to ${MAX_LABEL_VALUE_BYTES} bytes)`);
+      }
+      argv.push(`--label=${pair}`);
+    }
+  }
+  const rendezvousIn = text("rendezvous", r.rendezvous);
+  if (rendezvousIn !== undefined) {
+    const allowed = schema.rendezvous;
+    if (schema.launch !== "run" || !allowed?.length) throw new LaunchError("rendezvous requires a sortie build advertising run --rendezvous");
+    const rendezvous = allowed.find((v) => v.normalize("NFC") === rendezvousIn.normalize("NFC"));
+    if (rendezvous === undefined) throw new LaunchError(`rendezvous must be one of ${allowed.join(", ")}`);
+    if (backend === "ssh" || backend === "provider") throw new LaunchError(`rendezvous applies to cloud backends only, not ${backend}`);
+    if (rendezvous === "tailnet" && backend === "agy") throw new LaunchError("rendezvous=tailnet requires the grok backend");
+    argv.push(`--rendezvous=${rendezvous}`);
+  }
   if (flag("keep", r.keep)) argv.push("--keep");
   if (ttlSeconds !== undefined) argv.push(`--ttl=${ttlSeconds}s`);
   // No detach here: every caller launches detached already (`/ws/launch` and the copies runner
   // insert --detach after the command), so a spec flag would only duplicate it.
   const args = list("args", r.args);
   if (schema.launch === "up") return { argv: ["up", ...argv, ...(args.length ? ["--", ...args] : [])], cwd };
+  if (args.length && (profile === "shell" || profile === "docker")) {
+    throw new LaunchError(`the ${profile} profile takes no arguments`);
+  }
   // run: options, then PROFILE, then the profile's arguments verbatim. sortie takes a PROFILE
   // containing / as a script; profileFile is absolute, so it always has one.
   const positional = profile ?? profileFile;

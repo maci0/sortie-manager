@@ -1,0 +1,74 @@
+/* Parts whose code loads on demand: check lists, resources, Nomad jobs, history, job timeline, log search and the terminal dock. */
+#resources .bar-meter { width: 2.5rem; }
+#resources > .status-line { margin-top: 0.75rem; }
+.checks-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.375rem; font-size: var(--step--1); }
+.checks-list li { display: grid; grid-template-columns: auto 1fr; gap: 0.125rem 0.5rem; }
+/* Centre the lamp on the first line, however far the text wraps. */
+.checks-list .lamp { margin: calc((1lh - 0.5rem) / 2) 0 0; }
+.checks-list .message { grid-column: 2; color: var(--dim); font-family: var(--mono); font-size: var(--step--1); overflow-wrap: anywhere; }
+.checks-list li.stale { color: var(--dim); }
+#provisioning .checks-list { margin-top: 0.75rem; }
+#provisioning .card { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding-block: 0.75rem; }
+#provisioning .card > * { margin: 0; }
+#provisioning .card progress { width: 100%; }
+#provisioning .card button { justify-self: start; }
+#provisioning .card ul { list-style: none; padding: 0; color: var(--dim); overflow-wrap: anywhere; }
+#provisioning .card li { display: block; }
+#nomad-logs > summary { color: var(--dim); font-size: var(--step--1); }
+#nomad-logs[open] > summary { margin-bottom: 0.75rem; }
+
+#nomad-rows, #nomad-log-text {
+  margin: 0.5rem 0; padding: 0.625rem 0.75rem;
+  background: var(--night); border: 1px solid var(--seam); border-radius: var(--radius);
+  font: var(--step--1)/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 18rem; overflow: auto;
+}
+#nomad-rows:empty, #nomad-log-text:empty { display: none; }
+
+.history-list, .ops-list {
+  list-style: none; margin: 0.5rem 0; padding: 0;
+  display: grid; gap: 0.375rem; font-size: var(--step--1);
+}
+.ops-list > li { padding: 0.375rem 0.625rem; border: 1px solid var(--seam); border-radius: var(--radius); background: var(--panel); overflow-wrap: anywhere; }
+.history-list > li { padding: 0.25rem 0; border-bottom: 1px solid var(--seam); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.history-list > li:last-child { border: 0; }
+.history-list > .hint { margin: 0; }
+/* Pull the list out of the form gap so it sits with its heading. */
+dialog h3 + .history-list { margin-top: -0.875rem; }
+.history-filters > label { flex-basis: 9rem; }
+dialog h3 { margin: 0; }
+/* Chromium ignores a plain background and text color on a checked option in a focused list. */
+select[multiple] option:checked { background: linear-gradient(var(--selection) 0 0); color: var(--text); -webkit-text-fill-color: var(--text); }
+/* Min-height, not a fixed height (WCAG 1.4.4/1.4.12): at 200% zoom / text-spacing
+   the canvas grows instead of clipping its drawn series. */
+.history-graph { width: 100%; min-height: 230px; }
+#log-search-form { margin-top: 0.5rem; align-items: flex-end; }
+#log-search-form label { display: grid; gap: 0.25rem; flex: 1 1 9rem; }
+#job-timeline .row { margin-top: 0.5rem; }
+
+.dock { border-top: 1px solid var(--seam); background: var(--night); }
+.dock.folded .panes { display: none; }
+.dock-title { margin: 0.375rem 0.75rem 0; font-size: var(--step-0); }
+.dock-bar { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.75rem; }
+.tabs { display: flex; flex: 1; gap: 0.25rem; overflow-x: auto; }
+.tab { display: flex; align-items: center; gap: 0.25rem; }
+.tab-select { white-space: nowrap; }
+.tab-select[aria-selected="true"] { border-color: var(--route); color: var(--text); }
+.tab .close { border: 1px solid var(--rule); background: transparent; padding: 0 0.375rem; min-width: 1.5rem; min-height: 1.5rem; color: var(--dim); }
+.panes { height: 34vh; padding: 0.25rem 0.75rem 0.5rem; }
+.pane { height: 100%; }
+/* xterm.css removes its focus outline; the pane ring replaces it so keyboard focus is visible (WCAG 2.4.7).
+   It sits outside: the positioned terminal paints over an inset ring. */
+.pane:focus-within { outline: 2px solid var(--amber); outline-offset: 1px; }
+.pane .xterm { padding: 0.375rem 0.5rem; }
+/* xterm.css paints this black, which shows through the padding. */
+.pane .xterm .xterm-viewport { background: transparent; }
+.pane[hidden] { display: none; }
+.xterm-accessibility { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (forced-colors: active) {
+  .tab-select[aria-selected="true"], .pane:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+@media (max-width: 60rem), (max-height: 42rem) { .panes { height: 60vh; } }
+@media (max-width: 60rem), (max-height: 42rem), (pointer: coarse) {
+  .tab-select, .tab .close { min-height: 2.75rem; }
+}

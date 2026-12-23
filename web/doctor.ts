@@ -1,3 +1,6 @@
+import { adoptStyles } from "./dom.ts";
+import panels from "./panels.css" with { type: "text" };
+adoptStyles(panels);
 let doctorRunning = false;
 /** Controls already carrying the stale listener: runDoctor re-registers on every
  * Run click, and a second binding would announce the same stale line twice. */
@@ -13,11 +16,16 @@ export async function runDoctor(
   const runBtn = $<HTMLButtonElement>("doctor-run");
   runBtn.disabled = true;
   runBtn.textContent = "Checking…";
+  const backend = $<HTMLSelectElement>("doctor-backend").value;
   const q = new URLSearchParams({
-    backend: $<HTMLSelectElement>("doctor-backend").value,
+    backend,
     profile: $<HTMLSelectElement>("doctor-profile").value,
     dir: $<HTMLInputElement>("doctor-dir").value.trim(),
   });
+  const hostVal = document.getElementById("doctor-host") instanceof HTMLInputElement ? (document.getElementById("doctor-host") as HTMLInputElement).value.trim() : "";
+  if (backend === "ssh" && hostVal) q.set("host", hostVal);
+  const providerVal = document.getElementById("doctor-provider") instanceof HTMLInputElement ? (document.getElementById("doctor-provider") as HTMLInputElement).value.trim() : "";
+  if (backend === "provider" && providerVal) q.set("provider", providerVal);
   const list = $("doctor-checks");
   const announce = $("doctor-status");
   // The selects/directory name what was checked; changing any of them makes the
@@ -31,15 +39,16 @@ export async function runDoctor(
     announce.textContent = "Checks are stale — press Run checks to check the current choices.";
     for (const row of list.querySelectorAll("li")) row.classList.add("stale");
   };
-  for (const id of ["doctor-backend", "doctor-profile", "doctor-dir" as const]) {
-    const ctl = $(id);
-    if (staleBound.has(ctl)) continue;
+  for (const id of ["doctor-backend", "doctor-profile", "doctor-dir", "doctor-host", "doctor-provider" as const]) {
+    const ctl = document.getElementById(id);
+    if (!ctl || staleBound.has(ctl)) continue;
     staleBound.add(ctl);
     ctl.addEventListener("change", markStale);
     // The directory is typed text: `change` fires only on blur/Enter, so rows
     // still read current while the user edits a different checkout. `input`
     // marks them stale as soon as the value diverges from what was checked.
     if (id === "doctor-dir") ctl.addEventListener("input", markStale);
+    else if (id === "doctor-host" || id === "doctor-provider") ctl.addEventListener("input", markStale);
   }
   // Clear then set: an identical repeated result still announces (WCAG 4.1.3).
   announce.textContent = "";

@@ -376,12 +376,11 @@ case ${1:-} in
     printf '{"id":"20261101-120000","cwd":"%s","detached":%s}\n' "$(json_cwd "${DEMO_CWD:-$PWD}")" "$detached"
     ;;
   doctor)
-    # The server passes only --backend=<v>/--profile=<v> (schema enums in the
-    # schema document above); any other doctor argument is named usage exit 2,
-    # never a silently ignored positional like `doctor extra`.
+    # The server passes only --backend=<v>/--profile=<v>/--host=<v>/--provider=<v>;
+    # any other doctor argument is named usage exit 2, never a silently ignored positional.
     for a in "${@:2}"; do
-      [[ $a == --backend=* || $a == --profile=* ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name> or --profile=<name> (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
-      [[ $a != --backend= && $a != --profile= ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name> or --profile=<name> (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+      [[ $a == --backend=* || $a == --profile=* || $a == --host=* || $a == --provider=* ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+      [[ $a != --backend= && $a != --profile= && $a != --host= && $a != --provider= ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
     done
     printf '%s\n' '{"ok":true,"checks":[{"name":"disk","status":"ok","message":"disk ok"},{"name":"network","status":"ok","message":"network ok"}]}'
     ;;
@@ -406,10 +405,10 @@ case ${1:-} in
     ;;
   ssh)
     [[ ${2:-} == -- ]] && shift
-    [[ ${3:-} == -- ]] && shift
-    [[ -n ${2:-} && -n ${3:-} ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ssh requires a session id and a remote command (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
-    n=$(index_of "${2:-}")
-    script=${3:-}
+    id=${2:-}
+    if [[ ${3:-} == -- ]]; then script=${4:-}; else script=${3:-}; fi
+    [[ -n $id && -n $script ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ssh requires a session id and a remote command (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+    n=$(index_of "$id")
     case $script in
       */dev/tcp/*) echo "no VNC server on port 5901" >&2 2>/dev/null || true; exit 1 ;; # the demo has no desktops
       *@@info*) collector "$n" ;;

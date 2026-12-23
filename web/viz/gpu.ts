@@ -15,6 +15,7 @@ import {
   Mesh,
   MeshBasicNodeMaterial,
   NoToneMapping,
+  NormalBlending,
   OrthographicCamera,
   PlaneGeometry,
   SRGBColorSpace,
@@ -26,10 +27,19 @@ import {
 } from "three/webgpu";
 import { abs, color, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { advancePhase, COLORS, LAMP_COLOR, canvasScale, chartScale, dotRadius, routeCaption, layout, link, pickMachine, warpRow, watchScale, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { advancePhase, COLORS, HUB_HALF_PX, HUB_STROKE_PX, LABEL_GAP_PX, LAMP_COLOR, LINK_PX, canvasScale, chartScale, dotRadius, routeCaption, layout, link, pickMachine, scopeHeaderInset, warpRow, watchScale, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
-const TRACE_WIDTH_PX = 10;
-const LINK_WIDTH_PX = 9;
+// The trace's hard edge falls at 46% of the ribbon, so 5 draws a line about 2px wide.
+const TRACE_WIDTH_PX = 5;
+/** Gap between a lone-sample plate and the plot edges, so the frame's rounded corner does not cut the plate. */
+const SAMPLE_CLEAR_PX = 2;
+/** Centre of a lone-sample plate, moved only as far as keeps it SAMPLE_CLEAR_PX inside lo..hi; a span too small for it centres it. */
+function insidePlot(centre: number, lo: number, hi: number): number {
+  const inset = Math.min(TRACE_WIDTH_PX / 2 + SAMPLE_CLEAR_PX, (hi - lo) / 2);
+  return Math.min(Math.max(centre, lo + inset), hi - inset);
+}
+/** Ribbon room beyond the stroke on each side, for the antialiased edge. */
+const LINK_MARGIN_PX = 1;
 const LINK_STEPS = 48;
 /** Traffic pulses visible on the selected link at a time. */
 const PULSES_PER_LINK = 3;
@@ -147,27 +157,27 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
 }
 
 /**
- * A link as one flat, hard-edged line like the potato stroke; only the selected route
+ * A link as one flat line `widthPx` wide like the potato stroke; only the selected route
  * carries `flow`, whose bright pulses travel source (uv.x 0) to target (uv.x 1) so the
  * route shows its traffic. No exponential profile: a gaussian falloff is a glow.
+ * `scale` is the drawing-buffer ratio: the edge ramps over one device pixel.
  */
-function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNodeMaterial {
+function linkMaterial(hex: string, widthPx: number, scale: Flow, flow: Flow | null): MeshBasicNodeMaterial {
   // DoubleSide: the y-flip camera mirrors these ribbons, and one-sided culling would eat them on a backend that flips winding.
-  // forceSinglePass: three.js splits transparent DoubleSide materials into back+front passes; for a flat additive
-  // ribbon that draws the same additive fragment twice (double brightness), so keep one pass.
-  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
-  const d = abs(uv().y.sub(0.5)).mul(2);
-  const line = float(1).sub(smoothstep(0.42, 0.5, d));
+  // forceSinglePass: three.js splits transparent DoubleSide materials into back+front passes; for a flat
+  // ribbon that draws the same fragment twice (bolder edges, double-bright traces), so keep one pass.
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true });
+  const fromCentre = abs(uv().y.sub(0.5)).mul(widthPx + 2 * LINK_MARGIN_PX);
+  const coverage = float(widthPx / 2).sub(fromCentre).mul(scale).add(0.5).clamp(0, 1);
+  // Blending runs in linear light, the canvas blends sRGB bytes: the power keeps the edge pixels as dark as there.
+  m.opacityNode = pow(coverage, float(2.2));
   m.colorNode = color(hex);
-  if (!flow) {
-    m.opacityNode = line.mul(base);
-    return m;
-  }
+  if (!flow) return m;
   // `flow` carries the CPU-accumulated pulse phase (cycles), wrapped in JS so its float32 step stays bounded for long sessions.
   const phase = fract(uv().x.mul(PULSES_PER_LINK).sub(flow));
   // smoothstep needs low < high (WGSL and GLSL leave low >= high undefined): 1 minus the ramp reads the same way round.
   const pulse = smoothstep(0.62, 0.92, phase).mul(float(1).sub(smoothstep(0.94, 1, phase))); // short head, sharp tail
-  m.opacityNode = line.mul(float(base).add(pulse.mul(1.4)));
+  m.colorNode = color(hex).mul(float(1).add(pulse.mul(1.4)));
   return m;
 }
 
@@ -210,6 +220,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
   const scene = new Scene();
   const camera = new OrthographicCamera(0, 1, 0, -1, -10, 10);
   const routeFlow = flowUniform(0);
+  const linkScale = flowUniform(1);
   let graph: Graph | null = null;
   // Layout handed in by the caller for `graph` at the host size its draw measured; consumed by
   // the next rebuild (a resize rebuild computes its own). Null between draws.
@@ -242,12 +253,16 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
   // the centre.
   const discGeometry = new PlaneGeometry(2, 2);
   const at = (p: Point, z = 0): [number, number, number] => [p.x, -p.y, z];
-  const label = (text: string, cls: string, p: Point, cx: number, cy: number, detail = "") => {
+  const label = (text: string, cls: string, p: Point, cx: number, cy: number, detail = "", maxWidthPx?: number) => {
     const el = document.createElement("div");
     el.className = `topo-label ${cls}`;
     el.textContent = text;
     if (cls === "hub" && L) {
       el.style.maxWidth = `${Math.max(1, p.x - 12)}px`;
+      el.style.overflow = "hidden";
+      el.style.textOverflow = "ellipsis";
+    } else if (maxWidthPx !== undefined) {
+      el.style.maxWidth = `${Math.max(1, maxWidthPx)}px`;
       el.style.overflow = "hidden";
       el.style.textOverflow = "ellipsis";
     }
@@ -267,8 +282,8 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     m.position.set(...at(p, z));
     scene.add(m);
   };
-  const wire = (a: Point, b: Point, hex: string, base: number, flow: "route" | null) => {
-    const mat = once(`link ${hex} ${base} ${flow}`, () => linkMaterial(hex, base, flow === "route" ? routeFlow : null));
+  const wire = (a: Point, b: Point, hex: string, widthPx: number, flow: "route" | null) => {
+    const mat = once(`link ${hex} ${widthPx} ${flow}`, () => linkMaterial(hex, widthPx, linkScale, flow === "route" ? routeFlow : null));
     // Plain index loop, not map+closure: `u` is the same quotient i / LINK_STEPS and
     // `-p.y` negates the same value, so ribbon() receives bit-identical points.
     const sampled = link(a, b, LINK_STEPS);
@@ -277,7 +292,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       const p = defined(sampled[i]);
       pts[i] = { x: p.x, y: -p.y, u: i / LINK_STEPS };
     }
-    scene.add(new Mesh(ribbon(pts, LINK_WIDTH_PX), mat));
+    scene.add(new Mesh(ribbon(pts, widthPx + 2 * LINK_MARGIN_PX), mat));
   };
 
   function clear() {
@@ -308,6 +323,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     clear();
     appliedRatio = canvasScale();
     r.setPixelRatio(appliedRatio);
+    linkScale.value = appliedRatio;
     r.setSize(w, h, false);
     labels.setSize(w, h);
     camera.right = w;
@@ -328,21 +344,22 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
         const hex = LAMP_COLOR[m.lamp];
-        if (!dense || sel) wire(b, mp, sel ? COLORS.route : COLORS.rule, sel ? 0.9 : 0.3, sel ? "route" : null);
-        else if (mp.x === firstX) wire(b, mp, COLORS.rule, 0.5, null);
+        if (!dense || sel) wire(b, mp, sel ? COLORS.route : COLORS.rule, sel ? LINK_PX.route : LINK_PX.link, sel ? "route" : null);
+        else if (mp.x === firstX) wire(b, mp, COLORS.ruleFaint, LINK_PX.dense, null);
         if (m.id === focused) {
           disc(mp, dot * 2.2 + 4, COLORS.amber, 0.7);
           disc(mp, dot * 2.2 + 1.5, COLORS.night, 0.75);
         }
-        if (sel) { disc(mp, dot * 2.2, COLORS.route, 0.8);
-          disc(mp, dot * 1.9, COLORS.night, 0.9);
+        if (sel) {
+          disc(mp, dot * 2.2, COLORS.route, 0.8);
+          disc(mp, Math.max(dot * 1.4, dot * 2.2 - 1.5), COLORS.night, 0.9);
         }
         disc(mp, sel ? dot * 1.3 : dot, hex, 1);
-        if (!dense) label(m.label, sel ? "selected" : "", { x: mp.x + 16, y: mp.y }, 0, 0.5, m.detail);
+        if (!dense) label(m.label, sel ? "selected" : "", { x: mp.x + LABEL_GAP_PX, y: mp.y }, 0, 0.5, m.detail, w - (mp.x + LABEL_GAP_PX) - 8);
       }
-      disc(b, 9, COLORS.cyan, 1);
-      disc(b, 7.5, COLORS.night, 2);
-      label(routeCaption(bname, ms, b.x - 40), "hub", { x: b.x - 16, y: b.y }, 1, 0.5);
+      disc(b, HUB_HALF_PX + HUB_STROKE_PX / 2, COLORS.cyan, 1);
+      disc(b, HUB_HALF_PX - HUB_STROKE_PX / 2, COLORS.night, 2);
+      label(routeCaption(bname, ms, b.x - 40), "hub", { x: b.x - LABEL_GAP_PX, y: b.y }, 1, 0.5);
     }
     labels.render(scene, camera); // Lay out labels only on rebuild, when they move.
     sceneDirty = true; // the animation loop presents this rebuild on its next tick (also while reduced-motion still)
@@ -512,8 +529,8 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
   const scene = new Scene();
   const camera = new OrthographicCamera(0, 1, 1, 0, -1, 1);
   const materials = new Map<string, MeshBasicNodeMaterial>();
-  // A lone-sample plate has uv.x 0.5 across its centre, so it needs its own variant pinned to the newest-sample
-  // brightness; sharing the ribbon material would paint it half-faded.
+  // A lone-sample plate needs its own variant, a solid square like potato's: the ribbon's edge falloff would cut
+  // it to a dash, its age fade would dim it, and additive blending would brighten it over a grid line.
   const traceMaterial = (hex: string, dot = false) => {
     const key = dot ? `${hex} dot` : hex;
     let m = materials.get(key);
@@ -521,17 +538,20 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       // DoubleSide: the y-flip camera mirrors these ribbons, and one-sided culling would eat them on a backend that flips winding.
       // forceSinglePass: see linkMaterial — one additive pass, never back+front twice.
       m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
-      const d = abs(uv().y.sub(0.5)).mul(2); // 0 on the line, 1 at the ribbon edge
-      const age = dot ? float(1) : uv().x; // ribbon: 0 oldest sample, 1 newest; dot: newest
       m.colorNode = color(hex);
-      // Flat trace: one hard-edged line, older samples fading like a scope's afterglow; no halo.
-      m.opacityNode = float(1).sub(smoothstep(0.42, 0.5, d)).mul(mix(float(0.25), float(1), pow(age, float(1.5))));
+      if (dot) m.blending = NormalBlending;
+      else {
+        const d = abs(uv().y.sub(0.5)).mul(2); // 0 on the line, 1 at the ribbon edge
+        const age = uv().x; // 0 oldest sample, 1 newest
+        // Flat trace: one hard-edged line, older samples fading like a scope's afterglow; no halo.
+        m.opacityNode = float(1).sub(smoothstep(0.42, 0.5, d)).mul(mix(float(0.25), float(1), pow(age, float(1.5))));
+      }
       materials.set(key, m);
     }
     return m;
   };
   // depthWrite off: the additive traces test at the same z=0 plane; a grid depth write would punch gaps in traces where they cross a grid line.
-  const gridMaterial = new LineBasicNodeMaterial({ color: new Color(COLORS.grid), depthWrite: false });
+  const gridMaterial = new LineBasicNodeMaterial({ color: new Color(COLORS.gridline), depthWrite: false });
   let last: { charts: Chart[]; rows: HTMLElement[] } | null = null;
 
   const draw = (charts: Chart[], rows: HTMLElement[]) => {
@@ -557,12 +577,13 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       const row = rows[i];
       if (!row) return;
       const rr = row.getBoundingClientRect();
+      const head = scopeHeaderInset(row, rr.top);
       const x0 = rr.left - base.left + 1;
       const cw = rr.width - 2;
-      const ch = rr.height - 22;
+      const ch = rr.height - head - 2;
       const scale = chartScale(chart.max);
       if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return; // a collapsed row has no drawable range; the grid still belongs to its box only when it does
-      const yTop = h - (rr.top - base.top + 20); // GL y grows upward
+      const yTop = h - (rr.top - base.top + head); // GL y grows upward
       if (!Number.isFinite(x0) || !Number.isFinite(yTop)) return; // non-finite row geometry names no drawable box (NaN <= 0 is false, so the range check alone cannot catch it)
       const y0 = yTop - ch;
       for (const f of [0.25, 0.5, 0.75]) grid.push(x0, y0 + ch * f, 0, x0 + cw, y0 + ch * f, 0);
@@ -575,11 +596,11 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
         let run: TracePoint[] = [];
         const flush = () => {
           if (run.length === 1) {
-            // One finite sample is a plate, not a vanished point: a zero-length ribbon at the sample reads through the trace material.
+            // One finite sample is a plate, not a vanished point: a zero-length ribbon has no area.
             // Scope points keep canvas y-down like potato's; only this plate is placed in GL y-up space, so it takes p.y
-            // unnegated. Its uv.x is 0.5 at the centre (PlaneGeometry), which the trace material reads as sample age:
-            // keep the plate at full brightness like potato's lone plate, instead of the half-faded older-sample end.
-            const p = defined(run[0]);
+            // unnegated.
+            const sample = defined(run[0]);
+            const p = { x: insidePlot(sample.x, x0, x0 + cw), y: insidePlot(sample.y, y0, yTop) };
             // TRACE_WIDTH_PX wide: the ribbon's cross-width, so the lone sample reads at trace width.
             const g = new PlaneGeometry(TRACE_WIDTH_PX, TRACE_WIDTH_PX);
             const m = new Mesh(g, traceMaterial(s.color, true));
@@ -607,7 +628,9 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
     });
     const g = new BufferGeometry();
     g.setAttribute("position", new Float32BufferAttribute(grid, 3));
-    scene.add(new LineSegments(g, gridMaterial));
+    const lines = new LineSegments(g, gridMaterial);
+    lines.renderOrder = -1; // same z=0 plane: draw the grid before the traces
+    scene.add(lines);
     r.render(scene, camera);
     } catch (e) {
       console.warn("sortie-manager: GPU scope frame failed, using Canvas 2D", e);

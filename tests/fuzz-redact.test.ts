@@ -111,7 +111,7 @@ test("fuzz: redact terminates promptly on credential-word soup and never throws"
     try {
       out = redact(input);
     } catch (e) {
-      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${JSON.stringify(input.slice(0, 500))}`);
+      throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${JSON.stringify(input.slice(0, 500))}`, { cause: e });
     }
     const elapsed = performance.now() - t0;
     // Generous: the stall shape took seconds on a 24k word before the name

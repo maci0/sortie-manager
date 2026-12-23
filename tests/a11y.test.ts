@@ -8,6 +8,7 @@ import { LOGIN_PAGE } from "../src/loginpage.ts";
 
 const html = readFileSync("web/index.html", "utf8");
 const css = readFileSync("web/style.css", "utf8");
+const panelsCss = readFileSync("web/panels.css", "utf8");
 const app = readFileSync("web/app.ts", "utf8");
 const insights = readFileSync("web/insights.ts", "utf8");
 const dashboard = readFileSync("web/dashboard.ts", "utf8");
@@ -32,7 +33,7 @@ test("every id the page script dereferences exists in index.html (launch dialog 
   const open = app.slice(app.indexOf("async function openLaunch"), app.indexOf("function launchSpec"));
   expect(open).toContain("syncLaunchCount()");
   // showDialogRestoringFocus is the guarded showModal; the count sync must still precede it.
-  expect(open.indexOf("syncLaunchCount()")).toBeLessThan(open.indexOf("showDialogRestoringFocus(dialog)"));
+  expect(open.indexOf("syncLaunchCount()")).toBeLessThan(open.indexOf("showDialogRestoringFocus(dialog, opener)"));
 });
 
 test("attach checkbox is described by its hint only when several machines disable it", () => {
@@ -215,18 +216,18 @@ test("targets, disabled legibility, reflow and forced-colors rules are present",
   expect(css).toContain('input[type="checkbox"]:checked::after { border-color: HighlightText; }');
   expect(css).toContain('input[type="checkbox"]:indeterminate::after { border-color: MarkText; }');
   expect(css).not.toContain("accent-color");
-  expect(css).toContain(".xterm-accessibility {");
+  expect(panelsCss).toContain(".xterm-accessibility {");
   // Disabled text must stay >=4.5:1: 0.55 opacity blends --dim to 2.90:1 on --panel (WCAG 1.4.3).
   expect(css).not.toContain("opacity: 0.55");
   expect(css).toContain("button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }");
-  expect(css).toContain(".tab .close { border: 1px solid var(--rule);");
+  expect(panelsCss).toContain(".tab .close { border: 1px solid var(--rule);");
   expect(css).toContain(".grid .close { border: 1px solid var(--rule);");
   // Control borders must clear 3:1 on their surfaces (WCAG 1.4.11).
   expect(css).not.toContain("#536378");
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
   expect(css).toContain("@media (forced-colors: active)");
   expect(css).toContain("@media (max-width: 30rem)");
-  expect(css).toContain(".pane:focus-within { outline: 2px solid Highlight;");
+  expect(panelsCss).toContain(".pane:focus-within { outline: 2px solid Highlight;");
 });
 
 test("a11y round 3: separator, slash guard, sort, meters, status, thumbnail, chart list", () => {
@@ -252,7 +253,6 @@ test("a11y round 4: no native confirm, sort names at creation, nomad poll silent
   expect(app).not.toMatch(/\bconfirm\(/);
   expect(app).toContain('ask("Discard unsaved profile edits?"');
   // Sort buttons carry their accessible name before any click, not only after (WCAG 4.1.2).
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the sort button's template-literal aria-label verbatim
   expect(profileViews).toContain('"aria-label": `Sort by ${label}`');
   // The 5s Nomad poll never writes the status region or identical rows (WCAG 4.1.3, 2.4.3).
   expect(nomad).toContain("if (!action && !polling) status.textContent");
@@ -286,7 +286,6 @@ test("a11y round 5: GPU labels hidden, login viewport, no title-only state/rende
   expect(readFileSync("web/profile-views.ts", "utf8")).toContain('"aria-hidden": "true"');
   // Exact valuetext, not the bare word "pixels" (a comment satisfies that):
   // the separator announces "… panel N pixels wide|tall" (WCAG 4.1.2).
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the valuetext template verbatim
   expect(readFileSync("web/panes.ts", "utf8")).toContain('`${name} panel ${now} pixels ${side ? "wide" : "tall"}`');
 });
 
@@ -436,9 +435,7 @@ test("a11y: stopped reason, bulk gates, group state, shortcut, desktop tools, si
 test("a11y round 9: machine action names, tab name, bulk hint, toast hold, desktop alt, remote lang", () => {
   expect(app).toContain("ACTION_VERB");
   expect(app).not.toContain("b.dataset.liveTitle");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the tab/pane setAttribute template verbatim
   expect(term).not.toContain('select.setAttribute("aria-labelledby", `tab-${n}`)');
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the pane setAttribute template verbatim
   expect(term).toContain('pane.setAttribute("aria-labelledby", `tab-${n}`)');
   expect(app).toContain('$("bulk-hint").textContent = `Pull, Check and Update need gauntlet machines');
   expect(alerts).toContain("toastHold()");
@@ -453,8 +450,8 @@ test("a11y round 10: bulk meter valuetext, history reflow, topology focus inside
   // app.ts so a bar-only reader hears "3 of 12", not a bare percent.
   expect(html).toContain('aria-valuetext="0 of 0"');
   expect(app).toContain('meter.setAttribute("aria-valuemax", String(targets.length))');
-  expect(css).toContain(".history-graph { width: 100%; min-height: 230px; }");
-  expect(css).not.toContain(".history-graph { width: 100%; height: 230px; }");
+  expect(panelsCss).toContain(".history-graph { width: 100%; min-height: 230px; }");
+  expect(panelsCss).not.toContain(".history-graph { width: 100%; height: 230px; }");
   // Focusable topology host has overflow:hidden: outward ring clips, inside ring shows (WCAG 2.4.7).
   expect(css).toContain('.topology[tabindex="0"]:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }');
   // Toasts pause on keyboard focus as well as hover (WCAG 2.1.1, 2.2.1).
@@ -525,7 +522,6 @@ test("a11y round 13: required marked in text, invalid marked on the field, progr
   expect(css).toContain('[aria-invalid="true"] { border-color: var(--red);');
   expect(css).toContain(".required-marker { color: var(--red);");
   // Profile progress bars spell "done of total" like the bulk meter (WCAG 4.1.2).
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the valuetext template verbatim
   expect(app).toContain('bar.setAttribute("aria-valuetext", `${bar.getAttribute("aria-valuenow")} of ${bar.getAttribute("aria-valuemax")}`)');
   // The injected TTL hint is tied to its input (WCAG 3.3.2/4.1.2).
   const presets = readFileSync("web/presets.ts", "utf8");
@@ -567,6 +563,7 @@ test("a11y round 14: hair/grid 3:1, forced-colors topology ring, GPU canvas hidd
   // Forced-colors keeps the topology host ring and the progress track edge (WCAG 2.4.7/1.4.11).
   expect(css).toContain('.topology[tabindex="0"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }');
   expect(css).toContain(".js-progress-skin { border: 1px solid CanvasText; }");
+  expect(css).toContain("  .stack, .progress, progress, .bar-meter, .core { border: 1px solid CanvasText; }");
   const loginpage = readFileSync("src/loginpage.ts", "utf8");
   expect(loginpage).toContain("border: 1px solid #7c879f");
   expect(loginpage).not.toContain("#62766a");
@@ -588,7 +585,6 @@ test("a11y round 15: topology position, select-all count, search clear, lanes fo
   // arrows change the machine with no other cue, so AT could not tell a wrap from the
   // end of the map (WCAG 4.1.3).
   expect(app).toContain("placed.indexOf(i.id) + 1");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
   expect(app).toContain("of ${placed.length}, ${name}");
   // The select-all box is named with its count, not only the wrapping label text:
   // "mixed" alone carried no number and no total (WCAG 4.1.2).
@@ -627,7 +623,6 @@ test("a11y round 17: launch error clears with hint kept, paseo error announced, 
   expect(paseo).toContain("input.focus()");
   expect(app).toContain('id !== "launch-status"');
   expect(app).not.toContain("with SIGTERM");
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching source verbatim
   expect(app).toContain('End ${comm}, pid ${pid}');
 });
 
