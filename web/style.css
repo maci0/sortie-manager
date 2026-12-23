@@ -221,8 +221,8 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 .map { container-type: inline-size; position: relative; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--seam); border-radius: 0.875rem; }
 .map-head, .map-foot, .state-chips { display: flex; align-items: center; flex-wrap: wrap; }
 .state-chips .n { font-weight: 700; color: var(--text); }
-/* Scroll padding keeps keyboard focus out from under the sticky header, which has one or two rows of actions. */
-.machine { padding-bottom: 1rem; scroll-padding-top: 8.25rem; }
+/* Scroll padding keeps keyboard focus out from under the sticky header: up to three rows of actions and a long name. */
+.machine { padding-bottom: 1rem; scroll-padding-top: min(16rem, 100% - 2.5rem); }
 .machine:has(#machine-body[hidden]) { scroll-padding-top: 3rem; }
 .fleet-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
 #visible-count { color: var(--route); font-size: var(--step--1); margin-left: 0.25rem; }

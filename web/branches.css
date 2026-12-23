@@ -5,6 +5,11 @@
 .deck [role="separator"] { color: var(--hair); }
 .deck [role="separator"]:is(:hover, :focus-visible) { color: var(--route); }
 .deck [role="separator"] span { border-radius: var(--radius); }
+/* Beside a terminal in a low window a resized map leaves the machine no more height than its header needs. */
+@media (max-height: 48rem) {
+  .deck:has(~ .dock.open:not(.folded)) .machine { scroll-padding-top: 0; }
+  .deck:has(~ .dock.open:not(.folded)) .machine-head { position: static; }
+}
 @media (max-width: 60rem), (max-height: 42rem) {
   .bar [aria-label="Layout"] { margin-left: auto; }
   #open-launch { margin-left: 0; }
