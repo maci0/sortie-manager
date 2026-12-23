@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { collectOutput } from "../src/spawn.ts";
 import { browserClocks } from "../web/time.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
+import { until } from "./fixtures/until.ts";
 
 test("collectOutput fires its timeout off the injected timers, never the real clock", async () => {
   // A proc whose pipes stay held open; the fake timers are the only thing that
@@ -85,7 +86,7 @@ test("sortieJSON fires its timeout off Config.timers, so one seed replays the de
   const { timers, advance } = fake;
   const pending = sortieJSON({ sortie: bin, timers: fake, now: fake.now }, ["ls"], undefined, { timeoutMs: 100 });
   // Let the spawn + collectOutput arm its timeout before advancing.
-  for (let i = 0; i < 50 && timers.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+  await until(() => timers.length > 0);
   expect(timers.length).toBeGreaterThan(0);
   advance(100);
   await Promise.resolve();

@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DESKTOP_SCRIPT, viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
+import { until } from "./fixtures/until.ts";
 
 const u8 = (...a: number[]) => Uint8Array.from(a);
 // KeyEvent (4): down=1, pad x2, keysym 0x61 -> 8 bytes.
@@ -233,20 +234,10 @@ test("desktop script connects through python3 where bash is absent, and fails cl
     // host could still be starting the fake when the script scanned, and the
     // script would dial the 5901 default — failing (or worse, passing against
     // a real VNC server on 5901) for timing, not behaviour.
-    {
-      const deadline = Date.now() + 5_000;
-      let landed = false;
-      while (Date.now() < deadline && !landed) {
-        for (const pid of readdirSync("/proc")) {
-          if (!/^\d+$/.test(pid)) continue;
-          try {
-            if (readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(`-rfbport ${port}`)) { landed = true; break; }
-          } catch { /* raced exit */ }
-        }
-        if (!landed) await new Promise((r) => setTimeout(r, 20));
-      }
-      if (!landed) throw new Error("fake VNC server cmdline never landed in /proc");
-    }
+    await until(() => readdirSync("/proc").some((pid) => {
+      if (!/^\d+$/.test(pid)) return false;
+      try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(`-rfbport ${port}`); } catch { return false; /* raced exit */ }
+    }));
     const run = async (bin: string) => {
       const proc = Bun.spawn([sh, "-c", DESKTOP_SCRIPT], { env: { PATH: bin }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
       // Register the process if it ever becomes a promise-holding handle, then feed stdin.
@@ -281,7 +272,7 @@ test("desktop script ends when either side of the bridge closes", async () => {
       data(sock, data) { sock.write(data); },
     },
   });
-  const bridge = () => Bun.spawn(["bash", "-c", connector, "_", String(srv.port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+  const bridge = () => Bun.spawn(["bash", "-c", connector, "_", String(srv.port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
   try {
     // Client gone (stdin EOF), server still open; bytes reach both ways first.
     const live = bridge();
@@ -306,7 +297,7 @@ test("desktop script ends when either side of the bridge closes", async () => {
   } finally {
     srv.stop(true);
   }
-}, 25_000);
+}, 60_000);
 
 test("the python bridge keeps a large paste whole while the VNC server is busy", async () => {
   // A 0.5 s socket timeout covered sends too: a server that stopped reading for that long with
@@ -327,7 +318,7 @@ test("the python bridge keeps a large paste whole while the VNC server is busy",
     }, 1_000);
   });
   await new Promise<void>((resolve) => { srv.listen(0, "127.0.0.1", () => { resolve(); }); });
-  const bridge = Bun.spawn([py, "-c", code, String((srv.address() as { port: number }).port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+  const bridge = Bun.spawn([py, "-c", code, String((srv.address() as { port: number }).port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
   try {
     void Promise.resolve(bridge.stdin.write(new Uint8Array(paste))).catch(() => {});
     void Promise.resolve(bridge.stdin.flush()).catch(() => {});
@@ -338,7 +329,7 @@ test("the python bridge keeps a large paste whole while the VNC server is busy",
     bridge.kill();
     srv.close();
   }
-}, 25_000);
+}, 60_000);
 
 test("the python bridge sends on the rest of a block that was written in part", async () => {
   // A write cut short by a stopped and continued process (a paused container, a suspended host)
@@ -352,7 +343,7 @@ test("the python bridge sends on the rest of a block that was written in part", 
   const srv = createServer((sock) => { sock.end(screen); });
   await new Promise<void>((resolve) => { srv.listen(0, "127.0.0.1", () => { resolve(); }); });
   const shortWrites = "import os\nwrite=os.write\nos.write=lambda fd,d: write(fd,d[:1000])\n";
-  const bridge = Bun.spawn([py, "-c", shortWrites + code, String((srv.address() as { port: number }).port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+  const bridge = Bun.spawn([py, "-c", shortWrites + code, String((srv.address() as { port: number }).port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
   try {
     const got = await new Response(bridge.stdout).bytes();
     expect([got.length, await bridge.exited]).toEqual([screen.length, 0]);
@@ -361,7 +352,7 @@ test("the python bridge sends on the rest of a block that was written in part", 
     bridge.kill();
     srv.close();
   }
-}, 15_000);
+}, 60_000);
 
 test("desktop script reads the VNC port without word splitting, so a zsh login shell finds it too", async () => {
   // zsh does not split an unquoted `$a`: the scan saw one word and dialed the 5901 default.

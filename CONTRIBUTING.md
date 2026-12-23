@@ -20,7 +20,7 @@ make typecheck                           # bun check --no-script
 make demo                                # run the UI against scripts/demo-sortie (no sortie needed)
 ```
 
-Add `tests/<name>.test.ts` beside the code it covers. `bun test` (via `make test` / `make check`) discovers it automatically.
+Add `tests/<name>.test.ts` beside the code it covers. `bun test` (via `make test` / `make check`) discovers it automatically. Wait with `until` (`tests/fixtures/until.ts`), not with a deadline of your own: these commands end a test after 60 s.
 
 Run `make test-browser` for the Chromium suite. See the [browser walkthrough](docs/browser-e2e.md) for setup and screenshots.
 

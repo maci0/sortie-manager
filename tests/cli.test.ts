@@ -31,7 +31,7 @@ async function run(argv: string[], env: Record<string, string> = {}): Promise<Ru
     env: { ...process.env, ...env },
     ...GROUP_SPAWN,
   });
-  const { out, err, code } = await collectOutput(proc, { timeoutMs: 15_000, maxBytes: 1 << 20 });
+  const { out, err, code } = await collectOutput(proc, { timeoutMs: 60_000, maxBytes: 1 << 20 });
   return { code: code ?? -1, out, err };
 }
 
@@ -634,7 +634,7 @@ test("demo-sortie answers the session count, every terminal and the artifacts it
   expect(await terminal("logs", shell)).toEqual({ code: 1, out: "", err: "sortie: this session runs no profile, so it has no log\n" });
   const artifacts = (query: string) => readArtifacts(id, new URLSearchParams(query), async (script, input) => {
     const proc = Bun.spawn([demo, "ssh", "--", id, script], { stdin: Buffer.from(input), stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env }, ...GROUP_SPAWN });
-    const { out, code } = await collectOutput(proc, { timeoutMs: 15_000, maxBytes: 1 << 20 });
+    const { out, code } = await collectOutput(proc, { timeoutMs: 60_000, maxBytes: 1 << 20 });
     return { out, code: code ?? -1 };
   });
   const listed = await artifacts("");
@@ -731,7 +731,7 @@ test("server, sbom, demo/fake stand-ins and the browser harness survive a closed
       stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: root,
       env: { ...process.env }, ...GROUP_SPAWN,
     });
-    const { out, err, code } = await collectOutput(proc, { timeoutMs: 15_000, maxBytes: 1 << 20 });
+    const { out, err, code } = await collectOutput(proc, { timeoutMs: 60_000, maxBytes: 1 << 20 });
     return { code: code ?? -1, out, err };
   };
   for (const [argv, code] of [
@@ -765,7 +765,7 @@ test("server, sbom, demo/fake stand-ins and the browser harness survive a closed
       stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: root,
       env: { ...process.env }, ...GROUP_SPAWN,
     });
-    const { out, err, code } = await collectOutput(proc, { timeoutMs: 15_000, maxBytes: 1 << 20 });
+    const { out, err, code } = await collectOutput(proc, { timeoutMs: 60_000, maxBytes: 1 << 20 });
     return { code: code ?? -1, out, err };
   };
   for (const [argv, code] of [

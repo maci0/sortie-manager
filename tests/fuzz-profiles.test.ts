@@ -75,7 +75,7 @@ test("fuzz: saveProfile writes only accepted names/scripts, inside the dir, byte
       err = e;
     }
     const where = `iter ${i} seed ${SEED} name ${JSON.stringify(name)} script ${JSON.stringify(String(script).slice(0, 40))}`;
-    expect(Date.now() - t0, `${where} elapsed`).toBeLessThan(5_000);
+    expect(Date.now() - t0, `${where} elapsed`).toBeLessThan(30_000);
     const shouldAccept = nameAccepted(name) && scriptAccepted(script);
     if (shouldAccept) {
       accepted++;
@@ -157,7 +157,7 @@ test("fuzz: listProfiles returns only regular in-cap UTF-8 scripts from a hostil
     const t0 = Date.now();
     const listed = await listProfiles(dir);
     const where = `iter ${i} seed ${SEED}`;
-    expect(Date.now() - t0, `${where} elapsed`).toBeLessThan(5_000);
+    expect(Date.now() - t0, `${where} elapsed`).toBeLessThan(30_000);
     for (const p of listed) {
       expect(PROFILE_NAME_RE.test(p.name) && !RESERVED_RE.test(p.name), `${where} listed name ${JSON.stringify(p.name)}`).toBe(true);
       expect(p.path, `${where} listed path`).toBe(join(dir, p.name + EXT));

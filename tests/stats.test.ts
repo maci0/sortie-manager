@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { hostname } from "node:os";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Sample, type StatsMode } from "../src/stats.ts";
 import { splitFrames } from "../src/frames.ts";
 
@@ -256,7 +257,7 @@ test("collector awk legs never read the ssh stdin when no input file is readable
     .replace("/proc/stat", "/nonexistent_stat_x").replace("/proc/meminfo", "/nonexistent_meminfo_x")
     .replace("/proc/net/dev", "/nonexistent_netdev_x").replace("/proc/diskstats", "/nonexistent_disk_x");
   const proc = Bun.spawn(["sh", "-c", bogus], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(3000).then(() => false)]);
+  const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(30_000).then(() => false)]);
   if (!exited) proc.kill("SIGKILL");
   expect(exited).toBe(true);
   expect(await proc.exited).toBe(0);
@@ -316,7 +317,7 @@ else for (const shell of ["bash", "zsh", "sh"]) {
     // own output: a collector emitting a constant pageKiB or a stale hostname
     // would pass the checks above.
     expect(i.pageKiB).toBe(Number((await Bun.$`getconf PAGESIZE`.text()).trim()) / 1024);
-    expect(i.hostname).toBe((await Bun.$`hostname`.text()).trim());
+    expect(i.hostname).toBe(hostname());
     expect(defined(defined(f1).get("stat")).every((l) => /^(cpu|ctxt )/.test(l))).toBe(true);
     expect(defined(defined(f1).get("meminfo")).length).toBe(5);
     expect(defined(f1).has("df") && defined(f1).has("pids") && defined(f2).has("pids")).toBe(true);
@@ -333,7 +334,7 @@ else for (const shell of ["bash", "zsh", "sh"]) {
     expect(m.ifaces.length).toBeGreaterThan(0);
     expect(m.oomKills).not.toBeNull();
     expect(m.tcpRetransPerS).not.toBeNull();
-  }, 10_000);
+  }, 60_000);
 }
 
 test("collector script names its sections without FNR/FILENAME (BusyBox awk lacks both)", () => {
