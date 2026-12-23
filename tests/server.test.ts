@@ -1089,7 +1089,8 @@ test("stopAll kills a probe still waiting on its machine", async () => {
     await expectReaped(pid);
     await pending;
   } finally {
-    if (existsSync(pidFile)) { try { process.kill(Number(readFileSync(pidFile, "utf8").trim()), "SIGKILL"); } catch { /* reaped */ } }
+    const left = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0;
+    if (left > 0) { try { process.kill(left, "SIGKILL"); } catch { /* reaped */ } }
     try { probeStop.stop(true); } catch { /* already stopped */ }
     rmSync(dir, { recursive: true, force: true });
   }
@@ -2063,7 +2064,7 @@ exec '${fake}' "$@"
   await probeRel.stop(true);
   const srv = startServer({ ...relCfg, port: relPort }, parseSchema(schemaDoc.data), token, new Registry());
   const obase = `http://127.0.0.1:${relPort}`;
-  const pids = () => existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim().split("\n").map(Number) : [];
+  const pids = () => existsSync(pidFile) ? readFileSync(pidFile, "utf8").split("\n").filter(Boolean).map(Number) : []; // an empty file is no pid, never 0
   const spawned = async (n: number) => {
     const deadline = Date.now() + 5_000;
     while (pids().length < n && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
