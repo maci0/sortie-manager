@@ -191,6 +191,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A queued launch shows what `sortie` warned about, in the provisioning queue and in the log. When GitHub refuses a deploy key, a Grok machine loses its access to the repository an hour after boot, and only a launch in a terminal said so (`src/server.ts`, `src/provisioning.ts`).
 - [Fixed] **Clone** of a machine that runs a script asks you to pick the script. sortie lists every script as `custom`, so the form said that "custom is no longer offered", or silently chose a saved script that happens to be named `custom`.
 - [Fixed] The **Checkout** of a session registered with `sortie session import` reads `n/a`. Such a session has no local path, and the value was empty.
+- [Fixed] After a launch failed with its terminal tab closed, **Launch** works again at once. The page never saw the exit code, kept its key and said to press **Launch**, and the server refused that key for ten minutes. `sortie`'s own failure (exit 1 to 127) now frees it; a client killed by a signal still holds it, since the machine may have started (`src/server.ts`).
+- [Internal] `make demo` lists all five processes of a machine. Four of them got a new start time with every sample, so the page took them for new ones and left them out (`scripts/demo-sortie`).
 
 ## [0.15.0] - 2026-12-23
 

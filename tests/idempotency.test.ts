@@ -420,9 +420,11 @@ const gateFile = join(import.meta.dir, "..", ".scratch", "test-components-gate")
 // Same gate for a launch: while this file exists the wrapper's run branch sleeps
 // after recording the start, holding the launch coalesce/dedup entry in flight.
 const launchGateFile = join(import.meta.dir, "..", ".scratch", "test-launch-gate");
+// While this file exists a launch ends with the exit code in it.
+const launchExitFile = join(import.meta.dir, "..", ".scratch", "test-launch-exit");
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
-await Bun.write(wrapper, `#!/usr/bin/env bash\nset -euo pipefail\nif [[ \${1:-} == -o && \${2:-} == json ]]; then shift 2; fi\ncase \${1:-} in\n  run|up) echo launch >> "${countFile}"; while [[ -e "${launchGateFile}" ]]; do sleep 0.05; done ;;\n  rm) echo rm >> "${rmFile}" ;;\n  pull) echo pull >> "${pullFile}"; while [[ -e "${launchGateFile}" ]]; do sleep 0.05; done ;;\n  prune) echo prune >> "${pruneFile}" ;;\n  ssh) for a in "$@"; do [[ $a == *"gauntlet update"* ]] && { echo update >> "${updateFile}"; while [[ -e "${gateFile}" ]]; do sleep 0.05; done; break; }; done; for a in "$@"; do case "$a" in *"kill 4242"*) echo kill >> "${killFile}";; esac; done ;;\nesac\nexec "${fake}" -o json "$@"\n`);
+await Bun.write(wrapper, `#!/usr/bin/env bash\nset -euo pipefail\nif [[ \${1:-} == -o && \${2:-} == json ]]; then shift 2; fi\ncase \${1:-} in\n  run|up) echo launch >> "${countFile}"; while [[ -e "${launchGateFile}" ]]; do sleep 0.05; done; if [[ -e "${launchExitFile}" ]]; then exit "$(< "${launchExitFile}")"; fi ;;\n  rm) echo rm >> "${rmFile}" ;;\n  pull) echo pull >> "${pullFile}"; while [[ -e "${launchGateFile}" ]]; do sleep 0.05; done ;;\n  prune) echo prune >> "${pruneFile}" ;;\n  ssh) for a in "$@"; do [[ $a == *"gauntlet update"* ]] && { echo update >> "${updateFile}"; while [[ -e "${gateFile}" ]]; do sleep 0.05; done; break; }; done; for a in "$@"; do case "$a" in *"kill 4242"*) echo kill >> "${killFile}";; esac; done ;;\nesac\nexec "${fake}" -o json "$@"\n`);
 chmodSync(wrapper, 0o755);
 const cfg: ServerConfig = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(import.meta.dir, "..", ".scratch", "test-idem-profiles") };
 const schemaDoc = await sortieJSON(cfg, ["schema"]);
@@ -445,6 +447,7 @@ afterAll(async () => {
   rmSync(killFile, { force: true });
   rmSync(gateFile, { force: true });
   rmSync(launchGateFile, { force: true });
+  rmSync(launchExitFile, { force: true });
 });
 const idemBase = `http://127.0.0.1:${port}`;
 const idemAuthed = { cookie: `sortie_manager=${token}`, origin: idemBase, "content-type": "application/json" };
@@ -557,6 +560,23 @@ test("/ws/launch under one idem key provisions once; other shells are untouched"
   await launchesEnded(2);
   expect(await wsOpen("")).toBe(true);
   await launchesEnded(3);
+});
+
+test("/ws/launch frees the key of a launch that sortie refused, so a page that lost its socket can launch again", async () => {
+  rmSync(countFile, { force: true });
+  const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
+  try {
+    // 1 to 127 is sortie's own answer; 143 is a client killed by a signal, which may have started the machine.
+    for (const [i, [code, retry]] of ([[1, ""], [127, ""], [143, "launch already in progress or completed under this idempotency-key"]] as const).entries()) {
+      writeFileSync(launchExitFile, String(code));
+      expect(await refusal(`/ws/launch?spec=${spec}&idem=ws-exit-${code}`)).toBe("");
+      await launchesEnded(2 * i + 1);
+      expect(await refusal(`/ws/launch?spec=${spec}&idem=ws-exit-${code}`), `exit ${code}`).toBe(retry);
+      await launchesEnded(retry ? 2 * i + 1 : 2 * i + 2);
+    }
+  } finally {
+    rmSync(launchExitFile, { force: true });
+  }
 });
 
 test("/ws/launch overlapping duplicates across keys or unkeyed provision once; a deliberate relaunch after exit runs again", async () => {

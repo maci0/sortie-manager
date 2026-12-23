@@ -2000,7 +2000,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // different key): the first provisions, a concurrent duplicate of the same spec is
           // refused before it can provision a second machine — the hash scope `Provisioning`
           // gives POST /launch. A keyed caller's key stays claimed for the dedup window after
-          // exit (re-stamped in the exited path), so its lost-socket retry under that key is
+          // exit 0 or a signal (re-stamped in the exited path), so its lost-socket retry under that key is
           // refused too; the hash guard frees at exit, so a later deliberate relaunch runs again.
           const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
           // Cross-transport guard: hashClaim (taken synchronously before reserveLaunch) already refused a concurrent HTTP job for this hash; re-checking the in-flight job needs no second claim.
@@ -2497,7 +2497,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // Refreshing the pair re-stamps the client key (the retained window) and the
             // hash guard in one stamp; the guard's twin entry is then freed so a later
             // deliberate relaunch runs again while the keyed retry still replays as a hit.
-            if (d.idempotencyKey) wsLaunches.refresh(d.idempotencyKey, d.claimToken);
+            // An exit of 1 to 127 is sortie's own answer that nothing stands: a page that lost
+            // its socket still holds this key, and its next Launch must run.
+            if (d.idempotencyKey && code > 0 && code < 128) wsLaunches.release(d.idempotencyKey, d.claimToken);
+            else if (d.idempotencyKey) wsLaunches.refresh(d.idempotencyKey, d.claimToken);
             if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
             if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
             // A keyed update's outcome replaces its client twin (like a guarded replay):

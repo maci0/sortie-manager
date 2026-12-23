@@ -10,7 +10,9 @@ import { expandSeparator } from "../src/argv.ts";
 import { CLI_HELP, installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/cli.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { parseSchema } from "../src/sortie.ts";
-import { collectOutput, GROUP_SPAWN } from "../src/spawn.ts";
+import { splitFrames } from "../src/frames.ts";
+import { collectOutput, GROUP_SPAWN, killGroup } from "../src/spawn.ts";
+import { collectorScript, parseSample, toMetrics } from "../src/stats.ts";
 
 const root = join(import.meta.dir, "..");
 const serverTs = join(root, "src", "server.ts");
@@ -605,6 +607,29 @@ test("demo-sortie answers with the fields and values real sortie prints", async 
     expect(s.machine).toBe(machine);
     expect(s.run, machine).toMatch(state);
     expect(s.machine_error === null, `${machine} names its cause only when unknown`).toBe(machine !== "unknown");
+  }
+});
+
+test("demo-sortie's processes keep their start time, so the page lists all five", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "demo-stream-"));
+  writeFileSync(join(dir, "sleep"), "#!/bin/sh\n", { mode: 0o755 }); // two frames without the wait between them
+  const proc = Bun.spawn([join(root, "scripts", "demo-sortie"), "ssh", "--", "20261101-090000", collectorScript(2)], {
+    stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, DEMO_NOW: "1796996400" }, ...GROUP_SPAWN,
+  });
+  try {
+    let text = "";
+    const decoder = new TextDecoder();
+    for await (const chunk of proc.stdout) {
+      text += decoder.decode(chunk, { stream: true });
+      if (splitFrames(text).frames.length > 2) break; // info, then two samples
+    }
+    const [, one, two] = splitFrames(text).frames;
+    const first = defined(parseSample(defined(one), null, 4));
+    expect(toMetrics(defined(parseSample(defined(two), first, 4)), first).top.map((p) => p.comm)).toEqual(["pytest", "cargo", "node", "gauntlet", "microagent"]);
+  } finally {
+    killGroup(proc);
+    await proc.exited;
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

@@ -2441,8 +2441,7 @@ async function launchOnce(f: HTMLFormElement) {
   if (code !== 0) {
     // No exit frame (null: the socket closed mid-launch) or a client killed by signal (128 and
     // up: the server's provisioning cap) may still have launched: keep the key so a resubmit
-    // cannot provision twice. Any other exit is sortie's own answer, and the server refuses its
-    // key for 10 minutes more, so the "try again" below needs a fresh one.
+    // cannot provision twice. Any other exit is sortie's own answer: the server frees the key too.
     const lost = code === null || code > 127;
     if (!lost) clearSubmitKey(launchSubmit, "launch");
     // The terminal tab already shows the launch output; name it here too, or a refused

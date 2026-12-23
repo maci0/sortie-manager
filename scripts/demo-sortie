@@ -263,7 +263,7 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
     # pid utime stime starttime rss comm: ticks rise by a share of the 2 s window (200 ticks per core)
     rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local pid_jitter=$((rnd_state % 20))
     printf '@@pids\n31201 %s 0 %s 98000 pytest\n31188 %s 0 %s 74000 cargo\n30770 %s 0 %s 189000 node\n7191 %s 0 0 16000 gauntlet\n30912 %s 0 %s 33000 microagent\n' \
-      $((t * 95 + pid_jitter)) $(((5400 + t - 40) * 100)) $((t * 88)) $(((5400 + t - 52) * 100)) $((t * 61)) $(((5400 + t - 95) * 100)) $((t * 3 / 2)) $((t * 4 / 5)) $(((5400 + t - 130) * 100))
+      $((t * 95 + pid_jitter)) $(((5400 - 40) * 100)) $((t * 88)) $(((5400 - 52) * 100)) $((t * 61)) $(((5400 - 95) * 100)) $((t * 3 / 2)) $((t * 4 / 5)) $(((5400 - 130) * 100))
     echo @@end
     t=$((t + 2))
     sleep 2
