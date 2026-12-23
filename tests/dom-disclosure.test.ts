@@ -6,7 +6,8 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { disclosure } from "../web/disclosure.ts";
-import { el, keepFocus, keepItems, svg, withRestoredFocus } from "../web/dom.ts";
+import { el, keepFocus, keepItems, refocus, svg, withRestoredFocus } from "../web/dom.ts";
+import { type FakeElement, installDom } from "./fixtures/fake-dom.ts";
 
 type FakeEl = {
   tag: string;
@@ -203,4 +204,53 @@ test("a disabled control gets focus back once enabled, unless focus moved on", a
       else Reflect.deleteProperty(globalThis, n);
     });
   }
+});
+
+test("a dialog hands focus back to the control a poll rebuilt behind it, and only to that one", async () => {
+  const dom = installDom();
+  try {
+    const { document } = dom;
+    const row = (key: string) => {
+      const b = document.createElement("button");
+      b.dataset.focusKey = key;
+      return b;
+    };
+    const table = document.createElement("div");
+    const dialog = document.createElement("dialog");
+    const cancel = document.createElement("button");
+    dialog.append(cancel);
+    document.body.append(table, dialog);
+    const ask = (key: string) => {
+      table.replaceChildren(row("end-1"), row(key));
+      table.querySelector(`[data-focus-key="${key}"]`)?.focus();
+      return withRestoredFocus(dialog as unknown as HTMLDialogElement, () => { dialog.showModal(); cancel.focus(); });
+    };
+    await ask("end-7");
+    const rebuilt = row("end-7");
+    table.replaceChildren(row("end-1"), rebuilt);
+    dialog.close();
+    expect(document.activeElement).toBe(rebuilt);
+    // Its process is gone: no other button may take the focus, or Enter would end the wrong one.
+    await ask("end-7");
+    table.replaceChildren(row("end-1"));
+    dialog.close();
+    expect(document.activeElement).toBe(document.body);
+  } finally { dom.restore(); }
+});
+
+test("refocus returns to a control that was put back even when it has no focus key", () => {
+  const dom = installDom();
+  try {
+    const { document } = dom;
+    const [page, card, open] = ["div", "section", "button"].map((tag) => document.createElement(tag)) as [FakeElement, FakeElement, FakeElement];
+    card.append(open);
+    page.append(card);
+    document.body.append(page);
+    open.focus();
+    page.replaceChildren();
+    page.append(card);
+    expect(document.activeElement).toBe(document.body);
+    refocus(open as unknown as HTMLElement, page as unknown as HTMLElement);
+    expect(document.activeElement).toBe(open);
+  } finally { dom.restore(); }
 });

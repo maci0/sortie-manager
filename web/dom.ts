@@ -62,6 +62,17 @@ export function meter(fraction: number): HTMLElement {
   return share(f, f > 0.9 ? "failed" : f > 0.75 ? "caution" : "");
 }
 
+/**
+ * Hands focus back to `before` after a rebuild detached it (WCAG 2.4.3): to the element itself when it
+ * was put back, else to the control in `container` with its focus key. Never scrolls: the user may have
+ * scrolled away from it.
+ */
+export function refocus(before: HTMLElement | null, container: ParentNode): void {
+  if (!before || before === document.activeElement) return;
+  const key = before.isConnected ? null : before.getAttribute("data-focus-key");
+  (key ? container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`) : before)?.focus({ preventScroll: true });
+}
+
 /** The control that held focus when it was disabled, or that opened a dialog and is disabled as it closes. */
 let parked: Element | undefined;
 /** Disabling the focused control drops keyboard focus to body (WCAG 2.4.3): hand it back once the control is enabled, unless focus moved on. */
@@ -83,6 +94,7 @@ export function keepFocus(): void {
  * Runs `fn` (which opens `dialog` via showModal) and restores focus to the opener on
  * close (WCAG 2.4.3). Native showModal only auto-restores when opened synchronously
  * from the opener's handler; lazy-loaded panels open after awaits, stranding focus.
+ * A poll that rebuilt the opener meanwhile left its successor under the same focus key.
  * Restores only when focus is inside the closing dialog or nowhere; focus moved
  * deliberately elsewhere while open stays put.
  */
@@ -92,12 +104,12 @@ export async function withRestoredFocus<T>(dialog: HTMLDialogElement, fn: () => 
   // after the await would miss the close event entirely.
   const restore = () => {
     const active = document.activeElement;
-    if (opener?.isConnected && (!active || active === document.body || dialog.contains(active))) {
+    if (opener && (!active || active === document.body || dialog.contains(active))) {
       if ((opener as HTMLButtonElement).disabled) {
         parked = opener;
         (active as HTMLElement | null)?.blur(); // still the closed dialog's button until the next frame
       }
-      opener.focus({ preventScroll: true });
+      refocus(opener, document);
     }
   };
   dialog.addEventListener("close", restore, { once: true });

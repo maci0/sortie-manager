@@ -106,6 +106,14 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Keys, clicks and pointer moves reach a remote desktop at once while the page is still receiving a large screen update. On a slow connection they waited until the update had arrived.
 - [Fixed] On machines without bash, a remote desktop keeps working after a paste of several megabytes that the VNC server takes more than half a second to read. The rest of the paste was lost and the session ended or ignored all further input.
 - [Internal] A result field whose name carries color codes keeps its value on the Result card unless the name is a credential's, and `termStall` loses the socket-pause argument that no caller uses.
+- [Internal] The launch form no longer carries its own check of invalid fields, which could never run: the browser stops such a launch, focuses the field and says what is wrong (`web/app.ts`).
+- [Fixed] A machine launched in a terminal tab is picked and attached to even when the 15-second fleet refresh, or a return to the tab, falls in the moment the page looks for it. Nothing was picked and nothing was said (`web/app.ts`).
+- [Fixed] A launch form closed before launching reopens with the backend and profile you had chosen. They fell back to those of the last launch, or `grok` and `gauntlet`, while the other fields came back (`web/app.ts`).
+- [Fixed] The profile cards of an open machine keep their scroll position and keyboard focus when they refresh every 30 seconds. A run log jumped back to its first line, and focus on a commit was pulled back from a field you had moved to while a slow probe ran (`web/app.ts`).
+- [Fixed] Keyboard focus is no longer lost when the page refreshes behind a dialog: declining **End process**, or closing **Launch** opened from an empty list, returns to that button. **Clear filters** and the **Open desktop** buttons keep focus over a refresh, and saving a preset returns to **Save as preset** (`web/app.ts`, `web/dom.ts`).
+- [Fixed] Clicking a fleet change that names the machine already open leaves it open; it closed the machine. Keyboard focus stays on its entry when another change arrives (`web/app.ts`, `web/alerts.ts`).
+- [Fixed] Saving a profile again after deleting it writes the file, and deleting it again after saving removes it, even when the first answer was lost. Within ten minutes the server repeated the old answer instead, and the page said it was saved or deleted (`web/app.ts`).
+- [Fixed] A failure you did not ask for no longer replaces the line of an action. When a machine's status could not be read, "Releasing storefront…" or "Pulled 3 refs" turned into that error; it now shows as a toast while the line is in use, and so does a lost GPU. If part of the page had failed to load, a finished release read "Could not complete the action". A slow status answer also no longer overwrites a newer one (`web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 

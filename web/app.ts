@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -327,6 +327,12 @@ function setStatus(id: string, text: string, tone: "" | "good" | "bad" = "") {
   s.textContent = text;
 }
 
+/** A failure no click asked for. It goes to a toast while the line holds an action's message, which may still be running. */
+function report(text: string) {
+  if ($("action-status").textContent) activity.toast(text, "caution");
+  else setStatus("action-status", text, "bad");
+}
+
 /**
  * Set by boot's meta fetch; `undefined` until it lands. Fleet rendering reads it
  * only for the version suffix, so boot fetches meta and sessions in parallel
@@ -427,7 +433,7 @@ async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: n
   } catch (e) {
     if (gen !== graphicsGen) return;
     console.warn("sortie-manager: plain graphics failed to load, topology unavailable", e);
-    setStatus("action-status", "Plain graphics failed to load, so the topology map is unavailable. Reload the page to try again.", "bad");
+    report("Plain graphics failed to load, so the topology map is unavailable. Reload the page to try again.");
     return;
   }
   if (gen !== graphicsGen) return;
@@ -507,7 +513,7 @@ async function mountGraphics() {
       if (gen !== graphicsGen) return; // a newer mount owns the hosts now
       const lost = () => {
         storeSet(MODE_KEY, "potato");
-        setStatus("action-status", "GPU lost. Using plain graphics.", "bad");
+        report("GPU lost. Using plain graphics.");
         syncModeRadios();
         void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
       };
@@ -604,7 +610,7 @@ function drawTopology() {
   );
   void guard(lanesPromise.then((lanes) => {
     if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology, items.length ? "" : emptyFleetText());
-  }), "action-status");
+  }), "action-status", true);
   topo?.render(g, layoutOf(g, host.clientWidth, host.clientHeight));
 }
 
@@ -773,6 +779,8 @@ function groupOf(i: Item): string {
 
 /** Bumped per poll: a slow earlier `sessions`/`gauntlet` answer must not overwrite a newer one once it lands. */
 let fleetGen = 0;
+/** Poll whose answer is on screen. An older one still paints until a newer one lands: a launch looks for its machine in its own answer. */
+let fleetShown = 0;
 let gauntletGen = 0;
 /** Set when boot's meta fetch fails: the startup-failed line owns #fleet-count, so fleet polls stop writing it. */
 let bootFailed = false;
@@ -792,7 +800,8 @@ async function refreshFleet(withStats = false) {
     // below, and announce "0 machines" for a server that answered garbage.
     if (!Array.isArray(body.items)) throw new ApiError("sessions: response has no items array", "protocol");
     const fresh = body.items;
-    if (gen !== fleetGen) return;
+    if (gen < fleetShown) return;
+    fleetShown = gen;
     was = current(); // read as the answer lands: the pick may have moved since the request
     items = fresh;
     // NFC-folded (see `queried`): one option per profile, not per spelling.
@@ -1028,11 +1037,12 @@ function renderDashboard() {
   box.hidden = selected !== null || items.length === 0;
   if (box.hidden || !view.value) stopWorkload();
   if (box.hidden) return hideWall();
-  return guard(insightsModule().then(paintDashboard), "action-status");
+  return guard(insightsModule().then(paintDashboard), "action-status", true);
 }
 
 function emptyDashboard(): HTMLElement {
   const clear = el("button", { type: "button", className: "mini" }, "Clear filters");
+  clear.dataset.focusKey = "clear-filters";
   clear.addEventListener("click", clearFilters);
   return el("p", { className: "hint" }, "No machines match the current filter, profile view or state. ", clear);
 }
@@ -1251,11 +1261,11 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
         const relPayload = "{}";
         await api(`sessions/${encodeURIComponent(i.id)}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
         clearSubmitKey(releaseSubmits, i.id);
-      } else if (verb === "pull") {
+      } else {
         const pullPayload = "{}";
         await api(`sessions/${encodeURIComponent(i.id)}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
         clearSubmitKey(pullSubmits, i.id);
-      } else await api(`sessions/${encodeURIComponent(i.id)}/${verb}`, { method: "POST", body: "{}" });
+      }
       done++;
       if (verb === "update") doneNames.push(shortName(i));
       if (verb === "release") checked.delete(i.id);
@@ -1492,14 +1502,18 @@ function renderFacts(status?: Status) {
   );
 }
 
+/** Bumped per status read: a slow earlier one must not overwrite a newer answer. */
+let statusGen = 0;
+
 function readStatus(id: string) {
+  const gen = ++statusGen;
   void api<Status>(`sessions/${encodeURIComponent(id)}`).then(
     (s) => {
-      if (id !== selected) return;
+      if (id !== selected || gen !== statusGen) return;
       lastStatus = s;
       renderFacts(s);
     },
-    (e: Error) => id === selected && setStatus("action-status", `Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`, "bad"),
+    (e: Error) => id === selected && gen === statusGen && report(`Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`),
   );
 }
 
@@ -1731,14 +1745,6 @@ function endButton(pid: number, started: number, comm: string): HTMLElement {
   return b;
 }
 
-/** Focused element detached by a rebuild below: restored by identity after, so a telemetry tick never drops keyboard focus to body (WCAG 2.4.3). Never scrolls: the user may have scrolled away from it. */
-function refocus(before: HTMLElement | null, container: HTMLElement): void {
-  if (!before || before === document.activeElement) return;
-  const key = before.getAttribute("data-focus-key");
-  if (!key) return;
-  container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
-}
-
 function renderMetrics(m: Metrics, counted = false) {
   if (!telemetry || !telemetryView || !telemetryMod) {
     if (!counted) {
@@ -1844,7 +1850,6 @@ let paseo: ReturnType<typeof import("./paseo.ts").mountPaseo> | undefined;
 
 async function probe(id: string, profile: string) {
   const gen = ++probeGen;
-  const probeFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const box = $("profile-cards");
   const picked = items.find((i) => i.id === id);
   if (profile !== "paseo" && picked && picked.machine !== "running" && id === selected) {
@@ -1867,6 +1872,10 @@ async function probe(id: string, profile: string) {
       ({ cards } = await api<{ cards: Card[] }>(`sessions/${encodeURIComponent(id)}/probe?profile=${encodeURIComponent(profile)}`));
     }
     if (id !== selected || gen !== probeGen) return;
+    // Read as the answer lands, not at the ask: focus and scroll may have moved in between.
+    const probeFocus = document.activeElement as HTMLElement | null;
+    const keyed = () => [...box.querySelectorAll<HTMLElement>("[data-focus-key]")];
+    const places = new Map(keyed().map((e) => [e.dataset.focusKey, [e.scrollTop, e.scrollLeft] as const]));
     box.replaceChildren(
       ...(cards.length
         ? cards.map((c) => {
@@ -1877,7 +1886,11 @@ async function probe(id: string, profile: string) {
             // `dir="auto"` lets the browser pick direction per passage; `lang="und"`
             // marks the language undetermined rather than falsely English.
             if (c.kind === "kv") card.append(el("dl", { className: "facts" }, ...c.rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", { lang: "und", dir: "auto" }, v)])));
-            if (c.kind === "lines") card.append(linesBody(c.lines));
+            if (c.kind === "lines") {
+              const body = linesBody(c.lines);
+              body.dataset.focusKey = `lines:${c.title}`;
+              card.append(body);
+            }
             if (c.kind === "progress") {
               const bar = el("div", { className: "progress", role: "progressbar" });
               bar.setAttribute("aria-valuemin", "0");
@@ -1895,6 +1908,7 @@ async function probe(id: string, profile: string) {
           })
         : [el("p", { className: "hint" }, "This profile has nothing to show beyond telemetry. Open a shell to look around, or check its logs for output.")]),
     );
+    for (const e of keyed()) [e.scrollTop, e.scrollLeft] = places.get(e.dataset.focusKey) ?? [0, 0];
     refocus(probeFocus, box);
   } catch (e) {
     if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `Could not read the ${profile} profile: ${errMessage(e)}. It retries automatically; pick the machine again to retry now.`));
@@ -2219,7 +2233,7 @@ const LAUNCH_DRAFT_FIELDS = ["dir", "host", "provider", "name", "labels", "rende
 function storeLaunchDraft(): void {
   const f = $<HTMLFormElement>("launch-form");
   const d: Record<string, string> = {};
-  for (const k of LAUNCH_DRAFT_FIELDS) d[k] = (f.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null)?.value ?? "";
+  for (const k of ["backend", "profile", ...LAUNCH_DRAFT_FIELDS]) d[k] = (f.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null)?.value ?? "";
   storeSet(LAUNCH_DRAFT_KEY, JSON.stringify(d));
 }
 
@@ -2245,9 +2259,17 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
     // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
     console.warn("sortie-manager: invalid launch choices", e);
   }
+  // A draft from a previous close reopens verbatim; the remembered last launch fills only what the draft leaves empty.
+  let draft: Record<string, string> = {};
+  try {
+    const parsedDraft: unknown = JSON.parse(storeGet(LAUNCH_DRAFT_KEY) ?? "{}");
+    if (typeof parsedDraft === "object" && parsedDraft !== null) draft = parsedDraft as Record<string, string>;
+  } catch (e) {
+    console.warn("sortie-manager: invalid launch draft", e);
+  }
   if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad"); return false; }
-  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
-  fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
+  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, draft.backend || last.backend, "grok"));
+  fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), draft.profile || last.profile, "gauntlet"));
   const rdvSel = document.getElementById("launch-rendezvous") as HTMLSelectElement | null;
   if (rdvSel && meta.rendezvous?.length) {
     fillSelect(rdvSel, [["", "Default"], ...meta.rendezvous.map((v) => [v, v] as [string, string])], "");
@@ -2257,14 +2279,6 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   // The budget setup creates the TTL input, so it runs before the draft fill below can
   // restore a saved lifetime into it (and must not clear a restored value).
   launchPresets.setupLaunchBudget(form, meta, syncLaunchCount);
-  // A draft from a previous close reopens verbatim; the remembered last launch fills only what the draft leaves empty.
-  let draft: Record<string, string> = {};
-  try {
-    const parsedDraft: unknown = JSON.parse(storeGet(LAUNCH_DRAFT_KEY) ?? "{}");
-    if (typeof parsedDraft === "object" && parsedDraft !== null) draft = parsedDraft as Record<string, string>;
-  } catch (e) {
-    console.warn("sortie-manager: invalid launch draft", e);
-  }
   for (const k of LAUNCH_DRAFT_FIELDS) {
     const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!input) continue;
@@ -2327,7 +2341,7 @@ const pullSubmits = new Map<string, { key: string; payload: string }>();
 const pruneSubmits = new Map<string, { key: string; payload: string }>();
 // Nomad scopes are `nomad:<job>:<action>`: no session id, so never in a map a fleet poll prunes.
 const nomadSubmits = new Map<string, { key: string; payload: string }>();
-// Profile scopes are `profile-put:<name>` / `profile-delete:<name>`.
+// Profile scopes are names. A save and a delete share one, so either drops a lost answer's key of the other: the server would replay it.
 const profileSubmits = new Map<string, { key: string; payload: string }>();
 
 /** Production submit-key mint (see `submitKey`). */
@@ -2549,6 +2563,7 @@ function savePresetAs() {
   if (ids.length) nameEl.setAttribute("aria-describedby", ids.join(" "));
   else nameEl.removeAttribute("aria-describedby");
   fillPresets(name);
+  $("preset-save").focus(); // fillPresets hid the name row that held it
   setStatus("launch-status", `Saved preset ${name}`, "good");
 }
 
@@ -2787,14 +2802,14 @@ async function saveProfile(remove: boolean) {
       }
       if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); setStatus("profile-status", `Delete cancelled. The profile ${name} is kept. Press Delete profile to delete it.`); return; }
       const delPayload = "{}";
-      await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "idempotency-key": submitKey(profileSubmits, `profile-delete:${name}`, delPayload) }, body: delPayload });
-      clearSubmitKey(profileSubmits, `profile-delete:${name}`);
+      await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "idempotency-key": submitKey(profileSubmits, name, delPayload) }, body: delPayload });
+      clearSubmitKey(profileSubmits, name);
       setStatus("profile-status", `Deleted ${name}`, "good");
       profileLoaded = null;
     } else {
       const putPayload = JSON.stringify({ script });
-      const p = await api<Custom>(`profiles/${encodeURIComponent(name)}`, { method: "PUT", headers: { "idempotency-key": submitKey(profileSubmits, `profile-put:${name}`, putPayload) }, body: putPayload });
-      clearSubmitKey(profileSubmits, `profile-put:${name}`);
+      const p = await api<Custom>(`profiles/${encodeURIComponent(name)}`, { method: "PUT", headers: { "idempotency-key": submitKey(profileSubmits, name, putPayload) }, body: putPayload });
+      clearSubmitKey(profileSubmits, name);
       setStatus("profile-status", `Saved ${p.path}`, "good");
       profileLoaded = { name: p.name, script: p.script };
       nameEl.removeAttribute("aria-invalid");
@@ -2803,7 +2818,7 @@ async function saveProfile(remove: boolean) {
   } catch (e) {
     // A lost response keeps its key, so the retry replays instead of re-trashing
     // (save) or re-deleting (delete) past the restore point.
-    releaseSubmitKey(profileSubmits, remove ? `profile-delete:${name}` : `profile-put:${name}`, e);
+    releaseSubmitKey(profileSubmits, name, e);
     setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile: ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
     // Validation-style failures name the field: mark it invalid and move focus there (WCAG 3.3.1, 3.3.3).
     // Delete: focus was on the clicked Delete button, which the catch re-enables
@@ -2879,7 +2894,7 @@ async function boot() {
   logDetails.addEventListener("toggle", loadOperations);
   timelineDetails.addEventListener("toggle", loadOperations);
   // Activity stamps read the same server-anchored instant as `since` ages: the browser wall clock alone would stamp a fleet event by its skew (see ServerClock).
-  activity = new Activity(select, () => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers);
+  activity = new Activity((id) => { if (id !== selected) select(id); }, () => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers);
   // Meta and the fleet fetch in parallel: the head preloads both, but boot used to await meta before
   // the first sessions poll below, waterfalling the fleet behind a response it does not need.
   // Fleet rendering tolerates meta unset (version suffix omitted until it lands); dialogs that
@@ -3111,6 +3126,7 @@ async function boot() {
     }
     row.hidden = false;
     const input = $<HTMLInputElement>("preset-name");
+    input.removeAttribute("aria-invalid"); // left by a refused name from last time
     input.value = $<HTMLSelectElement>("launch-preset").value;
     input.focus();
   });
@@ -3144,35 +3160,6 @@ async function boot() {
   $<HTMLFormElement>("launch-form").addEventListener("submit", (e) => {
     const f = e.target as HTMLFormElement;
     if ((e.submitter as HTMLButtonElement | null)?.value !== "launch") return;
-    // Native validation (required, count range) cannot see a field syncLaunchFields
-    // hid: an off-screen required-message strands a keyboard/SR user (WCAG 3.3.1).
-    // Name the first invalid visible field in the status line and move focus there.
-    const invalid = [...f.elements].filter((el): el is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement => el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement).filter((el) => !el.disabled && !el.closest("[hidden]") && !el.checkValidity());
-    if (invalid.length) {
-      e.preventDefault();
-      const first = defined(invalid[0]);
-      const label = (first.closest("label")?.textContent?.replace(/\s+/g, " ").trim().split(/\s{2,}/)[0] ?? "").trim() || first.name || first.id || "a field";
-      const why = first.validity.valueMissing ? "is required"
-        : first instanceof HTMLInputElement && first.type === "number" && first.validity.badInput ? "needs a whole number"
-        : first.validity.rangeOverflow ? `must be at most ${first instanceof HTMLInputElement ? first.max || "the maximum" : "the maximum"}`
-        : first.validity.rangeUnderflow ? `must be at least ${first instanceof HTMLInputElement ? first.min || "the minimum" : "the minimum"}`
-        : "is not valid yet";
-      setStatus("launch-status", `${label} ${why}. Fix it, then launch again.`, "bad");
-      first.setAttribute("aria-invalid", "true");
-      // describeByStatus preserves the static hint (launch-dir-hint/count-hint) beside the error (WCAG 1.3.1);
-      // the naive join duplicated launch-status on a repeat submit, which AT read twice.
-      describeByStatus(first, "launch-status");
-      first.focus();
-      return;
-    }
-    // Clear the previous submit's error marking with launch-status removed, static hint kept (WCAG 3.3.1):
-    // a fixed field otherwise still announced invalid with a stale error description.
-    for (const el of f.querySelectorAll("[aria-invalid]")) {
-      el.removeAttribute("aria-invalid");
-      const ids = (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "launch-status");
-      if (ids.length) el.setAttribute("aria-describedby", ids.join(" "));
-      else el.removeAttribute("aria-describedby");
-    }
     void guard(launch(f), "launch-status");
   });
   $("open-profiles").addEventListener("click", (e) => void guard(openProfiles(false, e.currentTarget as HTMLElement), "action-status"));
@@ -3297,8 +3284,8 @@ async function boot() {
   });
 }
 
-/** Event-handler promises: a rejection they do not handle themselves is shown, not dropped as an unhandled rejection. */
-async function guard(p: Promise<unknown>, statusId?: string) {
+/** Event-handler promises: a rejection they do not handle themselves is shown, not dropped as an unhandled rejection. A `background` one runs at every redraw and leaves a line in use alone. */
+async function guard(p: Promise<unknown>, statusId?: string, background = false) {
   try {
     await p;
   } catch (e) {
@@ -3310,7 +3297,7 @@ async function guard(p: Promise<unknown>, statusId?: string) {
       announceDoctor.textContent = `Could not load preflight: ${errMessage(e)}. Press Run checks to try again.`;
       $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, `Could not load preflight: ${errMessage(e)}.`));
     }
-    else if (statusId) setStatus(statusId, `Could not complete the action: ${errMessage(e)}. Check the connection, then try again.`, "bad");
+    else if (statusId && !(background && $(statusId).textContent)) setStatus(statusId, `Could not complete the action: ${errMessage(e)}. Check the connection, then try again.`, "bad");
   }
 }
 

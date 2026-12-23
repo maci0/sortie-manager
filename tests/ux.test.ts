@@ -39,7 +39,9 @@ test("boot fetches meta in parallel with the first fleet paint, not before it", 
   // behind a response only dialogs and the version suffix need.
   expect(boot).toContain("const metaReady = (async");
   expect(boot.indexOf("bootMeta = metaReady")).toBeGreaterThan(boot.indexOf("const metaReady = (async"));
-  expect(boot.indexOf("await refreshFleet()")).toBeLessThan(boot.indexOf("await metaReady"));
+  const firstRead = boot.indexOf("const fleetReady = refreshFleet();");
+  expect(firstRead).toBeGreaterThan(-1);
+  expect(firstRead).toBeLessThan(boot.indexOf("await metaReady"));
   expect(app).toContain('${meta ? ` · v${meta.version}` : ""}`');
 });
 
@@ -227,9 +229,13 @@ test("a stopped Paseo machine names why the forward is unavailable", () => {
   expect(paseoWeb).not.toContain("connectBtn.title");
 });
 
-test("launch validation names the on-screen label, not the field key", () => {
-  const submit = app.slice(app.indexOf('addEventListener("submit"'));
-  expect(submit).toContain('closest("label")');
+test("the browser itself stops a launch with an invalid field, on the field", () => {
+  // It never fires `submit` for one, so a check in the submit handler is dead code. Behaviour: `races` in tests/browser/run.py.
+  expect(html).toContain('<form method="dialog" id="launch-form">');
+  expect(html).toContain('<button type="submit" value="launch" class="primary" id="launch-go">');
+  const submit = app.slice(app.indexOf('$<HTMLFormElement>("launch-form").addEventListener("submit"'), app.indexOf('$("open-profiles").addEventListener'));
+  expect(submit).toContain('launch(f)');
+  expect(submit).not.toContain("checkValidity");
   expect(app).not.toContain("Check “" + "$" + "{id}” before launching");
 });
 
@@ -905,9 +911,11 @@ test("an action that ends after the pick moved names its machine and leaves the 
   expect(act).toContain("`Pulled ${r.refs.length} refs from ${shortName(i)}: ");
   expect(act.slice(act.indexOf('case "pull": {'), act.indexOf('case "release"'))).not.toContain("if (selected === i.id) setStatus(");
   expect(fnBody("async function endProcess(")).toContain("`Sent SIGTERM to ${comm} (pid ${pid}) on ${shortName(i)}`");
+  // An answer older than one already shown is dropped, one merely overtaken by a newer question is not:
+  // a launch picks its machine out of its own list, and a poll starting meanwhile used to discard it.
   // The toast for a machine that left names the pick as the answer lands, not as the request went out.
   const refresh = fnBody("async function refreshFleet(");
-  expect(refresh.indexOf("was = current()")).toBeGreaterThan(refresh.indexOf("if (gen !== fleetGen) return;"));
+  expect(refresh.indexOf("was = current()")).toBeGreaterThan(refresh.indexOf("if (gen < fleetShown) return;"));
   expect(refresh.indexOf("was = current()")).toBeLessThan(refresh.indexOf("items = fresh;"));
 });
 
@@ -983,7 +991,7 @@ test("a dashboard rebuild restores focus after the wall card is back, and no reb
   expect(paint.indexOf("if (document.activeElement === document.body) refocus(dashFocus, box);")).toBeGreaterThan(paint.indexOf("box.append(wall);"));
   // The wall loader answers with a card on failure too, so focus comes back without the chunk.
   expect(fnBody("async function wallCardDeps(")).toContain("return card;");
-  expect(fnBody("function refocus(")).toContain("?.focus({ preventScroll: true });");
+  expect(readFileSync("web/dom.ts", "utf8")).not.toMatch(/\.focus\(\)/);
 });
 
 test("the text filter finds a machine without a repository under the name its group shows", () => {
@@ -995,4 +1003,47 @@ test("the text filter finds a machine without a repository under the name its gr
 test("a map that takes over from the interim one draws the keyboard outline", () => {
   const publish = fnBody("function publishViews(");
   expect(publish.indexOf("topo?.onFocus?.(topoFocus);")).toBeGreaterThan(publish.indexOf("drawTopology();"));
+});
+
+test("a probe keeps the reader's place in the profile cards and leaves focus that moved on alone", () => {
+  const probe = fnBody("async function probe(");
+  // Focus is read once the answer is in: read at the ask, a slow probe pulled it back from wherever it went.
+  const landed = probe.lastIndexOf("if (id !== selected || gen !== probeGen) return;");
+  expect(landed).toBeGreaterThan(-1);
+  expect(probe.match(/activeElement/g)).toHaveLength(1);
+  expect(probe.indexOf("activeElement")).toBeGreaterThan(landed);
+  expect(probe).toContain("body.dataset.focusKey = `lines:${c.title}`;");
+  expect(probe.indexOf("places.get(e.dataset.focusKey)")).toBeGreaterThan(probe.indexOf("const places = new Map("));
+});
+
+test("a closed launch form reopens with its backend and profile", () => {
+  expect(fnBody("function storeLaunchDraft(")).toContain('["backend", "profile", ...LAUNCH_DRAFT_FIELDS]');
+  const open = fnBody("async function openLaunch(");
+  expect(open).toContain('draft.backend || last.backend, "grok"');
+  expect(open).toContain('draft.profile || last.profile, "gauntlet"');
+});
+
+test("saving a preset hands focus back to the button that opened its name field", () => {
+  const save = fnBody("function savePresetAs(");
+  expect(save.indexOf('$("preset-save").focus();')).toBeGreaterThan(save.indexOf("fillPresets(name);"));
+});
+
+test("Clear filters keeps focus across a dashboard rebuild", () => {
+  expect(fnBody("function emptyDashboard(")).toContain('clear.dataset.focusKey = "clear-filters";');
+});
+
+test("what no click asked for never replaces the line of an action", () => {
+  // A status read that failed late put its error over "Releasing storefront…" and over the result of a pull.
+  expect(fnBody("function report(")).toContain('if ($("action-status").textContent) activity.toast(text, "caution");');
+  const read = fnBody("function readStatus(");
+  expect(read).toContain("report(`Could not read this machine's status: ");
+  expect(read).not.toContain("setStatus(");
+  // Two reads of one machine overlap when its state changes: the older answer must not win.
+  expect(read.match(/gen (!==|===) statusGen/g)).toHaveLength(2);
+  expect(app).toContain('report("GPU lost. Using plain graphics.")');
+  expect(app).toContain('report("Plain graphics failed to load, ');
+  // Every redraw retries these two chunks, so their failure would come back over the line at each poll.
+  expect(fnBody("function drawTopology(")).toContain('}), "action-status", true);');
+  expect(fnBody("function renderDashboard(")).toContain('"action-status", true);');
+  expect(fnBody("async function guard(")).toContain("else if (statusId && !(background && $(statusId).textContent)) setStatus(");
 });

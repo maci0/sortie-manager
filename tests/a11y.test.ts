@@ -81,7 +81,6 @@ test("a11y round 2: dashboard headings, canvas hides, bulk busy, terminal exit",
 });
 
 test("rebuilt panels restore detached focus by data-focus-key", () => {
-  expect(app).toContain("function refocus(");
   expect(app).toContain("refocus(statsFocus");
   expect(app).toContain("refocus(probeFocus");
   expect(app).toContain("refocus(dashFocus");
@@ -136,10 +135,8 @@ test("doctor and profile errors re-announce and mark the field invalid", () => {
   expect(doctor).toContain('announce.textContent = "";');
   expect(app).toContain('nameEl.setAttribute("aria-invalid", "true")');
   expect(app).toContain('describeByStatus(nameEl, "profile-status")');
-  // Launch errors tie the status text to the field without clobbering an existing hint (WCAG 3.3.1).
-  expect(app).toContain('describeByStatus(first, "launch-status")');
-  expect(app).not.toContain('first.setAttribute("aria-describedby", [first.getAttribute("aria-describedby")');
-  expect(app).toContain('"launch-status"');
+  // A refused preset name ties the status text to the field without clobbering an existing hint (WCAG 3.3.1).
+  expect(app).toContain('describeByStatus(nameEl, "launch-status")');
 });
 
 test("pane splitters expose value text and large-step keys (WCAG 4.1.2)", () => {
@@ -516,7 +513,7 @@ test("a11y round 13: required marked in text, invalid marked on the field, progr
   expect(html).toContain('name="dir" required aria-describedby="launch-dir-hint"');
   expect(html).toContain('Required. Machines: 1 to 20.');
   // Invalid fields carry a structural mark (WCAG 1.4.1/3.3.1), not colour alone: the
-  // submit handler already sets aria-invalid + describedby; the ring makes it visible.
+  // save handlers already set aria-invalid + describedby; the ring makes it visible.
   expect(css).toContain('[aria-invalid="true"] { border-color: var(--red);');
   expect(css).toContain(".required-marker { color: var(--red);");
   // Profile progress bars spell "done of total" like the bulk meter (WCAG 4.1.2).
@@ -616,7 +613,7 @@ test("a11y round 16: scroll regions focusable, actions skip link, hint kept on e
   expect(app).not.toContain('title: "Show this commit');
 });
 
-test("a11y round 17: launch error clears with hint kept, paseo error announced, end-process title removed", () => {
+test("a11y round 17: preset name error clears with other hints kept, paseo error announced, end-process title removed", () => {
   const paseo = readFileSync("web/paseo.ts", "utf8");
   expect(paseo).not.toContain("input.reportValidity()");
   expect(paseo).toContain('input.setAttribute("aria-invalid", "true")');

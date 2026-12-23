@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { describe, diffFleet, needsAttention, toastLines, type FleetEntry, troubles } from "../web/alerts.ts";
+import { Activity, describe, diffFleet, needsAttention, toastLines, type FleetEntry, troubles } from "../web/alerts.ts";
+import { installDom } from "./fixtures/fake-dom.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 const m = (id: string, machine: string): FleetEntry => ({ id, name: `repo-${id}`, machine });
 
@@ -119,7 +121,7 @@ test("activity stamps come from the injected (server-anchored) clock, not the br
   expect(alerts).toContain("const at = dateOf(this.atMs())");
   expect(alerts).not.toContain("new Date(this.atMs())");
   expect(alerts).not.toContain("const at = new Date();");
-  expect(app).toContain("new Activity(select, () => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers)");
+  expect(app).toContain("() => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers)");
 });
 
 test("troubles: a full disk, memory pressure and a new OOM kill, each under a stable key", () => {
@@ -163,4 +165,27 @@ test("lines changed never coerces an unmeasured side to zero", () => {
   const app = readFileSync("web/app.ts", "utf8");
   expect(app).not.toContain("linesRemoved ?? 0");
   expect(app).toContain("linesChanged");
+});
+
+test("a new fleet change keeps keyboard focus on the activity entry that had it", () => {
+  const dom = installDom({ window: {}, localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) });
+  try {
+    dom.document.body.insertAdjacentHTML("beforeend", `<button id="activity-toggle"><span class="activity-newest"></span><span class="activity-unseen"></span></button>
+      <input id="activity-notify"><ol id="activity-list"></ol><div id="toasts"></div>`);
+    const picked: string[] = [];
+    const activity = new Activity((id) => picked.push(id), () => 0, fakeTimers());
+    activity.update([m("a", "running"), m("b", "running")]);
+    activity.update([m("a", "failed"), m("b", "running")]);
+    dom.get("activity-list").querySelector("button")?.focus();
+    activity.update([m("a", "failed"), m("b", "stopped"), m("c", "running")]);
+    expect(dom.get("activity-list").querySelectorAll("button")).toHaveLength(3);
+    expect(dom.document.activeElement.textContent).toContain("repo-a");
+    dom.document.activeElement.click();
+    expect(picked).toEqual(["a"]);
+  } finally { dom.restore(); }
+});
+
+test("an activity entry of the machine already open leaves it open", () => {
+  // select() toggles, so the entry that names the open machine used to close it.
+  expect(readFileSync("web/app.ts", "utf8")).toContain("new Activity((id) => { if (id !== selected) select(id); }, ");
 });
