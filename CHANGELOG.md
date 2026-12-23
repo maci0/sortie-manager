@@ -192,6 +192,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The panel of a Nomad worker with TLS shows its health and client details. It asked the worker over plain HTTP, so a healthy one showed `The requested URL returned error: 400` twice. With ACLs it uses the token sortie stored on that machine.
 - [Fixed] The Nomad panel names the worker: the node name set with `NODE_NAME`, else its Nomad node ID. It read a field that only servers fill, so "Node" always said `n/a`.
 - [Fixed] A profile panel no longer says "still running" for a run that a reboot or a killed tmux server ended. Such a run leaves no exit status, and its panel now says `n/a (no tmux session)`.
+- [Fixed] Ctrl-C in the terminal tab of a component check or update stops it. On machines with GNU `timeout` the updater ran outside the terminal's process group and kept going for up to eleven minutes.
 
 ## [0.15.0] - 2026-12-23
 

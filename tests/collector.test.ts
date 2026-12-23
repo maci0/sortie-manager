@@ -20,10 +20,11 @@ test("componentsScript runs gauntlet first, preserves its exit code, and --check
   // bound, so a wedged download must not pin the dedup claim forever. The
   // bound exceeds the HTTP whole-run bound (COMPONENTS_TIMEOUT_MS in
   // server.ts), so a healthy slow download is never cut by this leg.
-  const run = (name: string, c: string) => `if command -v timeout >/dev/null 2>&1; then timeout ${COMPONENTS_TIMEOUT_S} ${bin}/${name} update${c}; else ${bin}/${name} update${c}; fi`;
+  const run = (name: string, c: string) => `if command -v timeout >/dev/null 2>&1; then timeout $fg ${COMPONENTS_TIMEOUT_S} ${bin}/${name} update${c}; else ${bin}/${name} update${c}; fi`;
+  const fg = "fg=--foreground; timeout $fg 1 true 2>/dev/null || fg=; ";
   expect(COMPONENTS_TIMEOUT_S).toBeGreaterThan(600);
-  expect(componentsScript(id, false)).toBe(`${run("gauntlet", "")}; g=$?; ${run("microagent", "")} && exit $g`);
-  expect(componentsScript(id, true)).toBe(`${run("gauntlet", " --check")}; g=$?; ${run("microagent", " --check")} && exit $g`);
+  expect(componentsScript(id, false)).toBe(`${fg}${run("gauntlet", "")}; g=$?; ${run("microagent", "")} && exit $g`);
+  expect(componentsScript(id, true)).toBe(`${fg}${run("gauntlet", " --check")}; g=$?; ${run("microagent", " --check")} && exit $g`);
   // The id is spliced into a remote shell command: anything but sortie's id shape
   // (8 or legacy 4 digits, hyphen, 6 digits) must be refused here, not trusted to callers.
   for (const bad of ["x; reboot", "20261211-122115; reboot", "../20261211-122115", "20261211_122115", "20261211-122115\nreboot", "$(reboot)", "", "2026121-122115"]) {
@@ -61,6 +62,13 @@ test("componentsScript exit plumbing: gauntlet failure survives microagent succe
     return { out, code: await p.exited };
   };
   try {
+    // A terminal sends Ctrl-C to its foreground group: GNU timeout moved the updater out of it.
+    const both = script("update", 0, 0);
+    writeFileSync(join(bin, "gauntlet"), "#!/bin/sh\nps -o pgid= -p $$\n");
+    const p = Bun.spawn(["bash", "-c", `ps -o pgid= -p $$; ${both}`], { env: { ...process.env, HOME: dir }, stdout: "pipe", stderr: "pipe" });
+    const [shell, updater] = (await new Response(p.stdout).text()).split("\n").map((l) => l.trim());
+    expect(shell).toMatch(/^\d+$/);
+    expect(updater).toBe(shell);
     // gauntlet fails (3), microagent succeeds: whole script must exit 3, not 0.
     expect(await run("update", 3, 0)).toEqual({ out: "gauntlet:update\nmicroagent:update\n", code: 3 });
     // gauntlet ok, microagent fails: script exits with microagent's code.
