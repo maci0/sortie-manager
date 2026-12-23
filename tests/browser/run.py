@@ -914,6 +914,37 @@ def races(page: Page, base: str) -> None:
     page.locator("#refresh-fleet").click()
     expect(status).to_have_text("")
 
+    # A long message with a path in it neither covers the machine list nor makes the page scroll sideways.
+    denied = "open /home/you/src/customer_checkout_service_integration_tests/.sortie/state.json: permission denied"
+    page.route("**/api/prune", lambda route: route.fulfill(status=502, json=dict(error=dict(kind="internal", message=denied))))
+    page.locator("#prune").click()
+    page.locator("#confirm-ok").click()
+    note = page.locator("#fleet-action-status")
+    expect(note).to_contain_text("permission denied")
+    for width, height in ((1200, 700), (1440, 960), (320, 640)):
+        page.set_viewport_size({"width": width, "height": height})
+        assert note.evaluate("el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth"), (width, height)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+
+    # Terminal tabs that do not fit scroll in their own row, and a long name breaks in the title of a confirm.
+    fleet[0]["name"] = "customer_checkout_service_integration_tests_worker_0"
+    page.locator("#refresh-fleet").click()
+    expect(title).to_contain_text(fleet[0]["name"])
+    page.locator('[data-act="logs"]').click()
+    expect(page.locator('#tabs [aria-selected="true"]')).to_contain_text(fleet[0]["name"])
+    page.set_viewport_size({"width": 1200, "height": 700})
+    assert page.locator("#tabs").evaluate("el => el.scrollWidth > el.clientWidth")
+    assert page.evaluate("document.body.scrollWidth <= innerWidth"), "the terminal tabs widen the page"
+    release.click()
+    page.set_viewport_size({"width": 320, "height": 640})
+    expect(page.locator("#confirm-title")).to_contain_text(fleet[0]["name"])
+    assert page.locator("#confirm").evaluate("el => el.scrollWidth <= el.clientWidth"), "the title widens the dialog"
+    page.keyboard.press("Escape")
+    fleet[0]["name"] = "bravo"
+    page.set_viewport_size({"width": 1440, "height": 960})
+    page.reload()
+    expect(title).to_contain_text("bravo")
+
     # A folded group stays out of "Select all visible"; Escape in the filter tells the count that a state chip leaves.
     fleet[1]["repo"] = "acme/site"
     page.locator("#fleet-group").select_option("repo")

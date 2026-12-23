@@ -185,6 +185,7 @@
   .branches path.selected { stroke: Highlight; }
   .branches button::before { background: CanvasText; }
   .render-mode label:has(:checked) { outline: 1px solid Highlight; }
+  .render-mode label:has(:checked:focus-visible) { outline-width: 3px; }
 }
 .topo-label {
   font-family: var(--num); font-size: var(--step--1); color: var(--text);

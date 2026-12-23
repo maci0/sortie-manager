@@ -161,6 +161,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A launch the server refuses, for example for a mistyped folder, says why with **Attach when it starts** on, which is the default. The terminal said "connection closed (1006)" and the page "Launch outcome unknown", because a browser hides the answer to a refused socket. The same goes for a launch or component update that is already running, and for too many open terminals.
 - [Fixed] A launch folder you may not enter is refused by name. The page said "cannot run sortie".
 - [Fixed] An API call that reuses an idempotency key for another action gets a readable answer. It read "idempotency-key [redacted] already used".
+- [Fixed] A long status message no longer covers the machine list or widens the page. With the terminal dock open, "Launch outcome unknown…" was drawn over the first machine. A file path in an error made the whole page scroll sideways on a phone, and the sidebar at any width (`web/style.css`).
+- [Fixed] In forced colors, keyboard focus is visible on the state filter in use, on the selected machine's tile and on the chosen **Graphics** option. The mark for "in use" hid the focus ring (`web/style.css`, `web/branches.css`).
+- [Internal] `web/style.css` no longer carries rules for `code` elements and for a focused state lamp, which the page never has, nor a comment about a forced-colors rule that is gone.
+- [Fixed] Many open terminals, or a few with long names, no longer make the page wider than the window. **Launch machine** and **Hide terminals** used to end up right of the window, where the mouse could not reach them. A long machine name also no longer makes the confirm dialog scroll sideways (`web/style.css`).
 
 ## [0.15.0] - 2026-12-23
 
