@@ -1512,6 +1512,7 @@ function readStatus(id: string) {
       if (id !== selected || gen !== statusGen) return;
       lastStatus = s;
       renderFacts(s);
+      if ($("action-status").textContent.startsWith("Could not read this machine's status")) setStatus("action-status", "");
     },
     (e: Error) => id === selected && gen === statusGen && report(`Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`),
   );

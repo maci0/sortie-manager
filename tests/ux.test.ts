@@ -1053,7 +1053,9 @@ test("what no click asked for never replaces the line of an action", () => {
   expect(fnBody("function report(")).toContain('if ($("action-status").textContent) activity.toast(text, "caution");');
   const read = fnBody("function readStatus(");
   expect(read).toContain("report(`Could not read this machine's status: ");
-  expect(read).not.toContain("setStatus(");
+  // The page reads again when the machine's state changes: once that works, its own error goes, and no other line.
+  expect(read.match(/setStatus\(/g)).toHaveLength(1);
+  expect(read).toContain('if ($("action-status").textContent.startsWith("Could not read this machine\'s status")) setStatus("action-status", "");');
   // Two reads of one machine overlap when its state changes: the older answer must not win.
   expect(read.match(/gen (!==|===) statusGen/g)).toHaveLength(2);
   expect(app).toContain('report("GPU lost. Using plain graphics.")');

@@ -868,6 +868,18 @@ def races(page: Page, base: str) -> None:
     expect(title).to_contain_text("delta")
     expect(page.locator("#machine-body")).to_be_visible()
 
+    # The error of a failed status read goes once the read after a state change works.
+    def refuse(route: Route) -> None:
+        route.fulfill(status=502, json=dict(error=dict(kind="remote", message="ssh timed out")))
+
+    page.route("**/api/sessions/*", refuse)
+    pick.filter(has_text="bravo").click()
+    expect(status).to_contain_text("Could not read this machine's status")
+    page.unroute("**/api/sessions/*", refuse)
+    fleet[0]["machine"] = "running"
+    page.locator("#refresh-fleet").click()
+    expect(status).to_have_text("")
+
 
 def main() -> None:
     scratch = ROOT / ".scratch"
