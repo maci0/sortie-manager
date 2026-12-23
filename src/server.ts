@@ -158,6 +158,20 @@ type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
+/** Text read beside a returned cut, so a credential's name is still next to its value when the patterns run. */
+const REDACT_CONTEXT = 4096;
+/**
+ * Last `max` characters of remote text, redacted before the cut: a tail cut first can start
+ * just past `--token` and show the value. Only `REDACT_CONTEXT` more is read, because the
+ * patterns take milliseconds on 4 KiB of dense text and seconds on 256 KiB. That window can
+ * lose a name the same way, so its first half is never returned, however much redaction
+ * shortens the rest.
+ */
+function redactedTail(s: string, max: number): string {
+  if (s.length <= max + REDACT_CONTEXT) return tailChars(redact(s), max);
+  const clean = redact(tailChars(s, max + REDACT_CONTEXT));
+  return tailChars(clean, Math.min(max, clean.length - REDACT_CONTEXT / 2));
+}
 /** Login throttling: the only credential is a per-start bearer token, so refused sign-ins are
  * capped in a sliding window. Past the cap every sign-in (right token included) is refused
  * until the window slides past — a guessing burst slows to the window rate, and the operator's
@@ -510,7 +524,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       const secs = ageOf(now(), started) / 1000;
       reg.sshEnd(outcome, secs, kind);
-      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: code, outcome, durationMs: durationMsOf(now(), started), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
+      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: code, outcome, durationMs: durationMsOf(now(), started), stderr: redactedTail(lastLines(err, 1), 500) || null }, undefined, ts);
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${probeTimeoutMs} ms`, code: -1 } : { out, err, code };
     } catch (e) {
       const secs = ageOf(now(), started) / 1000;
@@ -628,7 +642,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const { out, err, code, spawn } = await sshProbe(id, journalScript(id), "journal");
       const stats = parseJournal(out);
       if (stats) return stats;
-      const error = redact(lastLines(err, 1)) || `journal probe exited ${code}`;
+      const error = redactedTail(lastLines(err, 1), 1000) || `journal probe exited ${code}`;
       return spawn ? { error, spawn: true } : { error };
     }, (r) => "error" in r);
   }
@@ -670,7 +684,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         else readings.delete(id);
       }
       if (code !== 0) {
-        const error = redact(lastLines(err, 1)) || `metrics scrape exited ${code}`;
+        const error = redactedTail(lastLines(err, 1), 1000) || `metrics scrape exited ${code}`;
         return spawn ? { ok: false, error, spawn: true } : { ok: false, error };
       }
       return { ok: true, text: out };
@@ -703,7 +717,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // identically to a refused port. `sshProbe` already logged spawn/timeout/
     // non-zero exits; this arm reaches only a code-0 answer that did not parse.
     if (r.code === 0 && !info) {
-      logLine("warn", "paseo tunnel probe unparseable", { ...ridField(), id, exitCode: r.code, stdoutTail: tailChars(r.out, 500) || null }, undefined, ts);
+      logLine("warn", "paseo tunnel probe unparseable", { ...ridField(), id, exitCode: r.code, stdoutTail: redactedTail(r.out, 500) || null }, undefined, ts);
     }
     return info;
   };
@@ -716,7 +730,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // A cached non-spawn failure (remote/internal/protocol) replays for LS_TTL_MS with no fresh probe and no fresh sortie line: each replay re-logs under the asking request's rid so its 502 pivots to the cause (the fresh serve already logged inside sortieJSON under the probing request's rid; a falsy replay joins that flight and adds nothing). Spawn failures evict at once and never replay.
     return answer.then((r) => {
       if (replay && !r.ok && r.kind !== "spawn") {
-        logLine("warn", "sortie command failed", { ...ridField(), cmd: "ls", kind: r.kind, exitCode: r.exitCode, durationMs: 0, error: tailChars(r.message, 1000) || null, cached: true }, undefined, ts);
+        logLine("warn", "sortie command failed", { ...ridField(), cmd: "ls", kind: r.kind, exitCode: r.exitCode, durationMs: 0, error: redactedTail(r.message, 1000) || null, cached: true }, undefined, ts);
       }
       return r;
     });
@@ -745,7 +759,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // line cannot pivot to which dependency failed (ls spawn/protocol) or on
       // which request the cached failure replayed, so the scrape reads as a
       // server fault with no cause in the log beside the rid.
-      logLine("warn", "fleet metrics inventory failed", { ...ridField(), cmd: "ls", kind: ls.kind, exitCode: ls.exitCode, error: tailChars(ls.message, 1000) || null }, undefined, ts);
+      logLine("warn", "fleet metrics inventory failed", { ...ridField(), cmd: "ls", kind: ls.kind, exitCode: ls.exitCode, error: redactedTail(ls.message, 1000) || null }, undefined, ts);
       throw new Error(`sortie ls: ${ls.message}`);
     }
     const fleet = (ls.data as { items?: LsItem[] }).items ?? [];
@@ -1202,7 +1216,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, 200, m === "GET" ? req : undefined);
       } catch (e) {
         if (e instanceof ManagedNomadStart) {
-          logLine("warn", "managed nomad start failed", { rid, job: job.ID, action: action ?? null, cmd: "nomad start", kind: e.result.kind, exitCode: e.result.exitCode, error: tailChars(e.result.message, 1000) || null }, undefined, ts);
+          logLine("warn", "managed nomad start failed", { rid, job: job.ID, action: action ?? null, cmd: "nomad start", kind: e.result.kind, exitCode: e.result.exitCode, error: redactedTail(e.result.message, 1000) || null }, undefined, ts);
           return bad("Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP.", 502);
         }
         logLine("warn", "nomad request failed", { rid, job: job.ID, action: action ?? null, ...errFields(e) }, undefined, ts);
@@ -1293,8 +1307,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (session.machine === "running" && result && !info) {
           logLine("warn", "paseo probe unparseable", { rid, id, exitCode: result.code,
             detail: result.code === 0 ? "unparseable probe output" : "probe exited non-zero",
-            stdoutTail: tailChars(out.slice(0, split), 500) || null,
-            stderr: tailChars(lastLines(result.err, 1), 500) || null }, undefined, ts);
+            stdoutTail: redactedTail(out.slice(0, split), 500) || null,
+            stderr: redactedTail(lastLines(result.err, 1), 500) || null }, undefined, ts);
         }
         // A valid daemon line with an agents body that does not parse (bad JSON
         // or a row without a string status) answers `agents: null`, the same
@@ -1303,7 +1317,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const agents = info && result?.code === 0 ? parsePaseoAgents(out.slice(split)) : null;
         if (info && result?.code === 0 && agents === null) {
           logLine("warn", "paseo agents unparseable", { rid, id, exitCode: result.code,
-            stdoutTail: tailChars(out.slice(split), 500) || null }, undefined, ts);
+            stdoutTail: redactedTail(out.slice(split), 500) || null }, undefined, ts);
         }
         return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id), agents }, 200, req);
       }
@@ -1323,7 +1337,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const script = probeScript(profile, id);
       if (script === null) return json({ cards: [] }, 200, req);
       const { out, err, code } = await profileProbe(id, script);
-      if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redact(tailChars(err.trim(), 500)) || `probe exited ${code}` } }, 502);
+      if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redactedTail(err.trim(), 500) || `probe exited ${code}` } }, 502);
       return json({ cards: parseProbe(profile, out) }, 200, req);
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") {
@@ -1397,7 +1411,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const run = async () => {
         const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components", undefined, COMPONENTS_TIMEOUT_MS);
         // Bytes, not code units, and never a split character at the cut.
-        const output = truncateUtf8(redact(lastLines(`${out}${err}`, COMPONENTS_LINES)), COMPONENTS_BYTES);
+        const output = truncateUtf8(redact(headChars(lastLines(`${out}${err}`, COMPONENTS_LINES), COMPONENTS_BYTES + REDACT_CONTEXT)), COMPONENTS_BYTES);
         return JSON.stringify({ ok: code === 0, output });
       };
       // An update installs binaries: two overlapping updates of one machine (double-click,
@@ -1440,7 +1454,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const killRun = async (): Promise<{ ok: true } | { ok: false; message: string }> => {
         const script = started === undefined ? `kill ${pid}` : `s=$(LC_ALL=C awk '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); print f[20]}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
         const { err, code } = await sshProbe(id, script, "kill");
-        return code === 0 ? { ok: true as const } : { ok: false as const, message: redact(lastLines(err, 1)) || `kill exited ${code}` };
+        return code === 0 ? { ok: true as const } : { ok: false as const, message: redactedTail(lastLines(err, 1), 1000) || `kill exited ${code}` };
       };
       const clientKillKey = idempotencyKey(req.headers);
       const done = await killActions.guarded(clientKillKey, killKey, killKey, killRun);
@@ -1557,7 +1571,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           // No report on stdout: fall through to the error envelope, naming why
           // the printed report was unusable instead of discarding it silently.
-          logLine("warn", "doctor report unparseable", { rid, cmd: args[0] ?? null, exitCode: r.exitCode, stdoutTail: tailChars(r.stdout, 500) || null, ...errFields(e) }, undefined, ts);
+          logLine("warn", "doctor report unparseable", { rid, cmd: args[0] ?? null, exitCode: r.exitCode, stdoutTail: redactedTail(r.stdout, 500) || null, ...errFields(e) }, undefined, ts);
         }
       }
       return fromSortie(r);
@@ -2256,8 +2270,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // (not the kill in `close`) is what ends the stream.
             endStdin(vnc);
             const last = lastLines(drained.text(), 1);
-            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { ...ridField(), id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: tailChars(last, 500) || null }, undefined, ts);
-            if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(redact(last), CLOSE_REASON_MAX) || "desktop stream ended");
+            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { ...ridField(), id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: redactedTail(last, 500) || null }, undefined, ts);
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(redactedTail(last, CLOSE_REASON_MAX), CLOSE_REASON_MAX) || "desktop stream ended");
           })();
           return;
         }

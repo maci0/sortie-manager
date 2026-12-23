@@ -12,6 +12,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine launched in a terminal tab shows in the fleet as soon as the launch ends. The refresh after it could read a list up to 15 seconds old, so the new machine was missing and never got selected.
 - [Fixed] Live telemetry comes back after a release that failed. The machine was still there, but its open pane stayed on a stopped stream, showing the last reading with no error until it was picked again.
 - [Fixed] Stopping the manager ends the `sortie ssh` probes it still had running. They were left behind, and with nothing to enforce their timeout, one on an unreachable machine could stay until its connection died.
+- [Security] A password or token at the start of a shortened error message is now masked. The server cut remote text before masking it, so a cut just after `--token` hid the name and left the value readable in a failed probe, a desktop close message and the logs. Failed journal, scrape and kill answers are also cut to 1000 characters, since masking one very long line could hold up the whole server for seconds.
 
 ## [0.15.0] - 2026-12-23
 

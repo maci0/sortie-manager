@@ -2497,3 +2497,108 @@ process.exit(1);
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("remote text is redacted before it is cut, so a tail never starts just past a credential's name", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "redact-cut");
+  mkdirSync(dir, { recursive: true });
+  const secret = "hunter2secret";
+  // A tail of exactly `n` characters that starts right after a flag's name.
+  const after = (n: number) => ` ${secret} `.padEnd(n, "done ").slice(0, n - 1).concat(".");
+  // Both cuts these call sites use: the last 1000 characters start past one name, the last 500 past another.
+  const line = `starting ${"wait ".repeat(4000)}--token${after(1000 - 507)} --token${after(500)}`;
+  expect(line.slice(-1000).startsWith(`${` ${secret}`}`) || line.slice(-1000).startsWith(secret)).toBe(true);
+  expect(line.slice(-500).startsWith(` ${secret}`)).toBe(true);
+  const files = { out: join(dir, "out"), err: join(dir, "err"), code: join(dir, "code"), fail: join(dir, "fail") };
+  const say = (out: string, err: string, code: number) => { writeFileSync(files.out, out); writeFileSync(files.err, err); writeFileSync(files.code, String(code)); };
+  const wrapper = join(dir, "fake-sortie-loud");
+  writeFileSync(wrapper, `#!/bin/sh
+case "\${3:-}" in schema) exec '${fake}' "$@";; esac
+if [ "\${1:-}" = ssh ] || [ -e '${files.fail}' ]; then cat '${files.out}'; cat '${files.err}' >&2; exit "$(cat '${files.code}')"; fi
+exec '${fake}' "$@"
+`, { mode: 0o755 });
+  const jsonError = (kind: string) => `${JSON.stringify({ error: { kind, message: line } })}\n`;
+  const cutCfg = { ...cfg, sortie: wrapper, nomad: { port: 9, managed: true, jobs: [{ ID: "batch" }] } };
+  const probeCut = startServer(cutCfg, parseSchema(schemaDoc.data), token, new Registry());
+  const cutPort = defined(probeCut.port);
+  await probeCut.stop(true);
+  const srv = startServer({ ...cutCfg, port: cutPort }, parseSchema(schemaDoc.data), token, new Registry());
+  const obase = `http://127.0.0.1:${cutPort}`;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  const ask = async (path: string, body?: unknown) => (await fetch(`${obase}${path}`, { headers: { ...authed, origin: obase }, ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) })).text();
+  const shell = "20261211-122115";
+  const paseo = "20261211-122116";
+  const answers: string[] = [];
+  try {
+    say("", `${line}\n`, 1);
+    answers.push(await ask(`/api/sessions/${shell}/probe?profile=gauntlet`));
+    // The window the redactor reads is itself a cut: a name just outside it, with the rest redacted away.
+    say("", `--token ${secret} --key ${"k".repeat(500 + 4096 - secret.length - 8)}\n`, 1);
+    answers.push(await ask(`/api/sessions/${shell}/probe?profile=gauntlet`));
+    say(`${line}\n`, `${line}\n`, 1);
+    answers.push(await ask(`/api/sessions/${paseo}/paseo`));
+    say(`${line}\n`, "", 0);
+    await ask(`/api/sessions/${paseo}/paseo`, { localPort: 5999 });
+    say(`1.2.3-bun.1-${"a".repeat(64)} 4000\n${line}\n`, "", 0);
+    answers.push(await ask(`/api/sessions/${paseo}/paseo`));
+    // The desktop's close reason is the head of a stderr tail kept at 2048 characters.
+    say("", `starting --token ${secret} ${"done ".repeat(500)}`.slice(0, 2048 + "starting --token".length), 1);
+    answers.push(await new Promise<string>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${cutPort}/ws/desktop?id=${shell}`, { headers: { ...authed, origin: obase } } as unknown as string[]);
+      ws.onclose = (e) => resolve(e.reason);
+    }));
+    say("", `${line}\n`, 1);
+    answers.push(await new Promise<string>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${cutPort}/ws/desktop?id=${shell}`, { headers: { ...authed, origin: obase } } as unknown as string[]);
+      ws.onclose = (e) => resolve(e.reason);
+    }));
+    writeFileSync(files.fail, "");
+    say("", jsonError("remote"), 1);
+    await ask(`/api/sessions/${shell}/pull`, {}); // drops the cached list
+    await ask("/metrics");
+    await ask("/api/sessions");
+    await ask("/api/nomad", { action: "run", job: "batch" });
+    say(`${line}\n`, jsonError("check_failed"), 1);
+    await ask("/api/doctor");
+  } finally {
+    restoreStderr();
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const logged = parseLog(seen);
+  const leaks = answers.flatMap((a, i) => a.includes(secret) ? [`answer ${i}`] : []);
+  for (const msg of ["ssh probe failed", "paseo probe unparseable", "paseo agents unparseable", "paseo tunnel probe unparseable", "desktop stream ended", "fleet metrics inventory failed", "managed nomad start failed", "doctor report unparseable", "sortie command failed"]) {
+    // A fresh `sortie command failed` line is src/sortie.ts's own; only the cached replay is logged here.
+    const rows = JSON.stringify(logged.filter((o) => o.msg === msg && (msg !== "sortie command failed" || o.cached === true)));
+    expect(rows, `${msg} keeps its tail`).toContain("done done");
+    if (rows.includes(secret)) leaks.push(msg);
+  }
+  expect(leaks).toEqual([]);
+}, 15_000);
+
+test("a failed journal or kill answers with a bounded last line, not the whole of it", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "long-line");
+  mkdirSync(dir, { recursive: true });
+  const errFile = join(dir, "err");
+  writeFileSync(errFile, `${"wait ".repeat(20_000)}gave up\n`);
+  const wrapper = join(dir, "fake-sortie-long");
+  writeFileSync(wrapper, `#!/bin/sh\nif [ "\${1:-}" = ssh ]; then cat '${errFile}' >&2; exit 1; fi\nexec '${fake}' "$@"\n`, { mode: 0o755 });
+  const longCfg = { ...cfg, sortie: wrapper };
+  const probeLong = startServer(longCfg, parseSchema(schemaDoc.data), token, new Registry());
+  const longPort = defined(probeLong.port);
+  await probeLong.stop(true);
+  const srv = startServer({ ...longCfg, port: longPort }, parseSchema(schemaDoc.data), token, new Registry());
+  const obase = `http://127.0.0.1:${longPort}`;
+  const id = "20261211-122115";
+  try {
+    const stats = await (await fetch(`${obase}/api/gauntlet?ids=${id}`, { headers: authed })).json() as { machines: Record<string, { error: string }> };
+    const journal = defined(stats.machines[id]).error;
+    expect(journal).toEndWith("gave up");
+    expect(journal.length).toBeLessThanOrEqual(1000);
+    const kill = await (await fetch(`${obase}/api/sessions/${id}/kill`, { method: "POST", headers: { ...authed, origin: obase }, body: JSON.stringify({ pid: 4242 }) })).text();
+    expect(kill).toContain("gave up");
+    expect(kill.length).toBeLessThanOrEqual(1100);
+  } finally {
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
