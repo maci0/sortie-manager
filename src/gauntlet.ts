@@ -1,5 +1,6 @@
 /**
  * Read each machine's gauntlet journal at ~/.local/state/gauntlet/runs/DAY/RUN.jsonl.
+ * The newest run of the session is read, not one of another session on the same server.
  * If its env file sets GAUNTLET_HOME or XDG_STATE_HOME, report the override and skip the read.
  * Reviews record outcome and tokens only at completion, so journal rates exclude live token ticks.
  */
@@ -42,6 +43,17 @@ function epochSeconds(raw: number): number {
   return raw;
 }
 
+/** Newest journals looked at for one that is not another session's: bounds the reads on a server with years of runs. */
+const MAX_RUNS = 100;
+
+/** Shell test on the journal `$f`: true when its run started in another session's directory. Sessions on one SSH server
+ *  each check out under `~/.sortie/<id>/` but share gauntlet's state directory and its default metrics port. A run
+ *  outside any session directory (a Grok VM's `/workspace`) counts as this session's. */
+export function otherSessionsRun(id: string): string {
+  requireSessionId(id);
+  return `case $(sed -n '/"ev":"run_start"/{p;q;}' "$f") in *"/.sortie/${id}"[/\\"]*) false ;; *"/.sortie/"*) true ;; *) false ;; esac`;
+}
+
 /**
  * The run's start, its newest review events and one overflow sentinel. `moved` names (never values)
  * any env file key that moves gauntlet's state root.
@@ -56,12 +68,12 @@ export function journalScript(id: string): string {
     // depending on the remote locale instead of the ASCII key shape.
     `echo @@moved; LC_ALL=C awk -F= '/^(GAUNTLET_HOME|XDG_STATE_HOME)=./{print $1}' ~/.sortie/${id}/env 2>/dev/null;`,
     // Latest run by name, not mtime (`ls -t`): DAY is YYYY-MM-DD and RUN.jsonl names sort by start instant (20261211T120000Z-...), so reverse name order is chronological and immune to a remote clock step (fall-back repeat, NTP) or a touched/copied file reordering mtimes to pick a stale run. LC_ALL=C pins byte order, so a remote locale collation cannot reorder the name separators. Reverse with `sort -r`, not `ls -r`: BusyBox `ls` on common musl/Alpine builds has no `-r`, which would empty the pick (and the whole journal leg) instead of degrading; `sort -r` is POSIX and present in BSD/GNU/BusyBox alike. `ls` still guards the unexpanded-glob case (no match: error suppressed, no stdout to sort), so a literal pattern never reaches `sort` as a fake filename.
-    "echo @@journal; f=$(LC_ALL=C ls ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | LC_ALL=C sort -r | head -n 1);",
+    `echo @@journal; LC_ALL=C ls ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | LC_ALL=C sort -r | head -n ${MAX_RUNS} | while IFS= read -r f; do ${otherSessionsRun(id)} && continue;`,
     // One extra event detects truncation without scanning the entire journal again.
     // `grep | head -n 1`, not `grep -m 1`: BusyBox grep (musl/remotes that stock it) rejects `-m`
     // on common builds, which would fail the whole journal leg; `head` is the portable cap already
     // used for the `ls` pick above and the tail below.
-    `[ -n "$f" ] && { grep '"ev":"run_start"' "$f" | head -n 1; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1}; };`,
+    `grep '"ev":"run_start"' "$f" | head -n 1; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1}; break; done;`,
     "echo @@end",
   ].join(" ");
 }

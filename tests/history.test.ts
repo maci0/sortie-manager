@@ -662,19 +662,29 @@ exit 1
   } finally { server.stopAll(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a full database records again once its old rows expire, with no browser read to trigger the cleanup", () => {
+test("a full database drops its oldest readings for new ones and their alerts", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-full-"));
-  const store = new MetricHistory(defined(historyConfig(join(dir, "metrics.db"), undefined, undefined)), () => {});
+  const logged: string[] = [];
+  const store = new MetricHistory(defined(historyConfig(join(dir, "metrics.db"), undefined, "history,log")), (id, kind) => logged.push(`${id}:${kind}`));
   try {
     // Stand in for the 256 MiB cap: no page past the ones already used.
     const { db } = store as unknown as { db: import("bun:sqlite").Database };
-    db.exec("PRAGMA synchronous = OFF"); // 400 commits, no durability under test
-    for (let i = 0; i < 100; i++) store.sample(a, t + i * 15_000, metrics());
+    db.exec("PRAGMA synchronous = OFF"); // 600 commits, no durability under test
+    const quiet = { ...metrics(), fs: [] };
+    for (let i = 0; i < 300; i++) store.sample(a, t + i * 15_000, quiet);
     db.exec(`PRAGMA max_page_count = ${defined(db.query<{ page_count: number }, []>("PRAGMA page_count").get()).page_count}`);
-    expect(() => { for (let i = 100; i < 400; i++) store.sample(a, t + i * 15_000, metrics()); }).toThrow(/full/);
-    const later = t + 8 * 86_400_000;
-    store.sample(a, later, metrics());
-    store.disconnect(a, later + 15_000);
+    for (let i = 300; i < 600; i++) store.sample(a, t + i * 15_000, quiet);
+    const last = t + 600 * 15_000;
+    store.sample(a, last, metrics());
+    store.disconnect(a, last + 1000);
+    expect(logged).toEqual([`${a}:disk-full`, `${a}:disconnect`]);
+    expect(store.read(query({ alerts: "1" }), last + 2000).events).toHaveLength(2);
+    const stored = defined(db.query<{ first: number; last: number; n: number }, []>("SELECT MIN(at) AS first, MAX(at) AS last, COUNT(*) AS n FROM history_host").get());
+    expect(stored.last).toBe(last);
+    expect(stored.first).toBeGreaterThan(t); // only the oldest went, with no gap after it
+    expect(stored.n).toBe((last - stored.first) / 15_000 + 1);
+    const later = last + 8 * 86_400_000;
+    store.sample(a, later, quiet);
     expect(db.query("SELECT COUNT(*) AS n, MIN(at) AS at FROM history_host").get()).toEqual({ n: 1, at: later });
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });

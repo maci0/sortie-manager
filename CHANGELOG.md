@@ -182,6 +182,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A terminal tab that is partly or wholly out of its strip scrolls into view when it is shown, not only when it is new.
 - [Fixed] The keyboard focus ring shows in full on terminal tabs, their close buttons and the log search results. Their panels scroll and cut it off. In forced colors the selected terminal tab now looks different with focus.
 - [Internal] Link curves and pulse phase moved from `web/viz/model.ts` to `web/viz/flow.ts`. Only Full graphics use them, and they were part of the first page load, which had outgrown its size limit.
+- [Fixed] Metric history keeps recording when its file reaches the 256 MiB limit: the oldest readings and alerts make room. With 16 watched machines the limit comes after about three days, and until the oldest readings were seven days old every new reading was dropped, along with the alerts routed to the log.
+- [Fixed] Gauntlet sessions that share one SSH server each show their own run. All of them showed the newest run on the server, counted once per session in the fleet totals, and `/metrics` could label one session's counters with another session's name and repository. A session launched again on that server no longer shows the numbers of the removed one until its own run starts.
 
 ## [0.15.0] - 2026-12-23
 

@@ -307,6 +307,7 @@ export class MetricHistory {
   private readonly insertWorkload: Statement;
   private readonly pruneHost: Statement;
   private readonly pruneAlert: Statement;
+  private readonly oldestHost: Statement<{ at: number | null }, []>;
   private lastPrune: number | null = null;
 
   constructor(config: HistoryConfig, emit: (session: string, kind: AlertKind, detail: string) => void, ts?: () => number, mono: () => number = () => performance.now()) {
@@ -328,6 +329,7 @@ export class MetricHistory {
           cpu = excluded.cpu, memory = excluded.memory`);
     this.pruneHost = this.db.query("DELETE FROM history_host WHERE at < ?");
     this.pruneAlert = this.db.query("DELETE FROM history_alert WHERE at < ?");
+    this.oldestHost = this.db.query("SELECT MIN(at) AS at FROM history_host");
     // Without the history route no alert is stored, so any in the file are from an earlier setting.
     if (!this.routes.has("history")) return;
     // Re-running a sample after a crash-restart (or a long drop) must not
@@ -467,7 +469,7 @@ export class MetricHistory {
     // and a redelivery after restart — no row to seed from — notified again.
     // A failed insert leaves `down` false, so the redelivered disconnect
     // retries the pair exactly once.
-    if (this.routes.has("history")) this.insertAlert.run(now, session, "disconnect", "Telemetry disconnected");
+    if (this.routes.has("history")) this.write(() => { this.insertAlert.run(now, session, "disconnect", "Telemetry disconnected"); });
     state.down = true;
     if (this.routes.has("log")) this.emit(session, "disconnect", "Telemetry disconnected");
   }
@@ -530,7 +532,7 @@ export class MetricHistory {
     // valued row from being overwritten by the stepped-back sample.
     const at = Math.floor(now / SAMPLE_MS) * SAMPLE_MS;
     try {
-    this.db.transaction(() => {
+    this.write(this.db.transaction(() => {
       // Alerts join the host transaction: either the ledger rows and the sample
       // land together, or neither does — the emit below then runs only for a
       // committed incident, and a failed write restores the guard snapshot so
@@ -565,7 +567,7 @@ export class MetricHistory {
         }
       }
       for (const [name, held] of workload) this.insertWorkload.run(session, at, name, held.cpu, held.mem);
-    })();
+    }));
     } catch (e) {
       state.uptime = prior.uptime;
       state.oom = prior.oom;
@@ -588,8 +590,7 @@ export class MetricHistory {
     if (!Number.isFinite(now)) return;
     if (this.lastPrune !== null && Math.abs(now - this.lastPrune) < 3600000) return;
     this.lastPrune = now;
-    this.pruneHost.run(now - RETENTION_MS);
-    this.pruneAlert.run(now - RETENTION_MS);
+    this.discard(now - RETENTION_MS);
     // DB retention stays wall-clock (stored stamps persist across restarts, above), but the
     // in-memory orphan sweep measures elapsed time and so reads the monotonic stamp: a
     // forward wall step evicted live guards (re-alerting active conditions) and a back
@@ -597,6 +598,25 @@ export class MetricHistory {
     // monotonic reading (an injected test clock) at no age.
     const monoNow = this.mono();
     for (const [id, state] of this.incidents) if (ageOf(monoNow, state.seenMono) >= ORPHAN_WINDOW_MS) this.incidents.delete(id);
+  }
+
+  /** Runs one write. At the page limit the oldest ten minutes of readings and alerts make room: refusing the write would
+   *  lose every new reading and `log` alert until the oldest rows expire, days later. Ten, because the delete blocks the
+   *  event loop: an hour of 16 machines takes about a second. */
+  private write(run: () => void): void {
+    for (;;) {
+      try { run(); return; } catch (e) {
+        const oldest = errnoCode(e) === "SQLITE_FULL" ? this.oldestHost.get()?.at ?? null : null;
+        if (oldest === null) throw e;
+        this.discard(oldest + 600000);
+      }
+    }
+  }
+
+  /** Both tables share one cutoff: the constructor reads a disconnect with no later reading as an outage still open. */
+  private discard(before: number): void {
+    this.pruneHost.run(before);
+    this.pruneAlert.run(before);
   }
 
   read(query: HistoryQuery, now: number): HistoryResult {
