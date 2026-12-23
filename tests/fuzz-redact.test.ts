@@ -10,7 +10,8 @@
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
-import { redact } from "../src/redact.ts";
+import { redact, REDACT_MARGIN, redactedHead, redactedTail } from "../src/redact.ts";
+import { headChars, tailChars } from "../src/text.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(600);
@@ -145,6 +146,76 @@ test("redact stays linear on a long dotted or dashed run beside a URL", () => {
     const t0 = performance.now();
     redact(line);
     expect(performance.now() - t0, JSON.stringify(run)).toBeLessThan(1000);
+  }
+});
+
+test("redact hides a quoted value whose closing quote was cut off", () => {
+  // `\\S+` took only the first word of an open quote and left the rest of the value.
+  for (const cut of [`--token "correct horse`, `TOKEN='correct horse`, `password: "correct horse`, `password: "correct horse\\`, `Authorization: "correct horse`, `Bearer "correct horse`,
+    `{"password":"correct horse`, `{"Authorization": "Basic horse`, `{\\"password\\":\\"correct horse`, `{'password': 'correct horse`]) {
+    const out = redact(cut);
+    expect(out, cut).toEndWith("[redacted]");
+    expect(out, cut).not.toContain("horse");
+    expect(redact(out), cut).toBe(out);
+  }
+  // Only at the end of the text: a stray quote does not hide the lines after it.
+  expect(redact('bad key: "x y\nconnection refused')).toBe("bad key: [redacted] y\nconnection refused");
+});
+
+test("redactedTail and redactedHead hide a value the cut would split, wherever it falls", () => {
+  const shapes = [`--token ${SECRET} `, `--token\n${SECRET} `, `password : "${SECRET} x" `, `Authorization: Basic ${SECRET} `, `https://me:${SECRET}@host `, `{"token":"${SECRET}"} `];
+  for (const shape of shapes) for (const filler of [40, REDACT_MARGIN]) for (let at = 0; at <= shape.length; at++) {
+    const where = `${shape} cut at ${at}, ${filler} beyond`;
+    const tail = redactedTail(`${"x ".repeat(filler)}${shape}${"y".repeat(500 - at)}`, 500);
+    expect(tail, where).not.toContain("secret-value");
+    expect(tail, where).toEndWith("yyyy");
+    expect(tail.length, where).toBeLessThanOrEqual(500);
+    const head = redactedHead(`${"y".repeat(499 - at)} ${shape}${"x ".repeat(filler)}`, 500);
+    expect(head, where).not.toContain("hunter2");
+    expect(head, where).toStartWith("yyyy");
+    expect(head.length, where).toBeLessThanOrEqual(500);
+  }
+});
+
+test("a value longer than the text read past the cut stays hidden, and other text is not lost", () => {
+  // The window starts or ends inside the value, so neither its name nor its `@` is there to match.
+  const long = "hunter2".repeat(6000);
+  expect(redactedTail(`run --token ${long} refused`, 500)).toBe(" refused");
+  expect(redactedTail(`{"token":"${long}`, 500)).toBe("");
+  expect(redactedTail(`{"token":"${long}","error":"refused"}`, 500)).toBe(`","error":"refused"}`);
+  expect(redactedHead(`{"error":"refused","token":"${"hunter2 ".repeat(6000)}"}`, 500)).toBe(`{"error":"refused","token"`);
+  // Masking a long value inside the window must not leave the message empty or cut short.
+  const noise = "line ok\n".repeat(REDACT_MARGIN);
+  expect(redactedTail(`${noise}Bearer ${"e".repeat(4000)}\nfatal: refused`, 500)).toEndWith("line ok\nBearer [redacted]\nfatal: refused");
+  expect(redactedTail(`${noise}Bearer ${"e".repeat(4000)}\nfatal: refused`, 500)).toHaveLength(500);
+  expect(redactedHead(`{"token":"${"e".repeat(4000)}","error":"refused"}${noise}`, 500)).toHaveLength(500);
+  // Nothing to mask: the plain cut.
+  expect(redactedTail(noise, 500)).toBe(tailChars(noise, 500));
+  expect(redactedHead(noise, 500)).toBe(headChars(noise, 500));
+  expect(redactedHead("a".repeat(100_000), 200)).toBe("a".repeat(200));
+  for (const max of [0, -1, NaN]) {
+    expect(redactedTail(noise, max)).toBe("");
+    expect(redactedHead(noise, max)).toBe("");
+  }
+});
+
+test("fuzz: redactedTail and redactedHead return a cut of the redacted text and nothing it hides", () => {
+  const rand = rng(SEED ^ 0xc07);
+  for (let i = 0; i < ITERS; i++) {
+    const parts: string[] = [];
+    for (let j = 0, n = 1 + Math.floor(rand() * 6); j < n; j++) {
+      parts.push(rand() < 0.5 ? fuzzPlanted(rand) : pick(rand, ORDINARY).repeat(1 + Math.floor(rand() * 300)));
+    }
+    const s = parts.join("\n");
+    const max = pick(rand, [1, 20, 123, 500, 4096] as const);
+    const where = `iter ${i} seed ${SEED} max ${max} length ${s.length}`;
+    const tail = redactedTail(s, max);
+    const head = redactedHead(s, max);
+    expect(tail.length <= max && head.length <= max, `${where} bound`).toBe(true);
+    expect(redact(s).endsWith(tail), `${where} tail`).toBe(true);
+    expect(redact(s).startsWith(head), `${where} head`).toBe(true);
+    // Callers redact again; that must not bring anything back.
+    expect(redact(tail).includes(SECRET) || redact(head).includes(SECRET), `${where} twice`).toBe(false);
   }
 });
 

@@ -15,6 +15,7 @@
  * now survives but above anything a real report contains.
  */
 import { defined } from "../defined.ts";
+import { headChars, tailChars } from "./text.ts";
 
 /**
  * Credential shapes in a command text, identified by name: a secret-bearing flag
@@ -23,16 +24,16 @@ import { defined } from "../defined.ts";
  * alternation names the secret words a CLI might use; generic `key` subsumes the
  * compound credential-key spellings (`apikey`, `private-key`, `access_key_id`).
  */
-/** Separator: a spaced `=`/`:` (`TOKEN = x`, `x-api-key : x`) must be consumed as separator, never as the value — a bare `\s+` alternative would match the `=`/`:` token itself as the value and leave the secret (`api-key [redacted] hunter2`). The `\s*[=:]\s*` alternative therefore precedes bare whitespace. The `{0,64}` bounds on the name runs beside the credential word are a timing bound, not a name-length policy: unbounded runs backtrack quadratically on a long word repeating the credential word (`a-token-…=v` stalls the event loop for seconds on remote text). For the same reason the name and URL patterns start at the credential word or `://`, not at the run before it: that run is kept text either way, and matching it from every word boundary rescanned the line. A flag looks behind for its dash. In a double-quoted value `\"` does not end the value. A `Bearer` in front of the value goes with it: taken as the value itself it would leave the credential behind (`token: Bearer x`). */
-const SECRET_FLAG = /(?<=-[\w-]{0,64})((?:token|secret|password|passwd|key|credential)[\w-]{0,64}?)(\s*[=:]\s*|\s+)(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\S+)/gi;
-const SECRET_ASSIGN = /((?:token|secret|password|passwd|key|credential)[\w-]{0,64}?\s*=\s*)(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\S+)/gi;
+/** Separator: a spaced `=`/`:` (`TOKEN = x`, `x-api-key : x`) must be consumed as separator, never as the value — a bare `\s+` alternative would match the `=`/`:` token itself as the value and leave the secret (`api-key [redacted] hunter2`). The `\s*[=:]\s*` alternative therefore precedes bare whitespace. The `{0,64}` bounds on the name runs beside the credential word are a timing bound, not a name-length policy: unbounded runs backtrack quadratically on a long word repeating the credential word (`a-token-…=v` stalls the event loop for seconds on remote text). For the same reason the name and URL patterns start at the credential word or `://`, not at the run before it: that run is kept text either way, and matching it from every word boundary rescanned the line. A flag looks behind for its dash. In a double-quoted value `\"` does not end the value. A quote still open where the text ends holds a value that was cut: it goes whole. A `Bearer` in front of the value goes with it: taken as the value itself it would leave the credential behind (`token: Bearer x`). */
+const SECRET_FLAG = /(?<=-[\w-]{0,64})((?:token|secret|password|passwd|key|credential)[\w-]{0,64}?)(\s*[=:]\s*|\s+)(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
+const SECRET_ASSIGN = /((?:token|secret|password|passwd|key|credential)[\w-]{0,64}?\s*=\s*)(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
 /** `Authorization: <scheme> <value>`: a scheme missing here is itself redacted as the value (`SECRET_BARE_HEADER`) and the credential after it stays, so both patterns share the list. */
-const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)\s+)(\[redacted\]|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\S+)/gi;
+const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)\s+)(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
 /** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). The colon needs no following space (`password:x` is as much a header/JSON pair). The key's closing quote may be double (`"password":"x"`), single (a Python dict) or escaped (JSON inside a JSON string, whose value then ends at the next quote). */
-const SECRET_BARE_HEADER = /\b(Authorization\s*:\s*)(?!(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:\s+|$))(\[redacted\]|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\S+)/gi;
-const SECRET_COLON = /((?:token|secret|password|passwd|key|credential)[\w-]{0,64}?(?:\\*["'])?\s*:\s*)(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\]|\\[^])*"|'[^'\n]*'|\\+"[^"\n]*"|\S+)/gi;
+const SECRET_BARE_HEADER = /\b(Authorization\s*:\s*)(?!(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:\s+|$))(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
+const SECRET_COLON = /((?:token|secret|password|passwd|key|credential)[\w-]{0,64}?(?:\\*["'])?\s*:\s*)(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\]|\\[^])*"|"(?:[^"\\\n]|\\.)*\\?$|'[^'\n]*(?:'|$)|\\+"[^"\n]*(?:"|$)|\S+)/gi;
 /** A bare `Bearer <value>` with no header name in front of it. */
-const SECRET_BEARER = /\b(Bearer\s+)(\[redacted\]|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\S+)/gi;
+const SECRET_BEARER = /\b(Bearer\s+)(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|\S+)/gi;
 /** Password in a URL authority (`scheme://user:pass@host`, `redis://:pass@host`): the password is the only credential-shaped part. It runs to the last `@` before the path, as URL parsers read it, but never past a quote or comma into a second `@` elsewhere on the line. */
 const SECRET_URL_PASSWORD = /([\w+.-]:\/\/[^/\s:@]*:)([^/\s@]+(?:@[^/\s@"',]*)*)(@)/g;
 /** `curl -u user:pass` and its attached/long spellings (`-uuser:pass`, `--user user:pass`): only the password half is a credential. */
@@ -43,7 +44,7 @@ const SECRET_CURL_USER = /(^|\s)(--user(?:=|\s+)|-u\s*)([^\s:]+):(\S+)/g;
  * would end at its closing quote), so the whole quoted value is replaced, quotes kept. Only a
  * string value matches; numbers, booleans and null keep their shape.
  */
-const SECRET_JSON = /("(?:[\w-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]{0,64}?)"\s*:\s*")(?:[^"\\]|\\.)*(")/gi;
+const SECRET_JSON = /("(?:[\w-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]{0,64}?)"\s*:\s*")(?:(?:[^"\\]|\\.)*(")|(?:[^"\\\n]|\\.)*\\?$)/gi;
 /** A bare credential value with no name in front of it: a GitHub fine-grained/PAT, classic
  * PAT and server-to-server tokens, an OpenAI project key, a Slack token, an AWS access-key id,
  * and a PEM header. These print alone in logs and process args, so the name-based patterns
@@ -128,7 +129,7 @@ export function redact(line: string): string {
   // whose value is `\S+`-terminated therefore learns the literal `[redacted]` as a value
   // that stands alone, ahead of the `\S+` alternative.
   return line
-    .replace(SECRET_JSON, (_m, head: string, tail: string) => `${head}[redacted]${tail}`)
+    .replace(SECRET_JSON, (_m, head: string, tail: string | undefined) => `${head}[redacted]${tail ?? ""}`)
     .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
     .replace(SECRET_HEADER, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_COLON, (_m, head: string) => `${head}[redacted]`)
@@ -138,4 +139,41 @@ export function redact(line: string): string {
     .replace(SECRET_BEARER, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_BARE, "[redacted]")
     .replace(SECRET_CURL_USER, (_m, lead: string, flag: string, user: string) => `${lead}${flag}${user}:[redacted]`);
+}
+
+/**
+ * How much text past a cut `redactedTail`/`redactedHead` read, so a credential's name is still beside
+ * its value when the patterns run. Bounded: dense text takes about a second for a few megabytes.
+ */
+export const REDACT_MARGIN: number = 16 * 1024;
+/**
+ * How far into that margin a value may reach that lost its name or its end: what was read is itself a
+ * cut. The rest of the margin makes up for text that redaction shortens.
+ */
+const REDACT_EDGE = 8 * 1024;
+/** Where a run that may be part of an unrecognized value ends. */
+const RUN_END = /[\s"']/;
+
+/**
+ * Last `max` characters of `s`, redacted before the cut: cut first, a tail that starts just past
+ * `--token` shows its value. Of a longer `s` only `REDACT_MARGIN` more is read, and a run without a
+ * space or quote that reaches back past `REDACT_EDGE` is left out whole, so the result can be shorter
+ * than `max` or empty. Not covered: a quoted value with spaces that is longer than `REDACT_EDGE`.
+ */
+export function redactedTail(s: string, max: number): string {
+  if (s.length <= max + REDACT_MARGIN) return tailChars(redact(s), max);
+  const clean = redact(s.slice(s.length - max - REDACT_MARGIN)).slice(REDACT_EDGE);
+  const end = clean.search(RUN_END);
+  return end < 0 ? "" : tailChars(clean.slice(end), max);
+}
+
+/**
+ * First `max` characters of `s`, redacted before the cut like `redactedTail`: cut first, a URL password
+ * has lost the `@` that marks it. The last word read is left out, as it may be such a value.
+ */
+export function redactedHead(s: string, max: number): string {
+  if (s.length <= max + REDACT_MARGIN) return headChars(redact(s), max);
+  const clean = redact(s.slice(0, max + REDACT_MARGIN));
+  const last = clean.slice(-REDACT_EDGE).split(RUN_END).at(-1) ?? "";
+  return headChars(clean, Math.min(max, clean.length - last.length));
 }

@@ -9,6 +9,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The server keeps running when whatever reads its log goes away (`bun start 2>&1 | head`, a log collector that dies). The next log line used to end it with exit 1, without stopping its telemetry and terminal processes.
 - [Fixed] sortie commands run by the manager see `XDG_CONFIG_HOME`, so they use the same backend defaults and contexts (`$XDG_CONFIG_HOME/sortie/config.yaml`) as sortie in your shell. The manager used to remove the variable, and sortie fell back to `~/.config`. If you set it only to move the profiles directory, use `SORTIE_MANAGER_PROFILES_DIR` instead.
 - [Internal] `config.example` names `SORTIE_MANAGER_OTLP_TOKEN` as the one secret in it instead of saying it holds none, and an interrupted `tests/config.test.ts` run no longer leaves directories in `tests/`.
+- [Fixed] A credential whose closing quote was cut off, as in the last line of a truncated error, is hidden whole. Only its first word was.
+- [Internal] `src/redact.ts` has the one helper for showing the end or the start of remote text, `redactedTail` and `redactedHead`: it redacts before it cuts, so a value that lost its name or its `@` to the cut is not shown.
 
 ## [0.15.0] - 2026-12-23
 
