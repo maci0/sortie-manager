@@ -36,6 +36,8 @@ function stack(layers: number): SVGElement {
 }
 
 let laneSeq = 0;
+/** The panel last filled and the inputs it was filled from. */
+let drawn: { panel: HTMLElement; from: string } | undefined;
 
 export function lanes(graph: Graph, items: Item[], select: (id: string, focus: boolean) => void, redraw: () => void, emptyFleet: string): void {
   const picker = defined(document.querySelector<HTMLSelectElement>("#map-view"));
@@ -57,6 +59,10 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   // The group list scrolls; make the scroller itself keyboard-reachable (WCAG 2.1.1).
   panel.tabIndex = 0;
   const mode = picker.value === "auto" ? auto : picker.value;
+  // Telemetry ticks redraw with only `activity` changed, which no tile shows. Rebuilding then
+  // would drop a click held across the tick and focus the focused tile again.
+  const from = JSON.stringify([mode, emptyFleet, graph.selected, graph.machines, items.map((i) => [i.profile, i.repo])]);
+  if (drawn?.panel === panel && drawn.from === from) return;
   const groups = new Map<string, MachineNode[]>();
   let peak = 0;
   // Label identity folds to NFC like the group names above: the same repo spelled NFD by one
@@ -171,5 +177,6 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   }
   if (!rows.length) fragment.append(el("p", { className: "hint" }, stack(3), emptyFleet || "Clear filters to see the full topology."));
   panel.replaceChildren(fragment);
+  drawn = { panel, from };
   focus?.focus({ preventScroll: true });
 }

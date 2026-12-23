@@ -6,7 +6,8 @@ import { compareReading, noReading, profileFocus, renderTotals } from "../web/pr
 import { meanStep } from "../web/mean.ts";
 import { breakdown, head, compareCreated } from "../web/dashboard.ts";
 import { natural } from "../web/dom.ts";
-import { COLORS, LAMP_COLOR, lampOf } from "../web/viz/model.ts";
+import { lanes } from "../web/lanes.ts";
+import { COLORS, LAMP_COLOR, lampOf, type Graph } from "../web/viz/model.ts";
 import type { Item } from "../web/types.ts";
 
 const fleet = [
@@ -139,16 +140,22 @@ function withRecordingDom<T>(body: () => T): T {
   const make = (tag: string) => ({
     tag, attrs: {} as Record<string, string>, children: [] as unknown[], style: { setProperty() {} }, dataset: {}, classList: { add() {}, toggle() {} },
     setAttribute(k: string, v: string) { this.attrs[k] = v; }, getAttribute(k: string) { return this.attrs[k] ?? null; }, addEventListener() {},
-    append(...kids: unknown[]) { this.children.push(...kids); }, replaceChildren(...kids: unknown[]) { this.children = kids; }, remove() {},
+    append(...kids: unknown[]) { this.children.push(...kids); }, prepend(...kids: unknown[]) { this.children.unshift(...kids); }, replaceChildren(...kids: unknown[]) { this.children = kids; }, remove() {},
     get childNodes() { return this.children; }, querySelector: () => null,
   });
-  const had = Object.getOwnPropertyDescriptor(globalThis, "document");
-  Object.defineProperty(globalThis, "document", { value: { createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, configurable: true });
+  const fakes = { document: { createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, HTMLElement: class {} };
+  const had = Object.entries(fakes).map(([name, value]) => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    return [name, old] as const;
+  });
   try {
     return body();
   } finally {
-    if (had) Object.defineProperty(globalThis, "document", had);
-    else Reflect.deleteProperty(globalThis, "document");
+    for (const [name, old] of had) {
+      if (old) Object.defineProperty(globalThis, name, old);
+      else Reflect.deleteProperty(globalThis, name);
+    }
   }
 }
 const walk = (n: FakeNode | string): FakeNode[] => typeof n === "string" ? [] : [n, ...n.children.flatMap(walk)];
@@ -186,4 +193,27 @@ test("a fleet of one reads in the singular", () => {
   const labels = nodes.map((n) => n.attrs["aria-label"] ?? "");
   expect(labels).toContain("grok, 1 machine, filter the fleet to grok");
   expect(labels.some((l) => l.startsWith("1 current session created between"))).toBe(true);
+});
+
+test("the lanes panel is rebuilt only when what it shows changes, not on every telemetry tick", () => {
+  const items = ["a", "b"].map((id): Item => ({ id, machine: "running", profile: "shell", backend: "grok", repo: "acme/docs", branch: null, created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null }));
+  const graph = (over: Partial<Graph> = {}): Graph => ({ selected: "a", activity: 0,
+    machines: items.map((i) => ({ id: i.id, label: i.id, detail: i.profile, lamp: "running", backend: i.backend, rate: null })), ...over });
+  withRecordingDom(() => {
+    let builds = 0;
+    const picker = { value: "auto", options: [{}], onchange: () => {} };
+    const panel = { hidden: false, style: {}, querySelectorAll: () => [], replaceChildren() { builds++; } };
+    Object.assign(document, { activeElement: null, querySelector: () => picker, getElementById: (id: string) => id === "lanes" ? panel : {} });
+    const draw = (g: Graph, list = items) => { lanes(g, list, () => {}, () => {}, ""); return builds; };
+    expect(draw(graph())).toBe(1);
+    // A tick of the open machine only moves its traffic figure, which the lanes do not show.
+    // A rebuild here drops a click held across it and focuses the focused tile again.
+    expect(draw(graph({ activity: 0.7 }))).toBe(1);
+    expect(draw(graph({ selected: "b" }))).toBe(2);
+    expect(draw(graph({ selected: "b", machines: graph().machines.map((m) => ({ ...m, rate: 5, detail: "5 tok/s" })) }))).toBe(3);
+    expect(draw(graph())).toBe(4);
+    picker.value = "repo";
+    expect(draw(graph())).toBe(5);
+    expect(draw(graph(), items.map((i) => ({ ...i, repo: "acme/site" })))).toBe(6);
+  });
 });

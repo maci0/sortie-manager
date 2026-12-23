@@ -8,6 +8,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In Plain graphics, the selected machine's route on a packed connection map runs behind the state squares it passes, as in Full graphics, instead of drawing a line through them.
 - [Fixed] On a profile page with all six machine states present, the smallest group keeps its own state color instead of the red used for failed machines. A fleet of one reads "1 start" and "1 machine".
 - [Fixed] A machine whose telemetry stream the server closes without a reading (for example at the 256-stream cap) is now named as a failed sample, with the reason, in Resources and on profile pages. It used to show `n/a` like a machine that reports no telemetry.
+- [Fixed] The grouped topology panel is no longer rebuilt every two seconds while a machine is open, only when something it shows changes. A click held across a rebuild was lost, and a focused tile was focused, and read out, again each time.
 
 ## [0.15.0] - 2026-12-23
 
