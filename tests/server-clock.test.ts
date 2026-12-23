@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Registry } from "../src/registry.ts";
 import { startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
+import { until } from "./fixtures/until.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
@@ -78,15 +79,8 @@ test("a token reading is stamped when its scrape answers, not when the scrape st
   const slowServer = startServer({ ...slowCfg, port: slowPort }, schema, token);
   try {
     const slowUrl = `http://127.0.0.1:${slowPort}/api/gauntlet?ids=20261211-122115`;
-    const scrapeEntered = async (n: number) => {
-      const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline) {
-        const count = (existsSync(slowLog) ? readFileSync(slowLog, "utf8").split("\n") : []).filter((l) => l.includes("/metrics")).length;
-        if (count >= n) return;
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      throw new Error(`scrape ${n} never entered the slow wrapper`);
-    };
+    const scrapeEntered = (n: number) =>
+      until(() => (existsSync(slowLog) ? readFileSync(slowLog, "utf8").split("\n") : []).filter((l) => l.includes("/metrics")).length >= n);
     const first = fetch(slowUrl, { headers: authed });
     await scrapeEntered(1); // the /metrics probe is gated inside the wrapper
     slowNow += 9_000;

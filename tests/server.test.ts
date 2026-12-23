@@ -8,6 +8,7 @@ import { REDACT_MARGIN } from "../src/redact.ts";
 import { Registry } from "../src/registry.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { until } from "./fixtures/until.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
@@ -31,16 +32,9 @@ const FONT_BYTES = readFileSync(join(import.meta.dir, "..", "web", "fonts", "b61
 // This server's own registry: other test files' scrapes must not inflate the exact counts asserted below.
 beforeEach(() => serverRegistry.reset());
 
-// Poll until `pid` is reaped (kill(pid, 0) throws), up to 5 s.
-async function expectReaped(pid: number): Promise<void> {
-  const deadline = Date.now() + 5_000;
-  let alive = true;
-  while (Date.now() < deadline) {
-    try { process.kill(pid, 0); } catch { alive = false; break; }
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  expect(alive).toBe(false);
-}
+// Poll until `pid` is reaped (kill(pid, 0) throws).
+const expectReaped = (pid: number): Promise<void> =>
+  until(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
 
 test("a dependency failure line carries the response request id, so the 502 pivots to its cause", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
@@ -507,13 +501,11 @@ test("a non-object terminal frame is logged redacted, never verbatim", async () 
   try {
     const ws = new WebSocket(`ws://127.0.0.1:${shellPort}/ws/term?kind=shell&id=20261211-122115`, { headers: { ...authed, origin: `http://127.0.0.1:${shellPort}` } } as unknown as string[]);
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("terminal never opened")), 5000);
-      ws.onopen = () => { clearTimeout(timer); resolve(); };
-      ws.onerror = () => { clearTimeout(timer); reject(new Error("terminal failed to open")); };
+      ws.onopen = () => resolve();
+      ws.onerror = () => reject(new Error("terminal failed to open"));
     });
     ws.send(JSON.stringify(secret));
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline && !seen.some((l) => l.includes("terminal input frame is not an object"))) await new Promise((r) => setTimeout(r, 25));
+    await until(() => seen.some((l) => l.includes("terminal input frame is not an object")));
     ws.close();
   } finally {
     restoreStderr();
@@ -719,7 +711,7 @@ test("desktop socket carries raw bytes both ways and refuses a bad id or a missi
   ws.close();
   expect(new TextDecoder().decode(new Uint8Array(got.slice(0, 12)))).toBe("RFB 003.008\n");
   expect(got.slice(12)).toEqual([0, 255, 10, 13]);
-}, 5000);
+});
 
 test("a view-only desktop socket completes the RFB handshake, then drops input; a full socket passes it", async () => {
   // The client's opening bytes, then KeyEvent (type 4) and FramebufferUpdateRequest (type 3).
@@ -1003,9 +995,8 @@ test("streaming spawns are capped: past the cap a desktop socket is closed, not 
   const socks: WebSocket[] = [];
   const opened = (ws: WebSocket) =>
     new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("desktop socket never opened")), 15_000);
-      ws.onopen = () => { clearTimeout(timer); resolve(); };
-      ws.onerror = () => { clearTimeout(timer); reject(new Error("desktop socket failed to open")); };
+      ws.onopen = () => resolve();
+      ws.onerror = () => reject(new Error("desktop socket failed to open"));
     });
   try {
     // The cap is 256 live streaming spawns; 260 sockets must leave at least 4 refused.
@@ -1019,10 +1010,7 @@ test("streaming spawns are capped: past the cap a desktop socket is closed, not 
     // on the fake's echo pipe. Poll until every socket settled OPEN or CLOSED, then the
     // cap is exact: 260 offered, 256 live, the other 4 closed. A looser `>=4` also
     // passed a cap of 250; counting only CONNECTING missed peers still CLOSING.
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline && socks.filter((w) => w.readyState === WebSocket.CLOSED).length < 4) {
-      await new Promise((r) => setTimeout(r, 50));
-    }
+    await until(() => socks.filter((w) => w.readyState === WebSocket.CLOSED).length >= 4);
     expect(socks.filter((w) => w.readyState === WebSocket.OPEN)).toHaveLength(256);
     expect(socks.filter((w) => w.readyState === WebSocket.CLOSED)).toHaveLength(4);
   } finally {
@@ -1051,21 +1039,18 @@ test("stopAll kills live desktop stream processes instead of orphaning them", as
   ws.binaryType = "arraybuffer";
   try {
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("desktop socket never opened")), 5000);
-      ws.onopen = () => { clearTimeout(timer); resolve(); };
-      ws.onerror = () => { clearTimeout(timer); reject(new Error("desktop socket failed to open")); };
+      ws.onopen = () => resolve();
+      ws.onerror = () => reject(new Error("desktop socket failed to open"));
     });
     await new Promise((r) => setTimeout(r, 200));
     // The stream proc must be live before stopAll (else the kill assertion below is vacuous).
-    const spawnDeadline = Date.now() + 5_000;
-    while (!existsSync(pidFile) && Date.now() < spawnDeadline) await new Promise((r) => setTimeout(r, 20));
-    if (!existsSync(pidFile)) throw new Error("desktop stream proc never spawned (no pid file)");
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
     const pid = Number(readFileSync(pidFile, "utf8").trim());
     expect(Number.isInteger(pid)).toBe(true);
     process.kill(pid, 0); // throws if already dead
     const closed = new Promise<void>((resolve) => { ws.onclose = () => resolve(); });
     srv.stopAll();
-    await Promise.race([closed, new Promise((_, reject) => setTimeout(() => reject(new Error("desktop socket stayed open after stopAll")), 5000))]);
+    await closed;
     // The named contract: the live stream process is killed, not orphaned to outlive the server.
     await expectReaped(pid);
   } finally {
@@ -1086,8 +1071,7 @@ test("stopAll kills a probe still waiting on its machine", async () => {
   try {
     // The aborted request is the expected end: its server is going away.
     const pending = fetch(`http://127.0.0.1:${stopPort}/api/sessions/20261211-122115/probe?profile=gauntlet`, { headers: authed }).catch(() => null);
-    const deadline = Date.now() + 5_000;
-    while (!(existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
     const pid = Number(readFileSync(pidFile, "utf8").trim());
     expect(() => process.kill(pid, 0)).not.toThrow();
     probeStop.stopAll();
@@ -1127,13 +1111,10 @@ test("a missing sortie binary answers spawn errors instead of crashing the serve
     expect(lines.join("\n")).toContain('route="/api/sessions",status="5xx"');
     const closed = await new Promise<number>((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${ghostPort}/ws/term?kind=shell&id=20261211-122115`, { headers: { ...authed, origin: gbase } } as unknown as string[]);
-      const timer = setTimeout(() => reject(new Error("terminal socket never closed")), 5000);
       ws.onclose = (e) => {
-        clearTimeout(timer);
         resolve(e.code);
       };
       ws.onerror = () => {
-        clearTimeout(timer);
         reject(new Error("terminal socket errored before closing"));
       };
     });
@@ -1330,9 +1311,8 @@ test("a launch websocket carries the validated spec with --detach second, and re
     // even when the server never ran the spec, as long as the log check below
     // happened to race ahead of a slow spawn.
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("launch socket never sent its frame")), 2000);
-      ws.onmessage = () => { clearTimeout(timer); resolve(); };
-      ws.onerror = () => { clearTimeout(timer); reject(new Error("launch socket errored before its frame")); };
+      ws.onmessage = () => resolve();
+      ws.onerror = () => reject(new Error("launch socket errored before its frame"));
     });
     ws.close();
     const lines = readFileSync(log, "utf8").split("\n").filter((l) => l.trim().startsWith("run --detach") || l.trim().startsWith("up --detach"));
@@ -1963,19 +1943,15 @@ test("a terminal socket closed mid-stream does not wedge the server: the close s
   const open = (path: string) =>
     new Promise<WebSocket>((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { ...authed, origin: base } } as unknown as string[]);
-      const timer = setTimeout(() => reject(new Error(`${path} never opened`)), 5000);
-      ws.onopen = () => { clearTimeout(timer); resolve(ws); };
-      ws.onerror = () => { clearTimeout(timer); reject(new Error(`${path} failed to open`)); };
+      ws.onopen = () => resolve(ws);
+      ws.onerror = () => reject(new Error(`${path} failed to open`));
     });
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     // Desktop: connect, receive the fake VNC greeting, then vanish abruptly.
     const desk = await open("/ws/desktop?id=20261211-122115");
     desk.binaryType = "arraybuffer";
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("desktop greeting never arrived")), 5000);
-      desk.onmessage = () => { clearTimeout(timer); resolve(); };
-    });
+    await new Promise<void>((resolve) => { desk.onmessage = () => resolve(); });
     desk.close();
     // Terminal: type into the shell, then vanish while output may still arrive.
     const term = await open("/ws/term?kind=shell&id=20261211-122115");
@@ -1983,24 +1959,13 @@ test("a terminal socket closed mid-stream does not wedge the server: the close s
     // Wait for the terminal's output (echo reply) rather than a fixed 150 ms:
     // on a loaded host the spawn may not have produced output yet, so closing
     // then exercised only the idle path, not mid-stream delivery.
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("terminal echo never arrived")), 5000);
-      term.onmessage = () => { clearTimeout(timer); resolve(); };
-    });
+    await new Promise<void>((resolve) => { term.onmessage = () => resolve(); });
     term.close();
     // Poll until both server-side close handlers have released their streaming
     // slots (streams_live back to 0) instead of a fixed 300 ms guess: a slow
     // host could still be in the handler when the uncaught check below ran,
     // letting a late sendBinary/terminal.write throw escape unseen.
-    const deadline = Date.now() + 5_000;
-    let live = -1;
-    while (Date.now() < deadline) {
-      const body = await (await fetch(`${base}/metrics`, { headers: authed })).text();
-      live = Number(body.match(/^sortie_manager_streams_live ([0-9]+)$/m)?.[1] ?? -1);
-      if (live === 0) break;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    expect(live, "both closed sockets released their streaming slots").toBe(0);
+    await until(async () => /^sortie_manager_streams_live 0$/m.test(await (await fetch(`${base}/metrics`, { headers: authed })).text()));
     const res = await fetch(`${base}/api/meta`, { headers: authed });
     expect(res.status).toBe(200);
     await res.text();
@@ -2029,12 +1994,10 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
     const obase = `http://127.0.0.1:${orphanPort}`;
     const ws = new WebSocket(`ws://127.0.0.1:${orphanPort}/ws/term?kind=components&id=20261211-122115&mode=update`, { headers: { ...authed, origin: obase } } as unknown as string[]);
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("orphan terminal never opened")), 5_000);
-      ws.onopen = () => { clearTimeout(timer); resolve(); };
-      ws.onerror = () => { clearTimeout(timer); reject(new Error("orphan terminal errored")); };
+      ws.onopen = () => resolve();
+      ws.onerror = () => reject(new Error("orphan terminal errored"));
     });
-    const deadline = Date.now() + 5_000;
-    while (!existsSync(pidFile) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
     const pid = Number(readFileSync(pidFile, "utf8").trim());
     expect(Number.isInteger(pid)).toBe(true);
     ws.close();
@@ -2058,20 +2021,15 @@ test("a page that fell behind on output still gets its keys through, so Ctrl-C c
   const floodPort = defined(probeFlood.port);
   await probeFlood.stop(true);
   const srv = startServer({ ...cfg, sortie: wrapper, port: floodPort }, parseSchema(schemaDoc.data), token, new Registry());
-  const until = async (file: string, what: string) => {
-    const deadline = Date.now() + 8_000;
-    while (!existsSync(file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
-    expect(existsSync(file), what).toBe(true);
-  };
   const sock = connect(floodPort, "127.0.0.1");
   try {
     await new Promise<void>((resolve, reject) => { sock.once("connect", () => resolve()); sock.once("error", reject); });
     sock.pause(); // reads nothing from here on
     sock.write(`GET /ws/term?kind=shell&id=20261211-122115 HTTP/1.1\r\nHost: 127.0.0.1:${floodPort}\r\nOrigin: http://127.0.0.1:${floodPort}\r\nCookie: ${authed.cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${btoa("sixteen-byte-key")}\r\n\r\n`);
-    await until(printed, "the shell printed everything");
+    await until(() => existsSync(printed));
     const keys = new TextEncoder().encode(JSON.stringify({ t: "i", d: "stop\r" }));
     sock.write(new Uint8Array([0x81, 0x80 | keys.length, 0, 0, 0, 0, ...keys])); // one text frame, zero mask
-    await until(typed, "the shell read the typed line");
+    await until(() => existsSync(typed));
   } finally {
     sock.destroy();
     srv.stopAll();
@@ -2096,8 +2054,7 @@ test("a page that closes mid-paste leaves one input warning, not one per queued 
     await new Promise<void>((resolve, reject) => { ws.onmessage = () => resolve(); ws.onerror = () => reject(new Error(`${path} failed`)); });
     for (let i = 0; i < 32; i++) ws.send(frame);
     ws.close();
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline && !lines.some((l) => l.includes(ended))) await new Promise((r) => setTimeout(r, 10));
+    await until(() => lines.some((l) => l.includes(ended)));
     await new Promise((r) => setTimeout(r, 100));
     return lines.filter((l) => l.includes(warning)).length;
   };
@@ -2134,11 +2091,6 @@ test("a component update keeps running past a closed tab, and keeps its claim, u
     ws.onopen = () => resolve(ws);
     ws.onerror = () => resolve(null);
   });
-  const until = async (cond: () => boolean) => {
-    const deadline = Date.now() + 5_000;
-    while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
-    expect(cond()).toBe(true);
-  };
   try {
     const ws = await update();
     expect(ws).not.toBeNull();
@@ -2186,8 +2138,7 @@ exec '${fake}' "$@"
   const obase = `http://127.0.0.1:${relPort}`;
   const pids = () => existsSync(pidFile) ? readFileSync(pidFile, "utf8").split("\n").filter(Boolean).map(Number) : []; // an empty file is no pid, never 0
   const spawned = async (n: number) => {
-    const deadline = Date.now() + 5_000;
-    while (pids().length < n && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => pids().length >= n);
     expect(pids().length, "telemetry streams spawned").toBe(n);
     return defined(pids()[n - 1]);
   };
@@ -2264,24 +2215,15 @@ exec '${fake}' "$@"
     const body = await (await fetch(`${obase}/metrics`)).text();
     return Number(body.match(/^sortie_manager_streams_live ([0-9]+)$/m)?.[1] ?? -1);
   };
-  const until = async (cond: () => boolean | Promise<boolean>, what: string) => {
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline) {
-      if (await cond()) return;
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    throw new Error(`timed out waiting for ${what}`);
-  };
   const openStats = () => new Promise<WebSocket>((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${statsPort}/ws/stats?id=${id}`, { headers: { ...authed, origin: obase } } as unknown as string[]);
-    const timer = setTimeout(() => reject(new Error("stats socket never opened")), 5_000);
-    ws.onopen = () => { clearTimeout(timer); resolve(ws); };
-    ws.onerror = () => { clearTimeout(timer); reject(new Error("stats socket errored")); };
+    ws.onopen = () => resolve(ws);
+    ws.onerror = () => reject(new Error("stats socket errored"));
   });
   let first: WebSocket | undefined;
   let second: WebSocket | undefined;
   try {
-    await until(() => pids().length >= 1, "history collector spawn");
+    await until(() => pids().length >= 1);
     expect(await liveNow(), "one live stream after history start").toBe(1);
     first = await openStats();
     const rel = await fetch(`${obase}/api/sessions/${id}/release`, { method: "POST", headers: { ...authed, origin: obase }, body: "{}" });
@@ -2291,11 +2233,11 @@ exec '${fake}' "$@"
       const procPids = pids();
       const last = procPids[procPids.length - 1];
       return procPids.length >= 2 && last !== undefined && alive(last);
-    }, "successor collector spawn");
+    });
     const procPids = pids();
     const pid0 = procPids[0] as number;
     const pid1 = procPids[procPids.length - 1] as number;
-    await until(() => !alive(pid0), "release stop reaps C0 proc");
+    await expectReaped(pid0);
     expect(alive(pid1), "successor proc running").toBe(true);
     expect(await liveNow(), "exactly one live stream (the successor)").toBe(1);
     first.close();
@@ -2505,8 +2447,7 @@ test("managed Nomad start coalesces concurrent submits into one start spawn", as
       body: JSON.stringify({ action: "run", job }),
     });
     const first = submit("batch-a");
-    const deadline = Date.now() + 5_000;
-    while (starts() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => starts() >= 1);
     expect(starts()).toBe(1);
     const second = submit("batch-b");
     await new Promise((r) => setTimeout(r, 250));
