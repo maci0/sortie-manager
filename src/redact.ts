@@ -74,11 +74,14 @@ const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer
  */
 // eslint-disable-next-line no-control-regex -- match the escape character explicitly
 const FROM_ESCAPE = /\x1b[^\n]*/g;
+/** Shift-out and shift-in: `tput sgr0` in tmux, screen and on the Linux console is `ESC [ m` and a shift-in, which `Bun.stripANSI` leaves. */
+// eslint-disable-next-line no-control-regex -- match the two characters explicitly
+const SHIFTS = /[\x0e\x0f]/g;
 /**
  * `text` without terminal escape sequences, complete or cut off: between a name and its value they defeat every
  * pattern above. `redact` does this itself; call it first only where control characters go before `redact` runs.
  */
-export const withoutEscapes = (text: string): string => (text.includes("\x1b") ? text.replace(FROM_ESCAPE, (rest) => Bun.stripANSI(rest)) : text);
+export const withoutEscapes = (text: string): string => (text.includes("\x1b") ? text.replace(FROM_ESCAPE, (rest) => Bun.stripANSI(rest).replace(SHIFTS, "")) : text);
 
 type JsonFrame =
   | { kind: "array"; source: unknown[]; out: unknown[]; index: number }

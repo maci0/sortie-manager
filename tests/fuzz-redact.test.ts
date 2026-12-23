@@ -76,8 +76,8 @@ const ORDINARY = [
   "token bucket rate limiter warmed up",
 ] as const;
 
-/** Complete escape sequences as programs write them: colors, erase and cursor, `tput sgr0`, reset, a title, a link, tmux passthrough. */
-const ESCAPES = ["\x1b[0m", "\x1b[36m", "\x1b[34;1m", "\x1b[38;2;1;2;3m", "\x1b[K", "\x1b[2K", "\x1b[1G", "\x1b[?25l", "\x1b(B\x1b[m", "\x1bc", "\x1b]0;a title\x07", "\x1b]8;;https://host/\x1b\\", "\x1bPq#0\x1b\\"] as const;
+/** Complete escape sequences as programs write them: colors, erase and cursor, `tput sgr0` (in tmux it ends in a shift-in), reset, a title, a link, tmux passthrough. */
+const ESCAPES = ["\x1b[0m", "\x1b[36m", "\x1b[34;1m", "\x1b[38;2;1;2;3m", "\x1b[K", "\x1b[2K", "\x1b[1G", "\x1b[?25l", "\x1b(B\x1b[m", "\x1b[m\x0f", "\x1bc", "\x1b]0;a title\x07", "\x1b]8;;https://host/\x1b\\", "\x1bPq#0\x1b\\"] as const;
 
 /** `text` with escape sequences put in at random places, inside words too. */
 function fuzzEscaped(rand: () => number, text: string): string {
@@ -188,6 +188,8 @@ test("redact hides a value that terminal escape sequences separate from its name
     [`\x1b[32mghp_${"hunter2".repeat(5)}\x1b[0m`, "[redacted]"],
     ["\x1b[1m-u admin:hunter2", "-u admin:[redacted]"],
     ["token\x1b(B\x1b[m=hunter2", "token=[redacted]"],
+    ["\x1b[1mtoken\x1b[m\x0f=hunter2", "token=[redacted]"],
+    ["\x1b[1mpassword:\x1b[m\x0f hunter2", "password: [redacted]"],
     ["\x1b]8;;https://me:hunter2@host/\x07log\x1b]8;;\x07 ready", "log ready"],
   ] as const) expect(redact(line), JSON.stringify(line)).toBe(clean);
   expect(redactDeep({ "\x1b[1mnote\x1b[0m": ["\x1b[36mtoken\x1b[0m=hunter2"] })).toEqual({ note: ["token=[redacted]"] });

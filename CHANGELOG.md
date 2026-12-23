@@ -125,6 +125,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In Plain graphics on a packed map, the selected machine keeps its whole outline when the machine next to it is picked out with the arrow keys. The dark square behind the keyboard outline covered part of it (`web/viz/potato.ts`).
 - [Internal] The comment on the chart time axis no longer says Plain draws each trace twice. It draws one line (`web/viz/model.ts`).
 - [Internal] `web/style.css` no longer carries a forced-colors focus ring for the topology map that a later rule always replaced. The ring looks the same: forced colors give the remaining rule a system color.
+- [Security] A credential printed in color inside tmux is hidden. There `tput sgr0` ends a color with a shift-in character, which stayed between the name and its value, so `token=…` in a run log kept its value on screen.
 
 ## [0.15.0] - 2026-12-23
 
