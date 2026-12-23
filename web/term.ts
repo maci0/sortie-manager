@@ -254,7 +254,8 @@ export class Dock {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);
-    const dropStyles = adoptXtermStyles(defined(pane.querySelector(".xterm-screen")));
+    const screen = defined(pane.querySelector(".xterm-screen"));
+    const dropStyles = adoptXtermStyles(screen);
     allowXtermColors(term);
     // Xterm's off-screen helper textarea is the keyboard/IME stop for the pane;
     // its bare "Terminal input" name does not say which machine it drives, so
@@ -290,10 +291,15 @@ export class Dock {
         console.warn("sortie-manager: WebGL renderer unavailable, using the DOM renderer", e);
       }
     }
-    entry.shown = (focus = true) => {
-      fit.fit();
-      if (focus) term.focus();
-    };
+    // Out of view, xterm goes on with the old drawing height. With fewer rows it then takes the next output for
+    // a scroll by the user and no longer follows it. So a new size waits until the terminal is in view.
+    let inView = true;
+    const view = new IntersectionObserver((e) => {
+      inView = e.at(-1)?.isIntersecting ?? true;
+      if (inView) requestAnimationFrame(resize); // xterm's own observer has run by then
+    });
+    view.observe(screen);
+    entry.shown = (focus = true) => { if (focus) term.focus(); };
     this.activate(n);
     fit.fit();
     term.write(`Connecting to ${title}…`);
@@ -301,7 +307,7 @@ export class Dock {
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${path}?${q}`);
     ws.binaryType = "arraybuffer";
     const resize = () => {
-      if (pane.hidden) return;
+      if (pane.hidden || !inView) return;
       fit.fit();
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "r", c: term.cols, r: term.rows }));
     };
@@ -312,6 +318,7 @@ export class Dock {
     ro.observe(pane);
     setDispose(() => {
       ro.disconnect();
+      view.disconnect();
       ws.close();
       term.dispose();
       dropStyles();

@@ -39,16 +39,19 @@ class Client extends EventTarget {
 }
 void mock.module("/novnc/core/rfb.js", () => ({ default: Client }));
 
-/** A constructed sheet, and the style-block watchers of `web/term.ts` with what each observes. */
+/** A constructed sheet, and the observers of `web/term.ts` with what each observes. */
 class Sheet { text = ""; replaceSync(css: string) { this.text = css; } }
 class Watcher {
   static all: Watcher[] = [];
   readonly on = new Set<unknown>();
-  readonly run: () => void;
-  constructor(run: () => void) { this.run = run; Watcher.all.push(this); }
+  readonly run: (records?: unknown[]) => void;
+  constructor(run: (records?: unknown[]) => void) { this.run = run; Watcher.all.push(this); }
   observe(target: unknown) { this.on.add(target); }
   disconnect() { this.on.clear(); }
 }
+class SizeWatcher extends Watcher {}
+class ViewWatcher extends Watcher {}
+const watcher = (kind: typeof Watcher) => Watcher.all.find((w) => w instanceof kind);
 const sheets = () => (dom.document as unknown as { adoptedStyleSheets: Sheet[] }).adoptedStyleSheets;
 /** Xterm's `open` puts a screen element, with style blocks, into the pane. */
 const openXterm = () => spyOn(Terminal.prototype, "open").mockImplementation((pane) => {
@@ -65,7 +68,8 @@ beforeEach(() => {
     WebSocket: Socket,
     location: { origin: "http://127.0.0.1:7777" },
     navigator: { clipboard: { readText: () => clipboard.promise } },
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: SizeWatcher,
+    IntersectionObserver: ViewWatcher,
     CSSStyleSheet: Sheet,
     MutationObserver: Watcher,
     requestAnimationFrame: (fn: () => void) => { fn(); return 0; },
@@ -136,6 +140,30 @@ test("a terminal resized while its socket was connecting sends its size when the
   ws.fire("open");
   expect(ws.sent.map((f) => JSON.parse(f))).toEqual([{ t: "r", c: 120, r: 40 }]);
   k.close("shell");
+});
+
+test("a terminal out of view takes its new size once it is back in view", () => {
+  let size: [number, number] = [80, 32];
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(function (this: FitAddon) {
+    (this as unknown as { _terminal: Terminal })._terminal.resize(size[0], size[1]);
+  });
+  const k = dock();
+  void k.d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  const [ws] = Socket.all;
+  ws?.fire("open");
+  const sizes = () => ws?.sent.splice(0).map((f) => JSON.parse(f).r);
+  expect(sizes()).toEqual([32]);
+  // xterm has stopped drawing. Resized now, it would stop following the output.
+  watcher(ViewWatcher)?.run([{ isIntersecting: false }]);
+  size = [120, 15];
+  watcher(SizeWatcher)?.run();
+  k.select("shell");
+  expect(sizes()).toEqual([]);
+  watcher(ViewWatcher)?.run([{ isIntersecting: true }]);
+  expect(sizes()).toEqual([15]);
+  k.close("shell");
+  expect(watcher(ViewWatcher)?.on.size).toBe(0);
 });
 
 test("output that comes faster than xterm draws loses its oldest part, never its end", () => {
