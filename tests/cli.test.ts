@@ -7,7 +7,7 @@ import { defined } from "../defined.ts";
 import { loadConfig } from "../src/config.ts";
 import { MetricHistory, historyConfig } from "../src/history.ts";
 import { expandSeparator } from "../src/argv.ts";
-import { installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/cli.ts";
+import { CLI_HELP, installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/cli.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { parseSchema } from "../src/sortie.ts";
 import { collectOutput, GROUP_SPAWN } from "../src/spawn.ts";
@@ -206,6 +206,18 @@ test("server --help exits 0 on stdout with empty stderr, reading no config", asy
   expect(bad.code).toBe(0);
   expect(bad.err).toBe("");
   expect(bad.out).toContain("Usage: bun src/server.ts");
+});
+
+test("help names the command that runs this copy: the standalone binary has no bun, package.json or make", () => {
+  const standalone = CLI_HELP("1.2.3", true);
+  expect(standalone).toContain("\nUsage: sortie-manager [OPTIONS]\n\n");
+  expect(standalone).toContain("\n  SORTIE_MANAGER_PORT=8080 sortie-manager\n");
+  expect(standalone).toContain(" sortie-manager --backup-history /path/to/snapshot.db\n");
+  expect(standalone).not.toMatch(/src\/server\.ts|bun start|make demo/);
+  // Everything else is the same text in both.
+  const source = CLI_HELP("1.2.3");
+  const shared = source.split("\n").filter((l) => !/^ {7}bun start|^ {2}make demo/.test(l)).join("\n");
+  expect(shared.replaceAll("bun src/server.ts", "sortie-manager")).toBe(standalone);
 });
 
 test("server --version prints the package.json version on stdout, exit 0", async () => {
@@ -865,6 +877,22 @@ test("demo-sortie iso() fails loudly instead of emitting empty timestamps when n
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a closed stderr pipe loses log lines, not the server process", async () => {
+  // `bun start 2>&1 | head`, or a log collector that dies: Bun reports EPIPE from
+  // process.stderr.write asynchronously, past logLine's catch, so the capture below read
+  // its own log line as an uncaught exception and exited 1 with every stream still running.
+  const code = `
+    import { installGlobalErrorCapture } from "./src/cli.ts";
+    import { logLine } from "./src/log.ts";
+    installGlobalErrorCapture();
+    for (let i = 0; i < 5; i++) { logLine("info", "tick", { i }); await Bun.sleep(20); }
+    console.log("still serving");
+  `;
+  const helper = "import os,sys\nr,w=os.pipe();os.close(r)\nos.dup2(w,2);os.close(w)\nos.execvp(sys.argv[1],sys.argv[1:])\n";
+  const r = await run(["python3", "-c", helper, bun, "-e", code]);
+  expect(r).toEqual({ code: 0, out: "still serving\n", err: "" });
+});
+
 test("installGlobalErrorCapture logs one redacted line per escape and exits 1, on the injected clock", () => {
   // `logUnhandled` is pinned directly in log.test.ts, but the wiring in
   // `installGlobalErrorCapture` (`src/server.ts`) had no test: swapping the
@@ -880,6 +908,7 @@ test("installGlobalErrorCapture logs one redacted line per escape and exits 1, o
   const codes: number[] = [];
   const beforeRej = process.listeners("unhandledRejection");
   const beforeUnc = process.listeners("uncaughtException");
+  const beforeErr = process.stderr.listeners("error");
   (process as unknown as { exit: (code: number) => never }).exit = ((code: number) => {
     codes.push(code);
     throw new Error(`exit:${code}`);
@@ -902,6 +931,7 @@ test("installGlobalErrorCapture logs one redacted line per escape and exits 1, o
     const addedUnc = (process.listeners("uncaughtException") as ((e: Error) => void)[]).slice(beforeUnc.length);
     for (const fn of addedRej) process.removeListener("unhandledRejection", fn);
     for (const fn of addedUnc) process.removeListener("uncaughtException", fn);
+    for (const fn of process.stderr.listeners("error").slice(beforeErr.length)) process.stderr.removeListener("error", fn as () => void);
   }
   expect(codes).toEqual([1, 1]);
   expect(process.listeners("unhandledRejection")).toEqual(beforeRej);

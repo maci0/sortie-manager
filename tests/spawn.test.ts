@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cancelReader, endStdin, GROUP_SPAWN, collectOutput, drainStderr, killGroup, releaseReader } from "../src/spawn.ts";
+import { cancelReader, endStdin, GROUP_SPAWN, collectOutput, drainStderr, killGroup, releaseReader, STDERR_KEEP } from "../src/spawn.ts";
 import { everyMs, type CollectTimers } from "../src/timers.ts";
 import { bounded } from "../src/concurrency.ts";
 
@@ -269,4 +269,59 @@ test("drainStderr flushes a sequence truncated at EOF as U+FFFD instead of dropp
   for (let i = 0; i < 200 && !drained.text().includes("tail"); i++) await Bun.sleep(5);
   expect(drained.text()).toBe("tail �");
   drained.cancel();
+});
+
+/** A stderr pipe fed by hand: `push` resolves once the drain has read the chunk. */
+function fedStderr(): { drained: ReturnType<typeof drainStderr>; push(text: string): Promise<void>; end(): Promise<void> } {
+  let ctl!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start(c) { ctl = c; } });
+  const settle = () => new Promise<void>((done) => setTimeout(done, 1));
+  return {
+    drained: drainStderr(stream, () => true, () => {}),
+    push: (text) => { ctl.enqueue(new TextEncoder().encode(text)); return settle(); },
+    end: () => { ctl.close(); return settle(); },
+  };
+}
+
+test("drainStderr hides a value whose name its cut drops", async () => {
+  // The kept tail starts right after the flag, so no caller could tell the value from other text.
+  const fed = fedStderr();
+  await fed.push(`ssh failed --token hunter2secret ${"x".repeat(STDERR_KEEP)}`.slice(0, "ssh failed --token ".length + STDERR_KEEP));
+  await fed.end();
+  expect(fed.drained.text()).toStartWith("en [redacted] xxx");
+  // Nor when the value is longer than everything held.
+  const long = fedStderr();
+  await long.push("run --token ");
+  for (let i = 0; i < 10; i++) await long.push("hunter2".repeat(1000));
+  expect(long.drained.text()).toBe("");
+  await long.push(" refused\n");
+  await long.end();
+  expect(long.drained.text()).toBe(" refused\n");
+});
+
+test("drainStderr hides a value split across chunks, also while the rest is still to come", async () => {
+  for (const [shape, clean] of [
+    ["--token hunter2secret rest", "--token [redacted] rest"],
+    ["clone https://me:hunter2secret@host/x failed", "clone https://me:[redacted]@host/x failed"],
+    ['--password "correct hunter2 secret" rest', "--password [redacted] rest"],
+    [`remote: ghp_${"hunter2".repeat(5)} rejected`, "remote: [redacted] rejected"],
+  ] as const) {
+    for (let at = 1; at < shape.length; at++) {
+      const fed = fedStderr();
+      await fed.push(shape.slice(0, at));
+      expect(fed.drained.text(), `${shape} split at ${at}`).not.toMatch(/hunt|secret/);
+      await fed.push(shape.slice(at));
+      await fed.end();
+      expect(fed.drained.text(), `${shape} split at ${at}`).toBe(clean);
+    }
+  }
+});
+
+test("drainStderr leaves out the unfinished word of a stream that was cancelled or still runs", async () => {
+  const fed = fedStderr();
+  await fed.push("dial failed\nclone https://me:hunter2");
+  expect(fed.drained.text()).toBe("dial failed\nclone ");
+  fed.drained.cancel();
+  await new Promise((done) => setTimeout(done, 1));
+  expect(fed.drained.text()).toBe("dial failed\nclone ");
 });

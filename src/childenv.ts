@@ -60,7 +60,8 @@ export function foldedManagerKey(k: string): string {
 /**
  * Inherited env for non-interactive sortie children (`sortieJSON`, `sshProbe`, the
  * collector, Paseo forwards, desktop): the operator's environment minus every
- * `SORTIE_MANAGER_*` setting (folded spellings included) and `XDG_CONFIG_HOME`. The
+ * `SORTIE_MANAGER_*` setting (folded spellings included). `XDG_CONFIG_HOME` stays: sortie
+ * reads its backend defaults and contexts from `$XDG_CONFIG_HOME/sortie/config.yaml`. The
  * OTLP bearer must never reach those children — a remote workload can read its own
  * `/proc/<pid>/environ`, and a local `sortie` shim can too — and deleting the one
  * exact spelling from the parent env left every case/Turkish/padded variant behind.
@@ -88,8 +89,7 @@ export function childEnv(env: Record<string, string | undefined>): Record<string
   const out: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
-    const folded = foldedManagerKey(k);
-    if (folded === "XDG_CONFIG_HOME" || folded.startsWith("SORTIE_MANAGER_")) continue;
+    if (foldedManagerKey(k).startsWith("SORTIE_MANAGER_")) continue;
     out[k] = v;
   }
   childEnvMemo.set(env, { keys: Object.keys(env).length, out });
@@ -100,7 +100,6 @@ export function childEnv(env: Record<string, string | undefined>): Record<string
  * Strip all SORTIE_MANAGER_* settings from terminal sortie children, including future
  * loadConfig additions. Never set the session token. Local shells (env/printenv) and remote
  * workloads (environment or /proc/<pid>/environ) must never read this fleet-wide credential.
- * Strip XDG_CONFIG_HOME too. It only relocates manager profiles.
  */
 export function sessionEnv(env: Record<string, string | undefined>): Record<string, string> {
   // Same folded/trimmed strip as `childEnv` (a terminal child reads `env` literally, so a

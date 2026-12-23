@@ -145,8 +145,9 @@ moving to a current release. There is no backport promise.
   128 MiB default (the query-carried `/ws/launch` spec refuses past the
   same cap before parse, 413 `launch spec too large`, `src/server.ts`); probe output is
   capped per spawn (8 MiB kept, `src/server.ts`; 16 MiB for `sortieJSON`,
-  `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
-  2 KiB (`src/collector.ts`); the desktop pipe pauses on socket
+  `src/sortie.ts`), telemetry unframed tails at 2 MiB
+  (`src/collector.ts`) and stderr tails at 2,048 characters, cut from at
+  most 18,433 held (`src/spawn.ts`); the desktop pipe pauses on socket
   backpressure and a reader that never drains is torn down after 30 s
   (`wsDesktopSend`/`DESKTOP_STALL_MS` in `src/desktopws.ts`); a backpressured
   terminal send pauses and arms the same 30 s bound (`termStall`/`TERM_STALL_MS`
@@ -211,8 +212,8 @@ moving to a current release. There is no backport promise.
   `childEnv` and terminals pass `sessionEnv` (`src/childenv.ts`): both strip
   every folded `SORTIE_MANAGER_*` spelling (case variant, Turkish İ,
   padded name, and — via `foldedManagerKey` — separator variant
-  `SORTIE__MANAGER_PORT`/`SORTIE-MANAGER-PORT`/`SORTIE.MANAGER.PORT`)
-  plus `XDG_CONFIG_HOME`, terminals additionally pin `TERM`.
+  `SORTIE__MANAGER_PORT`/`SORTIE-MANAGER-PORT`/`SORTIE.MANAGER.PORT`);
+  terminals additionally pin `TERM`.
   The OTLP ingest bearer therefore never reaches a `sortie`/`ssh` child
   from the parent env, and the per-start session token is never stamped
   into any child env (the parent-env strip memoizes by env-object

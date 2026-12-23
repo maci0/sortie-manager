@@ -18,6 +18,10 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
     logUnhandled("uncaughtException", e, now);
     process.exit(1);
   });
+  // A closed stderr (`2>&1 | head`, a dead log collector) fails asynchronously, past `logLine`'s
+  // catch: with no listener here EPIPE is itself an uncaught exception, and the next log line
+  // would end the server through the capture above. Losing the lines is the intended outcome.
+  process.stderr.on("error", () => {});
 }
 
 /**
@@ -62,12 +66,14 @@ export function packageVersion(): string {
   }
 }
 
-export const CLI_HELP = (version: string): string =>
-  [
+/** Help text. `standalone` is the compiled binary (`make build`), which has neither `bun`, `package.json` nor `make` beside it. */
+export const CLI_HELP = (version: string, standalone: boolean = EMBEDDED_VERSION !== null): string => {
+  const command = standalone ? "sortie-manager" : "bun src/server.ts";
+  return [
     `sortie-manager ${version}: browser cockpit for sortie (fleet, terminals, profiles)`,
     "",
-    "Usage: bun src/server.ts [OPTIONS]",
-    "       bun start [OPTIONS]        (same entry point, via package.json)",
+    `Usage: ${command} [OPTIONS]`,
+    ...(standalone ? [] : ["       bun start [OPTIONS]        (same entry point, via package.json)"]),
     "",
     "The server binds 127.0.0.1 only. It takes no positional arguments; its sole",
     "subcommand-like modes are --backup-history/--verify-history below. Configuration is by environment variable only (no --config flag;",
@@ -98,7 +104,7 @@ export const CLI_HELP = (version: string): string =>
     "  SORTIE_MANAGER_OTLP_TOKEN, SORTIE_MANAGER_HISTORY,",
     "  SORTIE_MANAGER_HISTORY_WATCH, SORTIE_MANAGER_ALERT_ROUTES",
     "                                 Optional ingest/history settings (see config.example, README)",
-    "  XDG_CONFIG_HOME, HOME          Only relocate the default profiles dir (exact names)",
+    "  XDG_CONFIG_HOME, HOME          Relocate the default profiles dir (exact names); sortie inherits both",
     "",
     "Exit codes: 0 ok/help/version/graceful shutdown · 1 runtime failure",
     "            (sortie missing, port taken) · 2 usage or config error.",
@@ -107,12 +113,13 @@ export const CLI_HELP = (version: string): string =>
     "start on a taken port refuses, exit 1 (idempotent to start).",
     "",
     "Examples:",
-    "  bun src/server.ts",
-    "  SORTIE_MANAGER_PORT=8080 bun src/server.ts",
-    "  SORTIE_MANAGER_HISTORY=/path/to/metrics.db bun src/server.ts --backup-history /path/to/snapshot.db",
-    "  make demo        # serve the invented fleet without a real sortie",
+    `  ${command}`,
+    `  SORTIE_MANAGER_PORT=8080 ${command}`,
+    `  SORTIE_MANAGER_HISTORY=/path/to/metrics.db ${command} --backup-history /path/to/snapshot.db`,
+    ...(standalone ? [] : ["  make demo        # serve the invented fleet without a real sortie"]),
     "",
   ].join("\n");
+};
 
 /** Result of parsing the server's argv, before any config is loaded. `usage` carries the full stderr line naming the offending argument (or the missing value), so the caller prints it plus help to stderr and exits 2. `backup` carries the validated snapshot destination of `--backup-history <dest>`. */
 export type CliParse =

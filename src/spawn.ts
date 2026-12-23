@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import type { Subprocess } from "bun";
 import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
-import { tailChars } from "./text.ts";
+import { REDACT_MARGIN, redactedTail } from "./redact.ts";
 
 /** Spawn options for a child whose process group must be killable as one unit. */
 export const GROUP_SPAWN = { detached: true } as const;
@@ -188,12 +188,19 @@ export async function collectOutput(
     const arm = (left: number) => timers.push(timersImpl.setTimeout(left > MAX_TIMER_MS ? () => arm(left - MAX_TIMER_MS) : fn, Math.min(Math.floor(left), MAX_TIMER_MS)));
     arm(ms);
   };
+  // Resolves when the post-kill grace runs out: past a deadline the child itself may never exit
+  // (uninterruptible sleep, or another uid's process behind a setuid wrapper), and waiting on
+  // `exited` alone would hold the call, and its caller's probe slot, for good.
+  let giveUp!: () => void;
+  const abandoned = new Promise<void>((res) => (giveUp = res));
+  let exited = false;
   const settleOnGrace = () =>
     later(PIPE_GRACE_MS, () => {
-      if (pipesDone) return;
+      if (pipesDone && exited) return;
       killGroup(proc); // closing the pipes is the point; the reads then finish with what they kept
       later(PIPE_GRACE_MS, () => {
         if (!pipesDone) settle({ out: outR.text(), err: errR.text() });
+        giveUp();
       });
     });
 
@@ -211,11 +218,12 @@ export async function collectOutput(
   // pipe output to an unhandled rejection.
   const exitedSettled: Promise<null> = proc.exited.then(() => null, () => null);
   void exitedSettled.then(() => {
+    exited = true;
     if (!pipesDone) settleOnGrace();
   });
 
   try {
-    const [{ out, err }] = await Promise.all([settled, exitedSettled]);
+    const [{ out, err }] = await Promise.all([settled, Promise.race([exitedSettled, abandoned])]);
     return { out, err, code: proc.exitCode ?? -1, timedOut };
   } finally {
     for (const t of timers) timersImpl.clearTimeout(t);
@@ -224,18 +232,29 @@ export async function collectOutput(
 }
 
 /**
- * Drain a stream's stderr into a bounded tail, returning a getter for the accumulated
- * text and a `cancel()` that releases the reader. `onError` fires only while the stream
- * is still current (`isCurrent`), so a teardown read failure stays silent. Cancelling
- * matters: a plain `for await` would stay pending on a grandchild holding the stderr
- * pipe after the stream was stopped and its group killed, pinning the closure.
+ * Raw stderr held for `drainStderr`. One more than `redactedTail` reads, so text that lost its start
+ * is always longer than what it takes for whole text.
+ */
+const STDERR_RAW = STDERR_KEEP + REDACT_MARGIN + 1;
+
+/**
+ * Drain a stream's stderr into a bounded tail, returning a getter for its last `STDERR_KEEP`
+ * characters and a `cancel()` that releases the reader. The text is redacted here, before the cut:
+ * a caller given the cut text could not tell a value whose name the cut dropped. Until the stream
+ * has ended, the word still being read is left out, as it may be the start of a value not yet
+ * recognizable. `onError` fires only while the stream is still current (`isCurrent`), so a
+ * teardown read failure stays silent. Cancelling matters: a plain `for await` would stay
+ * pending on a grandchild holding the stderr pipe after the stream was stopped and its group
+ * killed, pinning the closure.
  */
 export function drainStderr(
   stream: ReadableStream<Uint8Array>,
   isCurrent: () => boolean,
   onError: (e: unknown) => void,
 ): { text(): string; cancel(): void } {
-  let stderr = "";
+  let raw = "";
+  let ended = false;
+  let cancelled = false;
   const reader = stream.getReader();
   const decoder = new TextDecoder("utf-8"); // explicit like collectOutput above: child stderr is UTF-8, invalid bytes become U+FFFD
   void (async () => {
@@ -243,8 +262,9 @@ export function drainStderr(
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        stderr = tailChars(stderr + decoder.decode(value, { stream: true }), STDERR_KEEP);
+        raw = (raw + decoder.decode(value, { stream: true })).slice(-STDERR_RAW);
       }
+      ended = !cancelled;
     } catch (e) {
       if (isCurrent()) onError(e);
     } finally {
@@ -252,12 +272,18 @@ export function drainStderr(
       // `collectOutput` does: the streaming decode holds those bytes for a next chunk
       // that never comes, so without this the tail silently misses its last character
       // instead of naming the torn write.
-      stderr = tailChars(stderr + decoder.decode(), STDERR_KEEP);
+      raw = (raw + decoder.decode()).slice(-STDERR_RAW);
       releaseReader(reader);
     }
   })();
   return {
-    text: () => stderr,
-    cancel: () => { cancelReader(reader, (e) => { if (isCurrent()) onError(e); }); },
+    text: () => {
+      const tail = redactedTail(raw, STDERR_KEEP);
+      return ended ? tail : tail.slice(0, tail.length - (tail.split(/\s/).at(-1) ?? "").length);
+    },
+    cancel: () => {
+      cancelled = true;
+      cancelReader(reader, (e) => { if (isCurrent()) onError(e); });
+    },
   };
 }

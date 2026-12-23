@@ -10,7 +10,8 @@
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
-import { redact } from "../src/redact.ts";
+import { redact, REDACT_MARGIN, redactedHead, redactedTail } from "../src/redact.ts";
+import { headChars, tailChars } from "../src/text.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(600);
@@ -47,6 +48,16 @@ function fuzzPlanted(rand: () => number): string {
     `{"${pick(rand, JSON_KEYS)}": "${s}", "ok": 1}`,
     `{"note":"hello","${pick(rand, JSON_KEYS)}":"${s}"}`,
     `https://user:${s}@host/path`,
+    `redis://:${s}@host:6379/0`,
+    `https://user:p@${s}@host/path`,
+    `${pick(rand, FLAG_NAMES)} "a\\"${s}" end`,
+    `password: "a\\"${s}" end`,
+    `{\\"password\\":\\"${s}\\",\\"ok\\":1}`,
+    `{'password': '${s}', 'ok': 1}`,
+    `Authorization: ApiKey ${s}`,
+    `x-auth-token: Bearer ${s}`,
+    `Bearer token: ${s}`,
+    `{"password": ${s}, "ok": 1}`,
     `curl -u admin:${s} https://x/`,
     `curl -uadmin:${s} https://x/`,
     `curl --user admin:${s} https://x/`,
@@ -99,6 +110,134 @@ test("fuzz: redact never leaves a planted secret, is idempotent, and leaves ordi
     expect(redact(out), `${where} idempotent`).toBe(out);
     const ordinary = pick(rand, ORDINARY);
     expect(redact(ordinary), `${where} ordinary untouched`).toBe(ordinary);
+  }
+});
+
+test("redact covers URL passwords, escaped quotes, nested JSON, key schemes and GitHub's JWT-shaped tokens", () => {
+  // Redis and AMQP URLs carry a password with no user, and a raw `@` belongs to the password: the last one ends it.
+  expect(redact("redis://:hunter2@cache:6379/0")).toBe("redis://:[redacted]@cache:6379/0");
+  expect(redact("https://user:p@hunter2@host/x")).toBe("https://user:[redacted]@host/x");
+  expect(redact('{"db":"redis://u:hunter2@h","mail":"a@b"}')).toBe('{"db":"redis://u:[redacted]@h","mail":"a@b"}');
+  // An escaped quote does not end the value.
+  expect(redact('msg=denied password="a\\"hunter2" user=x')).toBe("msg=denied password=[redacted] user=x");
+  expect(redact('--token "a\\"hunter2" --port 1')).toBe("--token [redacted] --port 1");
+  expect(redact('password: "a\\"hunter2" # note')).toBe("password: [redacted] # note");
+  // JSON inside a JSON string, and a Python dict: the key's closing quote is escaped or single.
+  expect(redact('{"body":"{\\"password\\":\\"hunter2\\",\\"ok\\":1}"}')).toBe('{"body":"{\\"password\\":[redacted],\\"ok\\":1}"}');
+  expect(redact("{'password': 'hunter2', 'ok': 1}")).toBe("{'password': [redacted], 'ok': 1}");
+  // The scheme word was redacted as the value, leaving the credential after it.
+  expect(redact("Authorization: ApiKey hunter2 done")).toBe("Authorization: ApiKey [redacted] done");
+  // The same loss through a credential-named header or flag in front of `Bearer`.
+  expect(redact("x-auth-token: Bearer hunter2 done")).toBe("x-auth-token: [redacted] done");
+  expect(redact("--token Bearer hunter2 done")).toBe("--token [redacted] done");
+  expect(redact("AUTH_TOKEN=Bearer hunter2 done")).toBe("AUTH_TOKEN=[redacted] done");
+  expect(redact("using Bearer token: hunter2")).toBe("using Bearer [redacted] [redacted]");
+  // GitHub App installation tokens are `ghs_APPID_JWT`: about 520 characters with two dots.
+  const jwt = `ghs_1234567_${"eyJhbGciOiJSUzI1NiJ9"}.${"Ab-_9".repeat(60)}.${"cD_-8".repeat(70)}`;
+  expect(redact(`remote: ${jwt} rejected`)).toBe("remote: [redacted] rejected");
+  // A quote before a glued key is text, not separator: it stays.
+  expect(redact('x"password":"hunter2"')).toBe('x"password":[redacted]');
+});
+
+test("redact replaces a JSON number alone and leaves counts, booleans and null", () => {
+  // `\\S+` took the comma or brace after a number with it, and hid every token count in a run log.
+  expect(redact('{"tokens_per_s": 12.5}')).toBe('{"tokens_per_s": 12.5}');
+  expect(redact('{"total_tokens":4096,"max-tokens": 1e6, "ok":true}')).toBe('{"total_tokens":4096,"max-tokens": 1e6, "ok":true}');
+  expect(redact('{"has_token":true,"token":null,"key": false}')).toBe('{"has_token":true,"token":null,"key": false}');
+  // A number that may be a credential is hidden, and the JSON around it stays.
+  expect(redact('{"password": 123456, "user": "me"}')).toBe('{"password": [redacted], "user": "me"}');
+  expect(redact('{"token":-123456}')).toBe('{"token":[redacted]}');
+  expect(redact('[{"api_key": 123456}]')).toBe('[{"api_key": [redacted]}]');
+  expect(redact('{"secret_tokens":123456}')).toBe('{"secret_tokens":[redacted]}');
+  expect(redact('{"tokens_password":123456}')).toBe('{"tokens_password":[redacted]}');
+  expect(redact('{\\"password\\":123456}')).toBe('{\\"password\\":[redacted]}');
+  expect(redact("{'password': 123456}")).toBe("{'password': [redacted]}");
+  // Not a JSON number, so not a count: the whole word goes, as before.
+  for (const value of ["123456abc", "123,456", "123}x", "123,x", "0x1234", "12-34", "true1", "nullable", '["hunter2"]']) {
+    expect(redact(`{"tokens": ${value}`), value).toBe('{"tokens": [redacted]');
+    expect(redact(`{"password": ${value}`), value).toBe('{"password": [redacted]');
+  }
+  for (const s of ["password: 123456", "tokens: 123456", "TOKEN=123456", "--token 123456"]) expect(redact(s), s).not.toContain("123456");
+});
+
+test("redact stays linear on a long dotted or dashed run beside a URL", () => {
+  // The URL pattern rescanned the rest of the run from every word boundary: 64 KiB took a
+  // second and time grew fourfold per doubling, so one remote line froze every machine's panel.
+  for (const run of ["a.", "a-", "key-", "-token"]) {
+    const line = `${run.repeat(Math.floor(131_072 / run.length))} see https://host/`;
+    const t0 = performance.now();
+    redact(line);
+    expect(performance.now() - t0, JSON.stringify(run)).toBeLessThan(1000);
+  }
+});
+
+test("redact hides a quoted value whose closing quote was cut off", () => {
+  // `\\S+` took only the first word of an open quote and left the rest of the value.
+  for (const cut of [`--token "correct horse`, `TOKEN='correct horse`, `password: "correct horse`, `password: "correct horse\\`, `Authorization: "correct horse`, `Bearer "correct horse`,
+    `{"password":"correct horse`, `{"Authorization": "Basic horse`, `{\\"password\\":\\"correct horse`, `{'password': 'correct horse`]) {
+    const out = redact(cut);
+    expect(out, cut).toEndWith("[redacted]");
+    expect(out, cut).not.toContain("horse");
+    expect(redact(out), cut).toBe(out);
+  }
+  // Only at the end of the text: a stray quote does not hide the lines after it.
+  expect(redact('bad key: "x y\nconnection refused')).toBe("bad key: [redacted] y\nconnection refused");
+});
+
+test("redactedTail and redactedHead hide a value the cut would split, wherever it falls", () => {
+  const shapes = [`--token ${SECRET} `, `--token\n${SECRET} `, `password : "${SECRET} x" `, `Authorization: Basic ${SECRET} `, `https://me:${SECRET}@host `, `{"token":"${SECRET}"} `];
+  for (const shape of shapes) for (const filler of [40, REDACT_MARGIN]) for (let at = 0; at <= shape.length; at++) {
+    const where = `${shape} cut at ${at}, ${filler} beyond`;
+    const tail = redactedTail(`${"x ".repeat(filler)}${shape}${"y".repeat(500 - at)}`, 500);
+    expect(tail, where).not.toContain("secret-value");
+    expect(tail, where).toEndWith("yyyy");
+    expect(tail.length, where).toBeLessThanOrEqual(500);
+    const head = redactedHead(`${"y".repeat(499 - at)} ${shape}${"x ".repeat(filler)}`, 500);
+    expect(head, where).not.toContain("hunter2");
+    expect(head, where).toStartWith("yyyy");
+    expect(head.length, where).toBeLessThanOrEqual(500);
+  }
+});
+
+test("a value longer than the text read past the cut stays hidden, and other text is not lost", () => {
+  // The window starts or ends inside the value, so neither its name nor its `@` is there to match.
+  const long = "hunter2".repeat(6000);
+  expect(redactedTail(`run --token ${long} refused`, 500)).toBe(" refused");
+  expect(redactedTail(`{"token":"${long}`, 500)).toBe("");
+  expect(redactedTail(`{"token":"${long}","error":"refused"}`, 500)).toBe(`","error":"refused"}`);
+  expect(redactedHead(`{"error":"refused","token":"${"hunter2 ".repeat(6000)}"}`, 500)).toBe(`{"error":"refused","token"`);
+  // Masking a long value inside the window must not leave the message empty or cut short.
+  const noise = "line ok\n".repeat(REDACT_MARGIN);
+  expect(redactedTail(`${noise}Bearer ${"e".repeat(4000)}\nfatal: refused`, 500)).toEndWith("line ok\nBearer [redacted]\nfatal: refused");
+  expect(redactedTail(`${noise}Bearer ${"e".repeat(4000)}\nfatal: refused`, 500)).toHaveLength(500);
+  expect(redactedHead(`{"token":"${"e".repeat(4000)}","error":"refused"}${noise}`, 500)).toHaveLength(500);
+  // Nothing to mask: the plain cut.
+  expect(redactedTail(noise, 500)).toBe(tailChars(noise, 500));
+  expect(redactedHead(noise, 500)).toBe(headChars(noise, 500));
+  expect(redactedHead("a".repeat(100_000), 200)).toBe("a".repeat(200));
+  for (const max of [0, -1, NaN]) {
+    expect(redactedTail(noise, max)).toBe("");
+    expect(redactedHead(noise, max)).toBe("");
+  }
+});
+
+test("fuzz: redactedTail and redactedHead return a cut of the redacted text and nothing it hides", () => {
+  const rand = rng(SEED ^ 0xc07);
+  for (let i = 0; i < ITERS; i++) {
+    const parts: string[] = [];
+    for (let j = 0, n = 1 + Math.floor(rand() * 6); j < n; j++) {
+      parts.push(rand() < 0.5 ? fuzzPlanted(rand) : pick(rand, ORDINARY).repeat(1 + Math.floor(rand() * 300)));
+    }
+    const s = parts.join("\n");
+    const max = pick(rand, [1, 20, 123, 500, 4096] as const);
+    const where = `iter ${i} seed ${SEED} max ${max} length ${s.length}`;
+    const tail = redactedTail(s, max);
+    const head = redactedHead(s, max);
+    expect(tail.length <= max && head.length <= max, `${where} bound`).toBe(true);
+    expect(redact(s).endsWith(tail), `${where} tail`).toBe(true);
+    expect(redact(s).startsWith(head), `${where} head`).toBe(true);
+    // Callers redact again; that must not bring anything back.
+    expect(redact(tail).includes(SECRET) || redact(head).includes(SECRET), `${where} twice`).toBe(false);
   }
 });
 
