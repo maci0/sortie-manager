@@ -664,3 +664,43 @@ test("a failed stream's message hides credentials in the remote stderr", async (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a detail subscriber joining between retries gets the full stream, not the paused one", async () => {
+  // `resume(true)` returned early while no stream was running, so the retry started the watch
+  // script again: it waits for `next` after each sample, and nothing sends one to a detail pane.
+  const dir = join(import.meta.dir, "..", ".scratch", `collector-resume-retry-${Bun.randomUUIDv7()}`);
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  const until = async (ok: () => boolean) => { for (const end = Date.now() + 10_000; !ok() && Date.now() < end;) await new Promise((r) => setTimeout(r, 10)); };
+  const run = async (admitFirst: boolean) => {
+    const modes = join(dir, `modes-${admitFirst}`);
+    // Records which script it was handed; dies while the first subscriber is alone.
+    writeFileSync(fake, `#!/bin/sh\ncase "$4" in *"read -r mode"*) echo watch >> '${modes}'; exit 1;; esac\necho full >> '${modes}'\nexec sleep 60\n`, { mode: 0o755 });
+    const started = () => { try { return readFileSync(modes, "utf8").split("\n").filter(Boolean); } catch { return []; } };
+    const clock = fakeTimers();
+    let admit = admitFirst;
+    const sent: string[] = [];
+    const c = new Collector({ sortie: fake, intervalS: 1, now: clock.now, timers: clock }, "20261211-122115", () => {}, undefined, undefined, () => admit);
+    c.subs.add({ send: (s: string) => sent.push(s) });
+    try {
+      c.start("watch");
+      await until(() => sent.some((s) => s.includes('"down"')));
+      const before = started();
+      admit = true;
+      c.subs.add({ send: () => {} });
+      c.resume(true);
+      clock.advance(5_000);
+      await until(() => started().length > before.length);
+      return started();
+    } finally {
+      c.stop();
+    }
+  };
+  try {
+    expect(await run(true)).toEqual(["watch", "full"]);
+    // A start the streaming cap deferred waits for the same retry.
+    expect(await run(false)).toEqual(["full"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
