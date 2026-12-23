@@ -137,6 +137,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A healthy trace export from gauntlet or microagent no longer logs `OTLP spans dropped`. Their spans that are neither a review nor an agent run, such as tool calls, now count as `sortie_manager_otlp_spans_total{outcome="ignored"}` instead of `dropped`.
 - [Fixed] A Nomad catalog made as `docs/nomad.md` describes loads again. `nomad job run -output` prints the fields a job file leaves out as null, and since 0.11.0 a null `Stop`, `Namespace` or `Region` stopped the server at startup with "invalid catalog". `"Stop": false` is accepted too; `true` is still refused.
 - [Internal] Redaction hides what is assigned to a quoted credential name, but not `d[key] = value` with the index in a variable: that is ordinary code, and `[key]` names no credential.
+- [Security] Redaction hides an `Authorization` value in more of the forms programs print: `OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20…`, which is how `docs/agents.md` has a launch pass this server's ingest token, a Go header map (`Authorization:[Bearer …]`), a Python dict, a JSON list or JSON inside a string, `headers["Authorization"] = "Basic …"`, and a request printed with its line breaks written out (`\r\nAuthorization: Basic …`).
 
 ## [0.15.0] - 2026-12-23
 

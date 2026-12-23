@@ -233,6 +233,27 @@ test("redact hides a value assigned to a quoted or bracketed name", () => {
   }
 });
 
+test("redact hides an Authorization value in each form programs print it", () => {
+  for (const [text, clean] of [
+    // The setting `docs/agents.md` gives for this server's own ingest token.
+    ["export OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20hunter2 X=1", "export OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20[redacted] X=1"],
+    ["map[Accept:[*/*] Authorization:[Bearer hunter2] Host:[a]]", "map[Accept:[*/*] Authorization:[Bearer [redacted] Host:[a]]"],
+    ["{'Accept': '*/*', 'Authorization': 'Basic hunter2', 'Host': 'a'}", "{'Accept': '*/*', 'Authorization': '[redacted]', 'Host': 'a'}"],
+    ['{"Authorization":["Basic hunter2"],"Host":["a"]}', '{"Authorization":["[redacted]"],"Host":["a"]}'],
+    ['"Authorization": [\n  "Basic hunter2"\n],', '"Authorization": [\n  "[redacted]"\n],'],
+    ['"headers={\\"Authorization\\":\\"Basic hunter2\\",\\"Host\\":\\"a\\"}"', '"headers={\\"Authorization\\":\\"[redacted]\\",\\"Host\\":\\"a\\"}"'],
+    ['headers["Authorization"] = "Basic hunter2"  # x', 'headers["Authorization"] = "[redacted]"  # x'],
+    ["send: b'GET / HTTP/1.1\\r\\nAuthorization: Basic hunter2\\r\\n\\r\\n'", "send: b'GET / HTTP/1.1\\r\\nAuthorization: Basic [redacted]"],
+    // No value in quotes, or no value at all.
+    ['req.headers["authorization"] === undefined', 'req.headers["authorization"] === undefined'],
+    ['{"Authorization":"","Host":"a"}', '{"Authorization":"[redacted]","Host":"a"}'],
+    ["Access-Control-Allow-Headers: Authorization, Range", "Access-Control-Allow-Headers: Authorization, Range"],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
 test("redact hides a value on the line after its name", () => {
   for (const [text, clean] of [
     // `Bearer` or the `\` of a wrapped command was taken as the value, and the value after it stayed.
