@@ -1148,6 +1148,27 @@ test("the plain map draws a packed fleet's connectors and outlines under its sta
   });
 });
 
+test("the plain map and charts start on an opaque plate in the panel color", async () => {
+  // Print drops the panel color behind the canvas: near-white names and traces stood on white paper.
+  const drawn: unknown[][] = [];
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get: (t, k) => ["fillRect", "clearRect", "fill", "stroke", "fillText"].includes(String(k)) ? (...a: unknown[]) => { drawn.push([k, t["fillStyle"], ...a]); }
+      : k === "measureText" ? () => ({ width: 0 }) : t[String(k)] ?? (() => {}),
+  });
+  await withDom(ctx, (host) => {
+    const topo = new PotatoTopology(host);
+    const scope = new PotatoScope(host);
+    for (const draw of [() => topo.render(packed(null)), () => scope.render([], [])]) {
+      drawn.length = 0;
+      draw();
+      expect(drawn[0]).toEqual(["fillRect", COLORS.night, 0, 0, host.clientWidth, host.clientHeight]);
+      expect(drawn.some(([op]) => op === "clearRect")).toBe(false);
+    }
+    topo.dispose();
+    scope.dispose();
+  });
+});
+
 test("the plain map keeps the selected outline whole beside a machine picked out by keyboard", async () => {
   const drawn: string[] = [];
   let shape = "";

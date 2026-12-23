@@ -22,6 +22,7 @@ function insidePlot(centre: number, lo: number, hi: number): number {
   return Math.min(Math.max(centre, lo + inset), hi - inset);
 }
 
+/** Sizes the bitmap and starts an empty picture on it. */
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
   const dpr = canvasScale();
   const w = canvas.clientWidth;
@@ -36,6 +37,9 @@ function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: num
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("no 2D canvas context");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // Opaque, as the GPU views clear: print drops the panel color behind the canvas, and names and traces are near-white.
+  ctx.fillStyle = COLORS.night;
+  ctx.fillRect(0, 0, w, h);
   return { ctx, w, h };
 }
 
@@ -83,7 +87,6 @@ export class PotatoTopology implements TopologyView {
     // carries the groups it placed; without one, computing it here does the same single pass.
     const L = passed ?? layout(g, w, h);
     this.layout = L;
-    ctx.clearRect(0, 0, w, h);
     ctx.textBaseline = "middle";
     const curve = (a: Point, b: Point) => {
       ctx.beginPath();
@@ -203,8 +206,7 @@ export class PotatoScope implements ScopeView {
     this.last = { charts, rows };
     const fitted = fit(this.canvas);
     if (!fitted) return;
-    const { ctx, w, h } = fitted;
-    ctx.clearRect(0, 0, w, h);
+    const { ctx } = fitted;
     const base = this.canvas.getBoundingClientRect();
     charts.forEach((chart, i) => {
       const row = rows[i];

@@ -45,10 +45,15 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const map = defined(document.getElementById("topology"));
   if (!picker.onchange) mountPanes();
   const expanded = new Set(Array.from(panel.querySelectorAll<HTMLButtonElement>('button[aria-expanded="true"]'), b => b.dataset.group));
-  picker.onchange = () => {
-    panel.scrollTop = 0;
+  // Not only on a change: a reload in Firefox and Back in Chromium restore the picked view without that event.
+  const show = () => {
     map.hidden = picker.value !== "links";
     panel.hidden = !map.hidden;
+  };
+  show();
+  picker.onchange = () => {
+    panel.scrollTop = 0;
+    show();
     redraw();
   };
 
