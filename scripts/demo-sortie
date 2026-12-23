@@ -20,10 +20,16 @@ trap '' PIPE
 # exit 1 with a bash write-error trace, so the help/version writes go through
 # `cli_out`, which swallows a broken pipe only and keeps the declared exit.
 # SIGPIPE is ignored for the same reason at every structured-error write
-# (`trap '' PIPE` above plus `2>/dev/null || true` on each stderr write):
+# (`trap '' PIPE` above plus `cli_err` on each stderr write):
 # otherwise a closed stderr pipe kills the process by signal before the
 # declared exit 2/1 can run.
 cli_out() { printf '%s\n' "$@" 2>/dev/null || true; }
+# Structured-error write to stderr, swallowing a broken pipe. The subshell
+# keeps the failed write's buffer off stdout: macOS libc retains unwritten
+# stdio data after EPIPE and bash flushed it to stdout once the redirection
+# was undone.
+# shellcheck disable=SC2059 # callers pass a literal format as the first argument
+cli_err() { (printf "$@") >&2 2>/dev/null || true; }
 # JSON-escape for the env-supplied DEMO_CWD below (and nothing else — every
 # other interpolation is a fixed vocabulary): backslash, quote and the C0
 # controls as \u00XX, so a DEMO_CWD carrying a quote (checkout paths may)
@@ -100,19 +106,19 @@ demo_version() { cli_out 'demo-sortie 0.16.0 (demo fleet; sortie schema version 
 # json only (the declared output): `-o` alone, `-o text`, or `-ojson` is usage
 # exit 2 naming the format flag, never a fall-through "unexpected command: -o".
 if [[ ${1:-} == -o ]]; then
-  [[ ${2:-} == json ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: -o requires json (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+  [[ ${2:-} == json ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: -o requires json (try --help)"}}'; exit 2; }
   shift 2
 fi
 case ${1:-} in
-  --help=*) printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: --help takes no value (try --help)"}}' >&2 2>/dev/null || true; exit 2 ;;
-  --version=*) printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: --version takes no value (try --help)"}}' >&2 2>/dev/null || true; exit 2 ;;
+  --help=*) cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: --help takes no value (try --help)"}}'; exit 2 ;;
+  --version=*) cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: --version takes no value (try --help)"}}'; exit 2 ;;
 esac
 if [[ $# == 1 && ( ${1:-} == -h || ${1:-} == --help ) ]]; then demo_usage; exit 0; fi
 if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then demo_version; exit 0; fi
 case ${1:-} in
-  -h | --help | -V | --version) printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: --help/--version take no other arguments (try --help)"}}' >&2 2>/dev/null || true; exit 2 ;;
-  -o*) printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: -o requires json as a separate argument (try --help)"}}' >&2 2>/dev/null || true; exit 2 ;;
-  '') printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: missing command (try --help)"}}' >&2 2>/dev/null || true; exit 2 ;;
+  -h | --help | -V | --version) cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: --help/--version take no other arguments (try --help)"}}'; exit 2 ;;
+  -o*) cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: -o requires json as a separate argument (try --help)"}}'; exit 2 ;;
+  '') cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: missing command (try --help)"}}'; exit 2 ;;
 esac
 
 ids=(20261101-090000 20261101-091500 20261101-093000 20261101-094500 20261101-100000 20261101-101500)
@@ -137,14 +143,14 @@ iso() {
 }
 iso_or_die() {
   local out
-  out=$(iso "$1") || { printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}' >&2 2>/dev/null || true; exit 1; }
+  out=$(iso "$1") || { cli_err '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}'; exit 1; }
   printf '%s' "$out"
 }
 now_epoch() {
   local out
   out=$(date -u +%s 2>/dev/null) && [[ $out =~ ^[0-9]+$ ]] && { printf '%s' "$out"; return; }
   command -v perl >/dev/null 2>&1 && out=$(perl -e 'print time' 2>/dev/null) && [[ $out =~ ^[0-9]+$ ]] && { printf '%s' "$out"; return; }
-  printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable clock (need date +%s or perl)"}}' >&2 2>/dev/null || true
+  cli_err '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable clock (need date +%s or perl)"}}'
   return 1
 }
 
@@ -158,37 +164,37 @@ now_epoch() {
 # keeps the product in range.
 rnd_state=1
 if [[ -n ${DEMO_SEED:-} ]]; then
-  [[ $DEMO_SEED =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_SEED must be a non-negative integer"}}' >&2 2>/dev/null || true; exit 2; }
+  [[ $DEMO_SEED =~ ^[0-9]+$ ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_SEED must be a non-negative integer"}}'; exit 2; }
   # Range-check by length before arithmetic: bash wraps past 2^63 (a 2^64+8
   # seed read as 8, exit 0), so a digit string longer than the ceiling can
   # ever be is refused here instead of wrapping into a different seed.
-  (( ${#DEMO_SEED} <= 19 )) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_SEED must be a non-negative integer"}}' >&2 2>/dev/null || true; exit 2; }
+  (( ${#DEMO_SEED} <= 19 )) || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_SEED must be a non-negative integer"}}'; exit 2; }
   rnd_state=$(( (10#$DEMO_SEED & 2147483647) | 1 ))
 else
   _seed_clock=$(now_epoch) || exit 1
   rnd_state=$(( (($$ + ${_seed_clock:-0}) & 2147483647) | 1 ))
 fi
 if [[ -n ${DEMO_NOW:-} ]]; then now=$DEMO_NOW; else now=$(now_epoch) || exit 1; fi
-[[ $now =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}' >&2 2>/dev/null || true; exit 2; }
+[[ $now =~ ^[0-9]+$ ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}'; exit 2; }
 # Length-check before arithmetic like DEMO_SEED above: the range check below
 # never sees a wrapped value (2^64+1796996400 read as a valid small epoch).
-(( ${#now} <= 12 )) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}' >&2 2>/dev/null || true; exit 2; }
+(( ${#now} <= 12 )) || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}'; exit 2; }
 now=$((10#$now))
 # Reject values date cannot stamp instead of emitting empty timestamps downstream.
-((now >= 0 && now <= 253402300799)) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}' >&2 2>/dev/null || true; exit 2; }
+((now >= 0 && now <= 253402300799)) || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}'; exit 2; }
 # Probe once up front: every command stamps via iso(), and a failure nested in
 # a $() capture cannot abort the parent — so prove the conversion in the open
 # here, before any command emits a partial/empty payload.
-_probe=$(iso "$now") || { printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}' >&2 2>/dev/null || true; exit 1; }
-[[ $_probe =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}' >&2 2>/dev/null || true; exit 1; }
+_probe=$(iso "$now") || { cli_err '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}'; exit 1; }
+[[ $_probe =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { cli_err '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}'; exit 1; }
 
 size=${DEMO_FLEET_SIZE:-6}
-[[ $size =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}' >&2 2>/dev/null || true; exit 2; }
+[[ $size =~ ^[0-9]+$ ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}'; exit 2; }
 # Length-check before arithmetic like DEMO_SEED above: bash wraps past 2^63,
 # so 2^64+8 read as an in-range 8 instead of refusing.
-(( ${#size} <= 4 )) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}' >&2 2>/dev/null || true; exit 2; }
+(( ${#size} <= 4 )) || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}'; exit 2; }
 size=$((10#$size))
-((size >= 1 && size <= 1000)) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}' >&2 2>/dev/null || true; exit 2; }
+((size >= 1 && size <= 1000)) || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}'; exit 2; }
 if ((size != 6)); then
   names=(ledger storefront search mobile-api infra docs billing auth gateway catalog checkout inventory notify reports pricing risk identity media sync edge)
   ids=() repos=() backends=() rates=() states=() profiles=() hosts=()
@@ -218,7 +224,7 @@ fi
 index_of() {
   local i
   for i in "${!ids[@]}"; do [[ ${ids[i]} == "$1" ]] && { echo "$i"; return; }; done
-  printf '{"error":{"kind":"remote","message":"demo-sortie: no session %s"}}\n' "$1" >&2 2>/dev/null || true
+  cli_err '{"error":{"kind":"remote","message":"demo-sortie: no session %s"}}\n' "$1"
   exit 1
 }
 
@@ -309,7 +315,7 @@ components() { # $1 machine index, $2 remote command: every third machine is a g
   else
     printf 'New release: v1.61.0 (running v1.60.0)\nDownloading and verifying v1.61.0...\nInstalled v1.61.0 to /home/you/.sortie/%s/bin/gauntlet\n' "${ids[$1]}"
   fi
-  echo 'microagent v0.42.0 is current (latest release: v0.42.0)' >&2 2>/dev/null || true
+  cli_err '%s\n' 'microagent v0.42.0 is current (latest release: v0.42.0)'
 }
 
 bench_probe() {
@@ -331,11 +337,11 @@ artifacts_probe() { # the python reader's one JSON line: two listed files under 
 
 case ${1:-} in
   schema)
-    [[ $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: schema takes no arguments (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+    [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: schema takes no arguments (try --help)"}}'; exit 2; }
     printf '%s\n' '{"version":"0.16.0","commands":[{"name":"up","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
     ;;
   ls)
-    [[ $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ls takes no arguments (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+    [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ls takes no arguments (try --help)"}}'; exit 2; }
     out='{"items":['
     for i in "${!ids[@]}"; do
       host=null
@@ -350,13 +356,13 @@ case ${1:-} in
     [[ ${2:-} == -- ]] && shift
     # A missing id is usage (exit 2), not a remote miss on an empty session:
     # scripts can tell "you typed it wrong" from "no such session" (exit 1).
-    [[ -n ${2:-} && $# == 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: status requires exactly one session id (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+    [[ -n ${2:-} && $# == 2 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: status requires exactly one session id (try --help)"}}'; exit 2; }
     n=$(index_of "${2:-}")
     printf '{"run":"%s","machine":"%s","machine_error":null}\n' "${states[n]}" "${states[n]}"
     ;;
   pull)
     [[ ${2:-} == -- ]] && shift
-    [[ -n ${2:-} && $# == 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: pull requires exactly one session id (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+    [[ -n ${2:-} && $# == 2 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: pull requires exactly one session id (try --help)"}}'; exit 2; }
     n=$(index_of "${2:-}")
     printf '{"refs":[{"ref":"sortie/%s/review-1","subject":"review: fix retry backoff"},{"ref":"sortie/%s/review-2","subject":"review: pin rounding"}]}\n' "${ids[n]}" "${ids[n]}"
     ;;
@@ -364,7 +370,7 @@ case ${1:-} in
     [[ ${2:-} == -- ]] && shift
     # Same usage rule as status/pull above: a missing or extra id is exit 2,
     # never a remote miss on an empty/false session (exit 1).
-    [[ -n ${2:-} && $# == 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: history requires exactly one session id (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+    [[ -n ${2:-} && $# == 2 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: history requires exactly one session id (try --help)"}}'; exit 2; }
     n=$(index_of "${2:-}")
     printf '{"items":[{"id":"%s","time":"%s","action":"started","exit_code":null}]}\n' "${ids[n]}" "$(iso_or_die $((now - 7200)))"
     ;;
@@ -379,8 +385,8 @@ case ${1:-} in
     # The server passes only --backend=<v>/--profile=<v>/--host=<v>/--provider=<v>;
     # any other doctor argument is named usage exit 2, never a silently ignored positional.
     for a in "${@:2}"; do
-      [[ $a == --backend=* || $a == --profile=* || $a == --host=* || $a == --provider=* ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
-      [[ $a != --backend= && $a != --profile= && $a != --host= && $a != --provider= ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+      [[ $a == --backend=* || $a == --profile=* || $a == --host=* || $a == --provider=* ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}'; exit 2; }
+      [[ $a != --backend= && $a != --profile= && $a != --host= && $a != --provider= ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}'; exit 2; }
     done
     printf '%s\n' '{"ok":true,"checks":[{"name":"disk","status":"ok","message":"disk ok"},{"name":"network","status":"ok","message":"network ok"}]}'
     ;;
@@ -394,23 +400,23 @@ case ${1:-} in
     shift
     [[ ${1:-} == --force ]] && shift
     [[ ${1:-} == -- ]] && shift
-    [[ -n ${1:-} && $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rm requires exactly one session id (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
-    [[ $1 != -* ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rm requires exactly one session id (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+    [[ -n ${1:-} && $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rm requires exactly one session id (try --help)"}}'; exit 2; }
+    [[ $1 != -* ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rm requires exactly one session id (try --help)"}}'; exit 2; }
     n=$(index_of "$1")
     printf '{"run":"released","machine":"%s","machine_error":null}\n' "${states[n]}"
     ;;
   prune)
-    [[ $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: prune takes no arguments (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+    [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: prune takes no arguments (try --help)"}}'; exit 2; }
     printf '{"removed":[]}\n'
     ;;
   ssh)
     [[ ${2:-} == -- ]] && shift
     id=${2:-}
     if [[ ${3:-} == -- ]]; then script=${4:-}; else script=${3:-}; fi
-    [[ -n $id && -n $script ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ssh requires a session id and a remote command (try --help)"}}' >&2 2>/dev/null || true; exit 2; }
+    [[ -n $id && -n $script ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ssh requires a session id and a remote command (try --help)"}}'; exit 2; }
     n=$(index_of "$id")
     case $script in
-      */dev/tcp/*) echo "no VNC server on port 5901" >&2 2>/dev/null || true; exit 1 ;; # the demo has no desktops
+      */dev/tcp/*) cli_err '%s\n' "no VNC server on port 5901"; exit 1 ;; # the demo has no desktops
       *@@info*) collector "$n" ;;
       *@@moved*) journal "$n" ;;
       *@@journal*) journal "$n" ;;
@@ -422,13 +428,13 @@ case ${1:-} in
       *"[b]lender "*) blender_probe ;;
       *@@runlog*) bench_probe ;;
       *"gauntlet update"*) components "$n" "$script" ;;
-      *) printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: unsupported remote command"}}' >&2 2>/dev/null || true; exit 1 ;;
+      *) cli_err '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: unsupported remote command"}}'; exit 1 ;;
     esac
     ;;
   *)
     _hint=$(near_miss "${1:-}" schema ls status pull history up run rm prune doctor ssh --help --version -h -V)
     if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
-    printf '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_cwd "${1:-}")" "$_hint" >&2 2>/dev/null || true
+    cli_err '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_cwd "${1:-}")" "$_hint"
     exit 2
     ;;
 esac

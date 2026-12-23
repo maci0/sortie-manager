@@ -129,7 +129,8 @@ await new Promise(() => {});
 });
 
 test("stopping a Paseo forward releases its stderr read even when a grandchild holds the pipe", async () => {
-  // The fake forward spawns a grandchild in a new session (setsid sleep) that
+  // The fake forward spawns a grandchild in a new session (python3 os.setsid, since
+  // macOS ships no setsid binary, then exec sleep) that
   // inherits stderr, so the group kill in stop() cannot close the pipe: a
   // pipeTo read left pending on it would pin the stream and the tunnel closure
   // for the grandchild's life (one per stopped forward). stop() must cancel
@@ -141,7 +142,7 @@ test("stopping a Paseo forward releases its stderr read even when a grandchild h
 let a = process.argv.slice(2); if (a[0] === "-o") a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id, spec] = a;
 if (cmd !== "port") process.exit(2);
 const [local, remote] = spec.split(":");
-const grandchild = Bun.spawn(["setsid", "sleep", "30"], { stdout: "ignore", stderr: "inherit" });
+const grandchild = Bun.spawn(["python3", "-c", "import os; os.setsid(); os.execvp('sleep', ['sleep', '30'])"], { stdout: "ignore", stderr: "inherit" });
 require("node:fs").writeFileSync(import.meta.dir + "/grandchild.pid", String(grandchild.pid));
 process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
 await Bun.sleep(60_000);

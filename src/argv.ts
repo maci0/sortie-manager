@@ -7,6 +7,7 @@
  * sqlite, nomad) for two pure helpers, and stops it re-growing a weaker copy
  * of the suggestion fold.
  */
+import { dlopen, FFIType, ptr } from "bun:ffi";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -74,15 +75,58 @@ export function expandSeparator(rawCmdline: string[] | null, visible: string[]):
   return ["--", ...visible];
 }
 
-/** Kernel argv of this process where the platform exposes it, else null. */
+/** Kernel argv of this process where the platform exposes it (Linux `/proc/self/cmdline`, macOS `sysctl` `KERN_PROCARGS2`), else null. Empty words are dropped on both. */
 export function rawArgv(): string[] | null {
+  if (process.platform === "darwin") return darwinArgv();
   try {
     // Platform path join, not a hand-joined "/": on a host whose separator
     // differs the literal would name nothing and the separator recovery
-    // above would silently never fire (macOS has no /proc at all, which the
-    // catch already covers as null).
+    // above would silently never fire.
     const parts = readFileSync(join("/proc", "self", "cmdline"), "utf8").split("\u0000").filter((part) => part !== "");
     return parts.length > 0 ? parts : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * macOS has no /proc: read this process's argv through `sysctl({CTL_KERN,
+ * KERN_PROCARGS2, pid})`. The buffer is a native-endian int32 argc, the
+ * NUL-terminated exec path, NUL padding, then argc NUL-terminated words
+ * (environment follows and is never read). Any failure is null, as on Linux.
+ */
+function darwinArgv(): string[] | null {
+  try {
+    const lib = dlopen("/usr/lib/libSystem.B.dylib", {
+      sysctl: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i32 },
+    });
+    try {
+      const mib = new Int32Array([1, 49, process.pid]); // CTL_KERN, KERN_PROCARGS2
+      const size = new BigUint64Array(1);
+      if (lib.symbols.sysctl(ptr(mib), 3, null, ptr(size), null, 0) !== 0 || size[0] === 0n) return null;
+      const buf = new Uint8Array(Number(size[0]));
+      if (lib.symbols.sysctl(ptr(mib), 3, ptr(buf), ptr(size), null, 0) !== 0) return null;
+      const end = Math.min(buf.length, Number(size[0]));
+      if (end < 4) return null;
+      const argc = new DataView(buf.buffer).getInt32(0, true);
+      let pos = 4;
+      while (pos < end && buf[pos] !== 0) pos++; // exec path
+      while (pos < end && buf[pos] === 0) pos++; // padding
+      const words: string[] = [];
+      const decoder = new TextDecoder();
+      for (let i = 0; i < argc && pos < end; i++) {
+        let stop = pos;
+        while (stop < end && buf[stop] !== 0) stop++;
+        if (stop === end) return null; // truncated word
+        words.push(decoder.decode(buf.subarray(pos, stop)));
+        pos = stop + 1;
+      }
+      if (words.length !== argc) return null;
+      const parts = words.filter((word) => word !== "");
+      return parts.length > 0 ? parts : null;
+    } finally {
+      lib.close();
+    }
   } catch {
     return null;
   }
