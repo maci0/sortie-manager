@@ -158,6 +158,14 @@ test("the shown tab scrolls into a full strip, and many tabs never widen the pag
   expect(readFileSync("web/panels.css", "utf8")).toContain(".dock { min-width: 0;");
 });
 
+test("focus rings inside scrolling panels are drawn inside, and a selected tab in forced colors shows focus", () => {
+  const css = readFileSync("web/panels.css", "utf8");
+  expect(css).toContain("\n.tab :focus-visible { outline-offset: -2px; }");
+  expect(css).toContain("\n#log-search-results:focus-visible { outline-offset: -2px; }");
+  const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
+  expect(forced.slice(0, forced.indexOf("\n}"))).toContain('.tab-select[aria-selected="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }');
+});
+
 test("xterm's style blocks, which the page's policy blocks, apply through an adopted sheet", () => {
   openXterm();
   spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});

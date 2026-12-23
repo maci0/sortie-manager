@@ -142,6 +142,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **Read log** in the Nomad dialog is ready again as soon as another job is chosen, the dialog is reopened or the allocation is gone. It stayed on "Reading…" and disabled until the old read settled.
 - [Fixed] **Artifacts** reopened after a listing keeps keyboard focus in the dialog when the next listing is empty or fails. Focus went to the file list, which the new read disabled at once, and stayed lost.
 - [Fixed] A terminal tab that is partly or wholly out of its strip scrolls into view when it is shown, not only when it is new.
+- [Fixed] The keyboard focus ring shows in full on terminal tabs, their close buttons and the log search results. Their panels scroll and cut it off. In forced colors the selected terminal tab now looks different with focus.
 
 ## [0.15.0] - 2026-12-23
 
