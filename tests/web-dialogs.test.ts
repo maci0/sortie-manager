@@ -173,10 +173,10 @@ test("a Nomad snapshot held back for the task select is dropped once the list fa
   await n.answer("second", ["app"]);
   await n.tick();
   await n.fail("HTTP 502");
+  dom.get("nomad-stream").focus();
+  expect(text("nomad-rows")).toBe("");
   await n.tick();
   await n.answer("third", ["app"]);
-  dom.get("nomad-task").focus();
-  dom.get("nomad-stream").focus();
   expect(text("nomad-rows")).toContain("third");
 });
 
