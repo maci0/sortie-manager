@@ -60,6 +60,10 @@ test("view-only filter passes the RFB handshake once, then frames messages", () 
   // Unknown versions and security types that add bytes of their own are held, not guessed at.
   expect(run([text("RFB 004.001\n"), u8(1), u8(1), fbReq]).flat()).toEqual([]);
   expect(run([v38, u8(2), new Uint8Array(16), u8(1), fbReq]).flat()).toEqual([...v38]);
+  // A login is reported however its bytes arrive, so the caller can end a preview that cannot continue.
+  const login = (parts: Uint8Array[]) => { let r = viewOnlyFilter(u8(), u8()); for (const p of parts) r = viewOnlyFilter(p, r.carry); return r.login ?? false; };
+  for (const type of [2, 16, 19]) expect([login([v38, u8(type)]), login([u8(...v38, type)])]).toEqual([true, true]);
+  for (const parts of [[v38], [v38, u8(1)], [v38, u8(1), u8(1)], [v38, u8(1), u8(1), u8(2)], [v33, u8(1), u8(2)]]) expect(login(parts)).toBe(false);
   // Only the start of the stream is a handshake: a second one is an unknown message.
   expect(run([v38, u8(1), u8(1), fbReq, v38, fbReq]).flat()).toEqual([...v38, 1, 1, ...fbReq]);
 });

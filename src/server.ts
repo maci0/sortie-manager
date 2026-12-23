@@ -2546,8 +2546,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             let wrote: number | Promise<number>;
             if (d.viewOnly) {
               // Thumbnails are view-only: drop RFB input (keys, pointer, clipboard) before the pipe.
-              const { fwd, carry } = viewOnlyFilter(msg, d.carry);
+              const { fwd, carry, login } = viewOnlyFilter(msg, d.carry);
               d.carry = carry;
+              // Held, the preview would wait for the server's challenge for the socket's life.
+              if (login) {
+                ws.close(1011, "the VNC server asks for a password, which this page cannot send");
+                return;
+              }
               if (!fwd.length) return;
               wrote = d.proc.stdin.write(fwd);
             } else {

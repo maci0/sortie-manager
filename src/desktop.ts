@@ -87,14 +87,14 @@ class MessageCarry extends Uint8Array {}
 /**
  * The client's RFB handshake at the start of `buf`: `ready` bytes may be forwarded, `total` complete it.
  * ProtocolVersion (12 bytes), the chosen security type (absent in 3.3, where the server picks), ClientInit.
- * Other versions, and security types other than None, add bytes of their own and are held.
+ * Other versions, and security types other than None (`login`), add bytes of their own and are held.
  */
-function handshake(buf: Uint8Array): { ready: number; total: number } {
+function handshake(buf: Uint8Array): { ready: number; total: number; login: boolean } {
   const version = /^RFB 003\.00([378])\n$/.exec(String.fromCharCode(...buf.subarray(0, 12)));
   const total = version?.[1] === "3" ? 13 : 14;
-  if (!version) return { ready: 0, total };
-  if (total === 14 && buf.length > 12 && buf[12] !== 1) return { ready: 12, total };
-  return { ready: Math.min(buf.length, total), total };
+  if (!version) return { ready: 0, total, login: false };
+  if (total === 14 && buf.length > 12 && buf[12] !== 1) return { ready: 12, total, login: true };
+  return { ready: Math.min(buf.length, total), total, login: false };
 }
 
 /**
@@ -102,9 +102,10 @@ function handshake(buf: Uint8Array): { ready: number; total: number } {
  * client-to-server bytes for a view-only desktop. The opening handshake, display and fence messages
  * pass through. A chunk that ends mid-message holds its tail in `carry` for the next chunk; an unknown
  * type holds the whole remainder (it cannot be framed). Start with an empty `carry` and pass each
- * returned one back: it also records that the handshake is over. Returns the bytes to forward.
+ * returned one back: it also records that the handshake is over. Returns the bytes to forward, and
+ * `login` when the client chose a security type other than None: the stream then never gets further.
  */
-export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uint8Array; carry: Uint8Array } {
+export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uint8Array; carry: Uint8Array; login?: boolean } {
   const buf = new Uint8Array(carry.length + chunk.length);
   buf.set(carry, 0);
   buf.set(chunk, carry.length);
@@ -116,7 +117,7 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
     const opening = handshake(buf);
     const sent = handshake(carry).ready;
     if (opening.ready < opening.total) {
-      return { fwd: buf.slice(sent, opening.ready), carry: buf.slice(0, VIEW_ONLY_MAX_MESSAGE_BYTES) };
+      return { fwd: buf.slice(sent, opening.ready), carry: buf.slice(0, VIEW_ONLY_MAX_MESSAGE_BYTES), login: opening.login };
     }
     chunks.push(buf.subarray(sent, opening.total));
     total = opening.total - sent;

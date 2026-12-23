@@ -745,6 +745,14 @@ test("a view-only desktop socket completes the RFB handshake, then drops input; 
   expect(await reached("&viewOnly=1", viewed)).toEqual(viewed);
 }, 12000);
 
+test("a preview of a VNC server that wants a password ends with the reason", async () => {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/desktop?id=20261211-122115&viewOnly=1`, { headers: { ...authed, origin: base } } as unknown as string[]);
+  ws.binaryType = "arraybuffer";
+  const ended = new Promise<string>((resolve) => { ws.onclose = (e) => resolve(`${e.code} ${e.reason}`); });
+  ws.onmessage = () => { ws.send(new TextEncoder().encode("RFB 003.008\n")); ws.send(new Uint8Array([2])); ws.onmessage = null; };
+  expect(await Promise.race([ended, Bun.sleep(5000).then(() => "still open")])).toBe("1011 the VNC server asks for a password, which this page cannot send");
+}, 12000);
+
 test("noVNC modules are served to the session only, and nothing else under that path", async () => {
   const ok = await fetch(`${base}/novnc/core/rfb.js`, { headers: authed });
   expect(ok.status).toBe(200);
