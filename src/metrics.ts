@@ -71,7 +71,7 @@ const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
 /**
  * Label values needing the full parseSample path (unescape+escapeLabel), not the verbatim scan.
  * A credential-shaped value (`--api-key=x`) also needs it: verbatim would leak past redact.
- * `\r` and NUL need it too: escapeLabel renders CR as `\r` and folds a literal NUL to `\`
+ * `\r` and NUL need it too: escapeLabel renders CR as the text `\r` and folds a literal NUL to `\`
  * (the unescape placeholder), so copying them verbatim would emit raw control bytes the
  * slow path never emits. The `-u` hint subsumes the attached `-uuser:pass` spelling.
  */
@@ -355,7 +355,8 @@ export function render(page: Page): string {
   for (const name of [...page.keys()].sort(codepoint)) {
     const f = defined(page.get(name));
     if (!f.samples.length) continue;
-    if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ")}`);
+    // HELP defines two escapes, `\\` and `\n`: any other backslash doubles, or a strict parser refuses the page.
+    if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ").replace(/\\([\\n]?)/g, (m, c) => (c ? m : "\\\\"))}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
     out.push(...[...f.samples].sort(codepoint));
   }

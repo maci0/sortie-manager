@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page } from "../src/metrics.ts";
 import { escLabel } from "../src/promlabel.ts";
 
-test("escLabel escapes backslash, quote, LF and CR in that order; everything else passes through", () => {
+test("escLabel escapes backslash, quote and LF, spells CR out, and passes everything else through", () => {
   // Shared by the fleet page merge and this process's registry: an order regression
   // (escaping backslash after quote/newline) double-escapes the inserted escapes, and
   // a missing CR/LF escape breaks the exposition line itself. Pin exact output.
@@ -14,11 +14,12 @@ test("escLabel escapes backslash, quote, LF and CR in that order; everything els
   expect(escLabel("a\\b")).toBe("a\\\\b");
   expect(escLabel('say "hi"')).toBe('say \\"hi\\"');
   expect(escLabel("a\nb")).toBe("a\\nb");
-  expect(escLabel("a\rb")).toBe("a\\rb");
-  expect(escLabel("a\r\nb")).toBe("a\\r\\nb");
+  // The format has no `\r` escape and strict parsers refuse the page over one, so CR becomes the text `\r`.
+  expect(escLabel("a\rb")).toBe("a\\\\rb");
+  expect(escLabel("a\r\nb")).toBe("a\\\\r\\nb");
   // All four at once, backslash-adjacent: proves backslash-first ordering (a later
   // backslash pass would re-escape the \", \n, \r just inserted).
-  expect(escLabel("\\\"\n\r")).toBe('\\\\\\"\\n\\r');
+  expect(escLabel("\\\"\n\r")).toBe('\\\\\\"\\n\\\\r');
   // A literal backslash-n in the value stays a two-char sequence escaped once, distinct
   // from a real newline's \n: "\n" (backslash+n) -> "\\n", LF -> "\n".
   expect(escLabel("\\n")).toBe("\\\\n");
@@ -35,7 +36,7 @@ test("the in-place sample scan decides exactly what the full parse decides", () 
     return render(page);
   };
   expect(render1('x{a="1"}5\n', { machine: "m" })).toBe("");
-  expect(render1('x{a="a\rb"} 5\n', { machine: "m" })).toBe('# TYPE x untyped\nx{machine="m",a="a\\rb"} 5\n');
+  expect(render1('x{a="a\rb"} 5\n', { machine: "m" })).toBe('# TYPE x untyped\nx{machine="m",a="a\\\\rb"} 5\n');
   expect(render1('x{a="a\x00b"} 5\n', { machine: "m" })).toBe('# TYPE x untyped\nx{machine="m",a="a\\\\b"} 5\n');
   expect(render1("x 5\n")).toBe("# TYPE x untyped\nx{} 5\n");
   expect(render1('x{a="-uuser:hunter2"} 5\n')).not.toContain("hunter2");
@@ -218,7 +219,7 @@ test("label values escape CR, fold to NFC, and replace lone surrogates: one spel
   expect(render(page)).toBe("# TYPE m gauge\nm{machine=\"20261211-122115\",repo=\"caf\u00e9\"} 1\n");
   const page2: Page = new Map();
   addPage(page2, "# TYPE m gauge\nm 1\n", { machine: "x", repo: "a\rb\ud800c" });
-  expect(render(page2)).toContain('repo="a\\rb\uFFFDc"');
+  expect(render(page2)).toContain('repo="a\\\\rb\uFFFDc"');
 });
 
 test("token readings: a failed scrape forgets them, a scrape that finished late is dropped", () => {
@@ -586,4 +587,21 @@ good{machine="m"} 1
 `);
   // An unusable token total stays unusable: skipping the line would report a partial sum.
   expect(counterSum('t{a="1"} 5\nt{a="2"} 1e999\n', "t", {})).toBeNull();
+});
+
+test("a merged page holds only escapes the format defines, so strict parsers accept it", () => {
+  // Labels: `\\`, `\"`, `\n`. HELP: `\\`, `\n`. Merging the output again changes nothing.
+  const page: Page = new Map();
+  addPage(page, `# HELP x C:\\path\\new one\\\\two \\"q\\" tail\\
+# TYPE x gauge
+x{a="cr\\rlf\\nend"} 1
+`, { machine: "m" });
+  const out = render(page);
+  expect(out).toBe(`# HELP x C:\\\\path\\new one\\\\two \\\\"q\\\\" tail\\\\
+# TYPE x gauge
+x{machine="m",a="cr\\\\rlf\\nend"} 1
+`);
+  const again: Page = new Map();
+  addPage(again, out, {});
+  expect(render(again)).toBe(out);
 });
