@@ -217,6 +217,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The metric history and the terminals can be read in forced colors (contrast themes). The chart keeps its dark background, and each line and its key keep their color: under a light theme one line was white on white, and all keys had one color. A terminal showed no cursor, no selection, no reverse video and no colors.
 - [Fixed] A terminal follows its output again after the window changed size while the terminal was out of view. In a narrow window the dock sits below the page, and widening the window could leave the terminal where it was, with new lines below it, until a key was pressed.
 - [Fixed] The arrow keys on the topology's splitter no longer move it the wrong way, and it announces the height shown, in whole pixels, also after a machine is picked or left. With a terminal open, the topology can start outside the limits of a resize. In a 1280x900 window with no machine picked it showed 265 pixels, announced 198.40625, and Arrow Down, End or a short drag set it to that; at 1280x720 with a machine picked it showed 136, announced 170, and Arrow Up set it to that.
+- [Fixed] Many unreadable session files no longer push the machine list out of the sidebar. The line that names them is at most 6rem high and scrolls, with the keyboard too: ten files took 565 pixels, and with a terminal open the list was out of view. Without such a file the line leaves no gap above the list.
+- [Fixed] Keyboard focus in the machine panel stays visible when the heading is tall. A sidebar pulled wide or a name of 63 characters gives the heading three rows of actions or more, and up to 9 controls were completely covered by it.
+- [Fixed] In a window up to 768 pixels high with a terminal open and the map resized, the machine's heading scrolls with its panel. It stayed in place and left 38 pixels for everything below it, and none at 680.
 
 ## [0.15.0] - 2026-12-23
 

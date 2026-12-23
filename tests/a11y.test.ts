@@ -671,8 +671,21 @@ test("terminal tabs do not widen the page, nor a long name its confirm dialog", 
 
 test("keyboard focus in the machine panel is not under its sticky header, and the panel keeps some height", () => {
   // Tabbing scrolls a control into view, and without the padding the header counts as view (WCAG 2.4.11).
-  expect(css).toMatch(/\n\.machine \{[^}]*scroll-padding-top: 8\.25rem;/);
+  // Up to 16rem of it: three rows of actions beside a wide sidebar and a long name. The rest is room for the control.
+  expect(css).toMatch(/\n\.machine \{[^}]*scroll-padding-top: min\(16rem, 100% - 2\.5rem\);/);
   expect(css).toContain(".machine:has(#machine-body[hidden]) { scroll-padding-top: 3rem; }");
   // With a terminal open in a window at most 768 pixels high, a map of at least 18.75rem left the fleet summary nothing.
   expect(css).toContain("clamp(min(18.75rem, 60%), 43%, 26rem)");
+  // A map someone has resized keeps 170px, and then the header alone was as tall as the machine's panel.
+  const branches = readFileSync("web/branches.css", "utf8");
+  const beside = ".deck:has(~ .dock.open:not(.folded))";
+  expect(branches).toContain(`@media (max-height: 48rem) {\n  ${beside} .machine { scroll-padding-top: 0; }\n  ${beside} .machine-head { position: static; }\n}`);
+});
+
+test("many unreadable session files do not push the machine list out of the sidebar", () => {
+  // One warning per file: ten took 565px. The line scrolls instead, by keyboard too (WCAG 2.1.1).
+  expect(readFileSync("web/branches.css", "utf8")).toContain("#fleet-warnings { max-height: 6rem; overflow: auto; }");
+  expect(html).toContain('id="fleet-warnings" role="status" tabindex="0"');
+  // Without a warning it is no tab stop and leaves no gap above the list.
+  expect(css).toMatch(/\n\.fleet > \.status-line:empty, [^{]*\{ display: none; \}/);
 });
