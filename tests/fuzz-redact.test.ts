@@ -220,7 +220,11 @@ test("redact hides a value assigned to a quoted or bracketed name", () => {
     ["    os.environ['HF_TOKEN'] = 'hunter2 x'", "    os.environ['HF_TOKEN'] = [redacted]"],
     ['headers["x-api-key"]="hunter2"; go()', 'headers["x-api-key"]=[redacted]; go()'],
     ["    [db_password] => hunter2", "    [db_password] => [redacted]"],
+    ['declare -A db=([password]="hunter2 x" [user]="me" )', 'declare -A db=([password]=[redacted] [user]="me" )'],
     ['{\\"token\\"=>\\"hunter2\\"}', '{\\"token\\"=>[redacted]'],
+    // An index held in a variable is no name.
+    ["seen[key] = first", "seen[key] = first"],
+    ["if counts[row.token] == limit:", "if counts[row.token] == limit:"],
     // The name inside another attribute's value is no assignment.
     ['<input name="password" value="on">', '<input name="password" value="on">'],
   ] as const) {
