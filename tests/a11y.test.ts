@@ -664,3 +664,10 @@ test("in forced colors a focused control that is also pressed or checked looks f
   expect(css).toContain(':is(.state-chips, #lanes) button[aria-pressed="true"]:focus-visible { outline-width: 4px;');
   expect(readFileSync("web/branches.css", "utf8")).toContain(".render-mode label:has(:checked:focus-visible) { outline-width: 3px; }");
 });
+
+test("terminal tabs do not widen the page, nor a long name its confirm dialog", () => {
+  // An auto column grew to the width of all the tabs, and the page cut off what lay right of the window.
+  expect(css).toMatch(/\nbody \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  // Machine names hold underscores, where a line does not break.
+  expect(css).toMatch(/\n#confirm :is\(h2, p\) \{[^}]*overflow-wrap: anywhere;/);
+});

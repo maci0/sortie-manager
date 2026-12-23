@@ -913,6 +913,21 @@ def races(page: Page, base: str) -> None:
         assert note.evaluate("el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth"), (width, height)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
 
+    # Terminal tabs that do not fit scroll in their own row, and a long name breaks in the title of a confirm.
+    fleet[0]["name"] = "customer_checkout_service_integration_tests_worker_0"
+    page.locator("#refresh-fleet").click()
+    expect(title).to_contain_text(fleet[0]["name"])
+    page.locator('[data-act="logs"]').click()
+    expect(page.locator('#tabs [aria-selected="true"]')).to_contain_text(fleet[0]["name"])
+    page.set_viewport_size({"width": 1200, "height": 700})
+    assert page.locator("#tabs").evaluate("el => el.scrollWidth > el.clientWidth")
+    assert page.evaluate("document.body.scrollWidth <= innerWidth"), "the terminal tabs widen the page"
+    release.click()
+    page.set_viewport_size({"width": 320, "height": 640})
+    expect(page.locator("#confirm-title")).to_contain_text(fleet[0]["name"])
+    assert page.locator("#confirm").evaluate("el => el.scrollWidth <= el.clientWidth"), "the title widens the dialog"
+    page.keyboard.press("Escape")
+
 
 def main() -> None:
     scratch = ROOT / ".scratch"
