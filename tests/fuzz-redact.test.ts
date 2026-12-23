@@ -220,9 +220,59 @@ test("redact hides a value assigned to a quoted or bracketed name", () => {
     ["    os.environ['HF_TOKEN'] = 'hunter2 x'", "    os.environ['HF_TOKEN'] = [redacted]"],
     ['headers["x-api-key"]="hunter2"; go()', 'headers["x-api-key"]=[redacted]; go()'],
     ["    [db_password] => hunter2", "    [db_password] => [redacted]"],
-    ['{\\"token\\"=>\\"hunter2\\"}', '{\\"token\\"=>[redacted]'],
+    ['declare -A db=([password]="hunter2 x" [user]="me" )', 'declare -A db=([password]=[redacted] [user]="me" )'],
+    ['{\\"token\\"=>\\"hunter2\\"}', '{\\"token\\"=>[redacted]}'],
+    // An index held in a variable is no name.
+    ["seen[key] = first", "seen[key] = first"],
+    ["if counts[row.token] == limit:", "if counts[row.token] == limit:"],
     // The name inside another attribute's value is no assignment.
     ['<input name="password" value="on">', '<input name="password" value="on">'],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
+test("redact hides an Authorization value in each form programs print it", () => {
+  for (const [text, clean] of [
+    // The setting `docs/agents.md` gives for this server's own ingest token.
+    ["export OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20hunter2 X=1", "export OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20[redacted] X=1"],
+    ["map[Accept:[*/*] Authorization:[Bearer hunter2] Host:[a]]", "map[Accept:[*/*] Authorization:[Bearer [redacted] Host:[a]]"],
+    ["{'Accept': '*/*', 'Authorization': 'Basic hunter2', 'Host': 'a'}", "{'Accept': '*/*', 'Authorization': '[redacted]', 'Host': 'a'}"],
+    ['{"Authorization":["Basic hunter2"],"Host":["a"]}', '{"Authorization":["[redacted]"],"Host":["a"]}'],
+    ['"Authorization": [\n  "Basic hunter2"\n],', '"Authorization": [\n  "[redacted]"\n],'],
+    ['"headers={\\"Authorization\\":\\"Basic hunter2\\",\\"Host\\":\\"a\\"}"', '"headers={\\"Authorization\\":\\"[redacted]\\",\\"Host\\":\\"a\\"}"'],
+    ['headers["Authorization"] = "Basic hunter2"  # x', 'headers["Authorization"] = "[redacted]"  # x'],
+    ["send: b'GET / HTTP/1.1\\r\\nAuthorization: Basic hunter2\\r\\n\\r\\n'", "send: b'GET / HTTP/1.1\\r\\nAuthorization: Basic [redacted]"],
+    // No value in quotes, or no value at all.
+    ['req.headers["authorization"] === undefined', 'req.headers["authorization"] === undefined'],
+    ['{"Authorization":"","Host":"a"}', '{"Authorization":"[redacted]","Host":"a"}'],
+    ["Access-Control-Allow-Headers: Authorization, Range", "Access-Control-Allow-Headers: Authorization, Range"],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
+test("redact hides a value inside quoted text: an argument list, a JSON string", () => {
+  const pat = `ghp_${"a1B2".repeat(6)}`;
+  for (const [text, clean] of [
+    ["Command '['git', 'push', '--token', 'hunter2 x', '-v']' returned non-zero", "Command '['git', 'push', '--token', '[redacted]', '-v']' returned non-zero"],
+    ['"Cmd":["serve","--api-key","hunter2","--port","1"]', '"Cmd":["serve","--api-key","[redacted]","--port","1"]'],
+    ['"{\\"Cmd\\":[\\"--api-key\\",\\"hunter2\\"]}"', '"{\\"Cmd\\":[\\"--api-key\\",\\"[redacted]\\"]}"'],
+    ['running "deploy" "--token" "hunter2" "x"', 'running "deploy" "--token" "[redacted]" "x"'],
+    // After a line break written out in a JSON or bytes string.
+    [`{"text":"token below\\n${pat}\\nok"}`, '{"text":"token below\\n[redacted]\\nok"}'],
+    ['{"text":"ids:\\tAKIAABCDEFGHIJKLMNOP"}', '{"text":"ids:\\t[redacted]"}'],
+    ['{"text":"use\\nBearer hunter2 now"}', '{"text":"use\\nBearer [redacted] now"}'],
+    // A quoted value with a space in it: only the first word went.
+    ['{"cmd":"deploy --token \\"hunter2 x\\" -v"}', '{"cmd":"deploy --token [redacted] -v"}'],
+    ['{"cmd":"TOKEN=\\"hunter2 x\\" deploy"}', '{"cmd":"TOKEN=[redacted] deploy"}'],
+    ["Secret ID    = hunter2", "Secret ID    = [redacted]"],
+    // Words of a list that are no flag, a switch in front of another flag, and an empty value.
+    ['["read-key", "read-line"]', '["read-key", "read-line"]'],
+    ["['--no-token', '--port', '1']", "['--no-token', '--port', '1']"],
+    ["['--token', '', 'x']", "['--token', '', 'x']"],
   ] as const) {
     expect(redact(text), text).toBe(clean);
     expect(redact(clean), text).toBe(clean);

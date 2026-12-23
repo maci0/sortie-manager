@@ -147,6 +147,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **Uncommitted work** on the gauntlet panel says "clean" for a clean checkout when git on the machine is set to show the branch in every status (`status.branch`). It listed the branch line as if it were a change.
 - A failed launch keeps sortie's reason when the provider logged more than 256 KiB first, instead of showing a piece of that log.
 - Saving a profile on a full disk no longer leaves an empty or cut copy in the profile trash.
+- [Internal] Redaction hides what is assigned to a quoted credential name, but not `d[key] = value` with the index in a variable: that is ordinary code, and `[key]` names no credential.
+- [Security] Redaction hides an `Authorization` value in more of the forms programs print: `OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20…`, which is how `docs/agents.md` has a launch pass this server's ingest token, a Go header map (`Authorization:[Bearer …]`), a Python dict, a JSON list or JSON inside a string, `headers["Authorization"] = "Basic …"`, and a request printed with its line breaks written out (`\r\nAuthorization: Basic …`).
+- [Security] Redaction hides a credential inside quoted text in more places: a flag and its value as two words of an argument list (`['--token', 'x']` in a Python error, `"--api-key","x"` in a container's JSON), a token or a bare `Bearer` after a line break written out in a JSON string (`\nghp_…`), every word of a value in escaped quotes (`--token \"two words\"`), and the `Secret ID` that `nomad acl` prints.
 
 ## [0.15.0] - 2026-12-23
 
