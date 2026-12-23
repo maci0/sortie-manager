@@ -1,7 +1,7 @@
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { SESSION_ID } from "./session.ts";
-import { redact, redactedTail } from "./redact.ts";
+import { redact, redactedTail, withoutEscapes } from "./redact.ts";
 import { hasLoneSurrogate, lastLines, truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
 
 const DOWNLOAD_MAX_BYTES = 4 * 1024 * 1024;
@@ -220,7 +220,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
       return { error: "Preview requires a UTF-8 text file", status: 415 };
     }
     // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
-    const clean = redact(Bun.stripANSI(text).replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]/g, ""));
+    const clean = redact(withoutEscapes(text).replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]/g, ""));
     const preview = truncateUtf8(clean, PREVIEW_MAX_BYTES);
     return { text: preview, truncated: payload.truncated === true || preview !== clean };
   } catch (e) {

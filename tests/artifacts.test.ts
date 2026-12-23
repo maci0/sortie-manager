@@ -110,6 +110,18 @@ test("a bad session id is refused before any probe runs, never spliced into the 
   expect(calls).toBe(1);
 });
 
+test("an artifact preview shows every line after a terminal title that never ends, or text encoded twice", async () => {
+  const show = async (text: string) => {
+    const out = JSON.stringify({ data: Buffer.from(text).toString("base64"), truncated: false });
+    return readArtifacts("20261212-120000", new URLSearchParams("mode=preview&path=run.txt"), async () => ({ out, code: 0 }));
+  };
+  expect(await show("one\n\x1b]0;title\ntwo\n\x1b[31mthree\x1b[0m\n")).toEqual({ text: "one\n\ntwo\nthree\n", truncated: false });
+  // A closing quote encoded twice holds U+009D, the 8-bit opener of a title.
+  expect(await show("\u00e2\u0080\u009dsaid\ntwo\n")).toEqual({ text: "\u00e2said\ntwo\n", truncated: false });
+  // Escape sequences still go before redaction.
+  expect(await show("password\x1b[0m=hunter2\n")).toEqual({ text: "password=[redacted]\n", truncated: false });
+});
+
 test("artifact listings keep a literal U+FFFD filename: a genuine character, not a mangled byte", async () => {
   // Bytes EF BF BD on disk decode to U+FFFD and round-trip through the reader's fsencode;
   // only the surrogateescape halves for invalid bytes are unrepresentable. Dropping the
