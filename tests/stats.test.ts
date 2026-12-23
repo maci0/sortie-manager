@@ -118,7 +118,7 @@ test("first sample has no rates; the second has them from counter deltas", () =>
   expect(m0.tcpRetransPerS).toBeNull();
   expect(m.tcpRetransPerS).toBe(1); // RetransSegs 5 -> 7 in 2 s
   expect(m.psi).toEqual({ cpu: 1.5, memory: null, io: 0 });
-  expect(m.fs).toEqual([{ mount: "/", type: "ext4", sizeKiB: 265591976, usedKiB: 15172676 }]); // tmpfs and the bind of the same device dropped
+  expect(m.fs).toEqual([{ mount: "/", type: "ext4", sizeKiB: 265575592, usedKiB: 15172676 }]); // tmpfs and the bind of the same device dropped
   expect(m0.top).toEqual([]); // process CPU needs two walks
   // 150 ticks in 2 s is 75% of a core; 30000 pages of 4 KiB in 16387320 KiB; started at tick 6000 (60 s), read at 102 s
   expect(m.top).toEqual([
@@ -533,7 +533,7 @@ test("df rows wrapped onto two lines (BSD/macOS long device names) fold whole; t
   // No-type wrapped row, then a normal row: both read; the wrapped mount leads.
   expect(one("Filesystem 1024-blocks Used Available Capacity Mounted on",
     "/dev/disk3s5s1\n265591976 15172676 250402916 6% /\n/dev/vdc 1000 500 500 50% /data\n"))
-    .toEqual([{ mount: "/", type: "", sizeKiB: 265591976, usedKiB: 15172676 }, { mount: "/data", type: "", sizeKiB: 1000, usedKiB: 500 }]);
+    .toEqual([{ mount: "/", type: "", sizeKiB: 265575592, usedKiB: 15172676 }, { mount: "/data", type: "", sizeKiB: 1000, usedKiB: 500 }]);
   // Wrapped row under `-T`: the type column survives the fold.
   expect(one("Filesystem Type 1024-blocks Used Available Capacity Mounted on", "/dev/disk3s5s1\next4 1000 500 500 50% /\n"))
     .toEqual([{ mount: "/", type: "ext4", sizeKiB: 1000, usedKiB: 500 }]);
@@ -592,6 +592,14 @@ test("snap images mounted through FUSE are not storage", () => {
   expect(s.fs).toEqual([{ mount: "/", type: "zfs", sizeKiB: 536870912, usedKiB: 229638144 }]);
 });
 
+test("a filesystem is as full as df says, not as its raw size suggests", () => {
+  // ext4 keeps 5% for root and btrfs has space it cannot allocate, so nothing is left well before used reaches the size.
+  // Rows of a full ext4 disk and of a btrfs disk, as df printed them.
+  const df = ["header", "/dev/vda1 ext4 38389 36339 2 100% /", "/dev/nvme0n1p2 btrfs 5781878784 3846276264 1240364080 76% /data", "/dev/vdb ext4 1000 990 -40 105% /over"];
+  const s = defined(parseSample(new Map([["uptime", ["1.00 1"]], ["loadavg", ["0 0 0 1/2 3"]], ["df", df]]), null, 4));
+  expect(s.fs.map((f) => [f.mount, Math.ceil((100 * f.usedKiB) / f.sizeKiB)])).toEqual([["/", 100], ["/data", 76], ["/over", 100]]);
+});
+
 test("a running AppImage is not storage", () => {
   // It mounts itself read-only and always full, with its own file name as the device and FUSE type.
   const rows = (...df: string[]) => defined(parseSample(new Map([["uptime", ["1.00 1"]], ["loadavg", ["0 0 0 1/2 3"]], ["df", ["header", ...df]]]), null, 4)).fs.map((f) => f.mount);
@@ -608,7 +616,7 @@ test("df without a type column (BSD/BusyBox fallback) still parses, pseudo files
     .replace("shm            tmpfs     1048576        4   1048572       1% /dev/shm\n", "shm 1048576 4 1048572 1% /dev/shm\n")
     .replace("/dev/vdc       ext4    265591976 15172676 250402916       6% /workspace\n", "");
   const s = defined(parseSample(defined(splitFrames(noType).frames[0]), null, 4));
-  expect(s.fs).toEqual([{ mount: "/mnt/my disk", type: "", sizeKiB: 265591976, usedKiB: 15172676 }]);
+  expect(s.fs).toEqual([{ mount: "/mnt/my disk", type: "", sizeKiB: 265575592, usedKiB: 15172676 }]);
 });
 
 test("fractional whole-count reads are missing, never truncated or shown as fractions", () => {
@@ -661,7 +669,7 @@ test("filesystem rows with fractional sizes or used past size are missing rows",
   expect(fsOf("/dev/x ext4 100 200 0 200% /")).toEqual([]);
   expect(fsOf("/dev/x ext4 100 -5 0 0% /")).toEqual([]);
   expect(fsOf("/dev/x ext4 -100 -200 0 0% /")).toEqual([]);
-  expect(fsOf("/dev/x ext4 100 50 0 50% /")).toEqual([{ mount: "/", type: "ext4", sizeKiB: 100, usedKiB: 50 }]);
+  expect(fsOf("/dev/x ext4 100 50 50 50% /")).toEqual([{ mount: "/", type: "ext4", sizeKiB: 100, usedKiB: 50 }]);
 });
 
 test("per-process CPU caps at 100% per reported core, and unkillable starttimes hold no top row", () => {

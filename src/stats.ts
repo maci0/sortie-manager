@@ -225,6 +225,7 @@ export type Sample = {
   /** TCP segments sent again since boot (`RetransSegs`). */
   tcpRetrans: number | null;
   psi: Record<string, number | null>;
+  /** `sizeKiB` is used plus available, the whole that df's percentage is of: root's reserve and space btrfs cannot allocate are not in it. */
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
   /** The last /proc/<pid>/stat walk and the uptime it was read at. */
   procs: { at: number; byPid: Map<number, Proc> } | null;
@@ -505,7 +506,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     // (both rows are numeric there), distinguishes the two.
     const capAt = f.findIndex((t) => /^\d+%$/.test(t));
     const hasType = capAt === 5;
-    const [dev = "", type = hasType ? (f[1] ?? "") : "", size = "", used = ""] = hasType ? f : [f[0] ?? "", "", f[1] ?? "", f[2] ?? ""];
+    const [dev = "", type = hasType ? (f[1] ?? "") : "", size = "", used = "", avail = ""] = hasType ? f : [f[0] ?? "", "", f[1] ?? "", f[2] ?? "", f[3] ?? ""];
     const mount = f.slice(hasType ? 6 : 5).join(" ");
     // No type column: a pseudo filesystem shows its name as the device (or the
     // mount, for a tmpfs under /dev/shm whose device column reads `shm`).
@@ -513,12 +514,13 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     seen.add(dev);
     const sizeKiB = numField(size, NaN);
     const usedKiB = numField(used, NaN);
+    const availKiB = Math.max(0, numField(avail, NaN)); // negative once root has written into its reserve
     // Sizes are non-negative whole KiB with used within size: a negative, fractional, or
     // over-full read is malformed, so the filesystem is missing this sample.
-    if (!Number.isSafeInteger(sizeKiB) || !Number.isSafeInteger(usedKiB) || sizeKiB < 0 || usedKiB < 0 || usedKiB > sizeKiB) continue;
+    if (!Number.isSafeInteger(sizeKiB) || !Number.isSafeInteger(usedKiB) || !Number.isSafeInteger(availKiB) || sizeKiB < 0 || usedKiB < 0 || usedKiB > sizeKiB) continue;
     // Mount/type are displayed remote text (fs rows, disk alerts): redact at parse, like
     // probe lines and journal agents, so a credential-shaped mount never reaches the page.
-    sample.fs.push({ mount: redact(replaceLoneSurrogates(mount).normalize("NFC")), type: redact(replaceLoneSurrogates(type).normalize("NFC")), sizeKiB, usedKiB });
+    sample.fs.push({ mount: redact(replaceLoneSurrogates(mount).normalize("NFC")), type: redact(replaceLoneSurrogates(type).normalize("NFC")), sizeKiB: usedKiB + availKiB, usedKiB });
   }
   const pids = s.get("pids");
   if (pids) {
