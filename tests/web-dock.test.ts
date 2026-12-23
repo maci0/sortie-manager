@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { readFileSync } from "node:fs";
 import { showDesktop } from "../web/desktop.ts";
+import { mountPanes } from "../web/panes.ts";
 import { Dock } from "../web/term.ts";
 import { FakeElement, installDom, settle } from "./fixtures/fake-dom.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
@@ -38,16 +40,19 @@ class Client extends EventTarget {
 }
 void mock.module("/novnc/core/rfb.js", () => ({ default: Client }));
 
-/** A constructed sheet, and the style-block watchers of `web/term.ts` with what each observes. */
+/** A constructed sheet, and the observers of `web/term.ts` with what each observes. */
 class Sheet { text = ""; replaceSync(css: string) { this.text = css; } }
 class Watcher {
   static all: Watcher[] = [];
   readonly on = new Set<unknown>();
-  readonly run: () => void;
-  constructor(run: () => void) { this.run = run; Watcher.all.push(this); }
+  readonly run: (records?: unknown[]) => void;
+  constructor(run: (records?: unknown[]) => void) { this.run = run; Watcher.all.push(this); }
   observe(target: unknown) { this.on.add(target); }
   disconnect() { this.on.clear(); }
 }
+class SizeWatcher extends Watcher {}
+class ViewWatcher extends Watcher {}
+const watcher = (kind: typeof Watcher) => Watcher.all.find((w) => w instanceof kind);
 const sheets = () => (dom.document as unknown as { adoptedStyleSheets: Sheet[] }).adoptedStyleSheets;
 /** Xterm's `open` puts a screen element, with style blocks, into the pane. */
 const openXterm = () => spyOn(Terminal.prototype, "open").mockImplementation((pane) => {
@@ -64,16 +69,19 @@ beforeEach(() => {
     WebSocket: Socket,
     location: { origin: "http://127.0.0.1:7777" },
     navigator: { clipboard: { readText: () => clipboard.promise } },
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: SizeWatcher,
+    IntersectionObserver: ViewWatcher,
     CSSStyleSheet: Sheet,
     MutationObserver: Watcher,
     requestAnimationFrame: (fn: () => void) => { fn(); return 0; },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    localStorage: { getItem: () => null, setItem() {} },
   });
   Object.assign(dom.document, { adoptedStyleSheets: [] });
 });
 afterEach(() => { mock.restore(); dom.restore(); });
 
-function dock() {
+function dock(gpu = () => false) {
   const { document } = dom;
   document.body.insertAdjacentHTML("beforeend", `<h1 id="machine-title" tabindex="-1">Machine</h1><button type="button" id="opener">Desktop</button>
     <div class="dock"><button type="button" id="dock-toggle">Show terminals</button><div id="tabs"></div><div id="panes"></div></div>`);
@@ -81,7 +89,7 @@ function dock() {
   // `style.css`: `.dock:not(.open) { display: none; }`
   document.concealed = (e) => e === root && !root.classList.contains("open");
   const as = (e: FakeElement) => e as unknown as HTMLElement;
-  const d = new Dock(as(root), as(dom.get("tabs")), as(dom.get("panes")), as(dom.get("dock-toggle")) as HTMLButtonElement, () => false);
+  const d = new Dock(as(root), as(dom.get("tabs")), as(dom.get("panes")), as(dom.get("dock-toggle")) as HTMLButtonElement, gpu);
   const tab = (title: string) => root.querySelectorAll(".tab").find((t) => t.querySelector(".tab-select")?.textContent === title) as FakeElement;
   const press = (e: FakeElement | null) => { e?.focus(); e?.click(); };
   return {
@@ -137,6 +145,80 @@ test("a terminal resized while its socket was connecting sends its size when the
   k.close("shell");
 });
 
+test("a terminal out of view takes its new size once it is back in view", () => {
+  let size: [number, number] = [80, 32];
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(function (this: FitAddon) {
+    (this as unknown as { _terminal: Terminal })._terminal.resize(size[0], size[1]);
+  });
+  const k = dock();
+  void k.d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  const [ws] = Socket.all;
+  ws?.fire("open");
+  const sizes = () => ws?.sent.splice(0).map((f) => JSON.parse(f).r);
+  expect(sizes()).toEqual([32]);
+  // xterm has stopped drawing. Resized now, it would stop following the output.
+  watcher(ViewWatcher)?.run([{ isIntersecting: false }]);
+  size = [120, 15];
+  watcher(SizeWatcher)?.run();
+  k.select("shell");
+  expect(sizes()).toEqual([]);
+  watcher(ViewWatcher)?.run([{ isIntersecting: true }]);
+  expect(sizes()).toEqual([15]);
+  k.close("shell");
+  expect(watcher(ViewWatcher)?.on.size).toBe(0);
+});
+
+test("output that comes faster than xterm draws loses its oldest part, never its end", () => {
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  const done: (() => void)[] = [];
+  const wrote: (string | Uint8Array)[] = [];
+  let ahead = 0;
+  let most = 0;
+  spyOn(Terminal.prototype, "write").mockImplementation((data, drawn) => {
+    if (!drawn) return;
+    wrote.push(data);
+    ahead += data.length;
+    most = Math.max(most, ahead);
+    done.push(() => { ahead -= data.length; drawn(); });
+  });
+  void dock().d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  const [ws] = Socket.all;
+  ws?.fire("open");
+  const MB = 1_000_000;
+  for (let n = 0; n < 60; n++) ws?.fire("message", { data: new Uint8Array(MB).fill(n).buffer });
+  ws?.fire("message", { data: JSON.stringify({ t: "exit", code: 0 }) });
+  ws?.fire("close", { code: 1000, reason: "process exited" });
+  while (done.length) done.shift()?.();
+  // xterm throws past 50 MB.
+  expect(most).toBeLessThan(10 * MB);
+  expect(wrote.slice(0, -1).map((d) => d[0])).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 53, 54, 55, 56, 57, 58, 59]);
+  expect(String(wrote.at(-1))).toContain("exited 0");
+});
+
+test("24-bit colors, which the page's policy blocks as style attributes, apply through script", () => {
+  // The installed xterm: its DOM renderer writes them in this one method.
+  const xterm = readFileSync(new URL("../node_modules/@xterm/xterm/lib/xterm.mjs", import.meta.url), "utf8");
+  expect(xterm.match(/setAttribute\("style"/g)).toHaveLength(1);
+  expect(xterm).toMatch(/_addStyle\((\w),(\w)\)\{\1\.setAttribute\("style",/);
+  expect(xterm).toMatch(/\{[^{}]*this\._rowFactory=/);
+  class Rows { _addStyle(e: FakeElement, css: string) { e.setAttribute("style", css); } }
+  const rows = new Rows();
+  spyOn(Terminal.prototype, "open").mockImplementation(function (this: Terminal, pane) {
+    pane.insertAdjacentHTML("beforeend", `<div class="xterm-screen"></div>`);
+    Object.assign((this as unknown as { _core: object })._core, { _renderService: { _renderer: { value: { _rowFactory: rows } } } });
+  });
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  spyOn(Terminal.prototype, "write").mockImplementation(() => {});
+  void dock().d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  const span = dom.document.createElement("span");
+  span.style.cssText = "";
+  rows._addStyle(span, "background-color:#faf0c8");
+  rows._addStyle(span, "color:#ff7800");
+  expect([span.style.cssText, span.getAttribute("style")]).toEqual(["background-color:#faf0c8;color:#ff7800;", null]);
+});
+
 test("the shown tab scrolls into a full strip", () => {
   const k = dock();
   const strip = dom.get("tabs");
@@ -163,6 +245,32 @@ test("focus rings inside scrolling panels are drawn inside, and a selected tab i
   expect(css).toContain("\n#log-search-results:focus-visible { outline-offset: -2px; }");
   const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
   expect(forced.slice(0, forced.indexOf("\n}"))).toContain('.tab-select[aria-selected="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }');
+});
+
+test("in forced colors the history chart, its color keys and a terminal keep their own palette", () => {
+  // Under a light contrast theme the chart's near-white line vanished and every key had the same color.
+  // A terminal without Full graphics lost its cursor, selection, reverse video and colors.
+  const css = readFileSync("web/panels.css", "utf8");
+  const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
+  const rules = forced.slice(0, forced.indexOf("\n}"));
+  expect(rules).toContain(".history-graph, .history-list > li > span, .pane .xterm { forced-color-adjust: none; background: var(--night); }");
+  // The terminal's own background would cover a ring drawn inside the pane.
+  expect(rules).toContain("\n  .pane:focus-within { outline: 2px solid Highlight; }");
+});
+
+test("selected reverse video stays readable in both renderers", () => {
+  const opened = openXterm();
+  const webgl = spyOn(WebglAddon.prototype, "activate").mockImplementation(() => {});
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  spyOn(console, "warn").mockImplementation(() => {});
+  // The DOM renderer keeps the text's color on the selection: dark on dark. WebGL mixes the backgrounds, and light text would fade.
+  const light = () => (opened.mock.contexts.at(-1) as unknown as Terminal).options.theme?.selectionForeground;
+  void dock().d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  expect(light()).toBe("#f2f5ff");
+  void dock(() => true).d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  expect(light()).toBeUndefined();
+  (webgl.mock.contexts[0] as unknown as { _onContextLoss: { fire(): void } })._onContextLoss.fire();
+  expect(light()).toBe("#f2f5ff");
 });
 
 test("xterm's style blocks, which the page's policy blocks, apply through an adopted sheet", () => {
@@ -313,4 +421,53 @@ test("a desktop that ends while it is being typed into keeps keyboard focus in i
   canvas.remove();
   Client.last.tell("disconnect", { clean: true });
   expect(dom.document.activeElement).toBe(d.pane);
+});
+
+test("the map's splitter announces the height shown and never moves against its key", () => {
+  const { document } = dom;
+  Object.assign(document, { createElementNS: (_ns: string, tag: string) => document.createElement(tag) });
+  document.body.insertAdjacentHTML("beforeend", `<a href="#fleet-filter"></a><div class="bar-actions"></div><div class="deck"><div class="fleet"></div><div class="map"></div><div id="machine-body"></div></div>`);
+  const deck = document.querySelector(".deck") as FakeElement;
+  const map = document.querySelector(".map") as FakeElement;
+  const set = new Map<string, string>();
+  Object.assign(deck.style, { setProperty: (k: string, v: string) => { set.set(k, v); }, getPropertyValue: (k: string) => set.get(k) ?? "", removeProperty: (k: string) => { set.delete(k); } });
+  // 1280x900 with a terminal open and no machine picked: by default the map takes more than leaves 260 px below it.
+  let room = 458.40625;
+  let usual = "264.6";
+  let reads = 0;
+  deck.getBoundingClientRect = () => { reads++; return { left: 0, right: 0, width: 1280, height: room }; };
+  map.getBoundingClientRect = () => ({ left: 0, right: 0, width: 960, height: Number.parseFloat(set.get("--rows") || usual) });
+  mountPanes();
+  const grip = deck.children.find((e) => e.getAttribute("aria-orientation") === "horizontal") as FakeElement;
+  const at = () => ["aria-valuenow", "aria-valuemax", "aria-valuetext"].map((k) => grip.getAttribute(k));
+  const press = (key: string) => { (grip as unknown as { onkeydown(e: object): void }).onkeydown({ key, preventDefault() {} }); return at()[0]; };
+  expect(at()).toEqual(["265", "265", "Topology panel 265 pixels tall"]);
+  expect(["ArrowDown", "End", "ArrowUp", "ArrowUp", "ArrowDown", "PageDown", "Home"].map(press)).toEqual(["265", "265", "241", "217", "241", "265", "265"]);
+  const pointer = grip as unknown as Record<"onpointerdown" | "onpointermove", (e: object) => void>;
+  Object.assign(grip, { setPointerCapture() {}, hasPointerCapture: () => true });
+  pointer.onpointerdown({ button: 0, clientY: 265 });
+  reads = 0;
+  expect([295, 255, 100].map((clientY) => { pointer.onpointermove({ clientY }); return at()[0]; })).toEqual(["265", "255", "170"]);
+  // Each read between the writes of a drag would lay out the page once more.
+  expect(reads).toBe(0);
+  // A picked machine lowers the map's default, and with it the limit of a chosen height.
+  expect(press("End")).toBe("265");
+  usual = "192.5";
+  for (const w of Watcher.all) if (w.on.has(document.getElementById("machine-body"))) w.run();
+  expect(at().slice(0, 2)).toEqual(["198", "198"]);
+  expect(press("ArrowDown")).toBe("198");
+  press("Home");
+  // A chosen height is no default: in a lower window it still leaves the other panel its room.
+  room = 900;
+  expect(["ArrowDown", "PageDown"].map(press)).toEqual(["217", "457"]);
+  room = 600;
+  for (const w of Watcher.all) w.run();
+  expect(at().slice(0, 2)).toEqual(["340", "340"]);
+  // 1280x720 with a machine picked: the default is below the least height of a resize.
+  press("Home");
+  room = 323.5;
+  usual = "135.9";
+  for (const w of Watcher.all) w.run();
+  expect([...at().slice(0, 2), grip.getAttribute("aria-valuemin")]).toEqual(["136", "170", "136"]);
+  expect(["ArrowUp", "ArrowDown", "End", "PageUp"].map(press)).toEqual(["136", "160", "170", "136"]);
 });

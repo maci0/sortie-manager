@@ -57,6 +57,21 @@ function adoptXtermStyles(screen: Element): () => void {
   };
 }
 
+type XtermRenderer = { _rowFactory?: { _addStyle?: (e: HTMLElement, css: string) => void } };
+
+/**
+ * xterm's DOM renderer writes 24-bit colors into `style` attributes, which the policy blocks too. It allows
+ * the same text set through `style`. The patched prototype serves every later renderer. Call it after `open`.
+ */
+function allowXtermColors(term: Terminal): void {
+  const core = (term as unknown as { _core?: { _renderService?: { _renderer?: { value?: XtermRenderer } } } })._core;
+  const rows = core?._renderService?._renderer?.value?._rowFactory;
+  if (rows?._addStyle) Object.getPrototypeOf(rows)._addStyle = (e: HTMLElement, css: string) => { e.style.cssText += `${css};`; };
+}
+
+/** The most output one terminal keeps waiting for xterm, twice: handed over, and still queued. */
+const BACKLOG_BYTES = 8_000_000;
+
 /**
  * Remote output controls terminal links. xterm’s default OSC 8 handler prompts once without
  * checking schemes. Clicking javascript: or data: from a machine or its workloads could
@@ -100,6 +115,8 @@ const THEME = {
   brightCyan: COLORS.cyan,
   brightWhite: COLORS.text,
 };
+/** The DOM renderer puts the selection in place of a cell's background, so dark text needs another color there. WebGL mixes the two and dark text stays readable. */
+const DOM_THEME = { ...THEME, selectionForeground: COLORS.text };
 
 /** `shown` runs when the tab comes to the front; `dispose` ends its connection. */
 type Tab = { tab: HTMLElement; pane: HTMLElement; shown: (focus?: boolean) => void; dispose: () => void };
@@ -233,11 +250,13 @@ export class Dock {
     // A failed stylesheet leaves the terminal usable but unstyled (xterm layout helpers gone): say so at the top of the pane instead of letting it read as a broken terminal. The hint survives term.open (xterm appends its own nodes, it does not clear the pane).
     if (xtermCssFailed) pane.append(el("p", { className: "hint" }, "Terminal styles failed to load, so this terminal is unstyled. Reload the page to retry."));
     // 13px terminal face is --step--1 (0.8125rem) in the pinned mono, like potato labels; xterm takes a number, so quote the step's px.
-    const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
+    const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: DOM_THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);
-    const dropStyles = adoptXtermStyles(defined(pane.querySelector(".xterm-screen")));
+    const screen = defined(pane.querySelector(".xterm-screen"));
+    const dropStyles = adoptXtermStyles(screen);
+    allowXtermColors(term);
     // Xterm's off-screen helper textarea is the keyboard/IME stop for the pane;
     // its bare "Terminal input" name does not say which machine it drives, so
     // name it after the tab (WCAG 4.1.2). The pane itself stays the labeled
@@ -261,19 +280,26 @@ export class Dock {
           try {
             webgl.dispose();
           } finally {
+            term.options.theme = DOM_THEME;
             console.warn("sortie-manager: terminal WebGL context lost, using the DOM renderer");
           }
         });
         term.loadAddon(webgl);
+        term.options.theme = THEME;
       } catch (e) {
         // Without WebGL2, keep xterm's initial DOM renderer.
         console.warn("sortie-manager: WebGL renderer unavailable, using the DOM renderer", e);
       }
     }
-    entry.shown = (focus = true) => {
-      fit.fit();
-      if (focus) term.focus();
-    };
+    // Out of view, xterm goes on with the old drawing height. With fewer rows it then takes the next output for
+    // a scroll by the user and no longer follows it. So a new size waits until the terminal is in view.
+    let inView = true;
+    const view = new IntersectionObserver((e) => {
+      inView = e.at(-1)?.isIntersecting ?? true;
+      if (inView) requestAnimationFrame(resize); // xterm's own observer has run by then
+    });
+    view.observe(screen);
+    entry.shown = (focus = true) => { if (focus) term.focus(); };
     this.activate(n);
     fit.fit();
     term.write(`Connecting to ${title}…`);
@@ -281,7 +307,7 @@ export class Dock {
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${path}?${q}`);
     ws.binaryType = "arraybuffer";
     const resize = () => {
-      if (pane.hidden) return;
+      if (pane.hidden || !inView) return;
       fit.fit();
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "r", c: term.cols, r: term.rows }));
     };
@@ -292,10 +318,33 @@ export class Dock {
     ro.observe(pane);
     setDispose(() => {
       ro.disconnect();
+      view.disconnect();
       ws.close();
       term.dispose();
       dropStyles();
     });
+    // xterm throws away what comes in past a backlog of 50 MB: the end of a long listing, and the prompt after Ctrl+C.
+    // Skip the oldest waiting output instead, which the scrollback of 5,000 lines would drop anyway.
+    let backlog = 0;
+    let queue: (string | Uint8Array)[] = [];
+    let queued = 0;
+    const put = (d: string | Uint8Array) => {
+      if (queue.length || backlog >= BACKLOG_BYTES) {
+        queue.push(d);
+        queued += d.length;
+        while (queued > BACKLOG_BYTES) queued -= queue.shift()?.length ?? 0;
+        return;
+      }
+      backlog += d.length;
+      term.write(d, () => {
+        backlog -= d.length;
+        if (backlog) return;
+        const next = queue;
+        queue = [];
+        queued = 0;
+        for (const q of next) put(q);
+      });
+    };
     term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: "i", d })));
 
     return new Promise((resolve) => {
@@ -319,7 +368,7 @@ export class Dock {
         // The first output replaces the "Connecting to…" line instead of running on after it.
         if (waiting) term.write("\r\x1b[2K");
         waiting = false;
-        term.write(new Uint8Array(e.data as ArrayBuffer));
+        put(new Uint8Array(e.data as ArrayBuffer));
       });
       ws.addEventListener("error", () => {
         // The close event that follows already reports the failure in the pane;
@@ -336,7 +385,7 @@ export class Dock {
         const detached = opened && code === null && e.code !== 1011 && params.kind === "components" && params.mode !== "check";
         const hint = detached ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : cut ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
-        term.write(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
+        put(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         resolve(code);
       });
     });

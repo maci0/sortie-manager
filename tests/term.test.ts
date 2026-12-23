@@ -63,5 +63,5 @@ test("a failed terminal stylesheet names itself in the pane instead of silently 
 
 test("the line that ends a session also hides the terminal cursor", () => {
   const term = readFileSync("web/term.ts", "utf8");
-  expect(term).toContain("term.write(`\\x1b[?25l\\r\\n\\x1b[2m[${why}]");
+  expect(term).toContain("put(`\\x1b[?25l\\r\\n\\x1b[2m[${why}]");
 });
