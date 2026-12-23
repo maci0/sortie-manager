@@ -87,7 +87,7 @@ import subprocess
 import tempfile
 
 try:
-    from playwright.sync_api import Page, Route, expect, sync_playwright
+    from playwright.sync_api import Page, Route, WebSocketRoute, expect, sync_playwright
 except ModuleNotFoundError:  # bare `python3 tests/browser/run.py` on a clean clone (no uv resolve)
     _cli_write(
         "browser-e2e: playwright is not installed for this Python; "
@@ -684,6 +684,69 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         board.screenshot(path=output / f"profile-{name}.png", animations="disabled")
 
 
+def races(page: Page, base: str) -> None:
+    """Answers that land after the pick moved, retries, and focus, on a two-machine fleet."""
+    fleet = [dict(id=f"20261103-0900{n:02}", name=name, backend="grok", machine="running", repo="acme/worker",
+                  profile="shell", created="2026-11-03T09:00:00Z") for n, name in enumerate(("alpha", "bravo"))]
+    held: list[Route] = []
+    launches: list[WebSocketRoute] = []
+    page.unroute_all()
+    page.route("**/api/sessions", lambda route: route.fulfill(json=dict(items=fleet)))
+    page.route("**/release", lambda route: held.append(route))
+    page.route_web_socket("**/ws/launch?*", lambda ws: launches.append(ws))
+    page.route_web_socket("**/ws/term?*", lambda ws: None)
+    page.set_viewport_size({"width": 1440, "height": 960})
+    page.goto(base + "/")
+    title, status = page.locator("#machine-title"), page.locator("#action-status")
+    pick = page.locator("#fleet .pick")
+    release = page.locator('[data-act="release"]')
+
+    # Enter on the text of a destructive confirm does nothing; a declined force returns focus.
+    pick.filter(has_text="alpha").click()
+    release.press("Enter")
+    page.locator("#confirm-text").click()
+    page.keyboard.press("Enter")
+    expect(page.locator("#confirm")).to_be_visible()
+    page.locator("#confirm-ok").click()
+    expect(status).to_contain_text("Releasing alpha")
+    held.pop().fulfill(status=502, json=dict(error=dict(kind="remote", message="host down")))
+    expect(page.locator("#confirm-title")).to_have_text("Could not release alpha. Force it?")
+    page.keyboard.press("Escape")
+    expect(release).to_be_focused()
+
+    # A release that ends after the pick moved names its machine and keeps the new pick.
+    release.click()
+    page.locator("#confirm-ok").click()
+    expect(status).to_contain_text("Releasing alpha")
+    pick.filter(has_text="bravo").click()
+    fleet.pop(0)
+    held.pop().fulfill(json=dict(ok=True))
+    expect(status).to_have_text("Released alpha")
+    expect(title).to_contain_text("bravo")
+
+    # A refused launch retries under a new key; a launched machine picked early stays picked.
+    for tries, code in enumerate((1, 0), 1):
+        page.locator("#open-launch").click()
+        page.locator("#launch [name=dir]").fill("/tmp/worker")
+        page.locator("#launch-go").click()
+        for _ in range(200):
+            if len(launches) == tries:
+                break
+            page.wait_for_timeout(50)
+        if code == 0:
+            fleet.append(dict(fleet[0], id="20261103-090009", name="charlie"))
+            page.locator("#refresh-fleet").click()
+            pick.filter(has_text="charlie").click()
+        launches[-1].send(json.dumps(dict(t="exit", code=code)))
+        launches[-1].close(code=1000)
+        if code:
+            expect(page.locator("#fleet-action-status")).to_contain_text("Launch failed (exit 1)")
+    expect(page.get_by_role("tab", name=re.compile("^attach charlie"))).to_be_visible()
+    expect(title).to_contain_text("charlie")
+    keys = [re.search(r"idem=([^&]+)", ws.url) for ws in launches]
+    assert len(keys) == 2 and all(keys) and keys[0][1] != keys[1][1], "a refused launch reused its key"
+
+
 def main() -> None:
     scratch = ROOT / ".scratch"
     scratch.mkdir(exist_ok=True)
@@ -775,6 +838,7 @@ def main() -> None:
                         page.on("pageerror", lambda error: errors.append(str(error)))
                         try:
                             exercise(page, base, token, checkout, output)
+                            races(page, base)
                             assert not errors, "\n".join(errors)
                         except Exception:
                             with suppress(Exception):
