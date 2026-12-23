@@ -1081,3 +1081,8 @@ test("Select all visible leaves out the machines of a folded group", () => {
   expect(fnBody("function syncBulk(")).toContain("const shown = unfolded();");
   expect(app).toMatch(/const on = .*checked;\n\s*for \(const i of unfolded\(\)\) \{/);
 });
+
+test("a profile that could not be read is not called removed by Clone or a preset", () => {
+  expect(app).toContain("offers ? `Cloning ${shortName(i)}` : unread || `${i.profile} is no longer offered;");
+  expect(fnBody("function applyPreset(")).toContain('gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ');
+});

@@ -2063,7 +2063,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       const offers = $<HTMLSelectElement>("launch-profile").value === profile;
       syncLaunchFields();
       syncLaunchCount();
-      setStatus("launch-status", offers ? `Cloning ${shortName(i)}` : `${i.profile} is no longer offered; pick a profile before launching`, offers ? "" : "bad");
+      setStatus("launch-status", offers ? `Cloning ${shortName(i)}` : unread || `${i.profile} is no longer offered; pick a profile before launching`, offers ? "" : "bad");
       return;
     }
     case "check":
@@ -2134,6 +2134,8 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
 }
 
 let customs: Custom[] = [];
+/** Why the launch form could not list them, or "": a profile missing from it is then not one that went away. */
+let unread = "";
 /** Generation of the latest profiles fetch: a slow earlier answer must not overwrite a newer one (openLaunch and openProfiles both write `customs` after an await). */
 let customsGen = 0;
 /** Boot's meta fetch; dialogs read it through `needMeta()` so an early click awaits rather than crashing on unset meta. */
@@ -2247,7 +2249,7 @@ let launchPresets: typeof import("./presets.ts");
 async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   const gen = ++customsGen;
   customs = [];
-  let unread = "";
+  unread = "";
   try {
     const list = (await api<{ custom: Custom[] }>("profiles")).custom;
     if (gen === customsGen) customs = list;
@@ -2534,7 +2536,7 @@ function applyPreset(name: string) {
   syncLaunchFields();
   // a select keeps no value it has no option for: a removed backend or custom profile
   const gone = (["backend", "profile"] as const).filter((k) => $<HTMLSelectElement>(`launch-${k}`).value.normalize("NFC") !== p.form[k].normalize("NFC"));
-  setStatus("launch-status", gone.length ? `Preset ${name}: ${gone.map((k) => `${k} ${p.form[k]}`).join(", ")} no longer offered` : "", gone.length ? "bad" : "");
+  setStatus("launch-status", gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ${gone.map((k) => `${k} ${p.form[k]}`).join(", ")} no longer offered` : "", gone.length ? "bad" : "");
 }
 
 // Point a field at its status line without dropping a static hint it already carries

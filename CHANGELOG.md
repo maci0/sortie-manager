@@ -136,6 +136,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Deleting a launch preset moves keyboard focus to the preset list. It fell to the page, because **Delete preset** stays disabled until another preset is chosen.
 - [Fixed] "Select all visible" no longer ticks the machines of a folded group. They had no row on screen but were counted as visible, so a bulk release took them too. Machines of a folded group that were ticked before now count as hidden.
 - [Fixed] Clearing the fleet filter with Escape tells a screen reader how many machines are shown. It said "showing all machines" even while a state chip or a view still hid some.
+- [Fixed] Cloning a machine, or picking a preset, with a custom profile says that your profiles could not be read when that is the reason. It said the profile is no longer offered.
 
 ## [0.15.0] - 2026-12-23
 
