@@ -91,7 +91,7 @@ try:
 except ModuleNotFoundError:  # bare `python3 tests/browser/run.py` on a clean clone (no uv resolve)
     _cli_write(
         "browser-e2e: playwright is not installed for this Python; "
-        "run `make test-browser` (uv 0.13.15 resolves the pinned driver in tests/browser/run.py), "
+        "run `make test-browser` (uv 0.14.0 resolves the pinned driver in tests/browser/run.py), "
         "not `python3 tests/browser/run.py` directly\n",
         err=True,
     )
@@ -1107,7 +1107,7 @@ def main() -> None:
                         if chromium is None:
                             raise RuntimeError(
                                 "Playwright's bundled Chromium is not installed; "
-                                "run `PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium` once (with uv 0.13.15, as `make test-browser` requires), or set "
+                                "run `PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium` once (with uv 0.14.0, as `make test-browser` requires), or set "
                                 "CHROMIUM=/path/to/chromium (see docs/browser-e2e.md)"
                             ) from launch_error
                         raise

@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Internal] `make test-browser` and `.tool-versions` pin uv 0.14.0 (was 0.13.15).
+
 ## [0.16.0] - 2026-12-24
 
 - [Breaking] sortie commands run by the manager see `XDG_CONFIG_HOME`, so they use the same backend defaults and contexts (`$XDG_CONFIG_HOME/sortie/config.yaml`) as sortie in your shell. The manager used to remove the variable, and sortie fell back to `~/.config`. If you set it only to move the profiles directory, use `SORTIE_MANAGER_PROFILES_DIR` instead.
