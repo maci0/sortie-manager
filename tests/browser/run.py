@@ -390,7 +390,8 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         assert page.locator("#totals").evaluate("el => el.scrollWidth <= el.clientWidth")
         assert page.locator("#lanes").evaluate("el => el.scrollWidth <= el.clientWidth")
         assert page.locator("#fleet").evaluate("el => el.scrollWidth <= el.clientWidth")
-        assert page.locator(".pick .repo").first.evaluate("el => el.clientWidth > 60")
+        # Through the list: a refresh replaces its rows, and a removed one is 0 wide.
+        assert page.locator("#fleet").evaluate("el => el.querySelector('.pick .repo').clientWidth > 60")
         expect(page.locator("#bulk-release")).to_be_hidden()
         page.locator("#fleet input").first.check()
         expect(page.locator("#bulk-release")).to_be_enabled()
