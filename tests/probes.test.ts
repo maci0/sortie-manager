@@ -854,3 +854,16 @@ test("blender progress reads the log lines of Blender 5", () => {
   const cards = parseProbe("blender", `@@processes\n 812 600 blender --background --disable-autoexec /s.blend -o /out/frame-###### -F PNG -x 1 -f 10..12\n@@runlog\n${log(10)}\n${log(11)}\n@@end\n`);
   expect(cards.find((c) => c.kind === "progress")).toEqual({ kind: "progress", title: "Render", done: 2, total: 3, label: "frame 11 of 10..12" });
 });
+
+test.skipIf(process.platform !== "linux")("the agent list leaves out the agents of another session on the same server", async () => {
+  // run.sh sets MICROAGENT_CONFIG for gauntlet, which passes it on to every agent. One started by hand has none.
+  const agent = (session?: string) => Bun.spawn(["sleep", "60"], { env: { PATH: process.env.PATH ?? "", ...(session && { MICROAGENT_CONFIG: `/home/you/.sortie/${session}/microagent.toml` }) } });
+  const agents = [agent("20261211-122115"), agent("20261211-150000"), agent()] as const;
+  try {
+    const ps = agents.map((a) => `echo "  ${a.pid}     5 /usr/bin/microagent review"`).join("\n");
+    const shown = [agents[0], agents[2]].map((a) => `  ${a.pid}     5 /usr/bin/microagent review`);
+    expect(cardOf(await runProbe("gauntlet", { bin: { ps } }), "Agents")).toEqual({ kind: "lines", title: "Agents", lines: shown });
+  } finally {
+    for (const a of agents) a.kill();
+  }
+});

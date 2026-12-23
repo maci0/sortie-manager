@@ -102,6 +102,13 @@ function scriptRunLog(id: string): string {
   const d = `~/.sortie/${id}`;
   return [
     // Without an exit status or tmux session (sortie's `gone`: a reboot, say) nothing runs. Quoted: zsh expands a leading `=`.
+/**
+ * Passes on the process rows that are not another session's: several can run gauntlet on one server. run.sh sets
+ * MICROAGENT_CONFIG in its session's directory and every agent inherits it. A process without it counts as this session's.
+ */
+const notOtherSessions = (id: string): string =>
+  `while IFS= read -r l; do p=\${l#"\${l%%[0-9]*}"}; case $(tr '\\000' '\\n' 2>/dev/null < /proc/\${p%% *}/environ | grep '^MICROAGENT_CONFIG=') in *"/.sortie/${id}/"*) ;; *"/.sortie/"*) continue;; esac; printf '%s\\n' "$l"; done`;
+
     `echo @@exit; cat ${d}/exit-code 2>/dev/null || ! command -v tmux >/dev/null 2>&1 || tmux has-session -t '=sortie-${id}' 2>/dev/null || echo @@gone;`,
     `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1;`,
     // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
@@ -129,7 +136,7 @@ export function probeScript(profile: string, id: string): string | null {
         // or nothing): list all, keep rows whose command word is exactly the agent.
         // `LC_ALL=C` on the process-match awk (the pslist/socket pins): the
         // field-3 basename test must not ride a UTF-8 login locale's rules.
-        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
+        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | ${notOtherSessions(id)} | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
         // cut -c is bytes in a C locale and characters elsewhere: the server re-cuts by grapheme (headGraphemes in parseProbe).
       ].join(" ");
       break;

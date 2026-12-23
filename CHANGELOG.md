@@ -213,6 +213,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] "In flight" on a gauntlet machine counts the reviews that are running. gauntlet writes a review's start to its journal only when a review ends, so one lane always showed 0, several lanes one or two too few, a first review "no run yet", and a long review could put a busy machine on the idle card. The count now also reads the lock gauntlet keeps in the checkout; with many lanes it can still be a little low.
 - [Fixed] A machine on which someone runs an AppImage no longer reports a disk that is 100% full. The program mounts itself, read-only and always full, on `/tmp/.mount_…`; that mount was listed as a filesystem and raised the disk alert for as long as it ran.
 - [Fixed] The network rate of a machine with containers, bridges or a VPN counts each byte once. A container downloading 20 MB used to show as 40 MB going out, because the bridge and the container's own interface carry the same bytes again. The interface list still shows every interface.
+- [Fixed] The Agents card of a gauntlet session on a shared SSH server no longer lists the agents of another session there. A finished session looked as if it were still working.
 
 ## [0.15.0] - 2026-12-23
 
