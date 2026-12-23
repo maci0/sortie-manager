@@ -65,8 +65,9 @@ test("componentsScript exit plumbing: gauntlet failure survives microagent succe
   try {
     // A terminal sends Ctrl-C to its foreground group: GNU timeout moved the updater out of it.
     const both = script("update", 0, 0);
-    writeFileSync(join(bin, "gauntlet"), "#!/bin/sh\nps -o pgid= -p $$\n");
-    const p = Bun.spawn(["bash", "-c", `ps -o pgid= -p $$; ${both}`], { env: { ...process.env, HOME: dir }, stdout: "pipe", stderr: "pipe" });
+    const group = "python3 -c 'import os; print(os.getpgrp())'"; // not `ps`: a minimal Linux has none
+    writeFileSync(join(bin, "gauntlet"), `#!/bin/sh\n${group}\n`);
+    const p = Bun.spawn(["bash", "-c", `${group}; ${both}`], { env: { ...process.env, HOME: dir }, stdout: "pipe", stderr: "pipe" });
     const [shell, updater] = (await new Response(p.stdout).text()).split("\n").map((l) => l.trim());
     expect(shell).toMatch(/^\d+$/);
     expect(updater).toBe(shell);

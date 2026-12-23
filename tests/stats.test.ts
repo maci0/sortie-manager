@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { hostname } from "node:os";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Sample, type StatsMode } from "../src/stats.ts";
 import { splitFrames } from "../src/frames.ts";
 
@@ -316,7 +317,7 @@ else for (const shell of ["bash", "zsh", "sh"]) {
     // own output: a collector emitting a constant pageKiB or a stale hostname
     // would pass the checks above.
     expect(i.pageKiB).toBe(Number((await Bun.$`getconf PAGESIZE`.text()).trim()) / 1024);
-    expect(i.hostname).toBe((await Bun.$`hostname`.text()).trim());
+    expect(i.hostname).toBe(hostname());
     expect(defined(defined(f1).get("stat")).every((l) => /^(cpu|ctxt )/.test(l))).toBe(true);
     expect(defined(defined(f1).get("meminfo")).length).toBe(5);
     expect(defined(f1).has("df") && defined(f1).has("pids") && defined(f2).has("pids")).toBe(true);
