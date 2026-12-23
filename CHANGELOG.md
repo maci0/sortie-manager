@@ -119,6 +119,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The Result card of a custom script hides a number under a name such as `keystore_password`. The letters `keys` in it read as a count, so the number was shown.
 - [Fixed] A launch clears the line about the one before it. After a refused launch, "Launch failed (exit 1) … press Launch to try again" stayed above the fleet while the machine of the next launch was already running, and following it started another one (`web/app.ts`).
 - [Fixed] When **End process** fails, keyboard focus returns to that process's button even if a telemetry sample arrived in between. It fell to the top of the page (`web/dom.ts`).
+- [Fixed] When the launch form cannot read your custom profiles, it says so and keeps the one you last chose. It showed `gauntlet` without a word, and closing the form stored that as your choice (`web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 

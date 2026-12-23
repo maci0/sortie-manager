@@ -1027,7 +1027,16 @@ test("a closed launch form reopens with its backend and profile", () => {
   expect(fnBody("function storeLaunchDraft(")).toContain('["backend", "profile", ...LAUNCH_DRAFT_FIELDS]');
   const open = fnBody("async function openLaunch(");
   expect(open).toContain('draft.backend || last.backend, "grok"');
-  expect(open).toContain('draft.profile || last.profile, "gauntlet"');
+  expect(open).toContain("const profile = draft.profile || last.profile;");
+  expect(open).toContain('profile, "gauntlet"');
+});
+
+test("a launch form that could not read the custom profiles says so and keeps the chosen one", () => {
+  // It showed gauntlet without a word, and closing it stored gauntlet over the remembered profile.
+  const open = fnBody("async function openLaunch(");
+  expect(open).toContain("unread = `Could not read your profiles: ${errMessage(e)}.");
+  expect(open).toContain('if (unread && profile?.startsWith("custom:")) offers.push([profile, profile.slice(7)]);');
+  expect(open).toContain('setStatus("launch-status", unread, unread ? "bad" : "");');
 });
 
 test("saving a preset hands focus back to the button that opened its name field", () => {

@@ -774,6 +774,24 @@ def races(page: Page, base: str) -> None:
     backend.select_option("grok")
     page.keyboard.press("Escape")
 
+    # A failed profile read is told, and the closed form still knows its custom profile.
+    mine = dict(custom=[dict(name="mine", path="/tmp/mine.sh", script="true")])
+    page.route("**/api/profiles", lambda route: route.fulfill(json=mine))
+    page.locator("#open-launch").click()
+    page.locator("#launch-profile").select_option("custom:mine")
+    page.keyboard.press("Escape")
+    page.route("**/api/profiles", lambda route: route.fulfill(status=500, json=dict(error=dict(kind="internal", message="down"))))
+    page.locator("#open-launch").click()
+    expect(page.locator("#launch-status")).to_contain_text("Could not read your profiles: down")
+    page.keyboard.press("Escape")
+    page.unroute("**/api/profiles")
+    page.route("**/api/profiles", lambda route: route.fulfill(json=mine))
+    page.locator("#open-launch").click()
+    expect(page.locator("#launch-profile")).to_have_value("custom:mine")
+    page.locator("#launch-profile").select_option("shell")
+    page.keyboard.press("Escape")
+    page.unroute("**/api/profiles")
+
     # A refused launch retries under a new key; a launched machine picked early stays picked.
     for tries, code in enumerate((1, 0), 1):
         page.locator("#open-launch").click()
