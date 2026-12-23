@@ -2861,11 +2861,10 @@ async function main() {
   // Graceful shutdown: SIGTERM/SIGINT from systemd/launchd/Ctrl-C must
   // not orphan detached streaming groups. Bun's default SIGTERM exit leaves
   // collector/terminal/desktop children running. Stop collectors and the
-  // listener, then exit; a second signal forces exit.
-  let shuttingDown = false;
+  // listener, then exit. `on`, not `once`: Ctrl-C under `sortie manager` arrives
+  // twice (terminal and sortie), and without a listener the second one would end
+  // this process in the middle of the cleanup.
   const onSignal = (sig: string) => {
-    if (shuttingDown) process.exit(1);
-    shuttingDown = true;
     logLine("info", "shutdown signal", { signal: sig }, undefined, ts);
     try {
       server.stopAll();
@@ -2879,9 +2878,8 @@ async function main() {
     }
     process.exit(0);
   };
-  process.once("SIGTERM", () => onSignal("SIGTERM"));
-  process.once("SIGINT", () => onSignal("SIGINT"));
-  // The login link stays a bare (non-JSON) stderr line: it is the operator's entry point, not a log record.
+  process.on("SIGTERM", () => onSignal("SIGTERM"));
+  process.on("SIGINT", () => onSignal("SIGINT"));
   // The ready line carries the full effective config (tokens excluded) so a misconfigured
   // start (wrong sortie, unexpected profiles dir, a budget/history/Nomad setting the
   // operator believes is on but a stray .env left off) is visible in the log, not
@@ -2889,12 +2887,9 @@ async function main() {
   // Absent optionals log explicitly (null/false), never by omission: logLine folds a
   // missing field away, so an absent key would read the same as a field never added.
   logLine("info", "ready", readyFields(cfg, server.port ?? cfg.port, schema), undefined, ts);
-  // The one stderr line that carries the bearer token: stdout keeps it mergeable with
-  // shell history / `script` captures, stderr is where a supervisor's journald capture
-  // already lands (and where the redacted `ready` line above goes) — the token still
-  // exists only in this line, never in a log field. stderr is this program's only
-  // diagnostic channel; stdout stays the clean channel nothing else writes to.
-  process.stderr.write(`open http://${BIND_HOST}:${server.port}/login#${token}\n`);
+  // `sortie manager` reads this line, as spelled here, from stdout and opens the link. The token is
+  // in no other output: the logs on stderr can be kept or shared.
+  cliWrite(1, `open http://${BIND_HOST}:${server.port}/login#${token}\n`);
 }
 
 if (import.meta.main) await main();

@@ -140,6 +140,33 @@ test("readyFields logs every optional explicitly and never a secret value", () =
   expect(JSON.stringify({ off, on })).not.toContain(secretShape);
 });
 
+test("`sortie manager` finds the login link on stdout, and its repeated interrupts let the cleanup finish", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-as-sortie-"));
+  const port = await new Promise<number>((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address() as { port: number }; s.close(() => resolve(port)); }); });
+  const proc = Bun.spawn([bun, "src/server.ts"], {
+    stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: root, ...GROUP_SPAWN,
+    env: { ...process.env, SORTIE_MANAGER_PROFILES_DIR: join(dir, "profiles"), SORTIE_MANAGER_SORTIE: join(root, "tests", "fixtures", "fake-sortie"), SORTIE_MANAGER_PORT: String(port) },
+  });
+  try {
+    const err = new Response(proc.stderr).text();
+    const reader = proc.stdout.getReader();
+    let out = "";
+    while (!out.includes("\n")) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      out += new TextDecoder().decode(value);
+    }
+    // The expression in sortie's internal/cli/manager.go; it opens the first line that matches.
+    const link = /^open http:\/\/127\.0\.0\.1:[0-9]{1,5}\/login#([A-Za-z0-9_-]+)$/.exec(out.trimEnd());
+    expect(link).not.toBeNull();
+    // Ctrl-C reaches the server from the terminal and from sortie. The second one used to end it mid-cleanup.
+    while (proc.exitCode === null && proc.signalCode === null) { proc.kill("SIGINT"); await Bun.sleep(0); }
+    expect({ code: await proc.exited, signal: proc.signalCode }).toEqual({ code: 0, signal: null });
+    expect(await err).toContain('"msg":"shutdown signal"');
+    expect(await err).not.toContain(defined(link?.[1]));
+  } finally { proc.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);
+
 test("a corrupt history database at startup is named as a history open failure, not a bind failure", async () => {
   // `MetricHistory` opens after `Bun.serve` inside `startServer`, so its throw used
   // to reach main's catch as `cannot bind` with the configured port — sending the
@@ -716,7 +743,7 @@ test("tests/browser/sortie resolves the demo fleet however it is invoked, never 
   try {
     const byPath = await run([fixture, "-o", "json", "schema"]);
     expect(byPath.code).toBe(0);
-    expect((JSON.parse(byPath.out) as { version?: string }).version).toBe("0.31.0");
+    expect((JSON.parse(byPath.out) as { version?: string }).version).toBe("0.33.0");
     const bare = await run(["sortie", "-o", "json", "ls"], { PATH: `${join(root, "tests", "browser")}:${process.env.PATH ?? ""}` });
     expect(bare.code).toBe(0);
     // Exact demo fleet: a bare >0 passed while the fixture exec'd a shrinking
@@ -742,7 +769,7 @@ test("demo-sortie and fake-sortie keep -o json success on stdout exit 0", async 
   const d = await run([demo, "-o", "json", "schema"]);
   expect(d.code).toBe(0);
   expect(d.err).toBe("");
-  expect((JSON.parse(d.out) as { version?: string }).version).toBe("0.31.0");
+  expect((JSON.parse(d.out) as { version?: string }).version).toBe("0.33.0");
   const f = await run([fake, "-o", "json", "schema"]);
   expect(f.code).toBe(0);
   expect(f.err).toBe("");

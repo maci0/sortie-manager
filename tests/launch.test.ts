@@ -210,6 +210,9 @@ test("sortie 0.31 schema capabilities and run validation: name, labels, rendezvo
   expect(() => launchArgv({ dir, backend: "agy", profile: "gauntlet", rendezvous: "tailnet" }, s)).toThrow("grok backend");
   expect(() => launchArgv({ dir, backend: "agy", profile: "gauntlet", rendezvous: "boot" }, s)).toThrow("grok backend");
   expect(() => launchArgv({ dir, backend: "ssh", host: "box", profile: "gauntlet", rendezvous: "ntfy" }, s)).toThrow("cloud backends only");
+  // sortie 0.33 adds tailcat, its new default, on both cloud backends.
+  const s33 = { ...s, rendezvous: ["tailcat", ...(s.rendezvous ?? [])] };
+  expect(launchArgv({ dir, backend: "agy", profile: "gauntlet", rendezvous: "tailcat" }, s33).argv).toEqual(["run", "--backend=agy", "--rendezvous=tailcat", "gauntlet"]);
   expect(() => launchArgv({ dir, backend: "grok", profile: "docker", image: "alpine" }, s)).toThrow("script profiles only");
   for (const noArg of ["shell", "docker", "geekbench", "paseo", "ollama"]) {
     expect(() => launchArgv({ dir, backend: "grok", profile: noArg, args: ["--x"] }, s)).toThrow("takes no arguments");

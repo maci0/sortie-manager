@@ -165,6 +165,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In forced colors, keyboard focus is visible on the state filter in use, on the selected machine's tile and on the chosen **Graphics** option. The mark for "in use" hid the focus ring (`web/style.css`, `web/branches.css`).
 - [Internal] `web/style.css` no longer carries rules for `code` elements and for a focused state lamp, which the page never has, nor a comment about a forced-colors rule that is gone.
 - [Fixed] Many open terminals, or a few with long names, no longer make the page wider than the window. **Launch machine** and **Hide terminals** used to end up right of the window, where the mouse could not reach them. A long machine name also no longer makes the confirm dialog scroll sideways (`web/style.css`).
+- [Breaking] The login link is printed on stdout again, not on stderr. `sortie manager` reads it there, so since 0.11.0 it never opened the browser. A script that takes the link from stderr has to read stdout; the log on stderr no longer holds the token (`src/server.ts`).
+- [Fixed] Ctrl-C under `sortie manager` no longer leaves telemetry, terminal and desktop processes running. The interrupt arrives twice there, and the second one ended the server in the middle of its cleanup. Further signals now wait until the cleanup is done.
+- [Internal] Checked against `sortie` 0.33.0. The demo fleet answers like it: it lists the new default rendezvous `tailcat` and only previews a prune without `--yes`.
 
 ## [0.15.0] - 2026-12-23
 
