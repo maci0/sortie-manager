@@ -588,3 +588,45 @@ test("every finite remote script runs under POSIX sh, not only under bash", asyn
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+/** Runs a profile's probe under sh with stub commands first on PATH and files under a stub session directory, and parses what it prints. */
+async function runProbe(profile: string, opts: { bin?: Record<string, string>; files?: Record<string, string>; edit?: (script: string) => string }) {
+  const id = "20261211-122115";
+  const root = join(import.meta.dir, "..", ".scratch", `probe-${Bun.randomUUIDv7()}`);
+  const bin = join(root, "bin");
+  const session = join(root, ".sortie", id);
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(session, { recursive: true });
+  for (const [name, body] of Object.entries(opts.bin ?? {})) writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  for (const [name, body] of Object.entries(opts.files ?? {})) writeFileSync(join(session, name), body);
+  try {
+    const script = defined(probeScript(profile, id));
+    const proc = Bun.spawn(["sh", "-c", opts.edit?.(script) ?? script], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: root } });
+    return parseProbe(profile, await new Response(proc.stdout).text());
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+}
+const cardOf = (cards: ReturnType<typeof parseProbe>, title: string) => cards.find((c) => c.title === title);
+
+test("answers and logs without a final newline keep the next section and the frame end", async () => {
+  // The kubelet answers a bare `ok` and Nomad compact JSON, neither newline-terminated, and a
+  // running job can leave run.log mid-line: `echo @@next` then landed on the end of that line.
+  const curl = 'for a; do u=$a; done; case "$u" in *10248*) printf ok;; *health*) printf \'{"client":{"ok":true}}\';; *) printf \'{"member":{"Name":"vm-1"}}\';; esac';
+  const files = { "run.log": "step 1\nstep 2: 42%" };
+  const log = { kind: "lines", title: "Run log", lines: ["step 1", "step 2: 42%"] };
+  const k0s = await runProbe("k0s", { bin: { curl }, files });
+  expect(cardOf(k0s, "Worker")).toMatchObject({ rows: [["Kubelet health", "ok"], ["Data dir entries", expect.any(String)]] });
+  expect(cardOf(k0s, "Run log")).toEqual(log as never);
+  const nomad = await runProbe("nomad", { bin: { curl }, files });
+  expect(cardOf(nomad, "Client health")).toEqual({ kind: "lines", title: "Client health", lines: ['{"client":{"ok":true}}'] });
+  expect(cardOf(nomad, "Nomad client")).toMatchObject({ rows: expect.arrayContaining([["Node", "vm-1"]]) });
+  expect(cardOf(nomad, "Run log")).toEqual(log as never);
+  expect(cardOf(await runProbe("bench", { files }), "Run log")).toEqual(log as never);
+});
+
+test("a run log holding diff hunks or a literal @@end is shown whole", async () => {
+  // `@@ -1,3 +1,4 @@` at a line start read as a section header, so the log stopped there.
+  const cards = await runProbe("bench", { files: { "run.log": "before\n@@ -1,3 +1,4 @@ func main\n+added\n@@end\nafter\n" } });
+  expect(cardOf(cards, "Run log")).toEqual({ kind: "lines", title: "Run log", lines: ["before", " @@ -1,3 +1,4 @@ func main", "+added", " @@end", "after"] });
+});

@@ -48,10 +48,12 @@ const PSLIST =
  * Loopback HTTP fetch for the kubelet/nomad cards, by capability probe: curl where present,
  * else wget (BusyBox/musl images ship wget without curl; without the fallback the card would
  * show the login shell's `curl: not found` 127 in place of the API's own answer). With
- * neither, one plain line names the missing tool where the answer would have been.
+ * neither, one plain line names the missing tool where the answer would have been. The kubelet
+ * and Nomad end their answers without a newline, so one is added: a section header or the
+ * frame end must start its own line.
  */
 const fetchCmd = (url: string): string =>
-  `(if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 3 ${url}; elif command -v wget >/dev/null 2>&1; then wget -q -O - -T 3 ${url}; else echo 'curl or wget required'; fi) 2>&1`;
+  `(if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 3 ${url}; echo; elif command -v wget >/dev/null 2>&1; then wget -q -O - -T 3 ${url}; echo; else echo 'curl or wget required'; fi) 2>&1`;
 /**
  * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
  * binary sits beside tailscaled and its socket is tailscaled's --socket (the k0s lab runs both
@@ -92,7 +94,9 @@ function scriptRunLog(id: string): string {
   return [
     `echo @@exit; cat ${d}/exit-code 2>/dev/null;`,
     `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1;`,
-    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null;`,
+    // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
+    // ends a line the job is still writing.
+    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed 's/^@@/ @@/'; echo;`,
   ].join(" ");
 }
 
