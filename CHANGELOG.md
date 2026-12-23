@@ -97,6 +97,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] The launch form no longer carries its own check of invalid fields, which could never run: the browser stops such a launch, focuses the field and says what is wrong (`web/app.ts`).
 - [Fixed] A machine launched in a terminal tab is picked and attached to even when the 15-second fleet refresh, or a return to the tab, falls in the moment the page looks for it. Nothing was picked and nothing was said (`web/app.ts`).
 - [Fixed] A launch form closed before launching reopens with the backend and profile you had chosen. They fell back to those of the last launch, or `grok` and `gauntlet`, while the other fields came back (`web/app.ts`).
+- [Fixed] The profile cards of an open machine keep their scroll position and keyboard focus when they refresh every 30 seconds. A run log jumped back to its first line, and focus on a commit was pulled back from a field you had moved to while a slow probe ran (`web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 

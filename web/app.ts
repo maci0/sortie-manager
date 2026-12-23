@@ -1847,7 +1847,6 @@ let paseo: ReturnType<typeof import("./paseo.ts").mountPaseo> | undefined;
 
 async function probe(id: string, profile: string) {
   const gen = ++probeGen;
-  const probeFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const box = $("profile-cards");
   const picked = items.find((i) => i.id === id);
   if (profile !== "paseo" && picked && picked.machine !== "running" && id === selected) {
@@ -1870,6 +1869,10 @@ async function probe(id: string, profile: string) {
       ({ cards } = await api<{ cards: Card[] }>(`sessions/${encodeURIComponent(id)}/probe?profile=${encodeURIComponent(profile)}`));
     }
     if (id !== selected || gen !== probeGen) return;
+    // Read as the answer lands, not at the ask: focus and scroll may have moved in between.
+    const probeFocus = document.activeElement as HTMLElement | null;
+    const keyed = () => [...box.querySelectorAll<HTMLElement>("[data-focus-key]")];
+    const places = new Map(keyed().map((e) => [e.dataset.focusKey, [e.scrollTop, e.scrollLeft] as const]));
     box.replaceChildren(
       ...(cards.length
         ? cards.map((c) => {
@@ -1880,7 +1883,11 @@ async function probe(id: string, profile: string) {
             // `dir="auto"` lets the browser pick direction per passage; `lang="und"`
             // marks the language undetermined rather than falsely English.
             if (c.kind === "kv") card.append(el("dl", { className: "facts" }, ...c.rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", { lang: "und", dir: "auto" }, v)])));
-            if (c.kind === "lines") card.append(linesBody(c.lines));
+            if (c.kind === "lines") {
+              const body = linesBody(c.lines);
+              body.dataset.focusKey = `lines:${c.title}`;
+              card.append(body);
+            }
             if (c.kind === "progress") {
               const bar = el("div", { className: "progress", role: "progressbar" });
               bar.setAttribute("aria-valuemin", "0");
@@ -1898,6 +1905,7 @@ async function probe(id: string, profile: string) {
           })
         : [el("p", { className: "hint" }, "This profile has nothing to show beyond telemetry. Open a shell to look around, or check its logs for output.")]),
     );
+    for (const e of keyed()) [e.scrollTop, e.scrollLeft] = places.get(e.dataset.focusKey) ?? [0, 0];
     refocus(probeFocus, box);
   } catch (e) {
     if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `Could not read the ${profile} profile: ${errMessage(e)}. It retries automatically; pick the machine again to retry now.`));

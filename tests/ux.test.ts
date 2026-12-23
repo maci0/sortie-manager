@@ -1003,6 +1003,17 @@ test("a map that takes over from the interim one draws the keyboard outline", ()
   expect(publish.indexOf("topo?.onFocus?.(topoFocus);")).toBeGreaterThan(publish.indexOf("drawTopology();"));
 });
 
+test("a probe keeps the reader's place in the profile cards and leaves focus that moved on alone", () => {
+  const probe = fnBody("async function probe(");
+  // Focus is read once the answer is in: read at the ask, a slow probe pulled it back from wherever it went.
+  const landed = probe.lastIndexOf("if (id !== selected || gen !== probeGen) return;");
+  expect(landed).toBeGreaterThan(-1);
+  expect(probe.match(/activeElement/g)).toHaveLength(1);
+  expect(probe.indexOf("activeElement")).toBeGreaterThan(landed);
+  expect(probe).toContain("body.dataset.focusKey = `lines:${c.title}`;");
+  expect(probe.indexOf("places.get(e.dataset.focusKey)")).toBeGreaterThan(probe.indexOf("const places = new Map("));
+});
+
 test("a closed launch form reopens with its backend and profile", () => {
   expect(fnBody("function storeLaunchDraft(")).toContain('["backend", "profile", ...LAUNCH_DRAFT_FIELDS]');
   const open = fnBody("async function openLaunch(");
