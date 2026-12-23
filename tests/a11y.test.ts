@@ -658,3 +658,9 @@ test("a long status line keeps its own lines and width", () => {
   // One path or ref in an error made the whole page scroll sideways on a phone.
   expect(css).toMatch(/\n\.status-line \{[^}]*overflow-wrap: anywhere;/);
 });
+
+test("in forced colors a focused control that is also pressed or checked looks focused", () => {
+  // Its state mark is an outline too and outranks the focus ring, so the two looked the same (WCAG 2.4.7).
+  expect(css).toContain(':is(.state-chips, #lanes) button[aria-pressed="true"]:focus-visible { outline-width: 4px;');
+  expect(readFileSync("web/branches.css", "utf8")).toContain(".render-mode label:has(:checked:focus-visible) { outline-width: 3px; }");
+});

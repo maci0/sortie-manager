@@ -104,6 +104,8 @@ button[aria-disabled="true"] { cursor: not-allowed; }
   .lamp, .stack > span, .bar-meter > span, .progress > span, .core > span, .stack { forced-color-adjust: none; }
   /* Pressed chip / current row must survive forced colors, not color alone. */
   .state-chips button[aria-pressed="true"], #lanes button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  /* Focus is an outline too: thicker here, or a focused one looks like any pressed one. */
+  :is(.state-chips, #lanes) button[aria-pressed="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }
   .fleet-list .row:has([aria-current="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
   /* Box shadows and backgrounds are dropped here: the current tab and pane handles need system colors. */
   .bar-actions button[aria-current] { border-bottom: 2px solid Highlight; }
