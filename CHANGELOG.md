@@ -11,6 +11,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A sign-in refused because the session is older than seven days now shows in `sortie_manager_http_requests_total` and the request log, like every other refused sign-in.
 - [Fixed] A machine launched in a terminal tab shows in the fleet as soon as the launch ends. The refresh after it could read a list up to 15 seconds old, so the new machine was missing and never got selected.
 - [Fixed] Live telemetry comes back after a release that failed. The machine was still there, but its open pane stayed on a stopped stream, showing the last reading with no error until it was picked again.
+- [Fixed] Stopping the manager ends the `sortie ssh` probes it still had running. They were left behind, and with nothing to enforce their timeout, one on an unreachable machine could stay until its connection died.
 
 ## [0.15.0] - 2026-12-23
 

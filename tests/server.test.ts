@@ -1086,6 +1086,31 @@ test("stopAll kills live desktop stream processes instead of orphaning them", as
   }
 }, 15_000);
 
+test("stopAll kills a probe still waiting on its machine", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "probe-stopall");
+  mkdirSync(dir, { recursive: true });
+  const pidFile = join(dir, "probe.pid");
+  const wrapper = join(dir, "fake-sortie-ssh");
+  writeFileSync(wrapper, `#!/bin/sh\nif [ "\${1:-}" = ssh ]; then echo $$ > '${pidFile}'; exec sleep 60; fi\nexec '${fake}' "$@"\n`, { mode: 0o755 });
+  const probeStop = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
+  const stopPort = defined(probeStop.port);
+  try {
+    // The aborted request is the expected end: its server is going away.
+    const pending = fetch(`http://127.0.0.1:${stopPort}/api/sessions/20261211-122115/probe?profile=gauntlet`, { headers: authed }).catch(() => null);
+    const deadline = Date.now() + 5_000;
+    while (!(existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    probeStop.stopAll();
+    await expectReaped(pid);
+    await pending;
+  } finally {
+    if (existsSync(pidFile)) { try { process.kill(Number(readFileSync(pidFile, "utf8").trim()), "SIGKILL"); } catch { /* reaped */ } }
+    try { probeStop.stop(true); } catch { /* already stopped */ }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
 test("a missing sortie binary answers spawn errors instead of crashing the server", async () => {
   const probe2 = startServer({ ...cfg, sortie: "/nonexistent/sortie-xyz-123" }, parseSchema(schemaDoc.data), token);
   const ghostPort = probe2.port;

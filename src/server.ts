@@ -398,6 +398,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let streamingLive = 0;
   /** Live terminal/desktop procs, so `stopAll` kills them as it stops collectors (see stopAll). */
   const streamProcs = new Set<TermData | DesktopData>();
+  /** Running ssh probes, killed by `stopAll` too: their timeouts end with this process. */
+  const sshProcs = new Set<Subprocess>();
   // `streamSlot`/`streamDone` own only the server's cap counter. The registry live
   // gauge is claimed by the concrete spawn paths (`streamStart` on spawn, `streamEnd`
   // on exit) so one claim cannot double-count gauge and total.
@@ -503,7 +505,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // a local install fact the page never needs; the log line above keeps it via errFields.
         return { out: "", err: "cannot run sortie", code: -1, spawn: true };
       }
-      const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: probeTimeoutMs, maxBytes: SSH_STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) });
+      sshProcs.add(proc);
+      const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: probeTimeoutMs, maxBytes: SSH_STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) }).finally(() => sshProcs.delete(proc));
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       const secs = ageOf(now(), started) / 1000;
       reg.sshEnd(outcome, secs, kind);
@@ -2671,6 +2674,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (d.proc) { const proc = d.proc; step(() => killGroup(proc)); }
     }
     streamProcs.clear();
+    for (const proc of sshProcs) step(() => killGroup(proc));
     step(() => server.stop(true));
     if (failure !== undefined) throw failure;
   };
