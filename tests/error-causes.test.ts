@@ -93,7 +93,7 @@ test("page build failure is logged once by the awaiting route, not twice", () =>
 test("preset import names a file read failure apart from an invalid backup", () => {
   const app = readFileSync("web/app.ts", "utf8");
   expect(app).toContain("that file could not be read");
-  expect(app).toContain("it is not a valid presets backup");
+  expect(app).toContain("importRefusal(raw,");
 });
 
 // Three silent discards named nothing on their failure paths: the profile-views

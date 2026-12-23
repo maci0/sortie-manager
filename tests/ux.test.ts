@@ -460,7 +460,8 @@ test("an attach launch whose terminal chunk fails to load says so on the fleet p
 });
 
 test("preset import/delete and the failed status probe name the recovery, not a bare cause", () => {
-  expect(app).toContain('setStatus("launch-status", "Could not import presets: that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");');
+  // The texts live beside `mergePresets` and are tested in tests/presets.test.ts.
+  expect(app).toContain('setStatus("launch-status", importRefusal(raw, storedPresets().list, parseTrash(storeGet(PRESET_TRASH_KEY))), "bad");');
   expect(app).toContain('setStatus("launch-status", "Could not import presets: browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");');
   expect(app).toContain('"Could not delete the preset: browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again."');
   expect(app).toContain('"Could not delete the preset: browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again."');
@@ -475,7 +476,6 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   expect(app).toContain("function refuseCorruptTrash()");
   expect(app).toContain("Stored preset trash is unreadable in this browser, so nothing was changed");
   expect(app).toContain("refuseCorruptPresets() || refuseCorruptTrash()");
-  expect(app).toContain("is still kept in the browser trash");
   // A preset import preserves the live form it overwrites in the same trash before
   // the live write (docs/recovery.md), and refuses the import whole when that
   // write fails — the save/delete preservation rule on the import path.

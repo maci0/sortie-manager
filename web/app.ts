@@ -2606,13 +2606,15 @@ function exportPresets() {
 // same parse gate as stored data, so a corrupt file refuses loudly instead
 // of silently restoring nothing.
 async function importPresets(file: File) {
-  const { decodePresetBytes, mergePresets, parseTrash, trashPreset, presetName } = launchPresets;
+  const { decodePresetBytes, importRefusal, mergePresets, parseTrash, trashPreset, presetName } = launchPresets;
   if (refuseCorruptPresets() || refuseCorruptTrash()) return;
   let merged: ReturnType<typeof mergePresets>;
+  let raw: string | null;
   try {
     // Fatal UTF-8 (`decodePresetBytes`), not `file.text()`: the latter decodes
     // lossily, so a latin-1 backup merged as U+FFFD names instead of refusing.
-    merged = mergePresets(storedPresets().list, decodePresetBytes(new Uint8Array(await file.arrayBuffer())));
+    raw = decodePresetBytes(new Uint8Array(await file.arrayBuffer()));
+    merged = mergePresets(storedPresets().list, raw);
   } catch (e) {
     // `mergePresets` never throws (it returns null on a bad backup); the only
     // throw left is reading the chosen file. Naming it
@@ -2622,18 +2624,7 @@ async function importPresets(file: File) {
     return;
   }
   if (!merged) {
-    // A mistaken-delete restore rides the same import: an exported file is
-    // the backup unit, but the in-browser trash (docs/recovery.md) is the
-    // first restore point — when the chosen file is invalid, offer the
-    // newest trashed copy of a preset this browser no longer lists, if any.
-    const trash = parseTrash(storeGet(PRESET_TRASH_KEY));
-    const live = new Set(storedPresets().list.map((p) => p.name));
-    const restored = [...trash].reverse().find((p) => !live.has(p.name));
-    if (restored) {
-      setStatus("launch-status", `Could not import that file: it is not a valid presets backup. Export the current presets file again, then Import it. (Deleted preset ${restored.name} is still kept in the browser trash; re-save a preset with that name to restore it.)`, "bad");
-      return;
-    }
-    setStatus("launch-status", "Could not import presets: that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");
+    setStatus("launch-status", importRefusal(raw, storedPresets().list, parseTrash(storeGet(PRESET_TRASH_KEY))), "bad");
     return;
   }
   // Preserve the live form an import overwrites (import wins by name): trash it
