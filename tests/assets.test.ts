@@ -319,6 +319,43 @@ test("first-load bytes stay inside the wire budget", async () => {
   expect(built.html).not.toMatch(/<img[\s>]/);
 });
 
+// Chunks are served `immutable` under their name, so one name must never carry two
+// byte strings: a chunk that only imports a changed chunk has to be renamed too, or a
+// browser keeps running the cached importer, which asks for the old dependency (404).
+test("a chunk that keeps its name across a source change keeps its bytes", async () => {
+  const { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = join(import.meta.dir, "..");
+  const { buildPage } = await import("../src/page.ts");
+  const before = await buildPage();
+  const alt = mkdtempSync(join(tmpdir(), "sortie-manager-chunk-names-"));
+  try {
+    for (const f of readdirSync(root).filter((n) => n.endsWith(".ts"))) cpSync(join(root, f), join(alt, f));
+    for (const d of ["src", "web"]) cpSync(join(root, d), join(alt, d), { recursive: true });
+    symlinkSync(join(root, "node_modules"), join(alt, "node_modules"), "dir");
+    // web/doctor.ts is a leaf the entry only reaches through import().
+    const leaf = join(alt, "web", "doctor.ts");
+    const src = readFileSync(leaf, "utf8");
+    const edited = src.replace("some preflight checks need attention", "some preflight checks still need attention");
+    expect(edited).not.toBe(src);
+    writeFileSync(leaf, edited);
+    const { buildPage: buildAlt } = await import(join(alt, "src", "page.ts")) as { buildPage: typeof buildPage };
+    const after = await buildAlt();
+    const dec = new TextDecoder();
+    expect([...after.assets.values()].some((b) => dec.decode(b).includes("still need attention"))).toBe(true);
+    const reused = [...after.assets].filter(([name, bytes]) => {
+      const old = before.assets.get(name);
+      return old !== undefined && Buffer.compare(old, bytes) !== 0;
+    }).map(([name]) => name);
+    expect(reused).toEqual([]);
+    // Chunks outside the changed one's importers keep both, so they stay cached.
+    expect([...after.assets.keys()].some((name) => before.assets.has(name))).toBe(true);
+  } finally {
+    rmSync(alt, { recursive: true, force: true });
+  }
+});
+
 // The head preloads /api/meta so boot's first fetch can reuse it instead of waiting on a
 // second round trip. Reuse only happens when the fetch matches the preload (URL, mode,
 // credentials, headers): a content-type on a bodyless GET makes every meta fetch a fresh

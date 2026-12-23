@@ -14,10 +14,11 @@ import { IS_EMBEDDED, loadEmbeddedAssets } from "./embedded.ts";
  * Bun's chunk hash is not a content hash: the same source built from a different
  * directory gets different chunk names (verified by building from two paths and
  * diffing: contents equal modulo the embedded names). Rename every chunk to
- * `chunk-<sha256(canonical content)[:8]>.<ext>`, where canonical content has every
- * chunk reference (file name or bare hash in the preload table) replaced by one
- * placeholder, so names depend only on source content. Two chunks with identical
- * canonical content get one name; their final contents are then also identical.
+ * `chunk-<hash[:8]>.<ext>`, hashed over the canonical content (every chunk reference,
+ * file name or bare hash in the preload table, replaced by one placeholder) and the
+ * hashes of the chunks it references, transitively. Names depend only on source content,
+ * and a name never outlives its bytes: chunks are served `immutable`, so an importer of
+ * a renamed chunk must be renamed too. Two chunks that would share a name fail the build.
  *
  * Font outputs are the exception: their canonical name is the pinned file under
  * `/fonts/`, and the HTML preloads (renamed to `chunk-<hash>.woff2` like every
@@ -101,26 +102,40 @@ export async function buildPage(): Promise<BuiltPage> {
   const REF = "__REF__";
   const hash8 = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex").slice(0, 8);
   const bareHash = (name: string) => name.match(/-([a-z0-9]+)\./)?.[1];
-  const canonical = (text: string): string => {
-    let t = text;
-    // Longest names first, as in `rewrite` below: a shorter chunk name that is
-    // a substring of a longer one must not be replaced inside it first, or the
-    // canonical form (hence the content-hash name) depends on Bun output order.
-    // Length ties break by codepoint: JS sort is stable, so a length-only key
-    // leaves the order to Bun's output sequence, which no spec pins.
-    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length || codepoint(a, b))) t = t.split(name).join(REF);
-    for (const name of [...raw.keys()].sort(codepoint)) {
-      const h = bareHash(name);
-      if (h) t = t.split(`"${h}"`).join(`"${REF}"`);
-    }
-    return t;
-  };
+  // Longest names first, as in `rewrite` below: a shorter chunk name that is
+  // a substring of a longer one must not be replaced inside it first, or the
+  // canonical form (hence the content-hash name) depends on Bun output order.
+  // Length ties break by codepoint: JS sort is stable, so a length-only key
+  // leaves the order to Bun's output sequence, which no spec pins.
+  const byLength = [...raw.keys()].sort((a, b) => b.length - a.length || codepoint(a, b));
+  const refTarget = new Map<string, string>(byLength.map((name) => [name, name]));
+  for (const name of [...raw.keys()].sort(codepoint)) {
+    const h = bareHash(name);
+    if (h && !refTarget.has(`"${h}"`)) refTarget.set(`"${h}"`, name);
+  }
+  const refRe = new RegExp([...refTarget.keys()].map((ref) => RegExp.escape(ref)).join("|"), "g");
+  const chunks = [...raw.keys()].filter((name) => name !== "index.html");
+  const refs = new Map<string, string[]>();
+  let hashes = new Map<string, string>();
+  for (const name of chunks) {
+    const targets: string[] = [];
+    const canonical = defined(raw.get(name)).replace(refRe, (ref) => {
+      targets.push(defined(refTarget.get(ref)));
+      return ref.startsWith('"') ? `"${REF}"` : REF;
+    });
+    refs.set(name, targets);
+    hashes.set(name, hash8(canonical));
+  }
+  // Chunks import each other in cycles (every lazy chunk imports the entry), so no
+  // leaf-first order exists. Each round folds the references' hashes in, one hop further
+  // per round; one round per chunk covers the longest path.
+  for (let round = 0; round < chunks.length; round++) {
+    const prev = hashes;
+    hashes = new Map(chunks.map((name) => [name, hash8([prev.get(name), ...defined(refs.get(name)).map((to) => prev.get(to) ?? to)].join(" "))]));
+  }
   const fontFilesByBase = new Map(Object.values(fontFiles).map((f) => [f, f] as const));
   const names = new Map<string, string>([["index.html", "index.html"]]);
-  for (const name of raw.keys()) {
-    if (name === "index.html") continue;
-    names.set(name, `chunk-${hash8(canonical(defined(raw.get(name))))}.${name.split(".").pop()}`);
-  }
+  for (const name of chunks) names.set(name, `chunk-${defined(hashes.get(name))}.${name.split(".").pop()}`);
   if (new Set(names.values()).size !== names.size) throw new Error("page build produced colliding chunk names");
   // Font outputs rename to `chunk-<hash>.woff2` like every chunk, but the handler serves
   // fonts only by canonical pinned name (fontFile) and the CSS requests `/fonts/<file>`.
@@ -154,7 +169,7 @@ export async function buildPage(): Promise<BuiltPage> {
     let t = text;
     // Longest names first, so a shorter name can never be a prefix the split eats first.
     // Length ties break by codepoint, as in `canonical` above: never Bun output order.
-    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length || codepoint(a, b))) t = t.split(name).join(defined(names.get(name)));
+    for (const name of byLength) t = t.split(name).join(defined(names.get(name)));
     for (const name of [...raw.keys()].sort(codepoint)) {
       const from = bareHash(name);
       const to = names.get(name) === name ? undefined : bareHash(defined(names.get(name)));
