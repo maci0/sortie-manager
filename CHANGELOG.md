@@ -15,6 +15,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] `SORTIE_MANAGER_HISTORY` naming a symlink whose target does not exist is refused at startup with exit 2 and the variable named, like any other symlink there. The server used to bind its port and then exit 1.
 - [Fixed] `--verify-history` leaves no `-wal` or `-shm` file beside the copy of a stopped database it checks. On macOS, where such a copy may not open read-only at all, it can now be verified.
 - [Security] A Nomad catalog job that carries `id` beside `ID`, in any letter case, is refused at startup. Nomad reads both as the job's ID and keeps the last, so starting the listed job could register or replace a different one.
+- [Fixed] Agent telemetry counts spans whose trace and span ids arrive in uppercase hex, which OTLP/JSON allows, and links them to the same ids in lowercase.
 
 ## [0.15.0] - 2026-12-23
 

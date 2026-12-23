@@ -33,6 +33,17 @@ test("OTLP ingest counts accepted, dropped (unusable shape) and deduped re-deliv
   expect({ accepted: traces.accepted, dropped: traces.dropped, deduped: traces.deduped }).toEqual({ accepted: 1, dropped: 2, deduped: 1 });
 });
 
+test("OTLP ids match in either letter case, as the OTLP/JSON spec defines them", () => {
+  const traces = new AgentTraces();
+  const upper = (span: object) => JSON.parse(JSON.stringify(span).replace(/[0-9a-f]{16,}/g, (id) => id.toUpperCase())) as object;
+  traces.ingest(exportTrace(session, "gauntlet", upper(review)), 0);
+  traces.ingest(exportTrace(session, "microagent", root), 0);
+  traces.ingest(exportTrace(session, "gauntlet", review), 1);
+  traces.ingest(exportTrace(session, "microagent", upper(root)), 1);
+  expect({ accepted: traces.accepted, dropped: traces.dropped, deduped: traces.deduped }).toEqual({ accepted: 2, dropped: 0, deduped: 2 });
+  expect(traces.summary([session], 1)[session]).toEqual({ reviews: 1, microagentRuns: 1, linkedRuns: 1 });
+});
+
 test("OTLP colliding span id with a different kind/parent is dropped, never deduped or overwritten", () => {
   // Same session/trace/spanId, different kind+parent: a re-delivery carries the same kind and
   // parent, so this is not a replay. The stored review must survive in either arrival order.

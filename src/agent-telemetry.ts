@@ -34,8 +34,9 @@ function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function hex(value: unknown, length: number): value is string {
-  return typeof value === "string" && value.length === length && /^[0-9a-f]+$/.test(value) && /[1-9a-f]/.test(value);
+/** A span or trace id in lowercase, null when malformed or all zeros. OTLP/JSON ids are hex in either case, so one id must fold to one key. */
+function hexId(value: unknown, length: number): string | null {
+  return typeof value === "string" && value.length === length && /^[0-9a-f]+$/i.test(value) && /[1-9a-f]/i.test(value) ? value.toLowerCase() : null;
 }
 
 function spanKey(session: string, trace: string, id: string): string {
@@ -107,12 +108,11 @@ export class AgentTraces {
           const kind = source === "gauntlet" && typeof name === "string" && name.startsWith("invoke_agent ")
             ? "review"
             : source === "microagent" && name === "invoke_agent microagent" ? "agent" : null;
-          const trace = field(span, "traceId");
-          const id = field(span, "spanId");
-          const parent = field(span, "parentSpanId");
-          if (!kind || !hex(trace, 32) || !hex(id, 16)) { this.dropped++; continue; }
+          const trace = hexId(field(span, "traceId"), 32);
+          const id = hexId(field(span, "spanId"), 16);
+          if (!kind || trace === null || id === null) { this.dropped++; continue; }
           const key = spanKey(session, trace, id);
-          const incomingParent = hex(parent, 16) ? parent : null;
+          const incomingParent = hexId(field(span, "parentSpanId"), 16);
           const previous = this.spans.get(key);
           // Rate cap: a new span arriving past the minute budget counts dropped instead of
           // FIFO-evicting a stored one — the flood erases only spans it never arrives before.
