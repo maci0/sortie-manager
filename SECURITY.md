@@ -145,8 +145,9 @@ moving to a current release. There is no backport promise.
   128 MiB default (the query-carried `/ws/launch` spec refuses past the
   same cap before parse, 413 `launch spec too large`, `src/server.ts`); probe output is
   capped per spawn (8 MiB kept, `src/server.ts`; 16 MiB for `sortieJSON`,
-  `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
-  2 KiB (`src/collector.ts`); the desktop pipe pauses on socket
+  `src/sortie.ts`), telemetry unframed tails at 2 MiB
+  (`src/collector.ts`) and stderr tails at 2,048 characters, cut from at
+  most 18,433 held (`src/spawn.ts`); the desktop pipe pauses on socket
   backpressure and a reader that never drains is torn down after 30 s
   (`wsDesktopSend`/`DESKTOP_STALL_MS` in `src/desktopws.ts`); a backpressured
   terminal send pauses and arms the same 30 s bound (`termStall`/`TERM_STALL_MS`

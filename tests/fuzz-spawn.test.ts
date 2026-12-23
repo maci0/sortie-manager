@@ -7,11 +7,13 @@
  * the cap, never flush as manufactured U+FFFDs that depend on pipe
  * chunking the caller does not control. Below the cap the streaming
  * decode must agree with a one-shot decode. `drainStderr` must hold its
- * bounded tail and flush an EOF-truncated sequence. Set FUZZ_SEED /
+ * bounded tail, flush an EOF-truncated sequence and never show a credential
+ * that its cut or a chunk boundary splits. Set FUZZ_SEED /
  * FUZZ_ITERS to replay or extend; failures print the iteration.
  */
 import { expect, test } from "bun:test";
 import { collectOutput, drainStderr, STDERR_KEEP } from "../src/spawn.ts";
+import { redact } from "../src/redact.ts";
 import { hasLoneSurrogate } from "../src/text.ts";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 
@@ -141,10 +143,47 @@ test("fuzz: drainStderr keeps a bounded tail and flushes an EOF-truncated sequen
 	}
 });
 
+test("fuzz: drainStderr never shows a credential its cut or a chunk boundary splits", async () => {
+	const rand = rng(SEED ^ 0x5ec);
+	const secret = "hunter2secret";
+	const shapes = [`--token ${secret} `, `password: "${secret} two" `, `Authorization: Basic ${secret} `, `https://me:${secret}@host `, `{"token":"${secret}"} `] as const;
+	const turn = () => new Promise<void>((done) => { setImmediate(done); });
+	for (let i = 0; i < Math.ceil(ITERS / 4); i++) {
+		const shape = pick(rand, shapes);
+		// The end of the text puts the cut anywhere in the credential, or well past it.
+		const after = STDERR_KEEP - Math.floor(rand() * (shape.length + 1)) + (rand() < 0.3 ? Math.floor(rand() * 60_000) : 0);
+		const full = "line ok\n".repeat(Math.floor(rand() * 4000)) + shape + "done ".repeat(Math.ceil(after / 5)).slice(0, after);
+		const where = `iter ${i} seed ${SEED} shape ${shape} after ${after} length ${full.length}`;
+		let ctl!: ReadableStreamDefaultController<Uint8Array>;
+		const drained = drainStderr(new ReadableStream<Uint8Array>({ start(c) { ctl = c; } }), () => true, () => {});
+		const bytes = new TextEncoder().encode(full);
+		const start = full.length - after - shape.length;
+		for (let off = 0; off < bytes.length;) {
+			// Small chunks, read at every boundary, only around the credential.
+			const near = off >= start - 5000 && off < start + shape.length;
+			const n = near ? pick(rand, [1, 7, 500] as const) : 4096 + Math.floor(rand() * 900);
+			ctl.enqueue(bytes.subarray(off, off + n));
+			off += n;
+			if (off > start && off < start + shape.length + 600) {
+				await turn();
+				expect(drained.text(), `${where} at ${off}`).not.toContain("hunt");
+			}
+		}
+		ctl.close();
+		await turn();
+		await turn();
+		const text = drained.text();
+		expect(text, where).not.toMatch(/hunt|secret/);
+		expect(text.length, `${where} keep bound`).toBeLessThanOrEqual(STDERR_KEEP);
+		expect(text.length, `${where} keeps its tail`).toBeGreaterThan(STDERR_KEEP - 10);
+		expect(redact(full).endsWith(text), `${where} is the redacted tail`).toBe(true);
+	}
+});
+
 function tailModel(bytes: Uint8Array, keep: number): string {
-	const full = new TextDecoder("utf-8").decode(bytes);
-	// drainStderr holds at most STDERR_KEEP UTF-16 units via tailChars; model the
-	// same grapheme-safe tail by the tailChars contract on the decoded text.
+	const full = redact(new TextDecoder("utf-8").decode(bytes));
+	// drainStderr shows at most STDERR_KEEP UTF-16 units of the redacted text via
+	// tailChars; model the same grapheme-safe tail by the tailChars contract.
 	let units = full;
 	if (units.length > keep) {
 		// Mirror tailChars: last `keep` units, backing off a split surrogate pair.
