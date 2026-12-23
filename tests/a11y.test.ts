@@ -682,10 +682,21 @@ test("keyboard focus in the machine panel is not under its sticky header, and th
   expect(branches).toContain(`@media (max-height: 48rem) {\n  ${beside} .machine { scroll-padding-top: 0; }\n  ${beside} .machine-head { position: static; }\n}`);
 });
 
-test("many unreadable session files do not push the machine list out of the sidebar", () => {
-  // One warning per file: ten took 565px. The line scrolls instead, by keyboard too (WCAG 2.1.1).
-  expect(readFileSync("web/branches.css", "utf8")).toContain("#fleet-warnings { max-height: 6rem; overflow: auto; }");
+test("a text that names many machines or files does not push what is below it out of view", () => {
+  // One warning per unreadable session file: ten took 565px. The machines Check updates names: 41 took 415px.
+  // Machines out of reach in Resources and in a profile view: 41 took 565px and 791px.
+  // The texts scroll instead; those above the machine list by keyboard in every browser (WCAG 2.1.1).
+  expect(readFileSync("web/branches.css", "utf8")).toContain('#fleet-warnings, #bulk-status, #resources > .status-line, .readings > [role="status"] { max-height: 6rem; overflow: auto; }');
+  expect(readFileSync("web/resources.ts", "utf8")).toContain('<p class="status-line" role="status"></p>');
+  expect(readFileSync("web/profile-views.ts", "utf8")).toContain('className: "row readings" }, status, refresh)');
   expect(html).toContain('id="fleet-warnings" role="status" tabindex="0"');
-  // Without a warning it is no tab stop and leaves no gap above the list.
+  expect(html).toContain('id="bulk-status" role="status" tabindex="0"');
+  // Without text a line is no tab stop and leaves no gap above the list.
   expect(css).toMatch(/\n\.fleet > \.status-line:empty, [^{]*\{ display: none; \}/);
+});
+
+test("a release of many machines shows its question, not only the end of the session list", () => {
+  // The dialog opens on Cancel, below the text: with 120 sessions that scrolled the title and the warning out of view.
+  expect(html).toContain('<p id="confirm-text"></p>');
+  expect(readFileSync("web/branches.css", "utf8")).toContain("#confirm-text { max-height: 40dvh; overflow: auto; }");
 });

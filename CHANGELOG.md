@@ -221,6 +221,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] Two comments in `src/server.ts` no longer say that a refused launch keeps its key (it frees it) and that a failed scrape is cached.
 - [Internal] Two comments in `web/alerts.ts` and `web/app.ts` name the right module for the timer type and say what the page-load timing report does.
 - [Internal] Two comments in `src/redact.ts` give the actual reason for the order of its patterns, and a test holds it.
+- [Fixed] A text that names many machines is at most 6rem high and scrolls, as the line about unreadable session files does. After **Check updates** or **Update** on 41 machines the result took 415 pixels and pushed the machine list off a 1366x768 screen. With 41 machines out of reach, "Could not sample ..." took 565 pixels in **Resources** and 791 in a profile view, above the table. The question before releasing about 50 or more machines opens with its title and the warning about work not pulled in view; it was scrolled to the end of the session list (`web/branches.css`, `web/index.html`).
 
 ## [0.15.0] - 2026-12-23
 
