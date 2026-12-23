@@ -178,8 +178,9 @@ export class Collector {
     if (dropped && this.subs.size === 0 && this.proc) this.stop();
   }
 
-  /** Recurring snapshots block on shell input between requests. A detail resume permanently leaves that loop. */
+  /** Recurring snapshots block on shell input between requests. A detail resume permanently leaves that loop; between streams it sets what the pending retry starts. */
   resume(detail: boolean): void {
+    if (!this.proc && detail) this.mode = "full";
     if (!this.interactive || !this.proc || (!detail && !this.waiting)) return;
     if (this.waiting) this.prev = this.last = null;
     this.waiting = false;

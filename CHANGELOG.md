@@ -102,6 +102,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **Check again** on an empty Desktops card keeps keyboard focus, so it can be pressed again. Focus fell to the top of the page (`web/wall.ts`).
 - [Fixed] **Retry listing** in the Artifacts dialog keeps keyboard focus in the dialog: on the button when it fails again, else on the file list, or on **Close** when there are no files. It fell to the page (`web/artifacts.ts`).
 - [Security] Credentials in colored output are hidden. A terminal color code between a name and its value (`token` in color, then `=value`), or right in front of a bare token such as `ghp_…`, kept redaction from recognizing them, so the value was shown in the run log, component update output, doctor reports, error messages and the log. Displayed text no longer contains terminal escape sequences, which used to show as `[0;36m`.
+- [Fixed] Opening a machine's details while its telemetry is reconnecting shows live readings again. The restarted stream paused after its first readings, as it does for the fleet overview, and the details froze.
+- [Fixed] Keys, clicks and pointer moves reach a remote desktop at once while the page is still receiving a large screen update. On a slow connection they waited until the update had arrived.
+- [Fixed] On machines without bash, a remote desktop keeps working after a paste of several megabytes that the VNC server takes more than half a second to read. The rest of the paste was lost and the session ended or ignored all further input.
 
 ## [0.15.0] - 2026-12-23
 

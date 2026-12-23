@@ -17,12 +17,10 @@ interface DesktopWsData {
   resumeDesktop?: Array<() => void> | undefined;
 }
 
-/** The slice of a Bun WebSocket `wsDesktopSend` drives: send/pause/resume plus its data. `sendBinary` mirrors `ServerWebSocketSendStatus` (bytes sent, 0 dropped, -1 backpressure). */
+/** The slice of a Bun WebSocket `wsDesktopSend` drives: send plus its data. `sendBinary` mirrors `ServerWebSocketSendStatus` (bytes sent, 0 dropped, -1 backpressure). */
 interface DesktopWs {
   readyState: number;
   sendBinary(data: Uint8Array, compress?: boolean): number;
-  pause(): void;
-  resume(): void;
   data: DesktopWsData;
 }
 
@@ -88,7 +86,8 @@ export function clearTermStall(d: TermStallData, timers?: CollectTimers): void {
 /**
  * Bun’s `sendBinary` returns the bytes sent, or -1 when the socket is backed up: that frame is
  * queued and still delivered. Continuing to read VNC would grow the queue without bound on a slow
- * or dead socket. Pause reads to backpressure the child through the kernel pipe. A stall
+ * or dead socket. Hold the pipe read to backpressure the child through the kernel pipe; never
+ * pause the socket, which stops the page's keys and pointer, not the display. A stall
  * timer tears down non-draining readers to free stream slots and descriptors. Queue waiters
  * FIFO in `ws.data` (`d.resumeDesktop`). Overwriting a waiter would strand it until its
  * timer killed a healthy stream. Both `drain` and `close` release all waiters so no pending
@@ -124,10 +123,6 @@ export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => vo
       done = true;
       timers.clearTimeout(timer);
       unpark();
-      // The pause above stopped socket *reading* (client input); without this the
-      // drain that resolved us leaves the socket paused for the session's life,
-      // silently dropping every later RFB input frame while display continues.
-      try { ws.resume(); } catch { /* already closing */ }
       resolve();
     };
     const timer = timers.setTimeout(() => {
@@ -139,6 +134,5 @@ export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => vo
     }, DESKTOP_STALL_MS);
     d.resumeDesktop ??= [];
     d.resumeDesktop.push(finish);
-    ws.pause();
   });
 }
