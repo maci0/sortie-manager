@@ -226,6 +226,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Picking a launch preset with a rendezvous that the installed sortie does not offer says so, as for a backend or a profile. The list stayed blank and the machine was launched with the default.
 - [Fixed] A launch that was not queued because the same one is still in progress keeps its form. The page says to submit it again later, but the instructions, arguments, labels and machine count were gone.
 - [Internal] Two comments in `web/alerts.ts` and `web/app.ts` name the right module for the timer type and say what the page-load timing report does.
+- [Internal] A comment in the exit handler of launch terminals no longer says that a refused launch keeps its key. Such a launch frees it (`src/server.ts`).
+- [Security] Redaction hides a `curl -u` password where it is one word of an argument list (`['curl', '-u', 'me:x']` in a Python error, `"-u","me:x"` in a container's JSON), and all of it when it has a space (`-u 'me:two words'` kept the second word). A value with an apostrophe in such a list, which Python puts in double quotes (`'--token', "it's"`), is hidden too.
+- [Fixed] Three more of sortie's messages are shown in full: `gh auth token: exec: "gh": executable file not found` when `gh` is not installed, `-e K0S_TOKEN: K0S_TOKEN is unset or empty in sortie's environment`, and `deploy key 7 cannot be deleted without a GitHub token: no GitHub token: set GH_TOKEN …`. Redaction took a word of each for the credential.
+- [Internal] Two comments in `src/redact.ts` give the actual reason for the order of its patterns, and a test holds it.
 
 ## [0.15.0] - 2026-12-23
 

@@ -27,8 +27,8 @@ const WORD = String.raw`(?:[^\s\\]+|\\(?!n(?:(?:[\w-]{1,64}-)?Authorization\s*:|
  * (busybox, Python's `shlex`), and so is a quote inside the value.
  */
 const SHELL_QUOTED = String.raw`'\\''(?:[^'\n]|'(?!\\''))*(?:'\\''|$)|'"'"'(?:[^'\n]|'(?!"'"'))*(?:'"'"'|$)|'(?:[^'\n]|'(?:\\'|"'")')*(?:'|$)`;
-/** Not a map with a credential's name first (`{'credentials': {'password': 'x'}}`): that name is no value, and its own value is matched next. Nor the `>` of a `=>` in front of one. Nor the first word of what `sortie` says after "token:" when there is none (`set GH_TOKEN or …`, `exit status 1`), nor the placeholder of its hints (`must be KEY=VALUE`). */
-const NOT_INNER = String.raw`(?!(?<==)>|set [A-Z]|exit status \d|VALUE(?=[,)]?(?:\s|$))|[[{(]+\\*["']?[\w.-]{0,64}(?:token|secret|password|passwd|key|credential)[\w-]{0,64}(?:\\*["'])?\s*[:=]>?\s*\S)`;
+/** Not a map with a credential's name first (`{'credentials': {'password': 'x'}}`): that name is no value, and its own value is matched next. Nor the `>` of a `=>` in front of one. Nor the first word of what `sortie` says after "token:" when there is none (`set GH_TOKEN or …`, `exit status 1`, `exec: "gh": …`, `no GitHub token: …`) or no value (`-e K0S_TOKEN: K0S_TOKEN is unset or empty`), nor the placeholder of its hints (`must be KEY=VALUE`). */
+const NOT_INNER = String.raw`(?!(?<==)>|set [A-Z]|exit status \d|exec: \\*"|no GitHub token|\w{1,64} is unset or empty|VALUE(?=[,)]?(?:\s|$))|[[{(]+\\*["']?[\w.-]{0,64}(?:token|secret|password|passwd|key|credential)[\w-]{0,64}(?:\\*["'])?\s*[:=]>?\s*\S)`;
 
 /**
  * Credential shapes in a command text, identified by name: a secret-bearing flag
@@ -42,9 +42,12 @@ const SECRET_FLAG = new RegExp(String.raw`(?<=-[\w-]{0,64}|/:_(?:auth)?)(?!(?<=s
 const SECRET_ASSIGN = new RegExp(String.raw`((?:token|secret(?: id)?|password|passwd|key|credential)[\w-]{0,64}?(?:\\*["']\]?|\](?=\s*=>|="|(?<=\[[\w-]{1,200}\])=[^\s=]))?\s*={1,3}>?\s*)(?!Bearer[ \t]*[\r\n])${NOT_INNER}(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|${SHELL_QUOTED}|\\+"[^"\n]*(?:"|$)|${WORD})`, "gi");
 /**
  * A flag and its value as two quoted words of an argument list: `['push', '--token', 'x y']` in a Python error, `["--api-key","x"]`
- * in a container's JSON, `"--token" "x"` from Rust. A next word with a dash in front is another flag.
+ * in a container's JSON, `"--token" "x"` from Rust. A next word with a dash in front is another flag. The value ends at its own
+ * quote: Python prints a word with an apostrophe in double quotes among single-quoted ones.
  */
-const SECRET_QUOTED_FLAG = /(?<=["']--?[\w-]{0,64}|\/:_(?:auth)?)((?:token|secret|password|passwd|key|credential)[\w-]{0,64}(\\*["']),?\s*\2)(?!-)(?:(?!\2)(?:\\.|[^\n]))+/gi;
+const SECRET_QUOTED_FLAG = /(?<=["']--?[\w-]{0,64}|\/:_(?:auth)?)((?:token|secret|password|passwd|key|credential)[\w-]{0,64}(\\*)["'],?\s*(\2["']))(?!-)(?:(?!\3)(?:\\.|[^\n]))+/gi;
+/** A quoted `curl -u` password: a word of such a list (`['curl', '-u', 'me:x y']`, `"--user=me:x"`), or as a shell prints it (`-u 'me:x y'`). */
+const SECRET_QUOTED_USER = /(?<!\\)(\\*["'])((?:--user=|-u|(?<=(?:^|[\s"'])(?:-u|--user)(?:\\*["'],?\s*|=|\s*)\\*["']))[^\s:"'\\]+:)(?=\S)(?:(?!\1)(?:\\.|[^\n])|'\\''|'"'"')+/g;
 /** `Authorization: <scheme> <value>`: a scheme missing here is itself redacted as the value (`SECRET_BARE_HEADER`) and the credential after it stays, so both patterns share the list. Also as Go prints a header map (`map[Authorization:[Bearer x]]`), as `OTEL_EXPORTER_OTLP_HEADERS` takes it (`authorization=Bearer%20x`), and after a line break written out in a JSON or bytes string (`\r\nAuthorization: Basic x`), where `\b` sees the word go on. */
 const SECRET_HEADER = new RegExp(String.raw`(?:\b|(?<=\\[nrt]))(Authorization(?:\s*:\s*\[?(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:\s+|%20)|=(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:[ \t]+|%20)))(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|${WORD})`, "gi");
 /**
@@ -67,11 +70,11 @@ const SECRET_BEARER = new RegExp(String.raw`(?:\b|(?<=\\[nrt]))(Bearer\s+)(\[red
 /** Password in a URL authority (`scheme://user:pass@host`, `redis://:pass@host`): the password is the only credential-shaped part. It runs to the last `@` before the path, as URL parsers read it, but never past a quote or comma into a second `@` elsewhere on the line. */
 const SECRET_URL_PASSWORD = /([\w+.-]:\/\/[^/\s:@]*:)([^/\s@]+(?:@[^/\s@"',]*)*)(@)/g;
 /** `curl -u user:pass` and its attached/long spellings (`-uuser:pass`, `--user user:pass`): only the password half is a credential. */
-const SECRET_CURL_USER = /(^|\s)((?:--user(?:=|\s+)|-u\s*)(?:\\\s+)?)([^\s:]+):(\S+)/g;
+const SECRET_CURL_USER = /(^|\s)((?:--user(?:=|\s+)|-u\s*)(?:\\\s+)?)([^\s:]+):(?:\[redacted\]|\S+)/g;
 /**
- * A JSON string field with a credential name (`{"password":"x"}`, `{"Authorization":"Bearer x"}`):
- * the quoted key defeats the assignment/colon patterns (the colon follows a quote, and the value
- * would end at its closing quote), so the whole quoted value is replaced, quotes kept. Only a
+ * A JSON string field with a credential name (`{"password":"x"}`, `{"Authorization":"Bearer x"}`).
+ * It runs before the patterns with an unquoted value: in `{"msg":"token: a","password":"x y"}` that
+ * value reads on to the next space, takes the name `password` along and leaves ` y`. Only a
  * string value matches; numbers are `SECRET_JSON_NUMBER`'s, and booleans and null stay.
  */
 const SECRET_JSON = /("(?:[\w-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]{0,64}?)"\s*:\s*")(?:(?:[^"\\]|\\.)*(")|(?:[^"\\\n]|\\.)*\\?$)/gi;
@@ -87,10 +90,10 @@ const SECRET_BARE = /(?:(?:\b|(?<=\\[nrt]))(?:(?:gh[opusr]|github_pat)_[A-Za-z0-
 /**
  * Prefilter: most remote lines carry no credential shape, so skip all scans on those.
  * Every alternative must subsume its pattern: SECRET_CURL_USER also matches the attached
- * `-uuser:pass` spelling, so the hint is `-u` after whitespace/start, not `-u` + space/end.
+ * `-uuser:pass` spelling, so the hint is `-u` after whitespace, a quote or the start, not `-u` + space/end.
  * Bare credential prefixes (`ghp_`, `gho_`, …, `sk-`, …) carry no name word, so they are hinted too: every `SECRET_BARE` prefix must have a hint alternative or its line skips the scans and leaks whole.
  */
-const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<!\S)-u/i;
+const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<![^\s"'])-u/i;
 
 /**
  * From an escape character to the end of its line, the part `withoutEscapes` gives to `Bun.stripANSI`.
@@ -168,8 +171,9 @@ export function redactDeep(v: unknown): unknown {
 export function redact(text: string): string {
   const line = withoutEscapes(text);
   if (!REDACT_HINT.test(line)) return line;
-  // Colon shapes run before FLAG: FLAG's `\s+` separator would otherwise eat the spaced colon
-  // of `x-api-key : v` as the value (emitting `x-api-key [redacted] v`, leaving the secret).
+  // An unquoted value reads on to the next space, past a comma or quote and the name of a second
+  // credential behind it. So the quoted shapes run first, and those written with a space before
+  // the value (`password: x`) before those mostly written without (`TOKEN=x`).
   // Idempotence hazard: redacted output is redacted again on the production path
   // (`errFields` then `logLine`), and a quoted value leaves `[redacted]` glued to what
   // followed (`--token "a b"rest` → `--token [redacted]rest`). Without a guard, the next
@@ -181,6 +185,7 @@ export function redact(text: string): string {
     .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
     .replace(SECRET_QUOTED_HEADER, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_QUOTED_FLAG, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_QUOTED_USER, (_m, quote: string, head: string) => `${quote}${head}[redacted]`)
     .replace(SECRET_HEADER, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_JSON_NUMBER, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_COLON, (_m, head: string) => `${head}[redacted]`)

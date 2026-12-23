@@ -150,6 +150,8 @@ test("redact covers URL passwords, escaped quotes, nested JSON, key schemes and 
   // GitHub App installation tokens are `ghs_APPID_JWT`: about 520 characters with two dots.
   const jwt = `ghs_1234567_${"eyJhbGciOiJSUzI1NiJ9"}.${"Ab-_9".repeat(60)}.${"cD_-8".repeat(70)}`;
   expect(redact(`remote: ${jwt} rejected`)).toBe("remote: [redacted] rejected");
+  // An unquoted value in the field before does not take the name along and leave the value.
+  expect(redact('{"msg":"token: a","password":"hunter2 x"}')).not.toMatch(/hunter2| x"/);
   // A quote before a glued key is text, not separator: it stays.
   expect(redact('x"password":"hunter2"')).toBe('x"password":[redacted]');
 });
@@ -215,9 +217,11 @@ test("redact does not take a flag or half a sign for the value", () => {
 });
 
 test("redact leaves sortie's hints about tokens and keys whole", () => {
-  for (const text of ["labels[0] must be KEY=VALUE (valid key, 256 byte value)", "--provider-opt must be KEY=VALUE", "regenerate it with ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub", "no GitHub token: set GH_TOKEN or run gh auth login (gh auth token: exit status 1)", "no GitHub token: set GH_TOKEN or run gh auth login"]) expect(redact(text)).toBe(text);
+  for (const text of ["-e K0S_TOKEN: K0S_TOKEN is unset or empty in sortie's environment", 'no GitHub token: set GH_TOKEN or run gh auth login (gh auth token: exec: "gh": executable file not found in $PATH)', "deploy key 7 cannot be deleted without a GitHub token: no GitHub token: set GH_TOKEN or run gh auth login (it was not removed)", "labels[0] must be KEY=VALUE (valid key, 256 byte value)", "--provider-opt must be KEY=VALUE", "regenerate it with ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub", "no GitHub token: set GH_TOKEN or run gh auth login (gh auth token: exit status 1)", "no GitHub token: set GH_TOKEN or run gh auth login"]) expect(redact(text)).toBe(text);
   expect(redact("token: set")).toBe("token: [redacted]");
   expect(redact("password: exit")).toBe("password: [redacted]");
+  expect(redact("password: exec: hunter2")).toBe("password: [redacted] hunter2");
+  expect(redact("token: no-hunter2 token: hunter2 is unset")).toBe("token: [redacted] token: [redacted] is unset");
   expect(redact("KEY=VALUE1 KEY=VALUE,hunter2 --api-keygen hunter2 -keygen hunter2")).toBe("KEY=[redacted] KEY=[redacted] --api-keygen [redacted] -keygen [redacted]");
 });
 
@@ -276,10 +280,38 @@ test("redact hides a value inside quoted text: an argument list, a JSON string",
     ['{"cmd":"deploy --token \\"hunter2 x\\" -v"}', '{"cmd":"deploy --token [redacted] -v"}'],
     ['{"cmd":"TOKEN=\\"hunter2 x\\" deploy"}', '{"cmd":"TOKEN=[redacted] deploy"}'],
     ["Secret ID    = hunter2", "Secret ID    = [redacted]"],
+    // Python quotes a word with an apostrophe in it the other way.
+    [`Command '['deploy', '--token', "it's hunter2", '-v']' returned`, `Command '['deploy', '--token', "[redacted]", '-v']' returned`],
     // Words of a list that are no flag, a switch in front of another flag, and an empty value.
     ['["read-key", "read-line"]', '["read-key", "read-line"]'],
     ["['--no-token', '--port', '1']", "['--no-token', '--port', '1']"],
     ["['--token', '', 'x']", "['--token', '', 'x']"],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
+test("redact hides a curl password in an argument list and in quotes", () => {
+  for (const [text, clean] of [
+    // Python's `CalledProcessError`, a container's JSON, and Rust or npm.
+    ["Command '['curl', '-u', 'me:hunter2 x', 'http://h/']' returned", "Command '['curl', '-u', 'me:[redacted]', 'http://h/']' returned"],
+    ['"Cmd":["curl","-u","me:hunter2","http://h/"]', '"Cmd":["curl","-u","me:[redacted]","http://h/"]'],
+    ['"{\\"Cmd\\":[\\"--user\\",\\"me:hunter2\\",\\"-v\\"]}"', '"{\\"Cmd\\":[\\"--user\\",\\"me:[redacted]\\",\\"-v\\"]}"'],
+    ['running "curl" "--user=me:hunter2 x" "-ume:hunter2" "-v"', 'running "curl" "--user=me:[redacted]" "-ume:[redacted]" "-v"'],
+    [`['curl', '-u', "me:it's hunter2", '-v']`, `['curl', '-u', "me:[redacted]", '-v']`],
+    // `bash -x` and `shlex.join`: only the first word went.
+    ["+ curl -u 'me:hunter2 x' http://h/", "+ curl -u 'me:[redacted]' http://h/"],
+    [`+ curl --user 'me:it'\\''s hunter2' http://h/`, "+ curl --user 'me:[redacted]' http://h/"],
+    [`curl -u 'me:it'"'"'s hunter2' http://h/`, "curl -u 'me:[redacted]' http://h/"],
+    ['curl --user="me:hunter2 \\"x" -v', 'curl --user="me:[redacted]" -v'],
+    // A user named like a credential.
+    ['curl --user "key:hunter2" http://h/', 'curl --user "key:[redacted]" http://h/'],
+    // No password: a user alone, a value of another option, a word that starts like the flag.
+    ["['sudo', '-u', 'me', 'sh', '-c', 'a:b']", "['sudo', '-u', 'me', 'sh', '-c', 'a:b']"],
+    ['["sort","-u","-t:","-k1"]', '["sort","-u","-t:","-k1"]'],
+    ["sudo -u 'me' sh -c 'a: b'", "sudo -u 'me' sh -c 'a: b'"],
+    ['"-unused: 3"', '"-unused: 3"'],
   ] as const) {
     expect(redact(text), text).toBe(clean);
     expect(redact(clean), text).toBe(clean);
