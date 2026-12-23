@@ -773,3 +773,17 @@ test("a progress bar in the run log shows its last state, as a terminal does", a
   const cards = await runProbe("bench", { files: { "run.log": `loading\r\n${bar}\n10%\r@@ 20%\r\n${bar}` } });
   expect(cardOf(cards, "Run log")).toEqual({ kind: "lines", title: "Run log", lines: ["loading", "Epoch 1/3: 199/200", " @@ 20%", "Epoch 1/3: 199/200"] });
 });
+
+test("the kubelet and Nomad APIs are asked directly, not through the login's proxy", async () => {
+  // A proxy refuses loopback addresses, so a healthy worker read "403" wherever http_proxy was set without no_proxy.
+  using api = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
+  using proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("denied", { status: 403 }) });
+  const via = `http://127.0.0.1:${proxy.port}`;
+  const health = async (without: string) => {
+    const edit = (s: string) => `http_proxy=${via} all_proxy=${via}; export http_proxy all_proxy; ${s.replaceAll("127.0.0.1:10248", `127.0.0.1:${api.port}`).replaceAll(`command -v ${without} `, "false ")}`;
+    const worker = cardOf(await runProbe("k0s", { edit }), "Worker");
+    return worker?.kind === "kv" ? worker.rows[0] : null;
+  };
+  if (Bun.which("curl")) expect(await health("wget")).toEqual(["Kubelet health", "ok"]);
+  if (Bun.which("wget")) expect(await health("curl")).toEqual(["Kubelet health", "ok"]);
+});

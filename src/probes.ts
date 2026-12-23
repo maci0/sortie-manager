@@ -51,10 +51,10 @@ const PSLIST =
  * show the login shell's `curl: not found` 127 in place of the API's own answer). With
  * neither, one plain line names the missing tool where the answer would have been. The kubelet
  * and Nomad end their answers without a newline, so one is added: a section header or the
- * frame end must start its own line.
+ * frame end must start its own line. A proxy set for the login is skipped: it cannot reach this loopback.
  */
 const fetchCmd = (url: string): string =>
-  `(if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 3 ${url}; echo; elif command -v wget >/dev/null 2>&1; then wget -q -O - -T 3 ${url}; echo; else echo 'curl or wget required'; fi) 2>&1`;
+  `(if command -v curl >/dev/null 2>&1; then curl -fsS --noproxy '*' --max-time 3 ${url}; echo; elif command -v wget >/dev/null 2>&1; then http_proxy= wget -q -O - -T 3 ${url}; echo; else echo 'curl or wget required'; fi) 2>&1`;
 /**
  * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
  * binary sits beside tailscaled and its socket is tailscaled's --socket (the k0s lab runs both
