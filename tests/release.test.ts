@@ -484,9 +484,8 @@ test("floating transitive ranges are overridden to exact versions", () => {
 // --frozen-lockfile` in a scratch copy resolved all 18 top-level packages
 // and no `@webgpu/types`), so an undeclared extra is local drift, not a
 // needed transitive: `@types/three` carries no `webgpu` type-ref (only
-// `webxr`) and tsc passes with it removed. Lock entries for other
-// platforms (`@biomejs/cli-*`, `@typescript/typescript-*`) legitimately
-// stay uninstalled, so the check is installed ⊆ locked, never equality.
+// `webxr`) and tsc passes with it removed. No locked package is
+// platform-specific, so a locked package missing here is a partial install.
 test("installed packages are exactly the lockfile set (no undeclared extras)", () => {
   const lockPkgs = new Set([...read("bun.lock").matchAll(/^ {4}"([^"]+)": \[/gm)].flatMap((m) => (m[1] === undefined ? [] : [m[1]])));
   expect(lockPkgs.size, "locked packages found").toBeGreaterThan(0);
@@ -506,6 +505,7 @@ test("installed packages are exactly the lockfile set (no undeclared extras)", (
   for (const name of installed) {
     expect(lockPkgs.has(name), `${name} installed but not in bun.lock`).toBe(true);
   }
+  for (const name of lockPkgs) expect(installed, `${name} in bun.lock but not installed`).toContain(name);
 });
 
 // A checkout redistributes the B612 woff2 bytes (web/fonts/) without
@@ -1263,7 +1263,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // (their own scripts re-pin internally, but the chain must state it).
   // The chain now ends in the `_verify` call so Bun-appended arguments
   // (`bun run verify --help`) attach to the call, not to a closing paren.
-  expect(pkg.scripts?.verify).toContain('bun --no-env-file run check "$@"');
+  expect(pkg.scripts?.verify).toContain("bun --no-env-file run check &&");
   expect(pkg.scripts?.verify).toContain("bun --no-env-file run validate");
   expect(pkg.scripts?.verify).toContain("bun --no-env-file run sbom");
   expect(pkg.scripts?.verify).toContain('_verify "$@"');
@@ -1333,7 +1333,13 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.validate, "validate ends in a call").toContain('_validate "$@"');
   expect(pkg.scripts?.sbom, "sbom forwards its arguments").toContain('scripts/sbom.ts "$@"');
   expect(pkg.scripts?.sbom, "sbom ends in a call").toContain('_sbom "$@"');
-  expect(pkg.scripts?.check, "check forwards its arguments").toContain('_check "$@"');
+  // `check` and `verify` chain several tools, so no one tool owns an argument:
+  // forwarding it skipped the typecheck, test and audit legs and still exited 0.
+  for (const name of ["check", "verify"] as const) {
+    const run = spawnSync(process.execPath, ["--no-env-file", "run", "--silent", name, "scripts/demo-sortie"], { cwd: root, encoding: "utf8", timeout: 30_000 });
+    expect(run.status, `bun run ${name} <arg>: ${run.stderr}`).toBe(2);
+    expect(run.stderr).toStartWith(`${name}: takes no arguments`);
+  }
   // make-only targets mirrored for the `bun run` instinct: test-one and
   // shellcheck delegate to the Makefile (FILE=/TEST_ARGS= normalization and
   // the SHELL_SCRIPTS list stay single-sourced there), not Script not found.
