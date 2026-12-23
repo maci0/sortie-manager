@@ -491,8 +491,15 @@ test("a terminal websocket needs a known kind and a valid id", async () => {
 test("a non-object terminal frame is logged redacted, never verbatim", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const secret = "Bearer TOPSECRETVALUE99";
+  // A shell that stays open: the fake's exits at once, and its socket with it, before a late frame lands.
+  const wrapper = join(import.meta.dir, "..", ".scratch", "test-open-shell");
+  writeFileSync(wrapper, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
+  const probeShell = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
+  const shellPort = defined(probeShell.port);
+  await probeShell.stop(true);
+  const srv = startServer({ ...cfg, sortie: wrapper, port: shellPort }, parseSchema(schemaDoc.data), token, new Registry());
   try {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/term?kind=shell&id=20261211-122115`, { headers: { ...authed, origin: base } } as unknown as string[]);
+    const ws = new WebSocket(`ws://127.0.0.1:${shellPort}/ws/term?kind=shell&id=20261211-122115`, { headers: { ...authed, origin: `http://127.0.0.1:${shellPort}` } } as unknown as string[]);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("terminal never opened")), 5000);
       ws.onopen = () => { clearTimeout(timer); resolve(); };
@@ -504,6 +511,8 @@ test("a non-object terminal frame is logged redacted, never verbatim", async () 
     ws.close();
   } finally {
     restoreStderr();
+    srv.stopAll();
+    rmSync(wrapper, { force: true });
   }
   // Pin the whole line shape, not only non-containment: a frame logged
   // verbatim (secret intact) or under a different msg both fail here, while
@@ -706,63 +715,37 @@ test("desktop socket carries raw bytes both ways and refuses a bad id or a missi
   expect(got.slice(12)).toEqual([0, 255, 10, 13]);
 }, 5000);
 
-test("a view-only desktop socket drops RFB input server-side; a full socket passes it", async () => {
-  // RFB KeyEvent (type 4) and FramebufferUpdateRequest (type 3); the fake VNC server echoes both.
+test("a view-only desktop socket completes the RFB handshake, then drops input; a full socket passes it", async () => {
+  // The client's opening bytes, then KeyEvent (type 4) and FramebufferUpdateRequest (type 3).
+  // The fake VNC server greets with its version and echoes whatever reaches it.
+  const greeting = [...new TextEncoder().encode("RFB 003.008\n")];
+  const handshake = [greeting, [1], [1]]; // version, security type None, ClientInit (shared)
   const keyEvent = [4, 1, 0, 0, 0, 0, 0, 0x61];
   const fbReq = [3, 1, 0, 0, 0, 0, 0, 10, 0, 10];
-  const openDesktop = (suffix: string) =>
-    new Promise<{ ws: WebSocket; ready: Promise<number[]> }>((resolve, reject) => {
+  const reached = (suffix: string, want: number[]) =>
+    new Promise<number[]>((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/desktop?id=20261211-122115${suffix}`, { headers: { ...authed, origin: base } } as unknown as string[]);
       ws.binaryType = "arraybuffer";
       const got: number[] = [];
-      const timer = setTimeout(() => reject(new Error("desktop round-trip timed out")), 5000);
-      ws.onerror = () => {
-        clearTimeout(timer);
-        reject(new Error("desktop socket failed"));
-      };
+      let sent = false;
+      const end = () => { clearTimeout(timer); ws.close(); resolve(got.slice(greeting.length)); };
+      const timer = setTimeout(end, 5000); // what arrived names the missing step
+      ws.onerror = () => { clearTimeout(timer); reject(new Error("desktop socket failed")); };
       ws.onmessage = (e) => {
         got.push(...new Uint8Array(e.data as ArrayBuffer));
-        if (got.length === 12) resolve({ ws, ready: (async () => got)() });
-      };
-    });
-  // Full desktop: input reaches the VNC server (echoed back by the fake).
-  {
-    const { ws } = await openDesktop("");
-    const got = await new Promise<number[]>((resolve, reject) => {
-      const seen: number[] = [];
-      const timer = setTimeout(() => reject(new Error("full desktop echo timed out")), 5000);
-      ws.onmessage = (e) => {
-        seen.push(...new Uint8Array(e.data as ArrayBuffer));
-        if (seen.length >= keyEvent.length) {
-          clearTimeout(timer);
-          resolve(seen.slice(0, keyEvent.length));
+        if (!sent && got.length >= greeting.length) {
+          sent = true;
+          for (const m of [...handshake, keyEvent, fbReq]) ws.send(new Uint8Array(m));
         }
+        if (got.length >= greeting.length + want.length) end();
       };
-      ws.send(new Uint8Array(keyEvent));
     });
-    expect(got).toEqual(keyEvent);
-    ws.close();
-  }
-  // View-only: the KeyEvent is dropped before the pipe, so only the display request echoes.
-  {
-    const { ws } = await openDesktop("&viewOnly=1");
-    const got = await new Promise<number[]>((resolve, reject) => {
-      const seen: number[] = [];
-      const timer = setTimeout(() => reject(new Error("view-only echo timed out")), 5000);
-      ws.onmessage = (e) => {
-        seen.push(...new Uint8Array(e.data as ArrayBuffer));
-        if (seen.length >= fbReq.length) {
-          clearTimeout(timer);
-          resolve(seen.slice(0, fbReq.length));
-        }
-      };
-      ws.send(new Uint8Array(keyEvent));
-      ws.send(new Uint8Array(fbReq));
-    });
-    expect(got).toEqual(fbReq);
-    ws.close();
-  }
-}, 10000);
+  const full = [...handshake, keyEvent, fbReq].flat();
+  expect(await reached("", full)).toEqual(full);
+  // View-only: the KeyEvent is dropped before the pipe, everything else arrives in order.
+  const viewed = [...handshake, fbReq].flat();
+  expect(await reached("&viewOnly=1", viewed)).toEqual(viewed);
+}, 12000);
 
 test("noVNC modules are served to the session only, and nothing else under that path", async () => {
   const ok = await fetch(`${base}/novnc/core/rfb.js`, { headers: authed });
