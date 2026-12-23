@@ -231,6 +231,46 @@ test("DedupLedger.guarded runs once per operation across keys: an unkeyed or oth
   expect(ledger.claimScoped(null, "op", "h").verdict).toBe("claimed");
 });
 
+test("a guarded run that outlives the retention window still joins duplicates, and its replay window starts when it settles", async () => {
+  // A pull may run 20 minutes against a 10-minute window: past the window a duplicate
+  // must join the running pull, not start a second one in the same checkout.
+  let t = 0;
+  let runs = 0;
+  let release!: (v: string) => void;
+  const slow = new Promise<string>((r) => (release = r));
+  const ledger = new DedupLedger<string>(100, 8, () => t);
+  const run = async () => {
+    runs++;
+    return slow;
+  };
+  const first = ledger.guarded("client-a", "op", "h", run);
+  t = 150;
+  const unkeyed = ledger.guarded(null, "op", "h", run);
+  const otherKeyed = ledger.guarded("client-b", "op", "h", run);
+  expect(runs).toBe(1);
+  // The terminal transport claims the same operation key: still held, never taken over.
+  expect(ledger.claimScoped(null, "op", "h").verdict).toBe("hit");
+  release("done");
+  for (const joined of [first, unkeyed, otherKeyed]) expect(await joined).toEqual({ kind: "ran", value: "done" });
+  // The response to a run longer than the window can be lost too: the retry replays it.
+  t = 200;
+  expect(await ledger.guarded("client-a", "op", "h", run)).toEqual({ kind: "ran", value: "done" });
+  expect(runs).toBe(1);
+  t = 250; // one window after it settled
+  expect(await ledger.guarded("client-a", "op", "h", async () => "again")).toEqual({ kind: "ran", value: "again" });
+});
+
+test("settled guarded operations do not use up the replay capacity", async () => {
+  // Each settled operation left a spent claim the cap could not evict, so after
+  // `maxEntries` operations every call evicted all retained replays instead.
+  const ledger = new DedupLedger<string>(60_000, 4, () => 0);
+  for (let i = 0; i < 8; i++) await ledger.guarded(null, `op-${i}`, "h", async () => "unkeyed");
+  await ledger.guarded("client-a", "op-a", "h", async () => "first");
+  await ledger.guarded("client-b", "op-b", "h", async () => "second");
+  expect(await ledger.guarded("client-a", "op-a", "h", async () => "ran twice")).toEqual({ kind: "ran", value: "first" });
+  expect(await ledger.guarded("client-b", "op-b", "h", async () => "ran twice")).toEqual({ kind: "ran", value: "second" });
+});
+
 test("DedupLedger claimScoped holds until release or TTL, mismatches on a different payload", () => {
   let t = 0;
   const ledger = new DedupLedger<string>(100, 8, () => t);
@@ -309,7 +349,7 @@ test("a stray replay-seed failure is logged, never swallowed silently", async ()
     let reads = 0;
     const ledger = new DedupLedger<string>(60_000, 8, () => {
       reads++;
-      if (reads === 4) throw new Error("clock boom");
+      if (reads === 5) throw new Error("clock boom"); // reads 1-4: two guarded calls and the settle stamp
       return 0;
     });
     let release!: (v: string) => void;
