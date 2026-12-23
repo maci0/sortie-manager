@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Fixed] Desktop thumbnails and the desktops wall connect again: the view-only filter held the client's opening VNC handshake as an unknown message, so the picture never started.
+
 ## [0.15.0] - 2026-12-23
 
 - [Breaking] Dropped pre-0.17 `sortie up` and `--profile-file` support; `sortie-manager` now targets current `sortie` (`0.31.0+`, `sortie run` schema only). Aligns launch validation with `sortie` `0.31.0+`: `--rendezvous=boot` is restricted to the `grok` backend beside `tailnet`, built-in profiles that take no arguments (`shell`, `docker`, `geekbench`, `code-server`, `devcontainer`, `jupyter`, `ollama`, `paseo`, `playwright`, `postgres`, `redis`, `vllm`) reject extra arguments in the form and server validator, and the demo fleet advertises `0.31.0` `run`.

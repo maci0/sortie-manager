@@ -138,6 +138,22 @@ test("fuzz: view-only filter frames identically whole or chunked and forwards on
   }
 });
 
+test("fuzz: a handshake passes once at any chunking and leaves the filtering behind it unchanged", () => {
+  const rand = rng(SEED ^ 0x4fb);
+  const greet = (v: string, ...rest: number[]) => Uint8Array.from([...new TextEncoder().encode(v), ...rest]);
+  const greetings = [greet("RFB 003.003\n", 1), greet("RFB 003.007\n", 1, 0), greet("RFB 003.008\n", 1, 1)] as const;
+  for (let i = 0; i < ITERS; i++) {
+    const opening = pick(rand, greetings);
+    const data = fuzzStream(rand);
+    if (data[0] === 0x52) continue; // alone, this stream would open a handshake of its own
+    const where = `iter ${i} seed ${SEED} data ${Buffer.from(data).toString("hex")}`;
+    const alone = viewOnlyFilter(data, new Uint8Array(0));
+    const joined = runChunked(Uint8Array.from([...opening, ...data]), rand);
+    expect([...joined.fwd], `${where} forwards the handshake, then the filtered stream`).toEqual([...opening, ...alone.fwd]);
+    expect([...joined.carry], `${where} holds what the stream alone holds`).toEqual([...alone.carry]);
+  }
+});
+
 test("fuzz: viewOnlyMessageLen is 0 until the whole message is present, at every prefix", () => {
   const rand = rng(SEED ^ 0xd35);
   for (let i = 0; i < ITERS; i++) {

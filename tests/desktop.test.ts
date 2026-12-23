@@ -32,6 +32,38 @@ test("view-only filter drops keys, pointer and clipboard, passes display request
   expect(carry.length).toBe(0);
 });
 
+test("view-only filter passes the RFB handshake once, then frames messages", () => {
+  // noVNC's first bytes are not messages: ProtocolVersion, security type None, shared ClientInit.
+  // Held as an unknown type 82, they kept every thumbnail from connecting.
+  const text = (s: string) => new TextEncoder().encode(s);
+  const run = (parts: Uint8Array[]) => {
+    let carry: Uint8Array = u8();
+    return parts.map((p) => {
+      const r = viewOnlyFilter(p, carry);
+      carry = r.carry;
+      return [...r.fwd];
+    });
+  };
+  const v38 = text("RFB 003.008\n");
+  // Each step is forwarded as it arrives: the server answers one before the client sends the next.
+  expect(run([v38, u8(1), u8(1), fbReq, keyDown, fbReq])).toEqual([[...v38], [1], [1], [...fbReq], [], [...fbReq]]);
+  // An empty frame before the greeting changes nothing.
+  expect(run([u8(), v38, u8(1)])).toEqual([[], [...v38], [1]]);
+  // Protocol 3.3 has no security-type byte: the byte after the version is ClientInit.
+  const v33 = text("RFB 003.003\n");
+  expect(run([v33, u8(1), keyDown, fbReq])).toEqual([[...v33], [1], [], [...fbReq]]);
+  // Chunking does not matter, and input directly behind the handshake is still dropped.
+  const stream = u8(...v38, 1, 1, ...keyDown, ...fbReq);
+  const want = [...v38, 1, 1, ...fbReq];
+  expect(run([stream]).flat()).toEqual(want);
+  expect(run([...stream].map((b) => u8(b))).flat()).toEqual(want);
+  // Unknown versions and security types that add bytes of their own are held, not guessed at.
+  expect(run([text("RFB 004.001\n"), u8(1), u8(1), fbReq]).flat()).toEqual([]);
+  expect(run([v38, u8(2), new Uint8Array(16), u8(1), fbReq]).flat()).toEqual([...v38]);
+  // Only the start of the stream is a handshake: a second one is an unknown message.
+  expect(run([v38, u8(1), u8(1), fbReq, v38, fbReq]).flat()).toEqual([...v38, 1, 1, ...fbReq]);
+});
+
 test("view-only filter holds a partial message across chunks", () => {
   const first = viewOnlyFilter(u8(...keyDown.slice(0, 3)), u8());
   expect(first.fwd.length).toBe(0);
