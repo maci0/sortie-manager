@@ -213,3 +213,15 @@ test("a cloud agent message keeps its line breaks and tabs, as sortie run --mess
   expect(() => launchArgv({ dir, profile: "k0s", args: ["a\nb"] }, schema)).toThrow("args[0] contains control");
   expect(() => launchArgv({ dir, profile: "k0s", image: "a\nb" }, schema)).toThrow("image contains control");
 });
+
+test("a symlinked profile file reaches sortie as its target, which sortie opens without following links", async () => {
+  const { mkdtempSync, realpathSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join, resolve } = await import("node:path");
+  const d = realpathSync(mkdtempSync(join(resolve(tmpdir()), "sortie-link-")));
+  writeFileSync(join(d, "target.sh"), "#!/bin/sh\necho hi\n");
+  symlinkSync("target.sh", join(d, "linked.sh"));
+  expect(launchArgv({ dir, profileFile: join(d, "linked.sh") }, schema).argv).toEqual(["run", join(d, "target.sh")]);
+  // An env file carries secrets: sortie's own refusal of a symlink there stands.
+  expect(launchArgv({ dir, profileFile: join(d, "target.sh"), envFile: join(d, "linked.sh") }, schema).argv).toEqual(["run", `--env-file=${join(d, "linked.sh")}`, join(d, "target.sh")]);
+});
