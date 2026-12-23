@@ -387,8 +387,10 @@ let topo: TopologyView | null = null;
 /** Machine the arrow keys stand on while the map has focus. */
 let topoFocus: string | null = null;
 let scope: ScopeView | null = null;
-const mode = () => (storeGet(MODE_KEY) === "potato" ? "potato" : "auto");
-const gpuAllowed = () => mode() === "auto" && (topo?.renderer ?? "") !== "Canvas 2D";
+let mode = storeGet(MODE_KEY) === "potato" ? "potato" : "auto";
+/** The choice holds for this page even where storage is full or blocked. */
+const setMode = (to: string) => { mode = to; storeSet(MODE_KEY, to); };
+const gpuAllowed = () => mode === "auto" && (topo?.renderer ?? "") !== "Canvas 2D";
 
 /** Bumped on every mountGraphics call: a mount superseded while awaiting the GPU module must not publish over its successor. */
 let graphicsGen = 0;
@@ -448,14 +450,11 @@ async function mountGraphics() {
   // hosts only after the old context is freed and its canvas listener dropped.
   // Both disposes run even when the first rejects (a WebGPU device already lost can throw):
   // an unguarded await stranded the second view's live context/canvas in the host and,
-  // with the gen already bumped, left no mounted view at all — the first failure is named
-  // after both frees ran, never substituted for the remount below.
-  let disposeFailure: unknown;
+  // with the gen already bumped, left no mounted view at all.
   const disposeStep = async (run: (() => void | Promise<void>) | null | undefined) => {
     try {
       await run?.();
     } catch (e) {
-      disposeFailure ??= e;
       console.warn("sortie-manager: graphics view dispose failed during remount", e);
     }
   };
@@ -463,8 +462,7 @@ async function mountGraphics() {
   await disposeStep(scope?.dispose.bind(scope));
   topo = null;
   scope = null;
-  if (disposeFailure !== undefined) console.warn("sortie-manager: graphics remount continued after a failed view dispose", disposeFailure);
-  document.body.classList.toggle("potato", mode() === "potato");
+  document.body.classList.toggle("potato", mode === "potato");
   const topoHost = $("topology");
   const scopeHost = $("scope");
   // Potato first so the map paints without waiting on the GPU chunk; the GPU
@@ -472,8 +470,8 @@ async function mountGraphics() {
   // Awaited only to join its failure naming (mountPotato never throws on a
   // chunk failure — it names it on the status line — so this mount's later
   // GPU attempt still runs; it just finds no interim paint to replace).
-  if (mode() === "auto") await mountPotato(topoHost, scopeHost, gen);
-  if (mode() === "auto") {
+  if (mode === "auto") await mountPotato(topoHost, scopeHost, gen);
+  if (mode === "auto") {
     try {
       // The GPU chunk is the largest lazy transfer (~209 KB brotli); potato already
       // painted, so fetch it at idle instead of competing with the fleet poll and
@@ -512,7 +510,7 @@ async function mountGraphics() {
       const gpu = await import("./viz/gpu.ts");
       if (gen !== graphicsGen) return; // a newer mount owns the hosts now
       const lost = () => {
-        storeSet(MODE_KEY, "potato");
+        setMode("potato");
         report("GPU lost. Using plain graphics.");
         syncModeRadios();
         void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
@@ -555,7 +553,7 @@ async function mountGraphics() {
 }
 
 function syncModeRadios() {
-  for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) r.checked = r.value === mode();
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) r.checked = r.value === mode;
 }
 
 let lastGraph: Graph | null = null;
@@ -777,6 +775,9 @@ function groupOf(i: Item): string {
   }
 }
 
+/** The machines whose rows are on screen: a folded group hides its own. */
+const unfolded = () => visibleItems().filter((i) => !collapsed.has(groupOf(i)));
+
 /** Bumped per poll: a slow earlier `sessions`/`gauntlet` answer must not overwrite a newer one once it lands. */
 let fleetGen = 0;
 /** Poll whose answer is on screen. An older one still paints until a newer one lands: a launch looks for its machine in its own answer. */
@@ -814,7 +815,7 @@ async function refreshFleet(withStats = false) {
     fleetFailed = false;
     $("sync-time").textContent = `Updated ${dateOf(serverClock.now(browserClocks.wall(), browserClocks.mono()))?.toLocaleTimeString() ?? na}`;
   } catch (e) {
-    if (gen !== fleetGen) return;
+    if (gen < fleetShown) return; // not `!== fleetGen`: while every read hangs, a newer one is always under way
     // A boot failure stops the polls that would retry, so the list must stop
     // claiming it is still reading: say so and name the reload. A live poll
     // keeps retrying on its own, so "Reading…" there means in-flight.
@@ -1128,7 +1129,7 @@ function bulkTargets(verb: BulkVerb, retry?: Item[]) {
 
 function syncBulk() {
   view.disabled = bulking;
-  const shown = visibleItems();
+  const shown = unfolded();
   const all = $<HTMLInputElement>("check-all");
   let visibleChecked = 0;
   for (const i of shown) if (checked.has(i.id)) visibleChecked++;
@@ -1633,15 +1634,12 @@ function watchStats(id: string) {
     }
   });
   // Name a socket that never opened (refused stream) distinctly from a live
-  // stream lost mid-read: the close that follows says "closed", which reads as
-  // an ended stream when nothing ever ran.
-  ws.addEventListener("error", () => {
-    if (ws !== statsWS) return;
-    disconnected(`Telemetry stream for ${picked ? shortName(picked) : id} could not open; pick the machine again to retry`);
-  });
+  // stream lost mid-read: "closed" reads as an ended stream when nothing ever ran.
+  let opened = false;
+  ws.addEventListener("open", () => { opened = true; });
   ws.addEventListener("close", () => {
     if (ws !== statsWS) return;
-    disconnected("Telemetry stream closed; pick the machine again to reopen it");
+    disconnected(opened ? "Telemetry stream closed; pick the machine again to reopen it" : "Telemetry stream could not open; pick the machine again to retry");
   });
 }
 
@@ -2060,7 +2058,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       const offers = $<HTMLSelectElement>("launch-profile").value === profile;
       syncLaunchFields();
       syncLaunchCount();
-      setStatus("launch-status", offers ? `Cloning ${shortName(i)}` : `${i.profile} is no longer offered; pick a profile before launching`, offers ? "" : "bad");
+      setStatus("launch-status", offers ? `Cloning ${shortName(i)}` : unread || `${i.profile} is no longer offered; pick a profile before launching`, offers ? "" : "bad");
       return;
     }
     case "check":
@@ -2131,6 +2129,8 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
 }
 
 let customs: Custom[] = [];
+/** Why the launch form could not list them, or "": a profile missing from it is then not one that went away. */
+let unread = "";
 /** Generation of the latest profiles fetch: a slow earlier answer must not overwrite a newer one (openLaunch and openProfiles both write `customs` after an await). */
 let customsGen = 0;
 /** Boot's meta fetch; dialogs read it through `needMeta()` so an early click awaits rather than crashing on unset meta. */
@@ -2244,7 +2244,7 @@ let launchPresets: typeof import("./presets.ts");
 async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   const gen = ++customsGen;
   customs = [];
-  let unread = "";
+  unread = "";
   try {
     const list = (await api<{ custom: Custom[] }>("profiles")).custom;
     if (gen === customsGen) customs = list;
@@ -2531,7 +2531,7 @@ function applyPreset(name: string) {
   syncLaunchFields();
   // a select keeps no value it has no option for: a removed backend or custom profile
   const gone = (["backend", "profile"] as const).filter((k) => $<HTMLSelectElement>(`launch-${k}`).value.normalize("NFC") !== p.form[k].normalize("NFC"));
-  setStatus("launch-status", gone.length ? `Preset ${name}: ${gone.map((k) => `${k} ${p.form[k]}`).join(", ")} no longer offered` : "", gone.length ? "bad" : "");
+  setStatus("launch-status", gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ${gone.map((k) => `${k} ${p.form[k]}`).join(", ")} no longer offered` : "", gone.length ? "bad" : "");
 }
 
 // Point a field at its status line without dropping a static hint it already carries
@@ -2951,7 +2951,7 @@ async function boot() {
   syncModeRadios();
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) {
     r.addEventListener("change", () => {
-      storeSet(MODE_KEY, r.value);
+      setMode(r.value);
       void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
     });
   }
@@ -2994,7 +2994,7 @@ async function boot() {
   });
   $<HTMLInputElement>("check-all").addEventListener("change", (e) => {
     const on = (e.target as HTMLInputElement).checked;
-    for (const i of visibleItems()) {
+    for (const i of unfolded()) {
       if (on) checked.add(i.id);
       else checked.delete(i.id);
     }
@@ -3083,7 +3083,7 @@ async function boot() {
       // The hint promises Escape clears (index.html fleet-filter-hint): name the clear
       // when it removed a query, so a cleared filter reads as an action, not a vanished
       // list with no reason in its live line (fleet-live already speaks for renderFleet).
-      if (hadQuery) $("fleet-live").textContent = "Filter cleared, showing all machines.";
+      if (hadQuery) $("fleet-live").prepend("Filter cleared. "); // a view or state may still hide machines: keep the count behind it
     } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (t === filter || t.classList.contains("pick"))) {
       const picks = [...$("fleet").querySelectorAll<HTMLButtonElement>(".pick")];
       const at = picks.indexOf(t as HTMLButtonElement);
@@ -3270,9 +3270,10 @@ async function boot() {
   // A reload keeps the machine, unless one was picked while meta loaded: select() would toggle that pick off.
   if (!selected) select(location.hash.slice(1));
   // Hidden tabs do not poll or re-render: ticks check visibility, and returning
-  // refreshes at once so a long-hidden page never shows a stale fleet.
+  // refreshes at once so a long-hidden page never shows a stale fleet. Notify is
+  // the exception: a notification is for a page out of sight.
   everyMs(browserTimers, () => {
-    if (!document.hidden) void refreshFleet();
+    if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet();
   }, FLEET_POLL_MS);
   void refreshGauntlet();
   everyMs(browserTimers, () => {

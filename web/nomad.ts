@@ -107,19 +107,22 @@ export function mountNomad(
     clearFailure();
     status.textContent = notice;
   }
-  function resetLog() {
+  /** Drops the log on screen and any read in flight, whose answer no longer counts. */
+  function dropLog() {
     logRequest++;
+    clearLog();
+    idleReadLog();
+  }
+  function resetLog() {
     pendingText = "";
     pendingChoices = null;
-    readLog.disabled = true;
     task.replaceChildren();
-    clearLog();
+    dropLog();
   }
   // In-flight label like Submit/Stop above: this read changed only the log pane,
   // so a slow fetch left the pressed button reading "Read log" (clickable again,
   // double-reading) while nothing on it named the wait.
   const readLogIdle = readLog.textContent;
-  let logFlight = 0;
   const idleReadLog = () => {
     readLog.disabled = !task.value;
     readLog.textContent = readLogIdle;
@@ -127,7 +130,6 @@ export function mountNomad(
   };
   readLog.onclick = async () => {
     const request = ++logRequest;
-    const mine = ++logFlight;
     const [allocation, name] = task.value.split("/");
     if (!allocation || !name) return;
     readLog.disabled = true;
@@ -149,16 +151,16 @@ export function mountNomad(
         status.textContent = `Could not read this allocation log: ${errMessage(e)}. Try again, or pick another allocation.`;
       }
     } finally {
-      // A superseded read leaves its button to the newer read (or the change
-      // handler's idle reset below): restoring here would re-enable mid-flight.
-      if (mine === logFlight) idleReadLog();
+      // A superseded read leaves its button to the newer read (or `dropLog`'s
+      // idle reset): restoring here would re-enable mid-flight.
+      if (request === logRequest) idleReadLog();
     }
   };
-  task.onchange = stream.onchange = () => { logRequest++; logFlight++; clearLog(); idleReadLog(); };
+  task.onchange = stream.onchange = dropLog;
   function showTasks(choices: [string, string][]) {
     const previous = task.value;
     fillSelect(task, choices, previous);
-    if (previous && previous !== task.value) { logRequest++; clearLog(); }
+    if (previous && previous !== task.value) dropLog();
     logs.hidden = !choices.length;
     // A read in flight keeps its button until it settles.
     if (!readLog.hasAttribute("aria-busy")) readLog.disabled = logs.hidden;

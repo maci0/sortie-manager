@@ -715,7 +715,7 @@ test("wall hide-before-reshow, thumbnail failure wording, and history/artifacts/
   // task/stream change restores the idle label instead of leaving "Reading…".
   expect(nomadSrc).toContain('readLog.textContent = "Reading…"');
   expect(nomadSrc).toContain('readLog.setAttribute("aria-busy", "true")');
-  expect(nomadSrc).toContain("mine === logFlight");
+  expect(nomadSrc).toContain("if (request === logRequest) idleReadLog();");
   expect(artifacts).toContain('"Downloading…"');
   expect(artifacts).toContain('b.setAttribute("aria-busy", "true")');
   expect(nomadSrc).toContain('action === "run" ? "Submitting…"');
@@ -804,9 +804,10 @@ test("shift-click range ticking is named in the hint and Escape filter-clear nam
   // the list now showed everything, so the restored rows read as the filter
   // silently failing.
   expect(html).toContain("Shift-click a tick box to tick the rows between it and the last ticked row.");
-  const esc = app.slice(app.indexOf("const hadQuery"), app.indexOf("showing all machines."));
+  const esc = app.slice(app.indexOf("const hadQuery"), app.indexOf("Filter cleared. "));
   expect(esc).toContain("const hadQuery = Boolean(fleetQuery);");
-  expect(app).toContain('if (hadQuery) $("fleet-live").textContent = "Filter cleared, showing all machines.";');
+  // The state chips or a view may still hide machines, so the count that the render wrote stays.
+  expect(app).toContain('if (hadQuery) $("fleet-live").prepend("Filter cleared. ");');
 });
 
 test("an empty machine table reads n/a across its own header columns, and rows replace it", () => {
@@ -1072,4 +1073,45 @@ test("what no click asked for never replaces the line of an action", () => {
   expect(fnBody("function drawTopology(")).toContain('}), "action-status", true);');
   expect(fnBody("function renderDashboard(")).toContain('"action-status", true);');
   expect(fnBody("async function guard(")).toContain("else if (statusId && !(background && $(statusId).textContent)) setStatus(");
+});
+
+test("Select all visible leaves out the machines of a folded group", () => {
+  // It ticked them unseen and counted them as visible, so Release took machines with no row on screen.
+  expect(app).toContain("const unfolded = () => visibleItems().filter((i) => !collapsed.has(groupOf(i)));");
+  expect(fnBody("function syncBulk(")).toContain("const shown = unfolded();");
+  expect(app).toMatch(/const on = .*checked;\n\s*for \(const i of unfolded\(\)\) \{/);
+});
+
+test("a profile that could not be read is not called removed by Clone or a preset", () => {
+  expect(app).toContain("offers ? `Cloning ${shortName(i)}` : unread || `${i.profile} is no longer offered;");
+  expect(fnBody("function applyPreset(")).toContain('gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ');
+});
+
+test("a fleet list that never comes is told although newer reads are already waiting", () => {
+  // Polls start every 15 s and one times out after 120 s, so no failure was ever the newest and the page kept its last "Updated".
+  const refresh = fnBody("async function refreshFleet(");
+  expect(refresh.match(/if \(gen < fleetShown\) return;/g)).toHaveLength(2);
+  expect(refresh).not.toContain("gen !== fleetGen");
+});
+
+test("a refused telemetry stream reads as one that could not open", () => {
+  // An error event is always followed by close, whose text replaced it at once.
+  const watch = fnBody("function watchStats(");
+  expect(watch).toContain('ws.addEventListener("open", () => { opened = true; });');
+  expect(watch).toContain('disconnected(opened ? "Telemetry stream closed;');
+  expect(watch).toContain(': "Telemetry stream could not open; pick the machine again to retry");');
+  expect(watch).not.toContain('addEventListener("error"');
+});
+
+test("with Notify on, a hidden tab still reads the fleet", () => {
+  // It stopped reading, so the notification came when the user was back on the page.
+  expect(app).toContain('if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet();');
+});
+
+test("the graphics choice holds for the page when storage refuses it", () => {
+  // The mount read the choice back from storage, so with storage full or blocked Plain did nothing.
+  expect(app.match(/storeGet\(MODE_KEY\)/g)).toHaveLength(1);
+  expect(app).toContain("const setMode = (to: string) => { mode = to; storeSet(MODE_KEY, to); };");
+  expect(app).toContain("setMode(r.value);");
+  expect(app).toContain('setMode("potato");');
 });

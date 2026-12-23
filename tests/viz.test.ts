@@ -6,7 +6,8 @@ import { SERIES } from "../web/series.ts";
 import { AdditiveBlending, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, WebGPURenderer } from "three/webgpu";
 import { createGpuScope, createGpuTopology } from "../web/viz/gpu.ts";
 import { PotatoScope, PotatoTopology } from "../web/viz/potato.ts";
-import { advancePhase, canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart, type Graph, type Lamp } from "../web/viz/model.ts";
+import { advancePhase } from "../web/viz/flow.ts";
+import { canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart, type Graph, type Lamp, type Point, type TopologyView } from "../web/viz/model.ts";
 
 test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
   // A huge finite tangent squares to Infinity, which passes a bare > 0 check and
@@ -990,6 +991,107 @@ test("the GPU map presents a rebuild at once and redraws on ticks only while a r
   } finally {
     for (const s of spies) s.mockRestore();
   }
+});
+
+type Label = { textContent?: string; className?: string; dir?: string; style: Record<string, unknown> };
+/** Both maps on one stubbed host. `made` lists the elements created so far, `scene` is the GPU map's last frame. */
+async function withMaps(ctx: unknown, body: (gpu: TopologyView, plain: TopologyView, made: Label[], scene: () => Object3D, host: HTMLElement) => void | Promise<void>): Promise<void> {
+  const made: Label[] = [];
+  let scene: Object3D | null = null;
+  const spies = [
+    spyOn(WebGPURenderer.prototype, "init").mockImplementation(async function (this: WebGPURenderer) { return this; }),
+    spyOn(WebGPURenderer.prototype, "render").mockImplementation((s) => { scene = s; }),
+    spyOn(WebGPURenderer.prototype, "setAnimationLoop").mockImplementation(async () => {}),
+    spyOn(WebGPURenderer.prototype, "dispose").mockImplementation(async () => {}),
+  ];
+  try {
+    await withDom(ctx, async (host) => {
+      const create = document.createElement.bind(document);
+      Object.assign(document, { createElement: (tag: string) => { const e = create(tag); made.push(e as unknown as Label); return e; } });
+      let lost = false;
+      const gpu = await createGpuTopology(host, () => { lost = true; });
+      const plain = new PotatoTopology(host);
+      await body(gpu, plain, made, () => defined(scene), host);
+      expect(lost).toBe(false);
+      plain.dispose();
+      await gpu.dispose();
+    });
+  } finally {
+    for (const s of spies) s.mockRestore();
+  }
+}
+/** 120 machines on `count` SSH hosts. */
+const onHosts = (count: number): Graph => ({ ...packed(null), machines: packed(null).machines.map((m, i) => ({ ...m, backend: `ssh host-${i % count}` })) });
+
+test("every renderer keeps the cockpit palette around its canvas in forced colors", async () => {
+  // A canvas keeps its own colors there. The plate behind it turned white under a light contrast theme, with near-white names on it.
+  await withMaps(null, async (_, __, ___, ____, host) => {
+    const set: string[] = [];
+    Object.assign(host.style, { setProperty: (name: string, value: string) => set.push(`${name}: ${value}`) });
+    for (const make of [() => new PotatoTopology(host), () => new PotatoScope(host), () => createGpuTopology(host, () => {}), () => createGpuScope(host, () => {})]) {
+      set.length = 0;
+      const view = await make();
+      expect(set).toContain("forced-color-adjust: none");
+      await view.dispose();
+    }
+  });
+});
+
+test("the GPU map keeps a figure whole after a right-to-left name", async () => {
+  await withMaps(null, (gpu, _, made) => {
+    gpu.render({ machines: [{ id: "a", label: "\u05e9\u05dc\u05d5\u05dd", detail: "13 tok/s", lamp: "running", backend: "grok" }], selected: null, activity: null });
+    // Without a direction of its own the figure read "13 <name> tok/s".
+    expect(made.filter((e) => e.className === "detail").map((e) => [e.textContent, e.dir])).toEqual([["13 tok/s", "ltr"]]);
+  });
+});
+
+test("the GPU map draws overlapping hub squares one over the other, like the plain map", async () => {
+  await withMaps(null, (gpu, _, __, scene) => {
+    gpu.render(onHosts(9)); // 9 hosts on a 170px map: closer together than a square is tall
+    const plates = scene().children.filter((o) => o.scale.x > 8 && o.scale.x < 10); // an outline and a fill per hub
+    const heights = plates.map((o) => o.position.z);
+    expect(heights).toHaveLength(18);
+    expect(new Set(heights).size).toBe(18); // one height for all of them merged the squares into one tall box
+    expect(heights).toEqual(heights.toSorted((a, b) => a - b));
+    expect(Math.max(...heights)).toBeLessThan(10); // in front of the camera's near plane
+  });
+});
+
+test("both maps end a hub's caption inside its own stack", async () => {
+  const captions: [string, number][] = [];
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get: (t, k) => k === "measureText" ? () => ({ width: 0 }) : k === "fillText" ? (text: string, _x: number, _y: number, room: number) => captions.push([text, room]) : t[String(k)] ?? (() => {}),
+  });
+  await withMaps(ctx, (gpu, plain, made) => {
+    gpu.render(onHosts(45)); // three stacks on a 900px map
+    plain.render(onHosts(45));
+    const hubs = made.filter((e) => e.className === "topo-label hub").map((e) => [e.textContent, parseFloat(String(e.style["maxWidth"]))]);
+    expect(hubs).toHaveLength(45);
+    expect(hubs).toEqual(captions);
+    for (const [, room] of captions) expect(room).toBeLessThan(170);
+  });
+});
+
+test("the GPU trace runs straight and at full width between samples, spikes included", async () => {
+  await withMaps(null, async (_, __, ___, scene, host) => {
+    const gpu = await createGpuScope(host, () => { throw new Error("lost"); });
+    const values = [20, 20, 90, 20, 45, 20, 20, 60, 20];
+    const row = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 202, height: 86 }), children: [] } as unknown as HTMLElement;
+    gpu.render([{ key: "cpu", max: 100, series: [{ label: "busy", color: COLORS.trace, values }] }], [row]);
+    const at = defined(scene().children.find((o): o is Mesh => (o as Mesh).isMesh)).geometry.getAttribute("position");
+    const edge = (i: number) => ({ x: at.getX(i), y: at.getY(i) });
+    const mid = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    for (let i = 0; i + 1 < values.length; i++) {
+      const [up, down, nextUp, nextDown] = [edge(2 * i), edge(2 * i + 1), edge(2 * i + 2), edge(2 * i + 3)];
+      const [from, to] = [mid(up, down), mid(nextUp, nextDown)];
+      const length = Math.hypot(to.x - from.x, to.y - from.y);
+      const off = (p: Point): number => ((p.x - from.x) * (to.y - from.y) - (p.y - from.y) * (to.x - from.x)) / length;
+      // The two triangles share the edge down..nextUp, and the line's centre crosses it halfway.
+      expect(off(mid(down, nextUp))).toBeCloseTo(0, 3);
+      for (const p of [up, down, nextUp, nextDown]) expect(Math.abs(off(p))).toBeCloseTo(2.5, 3);
+    }
+    await gpu.dispose();
+  });
 });
 
 test("the plain map draws a packed fleet's connectors and outlines under its state squares", async () => {

@@ -49,7 +49,7 @@ test("prune passes --yes when the schema lists it, so sortie 0.32.0 prunes inste
   });
 });
 
-test("prune passes no --yes when the schema lacks it, so sortie 0.31.0 and the demo fleet still prune", async () => {
+test("prune passes no --yes when the schema lacks it, so sortie 0.31.0 still prunes, and the demo fleet follows its schema", async () => {
   await withServer(binary(OLD).path, async (prune, schema) => {
     expect(schema.pruneYes).toBeUndefined();
     expect(await prune()).toEqual({ status: 200, body: { removed: ["20261211-000001"] } });

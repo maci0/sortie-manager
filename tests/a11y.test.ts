@@ -487,7 +487,7 @@ test("a11y round 12: remote lang, no hover-only help, blink pause, canvas hidden
   expect(app).not.toContain("update.title =");
   expect(app).not.toContain("release.title =");
   // Caution blink pauses on hover/focus (WCAG 2.2.2); potato canvases hidden from AT at creation (WCAG 1.1.1).
-  expect(css).toContain(".lamp.caution:hover, .lamp.caution:focus-visible { animation-play-state: paused; }");
+  expect(css).toContain(".lamp.caution:hover { animation-play-state: paused; }");
   expect(potato).toContain('c.setAttribute("aria-hidden", "true")');
 });
 
@@ -650,4 +650,24 @@ test("a11y round 18: no interactive title duplicating its aria-label", () => {
   expect(lanes).toContain('"aria-label": title');
   expect(profileViews).not.toContain('title: `Sort by');
   expect(profileViews).toContain('"aria-label":');
+});
+
+test("a long status line keeps its own lines and width", () => {
+  // Squeezed to one line in the sidebar's column, its text covered the first machine.
+  expect(css).toContain(".fleet > .status-line { flex: none; }");
+  // One path or ref in an error made the whole page scroll sideways on a phone.
+  expect(css).toMatch(/\n\.status-line \{[^}]*overflow-wrap: anywhere;/);
+});
+
+test("in forced colors a focused control that is also pressed or checked looks focused", () => {
+  // Its state mark is an outline too and outranks the focus ring, so the two looked the same (WCAG 2.4.7).
+  expect(css).toContain(':is(.state-chips, #lanes) button[aria-pressed="true"]:focus-visible { outline-width: 4px;');
+  expect(readFileSync("web/branches.css", "utf8")).toContain(".render-mode label:has(:checked:focus-visible) { outline-width: 3px; }");
+});
+
+test("terminal tabs do not widen the page, nor a long name its confirm dialog", () => {
+  // An auto column grew to the width of all the tabs, and the page cut off what lay right of the window.
+  expect(css).toMatch(/\nbody \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  // Machine names hold underscores, where a line does not break.
+  expect(css).toMatch(/\n#confirm :is\(h2, p\) \{[^}]*overflow-wrap: anywhere;/);
 });

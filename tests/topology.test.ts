@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { dotRadius, groupByBackend, hubCaption, isMachineState, routeCaption, lampOf, layout, link, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
+import { link } from "../web/viz/flow.ts";
+import { dotRadius, groupByBackend, hubCaption, isMachineState, routeCaption, lampOf, layout, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
 
 function fleet(n: number): Graph {
   const machines: MachineNode[] = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: "running", backend: i % 3 ? "grok" : "ssh host" }));
@@ -45,6 +46,27 @@ test("many hubs in a short panel stay inside it", () => {
   for (const p of [...L.machines.values(), ...L.backends.values()]) {
     expect(p.y).toBeGreaterThan(0);
     expect(p.y).toBeLessThan(300);
+  }
+});
+
+test("more hubs than one stack can hold go side by side, each machine inside the panel and each caption in its own stack", () => {
+  // From the 19th SSH host on, machines were below the edge of the map in a 1440x960 window.
+  for (const hosts of [20, 30, 45, 60]) {
+    const machines: MachineNode[] = Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, label: "", detail: "", lamp: "running", backend: `ssh host-${i % hosts}` }));
+    const L = layout({ machines, selected: null, activity: null }, 1046, 267);
+    const r = dotRadius(L);
+    for (const [id, p] of L.machines) {
+      expect(p.y - r).toBeGreaterThan(0);
+      expect(p.y + r).toBeLessThan(267);
+      expect(p.x + r).toBeLessThan(1046);
+      expect(pickMachine(L, p.x, p.y)).toBe(id);
+    }
+    const hubs = [...L.backends.values()];
+    expect(new Set(hubs.map((b) => `${b.x},${b.y}`)).size).toBe(hosts);
+    for (const b of hubs) {
+      const left = b.x - (b.x % L.stack);
+      for (const p of L.machines.values()) expect(p.x > b.x || p.x < left).toBe(true); // no machine under the caption
+    }
   }
 });
 
@@ -108,8 +130,8 @@ test("dotRadius, hubCaption and lampOf state the diagram constants", () => {
   expect(layout(fleet(200), W, H).cell).toBe(24);
   expect(dotRadius(layout(fleet(200), W, H))).toBe(8.16);
   // Degenerate-grid floor: a cell below the floor still draws a 1.5px dot, never 0.
-  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 1, groups: new Map() })).toBe(1.5);
-  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 10, groups: new Map() })).toBeCloseTo(3.4, 12);
+  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 1, stack: 100, groups: new Map() })).toBe(1.5);
+  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 10, stack: 100, groups: new Map() })).toBeCloseTo(3.4, 12);
   expect(hubCaption("grok", 3)).toBe("tailcat relay \u00b7 3");
   expect(hubCaption("ssh host-1", 2)).toBe("SSH \u00b7 2");
   expect(hubCaption("mystery", 1)).toBe("link \u00b7 1");

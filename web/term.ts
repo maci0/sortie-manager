@@ -1,6 +1,7 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { defined } from "../defined.ts";
 import { showDesktop } from "./desktop.ts";
 import { adoptStyles, el } from "./dom.ts";
 import panels from "./panels.css" with { type: "text" };
@@ -32,6 +33,28 @@ function loadXtermCss(): void {
     console.warn("sortie-manager: terminal stylesheet failed to load, terminals will be unstyled");
   }, { once: true });
   document.head.append(link);
+}
+
+/**
+ * xterm writes the rules of its DOM renderer and scrollbar into style blocks, which this page's policy
+ * (`style-src 'self'`) blocks: text had no monospace font, colors, cursor or selection. The policy allows
+ * an adopted sheet, so one carries the same text. Returns the function that removes it.
+ */
+function adoptXtermStyles(screen: Element): () => void {
+  const sheet = new CSSStyleSheet();
+  const copy = () => {
+    const blocks = [...screen.querySelectorAll("style")];
+    for (const b of blocks) watch.observe(b, { childList: true });
+    sheet.replaceSync(blocks.map((b) => b.textContent).join("\n"));
+  };
+  const watch = new MutationObserver(copy);
+  watch.observe(screen, { childList: true }); // a lost WebGL context brings a new renderer with its own blocks
+  copy();
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  return () => {
+    watch.disconnect();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+  };
 }
 
 /**
@@ -214,6 +237,7 @@ export class Dock {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);
+    const dropStyles = adoptXtermStyles(defined(pane.querySelector(".xterm-screen")));
     // Xterm's off-screen helper textarea is the keyboard/IME stop for the pane;
     // its bare "Terminal input" name does not say which machine it drives, so
     // name it after the tab (WCAG 4.1.2). The pane itself stays the labeled
@@ -262,13 +286,15 @@ export class Dock {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "r", c: term.cols, r: term.rows }));
     };
     const ro = new ResizeObserver(resize);
+    let opened = false;
     // The URL carries the size from before the socket opened.
-    ws.addEventListener("open", resize);
+    ws.addEventListener("open", () => { opened = true; resize(); });
     ro.observe(pane);
     setDispose(() => {
       ro.disconnect();
       ws.close();
       term.dispose();
+      dropStyles();
     });
     term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: "i", d })));
 
@@ -301,13 +327,14 @@ export class Dock {
         console.warn("sortie-manager: terminal websocket error");
       });
       ws.addEventListener("close", (e) => {
-        // `e.reason` carries the server's refusal (for example, "component update already in progress");
-        // a bare numeric code tells the user nothing about what to do next.
-        // A components update whose tab closes is detached server-side (keepOnClose):
-        // "try again" there would invite a duplicate install racing the first.
-        const detached = params.kind === "components" && params.mode !== "check";
-        const why = code === null ? (e.reason || `connection closed (${e.code})`) : `exited ${code}`;
-        const hint = detached && code === null ? " The update keeps running without this tab; reopen it from the machine to watch it." : code === null ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
+        // `e.reason` carries the server's refusal (for example, "too many live streams");
+        // a bare numeric code tells the user nothing about what to do next. With 1011 the server
+        // refused or ended the stream, so an exit code before it is no process's.
+        const cut = code === null || e.code === 1011;
+        const why = cut ? (e.reason || `connection closed (${e.code})`) : `exited ${code}`;
+        // A components update the server took is detached from its tab (keepOnClose), and a second one is refused while it runs.
+        const detached = opened && code === null && e.code !== 1011 && params.kind === "components" && params.mode !== "check";
+        const hint = detached ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : cut ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
         term.write(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         resolve(code);
@@ -322,6 +349,10 @@ export class Dock {
       sel?.setAttribute("aria-selected", String(k === n));
       sel?.setAttribute("tabindex", k === n ? "0" : "-1");
     }
+    const box = this.tabs.get(n)?.tab.getBoundingClientRect();
+    const strip = this.tablist.getBoundingClientRect();
+    // Tabs that do not fit scroll in their strip. `scrollIntoView` would move the page too when the dock is out of view.
+    if (box) this.tablist.scrollLeft += Math.min(box.left - strip.left, Math.max(0, box.right - strip.right));
     requestAnimationFrame(() => this.tabs.get(n)?.shown(focusTerm));
   }
 

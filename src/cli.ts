@@ -32,11 +32,11 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
  *
  * Exit codes (declared map): 0 success (help, version, graceful SIGINT/SIGTERM
  * shutdown); 1 runtime failure (sortie missing or schema unreadable, port taken,
- * uncaught escape, second shutdown signal); 2 usage/config failure (unknown
+ * uncaught escape); 2 usage/config failure (unknown
  * argument, invalid `SORTIE_MANAGER_*` value). Diagnostics are JSON lines on
- * stderr (`logLine`); stdout carries only help/version text on those exits, and a
- * successful start prints the login link as a bare line on stderr (the one line
- * that bears the token; stdout stays clean of it). `--help` and `--version` read no configuration and spawn
+ * stderr (`logLine`); stdout carries help/version text or, on a successful start,
+ * the login link, the one line that bears the token (`sortie manager` reads it
+ * there). `--help` and `--version` read no configuration and spawn
  * no `sortie`: they work with a broken env and no sortie installed.
  *
  * Effects: read-only for `--help`/`--version`/`--verify-history`; `--backup-history` writes one
@@ -108,7 +108,7 @@ export const CLI_HELP = (version: string, standalone: boolean = EMBEDDED_VERSION
     "",
     "Exit codes: 0 ok/help/version/graceful shutdown · 1 runtime failure",
     "            (sortie missing, port taken) · 2 usage or config error.",
-    "Logs are JSON lines on stderr; diagnostics never mix into stdout.",
+    "Logs are JSON lines on stderr; stdout carries only the login link.",
     "Serving runs in the foreground until SIGINT/SIGTERM (exit 0); a second",
     "start on a taken port refuses, exit 1 (idempotent to start).",
     "",

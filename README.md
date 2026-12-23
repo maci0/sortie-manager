@@ -15,7 +15,7 @@ make install         # bun install --frozen-lockfile only (a mismatch fails nami
 make run             # bun start, after the same version check
 ```
 
-The server logs one JSON `ready` line on stderr (`sortie_version`, `profiles`, `bindHost`, `port`, `sortie`, `intervalS`, `profilesDir`, launch limits, history, Nomad and OTLP-ingest state; never any token) and prints the login link on stderr (the one line that bears the token, kept off stdout):
+The server logs one JSON `ready` line on stderr (`sortie_version`, `profiles`, `bindHost`, `port`, `sortie`, `intervalS`, `profilesDir`, launch limits, history, Nomad and OTLP-ingest state; never any token) and prints the login link on stdout, where `sortie manager` reads it to open your browser:
 
 ```text
 open http://127.0.0.1:7777/login#<token>
@@ -93,7 +93,7 @@ Precedence: the real environment wins, then `.env.<NODE_ENV>.local`, `.env.local
 
 ## Status
 
-Targets the latest `sortie` release (`0.31.0+`, `sortie run` schema with `dir`, `host`, `--ttl`, `--name`, `--label` and `--rendezvous`). Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`), so a sortie that moves those breaks the profile panels, not the rest. Live tok/s and gauntlet Prometheus series require a gauntlet exporter on loopback. If it is unavailable, the page uses the journal rate and `/metrics` reports `sortie_manager_scrape_up 0` for that machine. Planned work is in [docs/features.md](docs/features.md).
+Works with `sortie` 0.31.0 to 0.33.0 (`sortie run` schema with `dir`, `host`, `--ttl`, `--name`, `--label` and `--rendezvous`). Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`), so a sortie that moves those breaks the profile panels, not the rest. Live tok/s and gauntlet Prometheus series require a gauntlet exporter on loopback. If it is unavailable, the page uses the journal rate and `/metrics` reports `sortie_manager_scrape_up 0` for that machine. Planned work is in [docs/features.md](docs/features.md).
 
 ## Develop
 

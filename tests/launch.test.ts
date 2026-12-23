@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { chmodSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getuid } from "node:process";
 import { launchArgv } from "../src/launch.ts";
 import { parseSchema, type Schema } from "../src/sortie.ts";
 
@@ -12,6 +16,18 @@ test("a full spec becomes one argv element per value", () => {
   );
   expect(cwd).toBe(dir);
   expect(argv).toEqual(["run", "--backend=grok", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "k0s", "--labels", "a=b c"]);
+});
+
+test("a folder that cannot be entered is refused by name, not left to fail as sortie", () => {
+  if (getuid?.() === 0) {
+    console.error("SKIP launch folder without search permission: running as root (uid 0), every folder can be entered");
+    return;
+  }
+  const shut = mkdtempSync(join(tmpdir(), "sortie-launch-shut-"));
+  chmodSync(shut, 0o600);
+  expect(() => launchArgv({ dir: shut, backend: "grok", profile: "shell" }, schema)).toThrow(`dir cannot be checked: ${shut}: EACCES`);
+  chmodSync(shut, 0o100);
+  expect(launchArgv({ dir: shut, backend: "grok", profile: "shell" }, schema).cwd).toBe(shut);
 });
 
 test("unknown enum values, relative paths and cross-backend fields are refused", () => {
@@ -194,6 +210,9 @@ test("sortie 0.31 schema capabilities and run validation: name, labels, rendezvo
   expect(() => launchArgv({ dir, backend: "agy", profile: "gauntlet", rendezvous: "tailnet" }, s)).toThrow("grok backend");
   expect(() => launchArgv({ dir, backend: "agy", profile: "gauntlet", rendezvous: "boot" }, s)).toThrow("grok backend");
   expect(() => launchArgv({ dir, backend: "ssh", host: "box", profile: "gauntlet", rendezvous: "ntfy" }, s)).toThrow("cloud backends only");
+  // sortie 0.33 adds tailcat, its new default, on both cloud backends.
+  const s33 = { ...s, rendezvous: ["tailcat", ...(s.rendezvous ?? [])] };
+  expect(launchArgv({ dir, backend: "agy", profile: "gauntlet", rendezvous: "tailcat" }, s33).argv).toEqual(["run", "--backend=agy", "--rendezvous=tailcat", "gauntlet"]);
   expect(() => launchArgv({ dir, backend: "grok", profile: "docker", image: "alpine" }, s)).toThrow("script profiles only");
   for (const noArg of ["shell", "docker", "geekbench", "paseo", "ollama"]) {
     expect(() => launchArgv({ dir, backend: "grok", profile: noArg, args: ["--x"] }, s)).toThrow("takes no arguments");

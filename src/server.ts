@@ -157,7 +157,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean; refused?: { message: string; status: number } };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; inputFailed?: boolean; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -366,6 +366,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const historySubscriber = {};
   const provisioning = new Provisioning(4, undefined, now, cfg.jobId, ts, cfg.timers);
   const launchBudget = new LocalLaunchBudget(ts);
+  /** Ends a terminal that never ran with the reason. `held`: another run has the claim, so there is no exit
+   *  frame, which would make the page drop the submit key that keeps its retry from launching twice. */
+  const refuseTerm = (ws: ServerWebSocket<WSData>, message: string, close: number, held = false): void => {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    if (!held) {
+      ws.send(encoder.encode(message));
+      ws.send(JSON.stringify({ t: "exit", code: 2 }));
+    }
+    ws.close(close, truncateUtf8(message, CLOSE_REASON_MAX));
+  };
   const reserveLaunch = async (count: number) => {
     if (cfg.launchLimits?.maxMachines === undefined) return { release: () => {} };
     return launchBudget.reserve(count, cfg.launchLimits.maxMachines, async () => {
@@ -1200,7 +1210,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             return nomad(defined(cfg.nomad), job, action, new Set<string>(), ts, timers);
           };
           const done = await nomadActions.guarded(clientKey, actKey, actHash, runAction);
-          if (done.kind === "mismatch") return bad(clientKey ? "idempotency-key was already used with a different Nomad action" : "Nomad action already in progress for this job", 409);
+          if (done.kind === "mismatch") return bad(clientKey ? "a different Nomad action already used this idempotency-key" : "Nomad action already in progress for this job", 409);
           // A null outcome accepted nothing (no evaluation was registered or stopped):
           // free the key like every sibling caller, so the page's held key can retry
           // the submit instead of replaying the 404 for the whole window.
@@ -1352,7 +1362,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const pullKey = idempotencyKey(req.headers);
       const pullHash = `pull:${id}`;
       const pullRes = await fleetActions.guarded(pullKey, pullHash, pullHash, async () => sortieJSON(cfg, ["pull", "--", id], undefined, { logFailure: true, timeoutMs: PULL_TIMEOUT_MS }));
-      if (pullRes.kind === "mismatch") return bad(pullKey ? "idempotency-key was already used with a different pull" : "pull already in progress for this machine", 409);
+      if (pullRes.kind === "mismatch") return bad(pullKey ? "a different pull already used this idempotency-key" : "pull already in progress for this machine", 409);
       if (pullKey && !pullRes.value.ok) fleetActions.forget(pullKey, pullRes.value);
       lsBust();
       return fromSortie(pullRes.value);
@@ -1401,7 +1411,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const key = idempotencyKey(req.headers);
       const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "release", id, force: b.force === true })).digest("hex");
       const done = await fleetActions.guarded(key, `release:${id}:${hash}`, hash, runRelease);
-      if (done.kind === "mismatch") return bad("idempotency-key was already used with a different release", 409);
+      if (done.kind === "mismatch") return bad("a different release already used this idempotency-key", 409);
       // A failed rm may have done nothing (machine unreachable, refused): replaying that
       // failure for the whole window would strand the release, and the page holds this
       // key across retries, so the key frees itself here and the next submit re-runs rm.
@@ -1427,7 +1437,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const key = mode === "update" ? idempotencyKey(req.headers) : null;
       const hash = `components:${id}:${mode}`;
       const done = await componentUpdates.guarded(key, hash, hash, run);
-      if (done.kind === "mismatch") return bad(key ? "idempotency-key was already used with a different component update" : "conflicting component request already in flight", 409);
+      if (done.kind === "mismatch") return bad(key ? "a different component update already used this idempotency-key" : "conflicting component request already in flight", 409);
       if (key && mode === "update") {
         const ok = (JSON.parse(done.value) as { ok?: unknown }).ok === true;
         if (!ok) componentUpdates.forget(key, done.value);
@@ -1462,7 +1472,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       };
       const clientKillKey = idempotencyKey(req.headers);
       const done = await killActions.guarded(clientKillKey, killKey, killKey, killRun);
-      if (done.kind === "mismatch") return bad(clientKillKey ? "idempotency-key was already used with a different kill" : "kill already in progress for this process", 409);
+      if (done.kind === "mismatch") return bad(clientKillKey ? "a different kill already used this idempotency-key" : "kill already in progress for this process", 409);
       if (clientKillKey && !done.value.ok) killActions.forget(clientKillKey, done.value);
       return done.value.ok ? json({ ok: true }) : bad(done.value.message, 502);
     }
@@ -1472,7 +1482,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // archived between the two runs); a failed prune frees its key.
       const pruneKey = idempotencyKey(req.headers);
       const done = await fleetActions.guarded(pruneKey, "op:prune", "op:prune", async () => prunedOrError(await sortieJSON(cfg, ["prune", ...(schema.pruneYes ? ["--yes"] : [])], undefined, { logFailure: true })));
-      if (done.kind === "mismatch") return bad(pruneKey ? "idempotency-key was already used with a different prune" : "prune already in progress", 409);
+      if (done.kind === "mismatch") return bad(pruneKey ? "a different prune already used this idempotency-key" : "prune already in progress", 409);
       if (pruneKey && !done.value.ok) fleetActions.forget(pruneKey, done.value);
       lsBust();
       return fromSortie(done.value);
@@ -1611,7 +1621,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         else { admission.release(); hashClaim?.(); }
       } else { hashClaim?.(); if (job.kind === "budget") return bad(admission.message, admission.status); }
       if (job.kind !== "ok") {
-        if (job.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
+        if (job.kind === "mismatch") return bad("a different launch already used this idempotency-key", 409);
         logLine("warn", "provisioning refused", { rid, reason: "queue full" }, undefined, ts);
         return bad("Provisioning queue is full. Try again after queued work finishes or job history expires.", 429);
       }
@@ -1626,14 +1636,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const key = idempotencyKey(req.headers);
         const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "profile-put", name, script: typeof script === "string" ? script : null })).digest("hex");
         const done = await profileActions.guarded(key, `profile-put:${name}:${hash}`, hash, async () => JSON.stringify(await saveProfile(cfg.profilesDir, name, script, cfg.tmpName, ts)));
-        if (done.kind === "mismatch") return bad(key ? "idempotency-key was already used with a different profile save" : "profile save already in progress", 409);
+        if (done.kind === "mismatch") return bad(key ? "a different profile save already used this idempotency-key" : "profile save already in progress", 409);
         return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
       }
       if (m === "DELETE" && p.length === 2) {
         const key = idempotencyKey(req.headers);
         const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "profile-delete", name })).digest("hex");
         const done = await profileActions.guarded(key, `profile-delete:${name}:${hash}`, hash, async () => { await deleteProfile(cfg.profilesDir, name, ts); return JSON.stringify({ deleted: name }); });
-        if (done.kind === "mismatch") return bad(key ? "idempotency-key was already used with a different profile delete" : "profile delete already in progress", 409);
+        if (done.kind === "mismatch") return bad(key ? "a different profile delete already used this idempotency-key" : "profile delete already in progress", 409);
         return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
       }
     }
@@ -1916,6 +1926,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const id = url.searchParams.get("id") ?? "";
         const cols = dim(url.searchParams.get("cols"), DEFAULT_COLS);
         const rows = dim(url.searchParams.get("rows"), DEFAULT_ROWS);
+        // A browser hides the answer to a refused socket behind close code 1006, so a terminal is let in to be told why (`refuseTerm`).
+        // `upgrade` leaves a plain request alone: that gets the answer itself.
+        const refuse = (message: string, status = 400): Response | undefined => {
+          const answer = finish(bad(message, status));
+          return srv.upgrade(req, { data: { kind: "term", argv: [], cols, rows, keepOnClose: false, refused: { message: redact(message), status } } }) ? undefined : answer;
+        };
         let data: WSData;
         if (url.pathname === "/ws/stats") {
           if (!SESSION_ID.test(id)) return finish(bad("invalid session id"));
@@ -1934,11 +1950,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // (`MAX_HEAD_BYTES` bounds the encoded URL).
           let spec: { argv: string[]; cwd: string };
           const specText = url.searchParams.get("spec") ?? "null";
-          if (utf8ByteLengthCapped(specText, MAX_BODY_BYTES) > MAX_BODY_BYTES) return finish(bad("launch spec too large", 413));
+          if (utf8ByteLengthCapped(specText, MAX_BODY_BYTES) > MAX_BODY_BYTES) return refuse("launch spec too large", 413);
           try {
             spec = launchArgv(JSON.parse(specText) as unknown, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds, terminal: true });
           } catch (e) {
-            return finish(bad(e instanceof LaunchError ? e.message : "launch spec is not JSON"));
+            return refuse(e instanceof LaunchError ? e.message : "launch spec is not JSON");
           }
           // Always detached: closing the tab must not interrupt `run`/`up`, which would roll the launch back.
           // argv[0] is the command and options precede the profile in both forms, so --detach goes second.
@@ -1947,16 +1963,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const launchScopeKey = `launch:${hash}`;
           // Claim the hash synchronously before the reserveLaunch await, so a concurrent HTTP provisioning submit cannot slip past the in-flight job check during it (the HTTP peer claims the same hash the same way). Held until exit via provisionSlot below.
           const hashClaim = provisioning.claimHash(hash);
-          if (!hashClaim) return finish(bad("launch already in progress", 409));
+          if (!hashClaim) return refuse("launch already in progress", 409);
           let admission: Awaited<ReturnType<typeof reserveLaunch>>;
           try { admission = await reserveLaunch(1); } catch (e) { hashClaim(); throw e; }
-          if (!("release" in admission)) { hashClaim(); return finish(bad(admission.message, admission.status)); }
+          if (!("release" in admission)) { hashClaim(); return refuse(admission.message, admission.status); }
           const slot = provisioning.terminalSlot();
           if (!slot) {
             admission.release();
             hashClaim();
             logLine("warn", "provisioning refused", { rid, route, reason: "terminal slot full" }, undefined, ts);
-            return finish(bad("Provisioning is at capacity. Submit a detached launch to the queue.", 429));
+            return refuse("Provisioning is at capacity. Submit a detached launch to the queue.", 429);
           }
           // Idempotent here as well as in `terminalSlot`: open, close and the exited path
           // each call this for one terminal, and both halves (budget reservation and
@@ -1980,14 +1996,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const c = wsLaunches.claimScoped(wsKey, launchScopeKey, hash);
           if (c.verdict !== "claimed") {
             provisionSlot();
-            return finish(bad(c.verdict === "mismatch" ? "idempotency-key was already used with a different launch" : "launch already in progress or completed under this idempotency-key", 409));
+            return refuse(c.verdict === "mismatch" ? "a different launch already used this idempotency-key" : "launch already in progress or completed under this idempotency-key", 409);
           }
           data = { kind: "term", argv, cwd: spec.cwd, cols, rows, provisionSlot, keepOnClose: true, ...(wsKey ? { idempotencyKey: wsKey } : {}), launchScopeKey, claimToken: c.token };
         } else if (url.pathname === "/ws/term") {
-          if (!SESSION_ID.test(id)) return finish(bad("invalid session id"));
+          if (!SESSION_ID.test(id)) return refuse("invalid session id");
           const kind = url.searchParams.get("kind") ?? "";
           const argv = termArgv(kind, id, url.searchParams.get("mode"));
-          if (!argv) return finish(bad("unknown terminal kind"));
+          if (!argv) return refuse("unknown terminal kind");
           // A components update installs binaries; an overlapping one (double-click, HTTP +
           // terminal, two tabs) would race the same renames. Claim it until the terminal
           // exits: a duplicate is refused, a later deliberate update runs again.
@@ -1997,7 +2013,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // seeded into the same ledger, so a keyed HTTP retry replays a terminal run too.
           const componentsKey = kind === "components" && url.searchParams.get("mode") !== "check" ? validIdempotencyKey(url.searchParams.get("idem")) : null;
           const cc = coalesceKey ? componentUpdates.claimScoped(componentsKey, coalesceKey, coalesceKey) : undefined;
-          if (cc?.verdict === "hit" || cc?.verdict === "mismatch") return finish(bad("component update already in progress for this machine", 409));
+          if (cc?.verdict === "hit" || cc?.verdict === "mismatch") return refuse("component update already in progress for this machine", 409);
           // A replay claims nothing, so it names no keys: a release without a token is
           // unconditional and would free a running update's claim and this key's own replay.
           const claim = cc?.verdict === "claimed" ? { coalesceKey, coalesceToken: cc.token, ...(componentsKey ? { componentsKey } : {}) } : {};
@@ -2284,6 +2300,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           })();
           return;
         }
+        if (d.refused) return refuseTerm(ws, d.refused.message, 1008, d.refused.status === 409);
         if (!streamSlot()) {
           reg.streamRefused("terminal");
           d.provisionSlot?.();
@@ -2292,11 +2309,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
           logLine("warn", "terminal stream refused: streaming cap reached", { ...ridField(), argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ t: "exit", code: -1 }));
-            ws.close(1011, "too many live streams");
-          }
-          return;
+          return refuseTerm(ws, "too many live streams", 1011);
         }
         // A keyed components retry whose outcome already settled replays it as the
         // exit frame instead of spawning a second install; the claim twins were never
@@ -2848,11 +2861,10 @@ async function main() {
   // Graceful shutdown: SIGTERM/SIGINT from systemd/launchd/Ctrl-C must
   // not orphan detached streaming groups. Bun's default SIGTERM exit leaves
   // collector/terminal/desktop children running. Stop collectors and the
-  // listener, then exit; a second signal forces exit.
-  let shuttingDown = false;
+  // listener, then exit. `on`, not `once`: Ctrl-C under `sortie manager` arrives
+  // twice (terminal and sortie), and without a listener the second one would end
+  // this process in the middle of the cleanup.
   const onSignal = (sig: string) => {
-    if (shuttingDown) process.exit(1);
-    shuttingDown = true;
     logLine("info", "shutdown signal", { signal: sig }, undefined, ts);
     try {
       server.stopAll();
@@ -2866,9 +2878,8 @@ async function main() {
     }
     process.exit(0);
   };
-  process.once("SIGTERM", () => onSignal("SIGTERM"));
-  process.once("SIGINT", () => onSignal("SIGINT"));
-  // The login link stays a bare (non-JSON) stderr line: it is the operator's entry point, not a log record.
+  process.on("SIGTERM", () => onSignal("SIGTERM"));
+  process.on("SIGINT", () => onSignal("SIGINT"));
   // The ready line carries the full effective config (tokens excluded) so a misconfigured
   // start (wrong sortie, unexpected profiles dir, a budget/history/Nomad setting the
   // operator believes is on but a stray .env left off) is visible in the log, not
@@ -2876,12 +2887,9 @@ async function main() {
   // Absent optionals log explicitly (null/false), never by omission: logLine folds a
   // missing field away, so an absent key would read the same as a field never added.
   logLine("info", "ready", readyFields(cfg, server.port ?? cfg.port, schema), undefined, ts);
-  // The one stderr line that carries the bearer token: stdout keeps it mergeable with
-  // shell history / `script` captures, stderr is where a supervisor's journald capture
-  // already lands (and where the redacted `ready` line above goes) — the token still
-  // exists only in this line, never in a log field. stderr is this program's only
-  // diagnostic channel; stdout stays the clean channel nothing else writes to.
-  process.stderr.write(`open http://${BIND_HOST}:${server.port}/login#${token}\n`);
+  // `sortie manager` reads this line, as spelled here, from stdout and opens the link. The token is
+  // in no other output: the logs on stderr can be kept or shared.
+  cliWrite(1, `open http://${BIND_HOST}:${server.port}/login#${token}\n`);
 }
 
 if (import.meta.main) await main();
