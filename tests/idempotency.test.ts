@@ -565,8 +565,8 @@ test("/ws/launch frees the key of a launch that sortie refused, so a page that l
   rmSync(countFile, { force: true });
   const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
   try {
-    // 1 to 127 is sortie's own answer; 143 is a client killed by a signal, which may have started the machine.
-    for (const [i, [code, retry]] of ([[1, ""], [127, ""], [143, "launch already in progress or completed under this idempotency-key"]] as const).entries()) {
+    // 1 to 127 and 130 (Ctrl-C) are sortie's own answer; 143 is a client killed by a signal, which may have started the machine.
+    for (const [i, [code, retry]] of ([[1, ""], [127, ""], [130, ""], [143, "launch already in progress or completed under this idempotency-key"]] as const).entries()) {
       writeFileSync(launchExitFile, String(code));
       expect(await refusal(`/ws/launch?spec=${spec}&idem=ws-exit-${code}`)).toBe("");
       await launchesEnded(2 * i + 1);

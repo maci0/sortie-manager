@@ -2513,9 +2513,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // Refreshing the pair re-stamps the client key (the retained window) and the
             // hash guard in one stamp; the guard's twin entry is then freed so a later
             // deliberate relaunch runs again while the keyed retry still replays as a hit.
-            // An exit of 1 to 127 is sortie's own answer that nothing stands: a page that lost
-            // its socket still holds this key, and its next Launch must run.
-            if (d.idempotencyKey && code > 0 && code < 128) wsLaunches.release(d.idempotencyKey, d.claimToken);
+            // An exit of 1 to 127, or 130 after Ctrl-C, is sortie's own answer that the launch
+            // failed: the page may still hold this key, and its next Launch must run.
+            if (d.idempotencyKey && (code > 0 && code < 128 || code === 130)) wsLaunches.release(d.idempotencyKey, d.claimToken);
             else if (d.idempotencyKey) wsLaunches.refresh(d.idempotencyKey, d.claimToken);
             if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
             if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
