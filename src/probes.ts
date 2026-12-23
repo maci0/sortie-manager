@@ -170,8 +170,7 @@ export type Card =
   | { kind: "progress"; title: string; done: number; total: number; label: string };
 
 type NomadSelf = {
-  member?: { Name?: unknown; Status?: unknown };
-  config?: { Datacenter?: unknown; Client?: { NodeClass?: unknown } };
+  config?: { NodeName?: unknown; Datacenter?: unknown; Client?: { NodeClass?: unknown } };
   stats?: { client?: Record<string, unknown> };
 };
 
@@ -204,7 +203,8 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
       kind: "kv",
       title: "Nomad client",
       rows: [
-        ["Node", s(a.member?.Name)],
+        // `member` is for servers and empty on a client; NodeName is empty unless NODE_NAME set it.
+        ["Node", s(a.config?.NodeName || c.node_id)],
         ["Datacenter", s(a.config?.Datacenter)],
         ["Node class", s(a.config?.Client?.NodeClass)],
         ["Known servers", s(c.known_servers)],

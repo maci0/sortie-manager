@@ -48,10 +48,11 @@ test("blender progress comes from the frame range and the last Fra: line", () =>
 });
 
 test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
-  const agent = JSON.stringify({ member: { Name: "vm-1" }, config: { Datacenter: "dc1", Client: { NodeClass: "" } }, stats: { client: { known_servers: "10.0.0.1:4647", num_allocations: "3" } } });
-  const cards = parseProbe("nomad", `@@health\n{"client":{"ok":true}}\n@@agent\n${agent}\n@@exit\n@@result\n@@runlog\n@@end\n`);
-  const client = cards.find((c) => c.title === "Nomad client");
-  expect(client).toEqual({
+  // What a Nomad 2.1.1 client answers: `member` describes servers, so its name is empty here.
+  const agent = (NodeName: string) => JSON.stringify({ member: { Name: "", Status: "none" }, config: { NodeName, Datacenter: "dc1", Client: { NodeClass: "" } }, stats: { client: { node_id: "4c9c3d92-a5a2-27ff-f3c1-17bce1153ed6", known_servers: "10.0.0.1:4647", num_allocations: "3" } } });
+  const client = (name: string) => parseProbe("nomad", `@@health\n{"client":{"ok":true}}\n@@agent\n${agent(name)}\n@@exit\n@@result\n@@runlog\n@@end\n`).find((c) => c.title === "Nomad client");
+  expect(client("")).toMatchObject({ rows: expect.arrayContaining([["Node", "4c9c3d92-a5a2-27ff-f3c1-17bce1153ed6"]]) });
+  expect(client("vm-1")).toEqual({
     kind: "kv",
     title: "Nomad client",
     rows: [["Node", "vm-1"], ["Datacenter", "dc1"], ["Node class", "n/a"], ["Known servers", "10.0.0.1:4647"], ["Allocations", "3"], ["Last heartbeat", "n/a"]],
@@ -520,7 +521,7 @@ test("nested JSON lone surrogates cannot reach a card field", () => {
   expect(JSON.stringify(result)).toContain("a\uFFFDb");
   expect(hasLoneSurrogate(JSON.stringify(result))).toBe(false);
   expect(result).toEqual([{ kind: "kv", title: "Result", rows: [["k\uFFFDx", "a\uFFFDb"], ["n", "2"]] }]);
-  const nomad = parseProbe("nomad", '@@agent\n{"member":{"Name":"a\\ud800b"}}\n@@end\n');
+  const nomad = parseProbe("nomad", '@@agent\n{"config":{"NodeName":"a\\ud800b"}}\n@@end\n');
   expect(JSON.stringify(nomad)).toContain("a\uFFFDb");
   expect(hasLoneSurrogate(JSON.stringify(nomad))).toBe(false);
   const ts = parseProbe("k0s", '@@tailscale\n{"Peer":{"p":{"HostName":"a\\ud800b","Online":true,"CurAddr":"c\\udc00d"}}}\n@@end\n');
@@ -537,7 +538,7 @@ test("JSON-escaped credential shapes are redacted after parse, not only as line 
   // are redacted again on their parsed values.
   expect(parseProbe("bench", '@@result\n{"note":"Bearer\\u0020USECRETVALUE1"}\n@@end\n'))
     .toEqual([{ kind: "kv", title: "Result", rows: [["note", "Bearer [redacted]"]] }]);
-  const nomad = parseProbe("nomad", '@@agent\n{"member":{"Name":"Bearer\\u0020NSECRETVALUE1"}}\n@@end\n');
+  const nomad = parseProbe("nomad", '@@agent\n{"config":{"NodeName":"Bearer\\u0020NSECRETVALUE1"}}\n@@end\n');
   expect(JSON.stringify(nomad)).not.toContain("NSECRETVALUE1");
   expect(nomad).toContainEqual({ kind: "kv", title: "Nomad client", rows: [["Node", "Bearer [redacted]"], ["Datacenter", "n/a"], ["Node class", "n/a"], ["Known servers", "n/a"], ["Allocations", "n/a"], ["Last heartbeat", "n/a"]] });
   const ts = parseProbe("k0s", '@@tailscale\n{"Peer":{"p":{"HostName":"Bearer\\u0020TSECRETVALUE1","CurAddr":""}}}\n@@end\n');
@@ -623,7 +624,7 @@ const cardOf = (cards: ReturnType<typeof parseProbe>, title: string) => cards.fi
 test("answers and logs without a final newline keep the next section and the frame end", async () => {
   // The kubelet answers a bare `ok` and Nomad compact JSON, neither newline-terminated, and a
   // running job can leave run.log mid-line: `echo @@next` then landed on the end of that line.
-  const curl = 'for a; do u=$a; done; case "$u" in *10248*) printf ok;; *health*) printf \'{"client":{"ok":true}}\';; *) printf \'{"member":{"Name":"vm-1"}}\';; esac';
+  const curl = 'for a; do u=$a; done; case "$u" in *10248*) printf ok;; *health*) printf \'{"client":{"ok":true}}\';; *) printf \'{"config":{"NodeName":"vm-1"}}\';; esac';
   const files = { "run.log": "step 1\nstep 2: 42%" };
   const log = { kind: "lines", title: "Run log", lines: ["step 1", "step 2: 42%"] };
   const k0s = await runProbe("k0s", { bin: { curl }, files });
@@ -643,7 +644,7 @@ test("a Nomad worker with TLS is asked over HTTPS with its own certificate and t
     'case "$args" in *abc-123*) echo "token on argv";; esac',
     'case "$args" in *"--cacert $HOME/.sortie/"*"/ca.pem --cert $HOME/"*"/cert.pem --key $HOME/"*"/key.pem https://127.0.0.1:4646/"*) ;; *) echo "curl: (22) The requested URL returned error: 400" >&2; exit 22;; esac',
     'case "$args" in *health*) printf \'{"client":{"ok":true}}\'; exit;; esac',
-    'if [ "$conf" = \'header = "X-Nomad-Token: abc-123"\' ]; then printf \'{"member":{"Name":"vm-1"}}\'; else echo "curl: (22) The requested URL returned error: 403" >&2; exit 22; fi',
+    'if [ "$conf" = \'header = "X-Nomad-Token: abc-123"\' ]; then printf \'{"config":{"NodeName":"vm-1"}}\'; else echo "curl: (22) The requested URL returned error: 403" >&2; exit 22; fi',
   ].join("\n");
   const tls = { "nomad-tls/ca.pem": "", "nomad-tls/cert.pem": "", "nomad-tls/key.pem": "" };
   const withToken = await runProbe("nomad", { bin: { curl }, files: { ...tls, "nomad-tls/token": "abc-123" } });
@@ -668,7 +669,7 @@ test("remote JSON is parsed before it is redacted, so credential-named fields ca
   expect(cardOf(parseProbe("k0s", `@@tailscale\n${status}\n@@end\n`), "Tailscale paths")).toEqual({
     kind: "kv", title: "Tailscale paths", rows: [["worker", "direct 198.51.100.7:41641"]], paths: ["Direct"],
   });
-  const agent = JSON.stringify({ config: { ACL: { ReplicationToken: "", TokenTTL: 30000000000 }, Datacenter: "dc1", Client: { NodeClass: "gpu" } }, member: { Name: "vm-1" }, stats: { client: { num_allocations: "3" } } });
+  const agent = JSON.stringify({ config: { NodeName: "vm-1", ACL: { ReplicationToken: "", TokenTTL: 30000000000 }, Datacenter: "dc1", Client: { NodeClass: "gpu" } }, stats: { client: { num_allocations: "3" } } });
   expect(cardOf(parseProbe("nomad", `@@agent\n${agent}\n@@end\n`), "Nomad client")).toMatchObject({
     kind: "kv", rows: [["Node", "vm-1"], ["Datacenter", "dc1"], ["Node class", "gpu"], ["Known servers", "n/a"], ["Allocations", "3"], ["Last heartbeat", "n/a"]],
   });

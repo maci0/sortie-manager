@@ -147,7 +147,7 @@ function randomJson(rand: () => number, depth = 0): unknown {
   if (depth > 2 || rand() < 0.5) return pick(rand, PROBE_JSON_VALUES);
   if (rand() < 0.5) return Array.from({ length: Math.floor(rand() * 4) }, () => randomJson(rand, depth + 1));
   const o: Record<string, unknown> = {};
-  for (const k of ["Peer", "member", "config", "stats", "client", "Client", "a", "__proto__", "HostName", "Name", "Relay", "CurAddr", "PeerRelay", "Online", "Active", "Datacenter", "NodeClass", "known_servers"]) {
+  for (const k of ["Peer", "config", "stats", "client", "Client", "a", "__proto__", "HostName", "Name", "Relay", "CurAddr", "PeerRelay", "Online", "Active", "Datacenter", "NodeClass", "NodeName", "node_id", "known_servers"]) {
     if (rand() < 0.35) o[k] = randomJson(rand, depth + 1);
   }
   return o;
