@@ -125,6 +125,8 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   r.domElement.setAttribute("aria-hidden", "true");
   r.domElement.setAttribute("focusable", "false");
   r.domElement.tabIndex = -1;
+  // Forced colors do not reach a canvas: the names over it keep the same palette.
+  canvasHost.style.setProperty("forced-color-adjust", "none");
   canvasHost.prepend(r.domElement);
   const backend = r.backend as { isWebGPUBackend?: boolean; isWebGLBackend?: boolean };
   const name = backend.isWebGPUBackend === true ? "WebGPU" : backend.isWebGLBackend === true ? "WebGL2" : "GPU";

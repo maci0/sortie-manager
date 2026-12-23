@@ -1022,6 +1022,20 @@ async function withMaps(ctx: unknown, body: (gpu: TopologyView, plain: TopologyV
 /** 120 machines on `count` SSH hosts. */
 const onHosts = (count: number): Graph => ({ ...packed(null), machines: packed(null).machines.map((m, i) => ({ ...m, backend: `ssh host-${i % count}` })) });
 
+test("every renderer keeps the cockpit palette around its canvas in forced colors", async () => {
+  // A canvas keeps its own colors there. The plate behind it turned white under a light contrast theme, with near-white names on it.
+  await withMaps(null, async (_, __, ___, ____, host) => {
+    const set: string[] = [];
+    Object.assign(host.style, { setProperty: (name: string, value: string) => set.push(`${name}: ${value}`) });
+    for (const make of [() => new PotatoTopology(host), () => new PotatoScope(host), () => createGpuTopology(host, () => {}), () => createGpuScope(host, () => {})]) {
+      set.length = 0;
+      const view = await make();
+      expect(set).toContain("forced-color-adjust: none");
+      await view.dispose();
+    }
+  });
+});
+
 test("the GPU map keeps a figure whole after a right-to-left name", async () => {
   await withMaps(null, (gpu, _, made) => {
     gpu.render({ machines: [{ id: "a", label: "\u05e9\u05dc\u05d5\u05dd", detail: "13 tok/s", lamp: "running", backend: "grok" }], selected: null, activity: null });

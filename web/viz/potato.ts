@@ -9,6 +9,9 @@ function plate(ctx: CanvasRenderingContext2D, x: number, y: number, half: number
   ctx.rect(x - half, y - half, half * 2, half * 2);
 }
 
+/** Forced colors do not reach a canvas: the plate behind it and the names over it keep the same palette. */
+const keepPalette = (host: HTMLElement) => host.style.setProperty("forced-color-adjust", "none");
+
 /** Half-extent of a lone-sample plate. */
 const SAMPLE_HALF_PX = 2.5;
 /** Gap between a lone-sample plate and the plot edges, so the frame's rounded corner does not cut the plate. */
@@ -47,6 +50,7 @@ export class PotatoTopology implements TopologyView {
   private focused: string | null = null;
 
   constructor(host: HTMLElement) {
+    keepPalette(host);
     host.append(this.canvas);
     this.ro = new ResizeObserver(() => this.graph && this.render(this.graph));
     this.ro.observe(host);
@@ -182,6 +186,7 @@ export class PotatoScope implements ScopeView {
   private last: { charts: Chart[]; rows: HTMLElement[] } | null = null;
 
   constructor(host: HTMLElement) {
+    keepPalette(host);
     host.prepend(this.canvas);
     this.ro = new ResizeObserver(() => {
       if (this.last) this.render(this.last.charts, this.last.rows);
