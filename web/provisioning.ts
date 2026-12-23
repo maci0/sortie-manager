@@ -44,18 +44,24 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
   status.after(retry);
   const errText = (e: unknown) => dropPeriod(e instanceof Error && e.message ? e.message : String(e));
 
-  async function refresh() {
+  // Rewriting the same text every second makes a screen reader repeat the live region.
+  function say(text: string, bad: boolean) {
+    status.classList.toggle("bad", bad);
+    if (status.textContent !== text) status.textContent = text;
+  }
+  /** Focus fell to the page behind: a control that held it was disabled, hidden or replaced. */
+  const lostFocus = () => !dialog.contains(document.activeElement);
+  const closeBtn = defined(dialog.querySelector<HTMLButtonElement>("form button"));
+
+  // A quiet refresh keeps the line on screen until its answer. The user's own open or retry says it is reading.
+  async function refresh(quiet = false) {
     // Background ticks while the tab is hidden fetch nothing; the visibility
     // listener below refreshes at once on return. The open handler's own
     // refresh is unaffected (the dialog is open and the tab visible then).
     if (document.hidden) return;
+    if (!quiet) say("Reading provisioning jobs…", false);
     if (pending) return;
     pending = true;
-    retry.hidden = true;
-    if (!rendered) {
-      status.classList.remove("bad");
-      status.textContent = "Reading provisioning jobs…";
-    }
     try {
       const { jobs } = await api<{ jobs: Job[] }>("provisioning");
       if (!dialog.open) return;
@@ -65,8 +71,9 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
         changed();
       }
       const snapshot = JSON.stringify(jobs);
-      status.classList.toggle("bad", noticeBad);
-      status.textContent = notice || (jobs.length ? "" : "No provisioning jobs. Launch machines to fill the queue.");
+      say(notice || (jobs.length ? "" : "No provisioning jobs. Launch machines to fill the queue."), noticeBad);
+      if (document.activeElement === retry) closeBtn.focus({ preventScroll: true });
+      retry.hidden = true;
       if (snapshot === rendered) return;
       rendered = snapshot;
       const focused = (document.activeElement as HTMLElement | null)?.dataset.cancel;
@@ -103,16 +110,15 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
         }
         return li;
       }));
-      if (focused) (list.querySelector<HTMLButtonElement>(`[data-cancel="${CSS.escape(focused)}"]`) ?? dialog.querySelector("form button"))?.focus();
+      if (focused) (list.querySelector<HTMLButtonElement>(`[data-cancel="${CSS.escape(focused)}"]`) ?? closeBtn).focus();
     } catch (error) {
       if (dialog.open) {
-        status.classList.add("bad");
-        status.textContent = `Could not load provisioning jobs: ${errText(error)}. Press Retry loading jobs to try again.`;
+        say(`Could not load provisioning jobs: ${errText(error)}. Press Retry loading jobs to try again.`, true);
         retry.hidden = false;
         // Focus the retry only while focus sits on the dialog's own chrome: stealing
         // it from the page behind (closed-dialog race) or a queue button would strand
         // the keyboard user mid-task. The list itself stays visible for reading.
-        if (!dialog.contains(document.activeElement) || document.activeElement === status) retry.focus({ preventScroll: true });
+        if (lostFocus() || document.activeElement === status) retry.focus({ preventScroll: true });
       }
     } finally {
       pending = false;
@@ -138,7 +144,8 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
       // "0 queued" either way): the user who pressed cancel hears that it landed.
       notice = "Cancelled queued copies. Any copy already running can still provision a machine.";
       status.textContent = notice;
-      await refresh();
+      await refresh(true);
+      if (lostFocus()) closeBtn.focus({ preventScroll: true });
     } catch (error) {
       notice = `Could not cancel queued copies: ${errText(error)}. Press Cancel queued copies to try again.`;
       noticeBad = true;
@@ -147,6 +154,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
       button.disabled = false;
       button.removeAttribute("aria-busy");
       button.textContent = "Cancel queued copies";
+      if (lostFocus()) button.focus({ preventScroll: true });
     }
   });
   dialog.addEventListener("close", () => {
@@ -162,11 +170,11 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
     rendered = "";
     notice = "";
   });
-  const onVisible = () => { if (!document.hidden && dialog.open) void refresh(); };
+  const onVisible = () => { if (!document.hidden && dialog.open) void refresh(true); };
   return (opener?: HTMLElement | null) => {
     showDialogRestoringFocus(dialog, opener);
     document.addEventListener("visibilitychange", onVisible);
-    if (stopPoll === undefined) stopPoll = everyMs(timers, () => { if (!document.hidden) void refresh(); }, 1_000);
+    if (stopPoll === undefined) stopPoll = everyMs(timers, () => { if (!document.hidden) void refresh(true); }, 1_000);
     void refresh();
   };
 }

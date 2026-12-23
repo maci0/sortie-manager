@@ -138,6 +138,7 @@ export class FakeElement {
 
   // Form state
   get options(): FakeElement[] { return this.querySelectorAll("option"); }
+  get selectedOptions(): FakeElement[] { return this.options.filter((o) => o.chosen); }
   get length(): number { return this.options.length; }
   get selected(): boolean { return this.chosen; }
   set selected(on: boolean) { this.chosen = on; }

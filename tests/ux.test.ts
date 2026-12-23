@@ -212,7 +212,7 @@ test("provisioning names its loading state and never shows a bare Error:", () =>
   expect(prov).toContain("No provisioning jobs. Launch machines to fill the queue.");
   // The 1 s poll skips hidden tabs at the timer site like the fleet polls: waking
   // every second only to hit refresh()'s own hidden guard is main-thread waste.
-  expect(prov).toContain('everyMs(timers, () => { if (!document.hidden) void refresh(); }, 1_000)');
+  expect(prov).toContain('everyMs(timers, () => { if (!document.hidden) void refresh(true); }, 1_000)');
   // No bare stock "Loading…" left in any status region: each names what it reads.
   for (const src of [artifacts, ops, nomad]) expect(src).not.toContain('"Loading…"');
 });
@@ -546,7 +546,7 @@ test("error text drops one final period and keeps an ellipsis", () => {
 });
 
 test("dialog failures use the bad tone and the footer comes last", () => {
-  for (const source of [nomad, prov, ops, artifacts, readFileSync("web/resources.ts", "utf8")]) {
+  for (const source of [nomad, ops, artifacts, readFileSync("web/resources.ts", "utf8")]) {
     expect(source).toMatch(/[sS]tatus\.classList\.add\("bad"\);\s+\w*[sS]tatus\.textContent = (notice \? )?`/);
     expect(source).toMatch(/[sS]tatus\.classList\.remove\("bad"\)/);
   }
@@ -611,7 +611,7 @@ test("provisioning cancel, Nomad submit and a failed artifact listing name their
   // vanished before the retry could be read. The outcome is remembered (`notice`)
   // and the pressed button itself shows Cancelling…
   expect(prov).toContain('let notice = "";');
-  expect(prov).toContain("status.textContent = notice || (jobs.length");
+  expect(prov).toContain("say(notice || (jobs.length");
   expect(prov).toContain('button.textContent = "Cancelling…"');
   expect(prov).toContain('notice = "Cancelled queued copies.');
   expect(prov).toContain("Press Cancel queued copies to try again");

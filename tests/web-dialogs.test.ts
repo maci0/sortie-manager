@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mountNomad } from "../web/nomad.ts";
+import { provisioningPanel } from "../web/provisioning.ts";
 import { FakeElement, held, installDom, settle } from "./fixtures/fake-dom.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
@@ -172,4 +173,90 @@ test("a Nomad snapshot held back for the task select is dropped once the list fa
   dom.get("nomad-task").focus();
   dom.get("nomad-stream").focus();
   expect(text("nomad-rows")).toContain("third");
+});
+
+/** An `api` whose calls are answered by hand, newest last. */
+function heldApi() {
+  const calls: Call[] = [];
+  const api = <T>(path: string, init?: RequestInit) => {
+    const answer = held<unknown>();
+    calls.push({ path, method: init?.method ?? "GET", answer });
+    return answer.promise as Promise<T>;
+  };
+  const last = () => calls.at(-1) as Call;
+  return {
+    calls, api,
+    async answer(v: unknown, call = last()) { call.answer.resolve(v); await settle(); },
+    async fail(message: string, call = last()) { call.answer.reject(new Error(message)); await settle(); },
+  };
+}
+
+function provisioning() {
+  const net = heldApi();
+  const timers = fakeTimers();
+  const open = provisioningPanel(net.api, () => {}, timers);
+  const dialog = dom.get("provisioning");
+  const status = dialog.querySelector("[role=status]") as FakeElement;
+  const writes: string[] = [];
+  open();
+  return {
+    net, dialog, status, writes,
+    retry: dialog.querySelector(".mini") as FakeElement,
+    async tick() { timers.advance(1000); await settle(); },
+    /** Records every write to the live region from here on. */
+    watch() {
+      const set = status.replaceChildren.bind(status);
+      status.replaceChildren = (...kids) => { writes.push(kids.join("")); set(...kids); };
+    },
+  };
+}
+
+test("the provisioning poll writes its live region only when the text changes", async () => {
+  const p = provisioning();
+  await p.net.answer({ jobs: [] });
+  p.watch();
+  for (let i = 0; i < 3; i++) { await p.tick(); await p.net.answer({ jobs: [] }); }
+  expect(p.writes).toEqual([]);
+  p.dialog.close();
+});
+
+test("a dead provisioning endpoint is announced once and keeps its retry button and focus", async () => {
+  const p = provisioning();
+  expect(p.status.textContent).toBe("Reading provisioning jobs…");
+  await p.net.fail("HTTP 502");
+  expect(p.status.textContent).toBe("Could not load provisioning jobs: HTTP 502. Press Retry loading jobs to try again.");
+  expect(p.status.classList.contains("bad")).toBe(true);
+  p.retry.focus();
+  p.watch();
+  for (let i = 0; i < 3; i++) {
+    await p.tick();
+    expect(p.retry.hidden).toBe(false);
+    await p.net.fail("HTTP 502");
+  }
+  expect(p.writes).toEqual([]);
+  expect(dom.document.activeElement).toBe(p.retry);
+  // Pressing the button answers at once, and a good answer leaves focus in the dialog.
+  p.retry.click();
+  expect(p.status.textContent).toBe("Reading provisioning jobs…");
+  await p.net.answer({ jobs: [] });
+  expect(p.retry.hidden).toBe(true);
+  expect(p.dialog.contains(dom.document.activeElement)).toBe(true);
+  p.dialog.close();
+});
+
+test("cancelling queued copies keeps keyboard focus in the dialog, whether it lands or fails", async () => {
+  const p = provisioning();
+  const jobs = (state: string) => ({ jobs: [{ id: "j1", copies: [{ state }] }] });
+  const cancel = () => p.dialog.querySelector("[data-cancel]") as FakeElement;
+  await p.net.answer(jobs("queued"));
+  cancel().focus();
+  cancel().click();
+  await p.net.fail("HTTP 502");
+  expect(p.status.textContent).toContain("Could not cancel queued copies: HTTP 502.");
+  expect(dom.document.activeElement).toBe(cancel());
+  cancel().click();
+  await p.net.answer({ id: "j1" });
+  await p.net.answer(jobs("cancelled"));
+  expect(p.dialog.contains(dom.document.activeElement)).toBe(true);
+  p.dialog.close();
 });
