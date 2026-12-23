@@ -2305,18 +2305,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const termSend = (bytes: Uint8Array) => {
           if (ws.readyState !== WebSocket.OPEN) return;
           try {
-            // Backpressure like the desktop path: sendBinary returns -1 once its
-            // buffer is full (the frame is dropped, not queued). Ignoring that
-            // silently discards PTY output for as long as a slow reader stalls, so
-            // pause the socket and let `drain` resume it once the buffer empties —
-            // and arm the stall bound (`termStall`, `TERM_STALL_MS`): a reader that
-            // never drains would otherwise pin the slot, the process group and its
-            // fds for the socket's life. The timer kills the group; the exited
-            // path then frees the slot and closes the socket.
+            // -1: the page is behind and the frame is queued (past 16 MiB Bun drops
+            // frames). Never pause the socket here, unlike the desktop path: that stops
+            // its input, not the PTY, so Ctrl-C could not end the output. Arm the stall
+            // bound (`termStall`, `TERM_STALL_MS`): a reader that never drains would
+            // otherwise pin the slot, the process group and its fds for the socket's
+            // life. The timer kills the group; the exited path then frees the slot and
+            // closes the socket.
             if (ws.sendBinary(bytes) < 0) {
-              termStall(d, () => ws.pause(), () => {
+              termStall(d, () => {}, () => {
                 logLine("warn", "terminal socket stalled, ending stream", { ...ridField(), ...(d.id ? { id: d.id } : {}), argv0: d.argv[0] ?? null }, undefined, ts);
-                try { ws.resume(); } catch { /* already closing */ }
                 if (d.proc) killGroup(d.proc);
                 if (ws.readyState === WebSocket.OPEN) ws.close(1011, "terminal reader stalled");
               }, TERM_STALL_MS, timers);
@@ -2603,14 +2601,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
       },
       drain(ws) {
-        // Backpressured sends resume here: desktop reads parked in `wsDesktopSend`,
-        // and a terminal paused when its PTY send buffer filled. Stats never pauses.
+        // Desktop reads parked in `wsDesktopSend` resume here.
         const d = ws.data;
         if (d.kind === "desktop") for (const finish of [...(d.resumeDesktop ?? [])]) finish();
         else if (d.kind === "term") {
           // The buffer drained: a live reader again, so the stall bound resets.
           clearTermStall(d, timers);
-          ws.resume();
         }
       },
     },

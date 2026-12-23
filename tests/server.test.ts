@@ -2000,6 +2000,40 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
   }
 }, 15_000);
 
+test("a page that fell behind on output still gets its keys through, so Ctrl-C can end the flood", async () => {
+  const { connect } = await import("node:net");
+  const dir = join(import.meta.dir, "..", ".scratch", "flooded-term");
+  mkdirSync(dir, { recursive: true });
+  const printed = join(dir, "printed");
+  const typed = join(dir, "typed");
+  const wrapper = join(dir, "fake-sortie-flood");
+  // Past what the kernel holds for one connection, short of the 16 MiB Bun queues.
+  writeFileSync(wrapper, `#!/bin/sh\nhead -c 12000000 /dev/zero | tr '\\0' x\n: > '${printed}'\nread -r line\necho "$line" > '${typed}'\n`, { mode: 0o755 });
+  const probeFlood = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
+  const floodPort = defined(probeFlood.port);
+  await probeFlood.stop(true);
+  const srv = startServer({ ...cfg, sortie: wrapper, port: floodPort }, parseSchema(schemaDoc.data), token, new Registry());
+  const until = async (file: string, what: string) => {
+    const deadline = Date.now() + 8_000;
+    while (!existsSync(file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(existsSync(file), what).toBe(true);
+  };
+  const sock = connect(floodPort, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => { sock.once("connect", () => resolve()); sock.once("error", reject); });
+    sock.pause(); // reads nothing from here on
+    sock.write(`GET /ws/term?kind=shell&id=20261211-122115 HTTP/1.1\r\nHost: 127.0.0.1:${floodPort}\r\nOrigin: http://127.0.0.1:${floodPort}\r\nCookie: ${authed.cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${btoa("sixteen-byte-key")}\r\n\r\n`);
+    await until(printed, "the shell printed everything");
+    const keys = new TextEncoder().encode(JSON.stringify({ t: "i", d: "stop\r" }));
+    sock.write(new Uint8Array([0x81, 0x80 | keys.length, 0, 0, 0, 0, ...keys])); // one text frame, zero mask
+    await until(typed, "the shell read the typed line");
+  } finally {
+    sock.destroy();
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
+
 test("a component update keeps running past a closed tab, and keeps its claim, until the ten-minute bound", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "orphan-bound");
   mkdirSync(dir, { recursive: true });
