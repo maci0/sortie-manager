@@ -323,8 +323,28 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect((await post({ t: token })).status).toBe(403);
   const ok = await post({ t: token }, base);
   expect(ok.status).toBe(303);
-  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; SameSite=Strict; Max-Age=604800; Path=/`);
+  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager_${port}=${token}; HttpOnly; SameSite=Strict; Max-Age=604800; Path=/`);
   expect(ok.headers.get("location")).toBe("/");
+});
+
+test("signing in to a second server on this host keeps the browser signed in to the first", async () => {
+  const second = startServer(cfg, parseSchema(schemaDoc.data), "second-token");
+  try {
+    // A browser's jar holds one value per name for a host, whatever the port, and sends all of them to every port.
+    const jar = new Map<string, string>();
+    const cookie = () => [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+    const servers = [[base, token], [`http://127.0.0.1:${second.port}`, "second-token"]] as const;
+    for (const [at, t] of servers) {
+      const res = await fetch(`${at}/login`, { method: "POST", redirect: "manual", headers: { origin: at, cookie: cookie() }, body: JSON.stringify({ t }) });
+      const [name = "", value = ""] = (res.headers.get("set-cookie") ?? "").split(";")[0]?.split("=") ?? [];
+      jar.set(name, value);
+    }
+    for (const [at] of servers) expect((await fetch(`${at}/api/meta`, { headers: { cookie: cookie() } })).status).toBe(200);
+    // The other server's cookie opens nothing, under either name.
+    for (const name of ["sortie_manager", `sortie_manager_${port}`]) expect((await fetch(`${base}/api/meta`, { headers: { cookie: `${name}=second-token` } })).status).toBe(401);
+  } finally {
+    await second.stop(true);
+  }
 });
 
 test("a malformed login body is a refused sign-in, not a 500", async () => {
