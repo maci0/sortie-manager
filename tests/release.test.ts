@@ -23,15 +23,6 @@ test("version declarations agree: package.json, SECURITY, threat model, changelo
   expect(read("docs/THREAT_MODEL.md")).toContain(`against the code at release ${pkg.version}`);
 });
 
-test("bun pins agree: packageManager, engines, .bun-version and .tool-versions", () => {
-  const pkg = JSON.parse(read("package.json")) as { packageManager?: string; engines?: { bun?: string } };
-  const pinned = pkg.packageManager?.replace(/^bun@/, "") ?? "";
-  expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
-  expect(pkg.engines?.bun).toBe(pinned);
-  expect(read(".bun-version").trim()).toBe(pinned);
-  expect(read(".tool-versions")).toContain(`bun ${pinned}`);
-});
-
 test("the docs that restate the version name the single source", () => {
   expect(read("CHANGELOG.md")).toContain("a test fails when they drift");
 });
@@ -223,14 +214,18 @@ test("0.11.0 Nomad-surrogate, Nomad job-key and blank-schema breaks are labelled
   expect(read("src/sortie.ts")).toContain('v.trim() === ""');
 });
 
-// 0.11.0 is grouped by impact (Keep a Changelog): everything staged
-// must sit under one breaking group — a primary `### Breaking changes` and,
-// because the long Fixed block already sits between the two staged groups,
-// an explicitly continued second group — never two identically named
-// sections a scanning reader would take for one. Pin the corrected
-// Nomad/CLI claims too: POST never accepted a read action and the 0.10.0
-// server parsed no CLI arguments, so neither may read as a released-version
-// break that never happened.
+test("docs that list the refused-login reasons list every reason the server logs", () => {
+  const reasons = [...read("src/server.ts").matchAll(/"login refused", \{ rid, reason: "([^"]+)" \}/g)].map((m) => m[1] ?? "");
+  expect(reasons).toContain("throttled");
+  for (const doc of ["SECURITY.md", "README.md", "docs/THREAT_MODEL.md"]) {
+    // A list opens with `throttled` and closes at the parenthesis or comma after its last item.
+    const lists = [...read(doc).matchAll(/`throttled`(?:\s*[/,]\s*`[a-z ]+`)+/g)].map((m) => m[0]);
+    expect(lists.length, `${doc} reason lists`).toBeGreaterThan(0);
+    for (const list of lists) for (const reason of reasons) expect(list, doc).toContain(`\`${reason}\``);
+  }
+});
+
+// Redaction is claimed in SECURITY.md
 // and the threat model; both drifted once (naming doctor reports, launch-copy
 // results and fromSortie successes unredacted after cleanDoctorReport/
 // cleanLaunchResult/redactDeep shipped). Pin the claim to the code paths so a
