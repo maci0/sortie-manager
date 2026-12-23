@@ -8,7 +8,7 @@ test("termStall and wsDesktopSend stall teardowns fire off the injected queue, n
   const { advance } = fake;
   let stalls = 0;
   const d: { stallTimer?: unknown } = {};
-  termStall(d, () => {}, () => stalls++, 5000, fake);
+  termStall(d, () => stalls++, 5000, fake);
   advance(4999);
   expect(stalls).toBe(0);
   advance(1);
@@ -17,7 +17,7 @@ test("termStall and wsDesktopSend stall teardowns fire off the injected queue, n
   // drain clears a stall armed on the fake queue through the remembered queue
   const d2: { stallTimer?: unknown } = {};
   let stalls2 = 0;
-  termStall(d2, () => {}, () => stalls2++, 5000, fake);
+  termStall(d2, () => stalls2++, 5000, fake);
   clearTermStall(d2);
   advance(5000);
   expect(stalls2).toBe(0);

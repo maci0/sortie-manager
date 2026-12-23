@@ -148,21 +148,19 @@ test("termStall refuses a bound the runtime would clamp to a 1 ms teardown", () 
   // Past MAX_TIMER_MS (or NaN/negative) Bun/Node fires in 1 ms, tearing down a
   // healthy terminal instead of after the chosen stall bound.
   for (const bad of [-1, 1.5, Number.NaN, 2_147_483_648]) {
-    expect(() => termStall({}, () => {}, () => {}, bad), String(bad)).toThrow("stall must be a non-negative integer");
+    expect(() => termStall({}, () => {}, bad), String(bad)).toThrow("stall must be a non-negative integer");
   }
 });
 
-test("termStall pauses once per stall and tears down a reader that never drains", async () => {
+test("termStall arms once per stall and tears down a reader that never drains", async () => {
   const d: { stallTimer?: ReturnType<typeof setTimeout> | null } = {};
-  let pauses = 0;
   let stalls = 0;
-  termStall(d, () => { pauses++; }, () => { stalls++; }, 5);
+  termStall(d, () => { stalls++; }, 5);
   expect(d.stallTimer).not.toBeNull();
   expect(d.stallTimer).not.toBeUndefined();
   const armed = d.stallTimer;
-  termStall(d, () => { pauses++; }, () => { stalls++; }, 5);
+  termStall(d, () => { stalls++; }, 5);
   expect(d.stallTimer).toBe(armed);
-  expect(pauses).toBe(2);
   await new Promise((r) => setTimeout(r, 25));
   expect(stalls).toBe(1);
   expect(d.stallTimer).toBeNull();
@@ -171,7 +169,7 @@ test("termStall pauses once per stall and tears down a reader that never drains"
 test("clearTermStall disarms a pending stall so a drained reader is never torn down", async () => {
   const d: { stallTimer?: ReturnType<typeof setTimeout> | null } = {};
   let stalls = 0;
-  termStall(d, () => {}, () => { stalls++; }, 5);
+  termStall(d, () => { stalls++; }, 5);
   clearTermStall(d);
   expect(d.stallTimer).toBeNull();
   await new Promise((r) => setTimeout(r, 25));

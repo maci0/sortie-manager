@@ -173,9 +173,7 @@ test("fuzz: termStall arms once per stall, clearTermStall disarms, teardown fire
     const where = `iter ${i} seed ${SEED ^ 0x7e57}`;
     const timers = fakeTimers();
     const d: { stallTimer?: unknown } = {};
-    let pauses = 0;
     let stalls = 0;
-    let armCalls = 0;
     const ms = pick(rand, [0, 1, 5, 50, TERM_STALL_MS] as const);
     // Absolute model: the armed timer's deadline on the fake clock.
     let simNow = 0;
@@ -187,11 +185,8 @@ test("fuzz: termStall arms once per stall, clearTermStall disarms, teardown fire
       if (op === "stall") {
         const before = d.stallTimer;
         termStall(d, () => {
-          pauses++;
-        }, () => {
           stalls++;
         }, ms, timers);
-        armCalls++;
         if (deadline === null) {
           deadline = simNow + ms;
           expect(d.stallTimer, `${where} first arm sets the timer`).not.toBeUndefined();
@@ -224,7 +219,6 @@ test("fuzz: termStall arms once per stall, clearTermStall disarms, teardown fire
     }
     expect(stalls, `${where} final stall count`).toBe(expectedStalls);
     expect(d.stallTimer === undefined || d.stallTimer === null, `${where} no live handle at rest`).toBe(true);
-    expect(pauses, `${where} pause ran per arm call`).toBe(armCalls);
     clearTermStall(d, timers);
     timers.advance(TERM_STALL_MS * 2);
     expect(stalls, `${where} nothing fires after rest`).toBe(expectedStalls);

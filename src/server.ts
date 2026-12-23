@@ -2319,14 +2319,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (ws.readyState !== WebSocket.OPEN) return;
           try {
             // -1: the page is behind and the frame is queued (past 16 MiB Bun drops
-            // frames). Never pause the socket here, unlike the desktop path: that stops
+            // frames). Never pause the socket here: that stops
             // its input, not the PTY, so Ctrl-C could not end the output. Arm the stall
             // bound (`termStall`, `TERM_STALL_MS`): a reader that never drains would
             // otherwise pin the slot, the process group and its fds for the socket's
             // life. The timer kills the group; the exited path then frees the slot and
             // closes the socket.
             if (ws.sendBinary(bytes) < 0) {
-              termStall(d, () => {}, () => {
+              termStall(d, () => {
                 logLine("warn", "terminal socket stalled, ending stream", { ...ridField(), ...(d.id ? { id: d.id } : {}), argv0: d.argv[0] ?? null }, undefined, ts);
                 if (d.proc) killGroup(d.proc);
                 if (ws.readyState === WebSocket.OPEN) ws.close(1011, "terminal reader stalled");

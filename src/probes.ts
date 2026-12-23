@@ -285,7 +285,7 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
 function resultValue(key: string, v: unknown): string {
   if (v === null) return "n/a";
   const hideable = typeof v === "string" || (typeof v === "number" && !/tokens|keys/i.test(key));
-  if (hideable && redact(`${key}: x`) !== `${key}: x`) return "[redacted]";
+  if (hideable && redact(`${key}: x`) !== `${redact(key)}: x`) return "[redacted]";
   return typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v);
 }
 

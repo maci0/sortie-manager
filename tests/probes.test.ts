@@ -659,6 +659,10 @@ test("a result field named like a credential hides its value", () => {
     kind: "kv", title: "Result",
     rows: [["admin_password", "[redacted]"], ["api_key", "[redacted]"], ["has_token", "true"], ["note", "--token [redacted] ok"], ["password", "[redacted]"], ["secret", "n/a"]],
   }]);
+  // Color codes in a harmless name are dropped; they do not make it a credential.
+  expect(parseProbe("bench", `@@result\n${JSON.stringify({ "\x1b[36mscore\x1b[0m": "fast", "\x1b[36mtoken\x1b[0m": "abc123" })}\n@@end\n`)).toEqual([{
+    kind: "kv", title: "Result", rows: [["score", "fast"], ["token", "[redacted]"]],
+  }]);
   // Text that is not JSON is still redacted before it is cut for display.
   const raw = JSON.stringify(parseProbe("nomad", "@@agent\nPermission denied: token=abc123\n@@end\n"));
   expect(raw).toContain("token=[redacted]");

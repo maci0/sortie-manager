@@ -34,9 +34,9 @@ const DESKTOP_STALL_MS = 30_000;
 
 /**
  * How long a terminal socket that stopped draining may pin its PTY/pipe output
- * before the stream is torn down (`termStall` below): backpressure pauses the
- * socket's reading, so a dead reader would otherwise hold the streaming slot,
- * the process group and its fds for the socket's whole life — no timeout bounds
+ * before the stream is torn down (`termStall` below): a dead reader would
+ * otherwise hold the streaming slot, the process group and its fds for the
+ * socket's whole life, and no timeout bounds
  * a terminal's output the way the collector stall watchdog and `DESKTOP_STALL_MS`
  * bound theirs. The timer sits on the socket's data (`TermData.stallTimer` in
  * `server.ts`); `drain`, `close`, the exited handler and `stopAll` clear it.
@@ -49,9 +49,9 @@ interface TermStallData {
 }
 
 /**
- * One backpressured terminal send (`sendBinary` returned -1): pause the socket
- * and arm the stall bound, once per stall — repeated full sends while paused
- * neither stack timers nor reset the deadline, so a reader that never drains
+ * One backpressured terminal send (`sendBinary` returned -1): arm the stall
+ * bound, once per stall. Further full sends neither stack timers nor reset the
+ * deadline, so a reader that never drains
  * still tears down at `TERM_STALL_MS` from the first refusal. `onStall` (kill
  * the group, close the socket) runs only if no `drain` cleared the timer first.
  * `ms` is a test seam for the bound; production passes `TERM_STALL_MS`.
@@ -60,8 +60,7 @@ interface TermStallData {
  * waiting real `TERM_STALL_MS`; `clearTermStall` disarms through the queue that
  * armed it).
  */
-export function termStall(d: TermStallData, pause: () => void, onStall: () => void, ms: number = TERM_STALL_MS, timers: CollectTimers = REAL_TIMERS): void {
-  pause();
+export function termStall(d: TermStallData, onStall: () => void, ms: number = TERM_STALL_MS, timers: CollectTimers = REAL_TIMERS): void {
   if (d.stallTimer) return;
   // Same clamp guard as every other one-shot deadline here: past MAX_TIMER_MS (or
   // non-finite/negative) the runtime fires in 1 ms and tears down a healthy stream.
