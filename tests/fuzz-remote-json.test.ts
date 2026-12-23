@@ -281,8 +281,9 @@ test("fuzz: Paseo probe line and agent rows degrade to null, never throw or inve
 				total: rows.length,
 				running,
 			});
+		else if (!torn) expect(agents, `${where} agents refused`).toBeNull();
 		else
-			expect(agents, `${where} agents refused-or-exact`).toSatisfy(
+			expect(agents, `${where} torn agents refused-or-exact`).toSatisfy(
 				(a: unknown) =>
 					a === null ||
 					(a as { total: number; running: number }).total === rows.length,
