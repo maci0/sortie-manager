@@ -130,7 +130,7 @@ function cspFor(port: number): string {
   const wsHosts = `ws://127.0.0.1:${port} ws://localhost:${port}`;
   return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 }
-/** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. `cross-origin-opener-policy` severs a window.opener link from an opened page; `permissions-policy` denies camera/mic/geolocation/payment features this page never uses. */
+/** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. `cross-origin-opener-policy` severs a window.opener link from an opened page; `permissions-policy` denies every feature it names. */
 function securityHeaders(port: number): Readonly<Record<string, string>> {
   return {
     "content-security-policy": cspFor(port),
@@ -138,11 +138,12 @@ function securityHeaders(port: number): Readonly<Record<string, string>> {
     "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",
     "cross-origin-opener-policy": "same-origin",
-    // No feature beyond the page's own (fullscreen for the desktop view, clipboard/system
-    // calls it already makes from the operator's click) is granted to any framed embedding or
-    // future page code path the headers travel with; `*` would name camera/mic/geo/etc. defaults.
-    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), interest-cohort=(), clipboard-read=(), clipboard-write=(), fullscreen=(), screen-wake-lock=()"
+    "permissions-policy": permissionsPolicy("()"),
   };
+}
+/** Every feature is denied. The cockpit page alone passes `(self)`, for its desktop tab's Fullscreen and Send clipboard buttons. */
+function permissionsPolicy(desktopTools: "()" | "(self)"): string {
+  return `camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), accelerometer=(), gyroscope=(), magnetometer=(), clipboard-read=${desktopTools}, clipboard-write=(), fullscreen=${desktopTools}, screen-wake-lock=()`;
 }
 /** The login page's own headers: the shared set with its inline-script policy substituted. */
 function loginHeaders(port: number): Readonly<Record<string, string>> {
@@ -1818,7 +1819,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
-        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts), "page_build"));
+        return finish(await guarded("page asset failed", async () => {
+          const page = await assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts);
+          page.headers.set("permissions-policy", permissionsPolicy("(self)"));
+          return page;
+        }, "page_build"));
       }
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/xterm.css") {
         const no = denied(req, false);

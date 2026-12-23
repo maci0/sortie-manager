@@ -13,6 +13,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Live telemetry comes back after a release that failed. The machine was still there, but its open pane stayed on a stopped stream, showing the last reading with no error until it was picked again.
 - [Fixed] Stopping the manager ends the `sortie ssh` probes it still had running. They were left behind, and with nothing to enforce their timeout, one on an unreachable machine could stay until its connection died.
 - [Security] A password or token at the start of a shortened error message is now masked. The server cut remote text before masking it, so a cut just after `--token` hid the name and left the value readable in a failed probe, a desktop close message and the logs. Failed journal, scrape and kill answers are also cut to 1000 characters, since masking one very long line could hold up the whole server for seconds.
+- [Fixed] The desktop tab's Fullscreen and Send clipboard buttons work again. The `Permissions-Policy` header denied both features to the page itself, so the browser always refused. Only the cockpit page may use them now, clipboard writing and everything else stay denied, and `bluetooth` and `interest-cohort` are gone because Chromium logged a warning about each on every load.
 
 ## [0.15.0] - 2026-12-23
 

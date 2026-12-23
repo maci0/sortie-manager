@@ -1841,12 +1841,19 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   expect(doc.headers.get("x-content-type-options")).toBe("nosniff");
   expect(doc.headers.get("x-frame-options")).toBe("DENY");
   expect(doc.headers.get("referrer-policy")).toBe("no-referrer");
-  expect(doc.headers.get("permissions-policy")).toContain("camera=()");
-  expect(doc.headers.get("permissions-policy")).toContain("microphone=()");
-  expect(doc.headers.get("permissions-policy")).toContain("clipboard-read=()");
-  expect(doc.headers.get("permissions-policy")).toContain("clipboard-write=()");
-  expect(doc.headers.get("permissions-policy")).toContain("fullscreen=()");
-  expect(doc.headers.get("permissions-policy")).toContain("screen-wake-lock=()");
+  // The page alone may use the two features its desktop tab has buttons for; every other
+  // feature, and every other reply, stays denied.
+  const policy = (res: Response) => (res.headers.get("permissions-policy") ?? "").split(", ").sort();
+  const denied = ["accelerometer=()", "camera=()", "clipboard-read=()", "clipboard-write=()", "fullscreen=()", "geolocation=()", "gyroscope=()", "magnetometer=()", "microphone=()", "payment=()", "screen-wake-lock=()", "serial=()", "usb=()"];
+  const own = denied.map((f) => f === "fullscreen=()" || f === "clipboard-read=()" ? f.replace("()", "(self)") : f);
+  expect(policy(doc)).toEqual(own);
+  // A revalidated page keeps its features: browsers take the 304's headers.
+  const again = await fetch(`${base}/`, { headers: { ...authed, "if-none-match": doc.headers.get("etag") ?? "" } });
+  expect(again.status).toBe(304);
+  expect(policy(again)).toEqual(own);
+  for (const [path, headers] of [["/login", {}], ["/xterm.css", authed], ["/api/meta", authed], ["/api/nope", authed], ["/", {}]] as const) {
+    expect(policy(await fetch(`${base}${path}`, { headers })), path).toEqual(denied);
+  }
   const csp = doc.headers.get("content-security-policy") ?? "";
   expect(csp).toContain("default-src 'none'");
   expect(csp).toContain("object-src 'none'");
