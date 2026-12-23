@@ -52,7 +52,7 @@ body {
 
 h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -0.02em; }
 h2 { font-size: var(--step-1); }
-h3, .grid th, .card h3, .card h4, .scope-name {
+h3, .grid th, .card h3, .scope-name {
   font-size: var(--step--2); font-weight: 400; letter-spacing: 0.045em; text-transform: uppercase; color: var(--dim);
 }
 h3 { margin: 1.25rem 0 0.375rem; }
@@ -435,7 +435,7 @@ p, .hint { text-wrap: pretty; }
   border: 1px solid var(--seam); border-radius: 0.75rem;
   padding: 0.5rem 0.75rem; background: transparent; min-width: 0;
 }
-.card :is(h3, h4) { margin: 0 0 0.375rem; }
+.card h3 { margin: 0 0 0.375rem; }
 .card > summary h3 { margin: 0; }
 .card[open] > summary { margin-bottom: 0.375rem; }
 .card pre { margin: 0; font: var(--step--1)/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9rem; overflow: auto; text-overflow: ellipsis; }
