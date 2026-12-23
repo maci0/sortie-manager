@@ -225,6 +225,28 @@ test("fuzz: HTTP body reader admits exactly the one-shot model, refuses by class
 	}
 });
 
+test("a refused body stops being read: its unfinished stream is cancelled", async () => {
+	for (const [chunk, why] of [
+		[new Uint8Array(MAX_BODY_BYTES + 1), "large"],
+		[new Uint8Array([0xff]), "utf8"],
+	] as const) {
+		let cancelled = false;
+		const body = new ReadableStream<Uint8Array>({
+			start: (controller) => controller.enqueue(chunk),
+			cancel: () => {
+				cancelled = true;
+			},
+		});
+		const req = new Request("http://127.0.0.1/api/launch", {
+			method: "POST",
+			body,
+			duplex: "half",
+		} as RequestInit);
+		await expect(parseBody(req)).rejects.toThrow(WHY_PREFIX[why]);
+		expect(cancelled, why).toBe(true);
+	}
+});
+
 test("fuzz: empty and null bodies read as {}, scalars and arrays pass through untouched", async () => {
 	for (const raw of ["", "null"]) {
 		const req = new Request("http://127.0.0.1/api/launch", {

@@ -217,3 +217,34 @@ test("a session cookie stops working a week after start, on the injected clock a
   nowMs -= 604_800_000 - 1000;
   expect((await fetch(`${base}/api/meta`, { headers: authed })).status).toBe(200);
 });
+
+test("a sign-in refused past the session bound is counted and logged like any other refusal", async () => {
+  const refusals = async () => Number((await (await fetch(`${base}/metrics`)).text()).match(/^sortie_manager_http_requests_total\{route="other",status="4xx"\} ([0-9]+)$/m)?.[1] ?? 0);
+  const before = await refusals();
+  nowMs += 604_800_000; // SESSION_MAX_MS
+  try {
+    const res = await fetch(`${base}/login`, { method: "POST", headers: { origin: base }, body: JSON.stringify({ t: token }) });
+    expect(res.status).toBe(401);
+    expect(await refusals()).toBe(before + 1);
+  } finally {
+    nowMs -= 604_800_000;
+  }
+});
+
+test("a finished launch terminal drops the cached fleet, so the page's next poll sees its machine", async () => {
+  const lists = () => probes("-o json ls");
+  const fleet = async () => (await fetch(`${base}/api/sessions`, { headers: authed })).status;
+  expect(await fleet()).toBe(200);
+  const before = lists();
+  expect(await fleet()).toBe(200);
+  expect(lists(), "cached while the clock stands still").toBe(before);
+  const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launch?spec=${spec}`, { headers: { ...authed, origin: base } } as unknown as string[]);
+  const code = await new Promise((resolve, reject) => {
+    ws.onmessage = (e) => { if (typeof e.data === "string") resolve(JSON.parse(e.data).code); };
+    ws.onerror = () => reject(new Error("launch socket failed"));
+  });
+  expect(code).toBe(0);
+  expect(await fleet()).toBe(200);
+  expect(lists()).toBe(before + 1);
+});

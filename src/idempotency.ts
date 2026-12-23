@@ -42,8 +42,6 @@ export class DedupLedger<T> {
   private prune(t: number): void {
     // An in-flight entry joins concurrent duplicates, so it outlives the retention TTL until
     // it settles; pruning it would let a duplicate run the side effect again under the same key.
-    // A `guarded` op claim whose runner settled but whose caller held it for a forget-gated
-    // release (a settled failure the page retries) prunes like any settled entry.
     // `pastMs` reads a backwards clock step as "not past": the entry survives
     // until the clock passes `at + ttlMs` in forward time (see src/clock.ts).
     for (const [k, e] of this.entries) {
@@ -157,8 +155,7 @@ export class DedupLedger<T> {
    * executing a second copy of the side effect. A joiner bearing its own `clientKey`
    * replays the joined outcome under it once settled, so its later retries replay
    * rather than re-run. The claim frees when the run settles (failure included);
-   * `forget` on `clientKey` still frees the retained replay entry, and the claim's
-   * own `settled` value is released by the caller's `forget`-gated cleanup, not here.
+   * `forget` on `clientKey` still frees the retained replay entry.
    */
   /** Live claim for `key` under `hash`, without claiming: the cross-transport
    * launch guard peeks the other transport's ledger before starting a duplicate
@@ -175,39 +172,29 @@ export class DedupLedger<T> {
   async guarded(clientKey: string | null, opKey: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
     const t = this.now();
     this.prune(t);
+    // The caller's own key first: its outcome is the answer to its retry, whatever run of
+    // the same operation holds `opKey` by then.
+    const own = clientKey ? this.entries.get(clientKey) : undefined;
+    if (own && !own.claim) return own.hash !== hash ? { kind: "mismatch" } : { kind: "ran", value: await defined(own.promise) };
     const opHit = this.entries.get(opKey);
     if (opHit) {
-      // An in-flight op claim (the runner has not settled): join it, whatever key the
-      // duplicate bears. A settled op claim is spent: a later deliberate call runs
-      // again (only the runner's own clientKey replays, checked below).
-      if (opHit.claim && !opHit.settled && !pastMs(t, opHit.at, this.ttlMs)) {
-        if (opHit.hash !== hash || !opHit.promise) return { kind: "mismatch" };
-        const value = await defined(opHit.promise);
-        // The replay seed runs with nobody awaiting it: name a failure (a throwing
-        // clock/prune inside `once`) instead of swallowing it — the joiner already
-        // holds `value`, so only the retained replay for its later retries is lost.
-        if (clientKey && clientKey !== opKey) void this.once(clientKey, hash, async () => value).catch((e: unknown) => {
-          // No clock stamp arg: the failure may be the clock itself, and evaluating
-          // `this.now()` here would throw inside this handler and strand the line.
-          logLine("warn", "idempotency replay seed failed", { ...ridField(), clientKey, opKey, ...errFields(e) });
-        });
-        return { kind: "ran", value };
-      }
-      if (opHit.claim && opHit.settled) this.entries.delete(opKey);
-      else if (opHit.hash !== hash) return { kind: "mismatch" };
-      // Expired claim, same payload: take over below.
-      else if (opHit.claim) this.entries.delete(opKey);
-      else return { kind: "mismatch" };
+      // A claim without a promise is a run outside this ledger (a terminal), with no
+      // outcome to join. One with a promise is in flight at any age (`prune` keeps it past
+      // the TTL): join it, whatever key the duplicate bears.
+      if (!opHit.claim || !opHit.promise || opHit.hash !== hash) return { kind: "mismatch" };
+      const value = await opHit.promise;
+      // The replay seed runs with nobody awaiting it: name a failure (a throwing
+      // clock/prune inside `once`) instead of swallowing it — the joiner already
+      // holds `value`, so only the retained replay for its later retries is lost.
+      if (clientKey && clientKey !== opKey) void this.once(clientKey, hash, async () => value).catch((e: unknown) => {
+        // No clock stamp arg: the failure may be the clock itself, and evaluating
+        // `this.now()` here would throw inside this handler and strand the line.
+        logLine("warn", "idempotency replay seed failed", { ...ridField(), clientKey, opKey, ...errFields(e) });
+      });
+      return { kind: "ran", value };
     }
-    if (clientKey) {
-      const hit = this.entries.get(clientKey);
-      if (hit) {
-        if (hit.claim && !pastMs(t, hit.at, this.ttlMs)) return { kind: "mismatch" };
-        if (hit.hash !== hash) return { kind: "mismatch" };
-        if (hit.claim) this.entries.delete(clientKey);
-        else return { kind: "ran", value: await defined(hit.promise) };
-      }
-    }
+    // A terminal's claim on this key alone (its operation already ended) has no outcome to replay.
+    if (own) return { kind: "mismatch" };
     this.cap();
     const token = {};
     const { promise: entryPromise, resolve: settleEntry, reject: failEntry } = Promise.withResolvers<T>();
@@ -229,6 +216,12 @@ export class DedupLedger<T> {
       () => {
         opEntry.settled = true;
         clientEntry.settled = true;
+        // Spent: a later deliberate call runs again, and only `clientKey` replays. Left in
+        // place it would hold capacity `cap` cannot reclaim, evicting live replays instead.
+        if (this.entries.get(opKey) === opEntry) this.entries.delete(opKey);
+        // The replay window runs from here: a run longer than the TTL would otherwise
+        // settle already expired, and a retry after a lost response would run it again.
+        clientEntry.at = this.now();
       },
       () => {
         opEntry.settled = true;
@@ -253,26 +246,22 @@ export class DedupLedger<T> {
     const t = this.now();
     this.prune(t);
     const opHit = this.entries.get(opKey);
-    if (opHit && !(opHit.claim && opHit.settled && opHit.promise)) {
+    if (opHit) {
       if (opHit.hash !== hash) return { verdict: "mismatch" };
-      if (!pastMs(t, opHit.at, this.ttlMs)) {
-        // Held by a sibling without this caller's client key: that outcome cannot
-        // replay for this caller, so the duplicate is refused like any overlap. Held
-        // by the same key, the client check below replays it instead of refusing.
-        const scoped = clientKey ? this.entries.get(clientKey) : undefined;
-        if (scoped && !scoped.claim) return scoped.hash !== hash ? { verdict: "mismatch" } : { verdict: "replay", value: defined(scoped.promise) };
-        return { verdict: "hit" };
-      }
-      this.entries.delete(opKey);
+      // Held by a sibling without this caller's client key: that outcome cannot
+      // replay for this caller, so the duplicate is refused like any overlap. Held
+      // by the same key, its own entry replays instead of refusing.
+      const scoped = clientKey ? this.entries.get(clientKey) : undefined;
+      if (scoped && !scoped.claim) return scoped.hash !== hash ? { verdict: "mismatch" } : { verdict: "replay", value: defined(scoped.promise) };
+      return { verdict: "hit" };
     }
     if (clientKey && clientKey !== opKey) {
       const hit = this.entries.get(clientKey);
       // A settled replay entry under the client's own key (a finished `guarded` run by
       // either transport) replays instead of re-running: the client's lost-response
-      // retry of one logical operation must not execute a second copy. A settled
-      // *claim* twin carries no outcome to replay, so it falls through to take over.
+      // retry of one logical operation must not execute a second copy.
       if (hit && !hit.claim) return hit.hash !== hash ? { verdict: "mismatch" } : { verdict: "replay", value: defined(hit.promise) };
-      if (hit && !(hit.claim && hit.settled && hit.promise)) return { verdict: hit.hash !== hash ? "mismatch" : "hit" };
+      if (hit) return { verdict: hit.hash !== hash ? "mismatch" : "hit" };
     }
     this.cap();
     const token = {};

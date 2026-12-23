@@ -4,9 +4,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
+import { REDACT_MARGIN } from "../src/redact.ts";
 import { Registry } from "../src/registry.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
@@ -490,8 +492,15 @@ test("a terminal websocket needs a known kind and a valid id", async () => {
 test("a non-object terminal frame is logged redacted, never verbatim", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const secret = "Bearer TOPSECRETVALUE99";
+  // A shell that stays open: the fake's exits at once, and its socket with it, before a late frame lands.
+  const wrapper = join(import.meta.dir, "..", ".scratch", "test-open-shell");
+  writeFileSync(wrapper, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
+  const probeShell = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
+  const shellPort = defined(probeShell.port);
+  await probeShell.stop(true);
+  const srv = startServer({ ...cfg, sortie: wrapper, port: shellPort }, parseSchema(schemaDoc.data), token, new Registry());
   try {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/term?kind=shell&id=20261211-122115`, { headers: { ...authed, origin: base } } as unknown as string[]);
+    const ws = new WebSocket(`ws://127.0.0.1:${shellPort}/ws/term?kind=shell&id=20261211-122115`, { headers: { ...authed, origin: `http://127.0.0.1:${shellPort}` } } as unknown as string[]);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("terminal never opened")), 5000);
       ws.onopen = () => { clearTimeout(timer); resolve(); };
@@ -503,6 +512,8 @@ test("a non-object terminal frame is logged redacted, never verbatim", async () 
     ws.close();
   } finally {
     restoreStderr();
+    srv.stopAll();
+    rmSync(wrapper, { force: true });
   }
   // Pin the whole line shape, not only non-containment: a frame logged
   // verbatim (secret intact) or under a different msg both fail here, while
@@ -705,63 +716,37 @@ test("desktop socket carries raw bytes both ways and refuses a bad id or a missi
   expect(got.slice(12)).toEqual([0, 255, 10, 13]);
 }, 5000);
 
-test("a view-only desktop socket drops RFB input server-side; a full socket passes it", async () => {
-  // RFB KeyEvent (type 4) and FramebufferUpdateRequest (type 3); the fake VNC server echoes both.
+test("a view-only desktop socket completes the RFB handshake, then drops input; a full socket passes it", async () => {
+  // The client's opening bytes, then KeyEvent (type 4) and FramebufferUpdateRequest (type 3).
+  // The fake VNC server greets with its version and echoes whatever reaches it.
+  const greeting = [...new TextEncoder().encode("RFB 003.008\n")];
+  const handshake = [greeting, [1], [1]]; // version, security type None, ClientInit (shared)
   const keyEvent = [4, 1, 0, 0, 0, 0, 0, 0x61];
   const fbReq = [3, 1, 0, 0, 0, 0, 0, 10, 0, 10];
-  const openDesktop = (suffix: string) =>
-    new Promise<{ ws: WebSocket; ready: Promise<number[]> }>((resolve, reject) => {
+  const reached = (suffix: string, want: number[]) =>
+    new Promise<number[]>((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/desktop?id=20261211-122115${suffix}`, { headers: { ...authed, origin: base } } as unknown as string[]);
       ws.binaryType = "arraybuffer";
       const got: number[] = [];
-      const timer = setTimeout(() => reject(new Error("desktop round-trip timed out")), 5000);
-      ws.onerror = () => {
-        clearTimeout(timer);
-        reject(new Error("desktop socket failed"));
-      };
+      let sent = false;
+      const end = () => { clearTimeout(timer); ws.close(); resolve(got.slice(greeting.length)); };
+      const timer = setTimeout(end, 5000); // what arrived names the missing step
+      ws.onerror = () => { clearTimeout(timer); reject(new Error("desktop socket failed")); };
       ws.onmessage = (e) => {
         got.push(...new Uint8Array(e.data as ArrayBuffer));
-        if (got.length === 12) resolve({ ws, ready: (async () => got)() });
-      };
-    });
-  // Full desktop: input reaches the VNC server (echoed back by the fake).
-  {
-    const { ws } = await openDesktop("");
-    const got = await new Promise<number[]>((resolve, reject) => {
-      const seen: number[] = [];
-      const timer = setTimeout(() => reject(new Error("full desktop echo timed out")), 5000);
-      ws.onmessage = (e) => {
-        seen.push(...new Uint8Array(e.data as ArrayBuffer));
-        if (seen.length >= keyEvent.length) {
-          clearTimeout(timer);
-          resolve(seen.slice(0, keyEvent.length));
+        if (!sent && got.length >= greeting.length) {
+          sent = true;
+          for (const m of [...handshake, keyEvent, fbReq]) ws.send(new Uint8Array(m));
         }
+        if (got.length >= greeting.length + want.length) end();
       };
-      ws.send(new Uint8Array(keyEvent));
     });
-    expect(got).toEqual(keyEvent);
-    ws.close();
-  }
-  // View-only: the KeyEvent is dropped before the pipe, so only the display request echoes.
-  {
-    const { ws } = await openDesktop("&viewOnly=1");
-    const got = await new Promise<number[]>((resolve, reject) => {
-      const seen: number[] = [];
-      const timer = setTimeout(() => reject(new Error("view-only echo timed out")), 5000);
-      ws.onmessage = (e) => {
-        seen.push(...new Uint8Array(e.data as ArrayBuffer));
-        if (seen.length >= fbReq.length) {
-          clearTimeout(timer);
-          resolve(seen.slice(0, fbReq.length));
-        }
-      };
-      ws.send(new Uint8Array(keyEvent));
-      ws.send(new Uint8Array(fbReq));
-    });
-    expect(got).toEqual(fbReq);
-    ws.close();
-  }
-}, 10000);
+  const full = [...handshake, keyEvent, fbReq].flat();
+  expect(await reached("", full)).toEqual(full);
+  // View-only: the KeyEvent is dropped before the pipe, everything else arrives in order.
+  const viewed = [...handshake, fbReq].flat();
+  expect(await reached("&viewOnly=1", viewed)).toEqual(viewed);
+}, 12000);
 
 test("noVNC modules are served to the session only, and nothing else under that path", async () => {
   const ok = await fetch(`${base}/novnc/core/rfb.js`, { headers: authed });
@@ -1081,6 +1066,32 @@ test("stopAll kills live desktop stream processes instead of orphaning them", as
   } finally {
     try { ws.close(); } catch { /* already closed */ }
     try { srv.stop(true); } catch { /* already stopped */ }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("stopAll kills a probe still waiting on its machine", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "probe-stopall");
+  mkdirSync(dir, { recursive: true });
+  const pidFile = join(dir, "probe.pid");
+  const wrapper = join(dir, "fake-sortie-ssh");
+  writeFileSync(wrapper, `#!/bin/sh\nif [ "\${1:-}" = ssh ]; then echo $$ > '${pidFile}'; exec sleep 60; fi\nexec '${fake}' "$@"\n`, { mode: 0o755 });
+  const probeStop = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
+  const stopPort = defined(probeStop.port);
+  try {
+    // The aborted request is the expected end: its server is going away.
+    const pending = fetch(`http://127.0.0.1:${stopPort}/api/sessions/20261211-122115/probe?profile=gauntlet`, { headers: authed }).catch(() => null);
+    const deadline = Date.now() + 5_000;
+    while (!(existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    probeStop.stopAll();
+    await expectReaped(pid);
+    await pending;
+  } finally {
+    const left = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0;
+    if (left > 0) { try { process.kill(left, "SIGKILL"); } catch { /* reaped */ } }
+    try { probeStop.stop(true); } catch { /* already stopped */ }
     rmSync(dir, { recursive: true, force: true });
   }
 }, 15_000);
@@ -1815,12 +1826,19 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   expect(doc.headers.get("x-content-type-options")).toBe("nosniff");
   expect(doc.headers.get("x-frame-options")).toBe("DENY");
   expect(doc.headers.get("referrer-policy")).toBe("no-referrer");
-  expect(doc.headers.get("permissions-policy")).toContain("camera=()");
-  expect(doc.headers.get("permissions-policy")).toContain("microphone=()");
-  expect(doc.headers.get("permissions-policy")).toContain("clipboard-read=()");
-  expect(doc.headers.get("permissions-policy")).toContain("clipboard-write=()");
-  expect(doc.headers.get("permissions-policy")).toContain("fullscreen=()");
-  expect(doc.headers.get("permissions-policy")).toContain("screen-wake-lock=()");
+  // The page alone may use the two features its desktop tab has buttons for; every other
+  // feature, and every other reply, stays denied.
+  const policy = (res: Response) => (res.headers.get("permissions-policy") ?? "").split(", ").sort();
+  const denied = ["accelerometer=()", "camera=()", "clipboard-read=()", "clipboard-write=()", "fullscreen=()", "geolocation=()", "gyroscope=()", "magnetometer=()", "microphone=()", "payment=()", "screen-wake-lock=()", "serial=()", "usb=()"];
+  const own = denied.map((f) => f === "fullscreen=()" || f === "clipboard-read=()" ? f.replace("()", "(self)") : f);
+  expect(policy(doc)).toEqual(own);
+  // A revalidated page keeps its features: browsers take the 304's headers.
+  const again = await fetch(`${base}/`, { headers: { ...authed, "if-none-match": doc.headers.get("etag") ?? "" } });
+  expect(again.status).toBe(304);
+  expect(policy(again)).toEqual(own);
+  for (const [path, headers] of [["/login", {}], ["/xterm.css", authed], ["/api/meta", authed], ["/api/nope", authed], ["/", {}]] as const) {
+    expect(policy(await fetch(`${base}${path}`, { headers })), path).toEqual(denied);
+  }
   const csp = doc.headers.get("content-security-policy") ?? "";
   expect(csp).toContain("default-src 'none'");
   expect(csp).toContain("object-src 'none'");
@@ -1982,14 +2000,123 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
   }
 }, 15_000);
 
-test("a stats socket closed after a failed release does not stop the collector that replaced the one it subscribed to", async () => {
-  // Regression for the pinned-collector fix: open() pins `d.collector`, close()
-  // detaches from it. The interleaving: a stats socket subscribes to collector
-  // C0; a release stops C0 and deletes it from the map, its rm fails, and the
-  // history watcher installs a successor C1 for the same id; the original
-  // socket then closes. The contract: the close touches only C0 (already
-  // stopped), C1 keeps streaming (live gauge stays 1, C1's proc alive), and
-  // closing a socket subscribed to C1 stops C1 and frees the slot (gauge 0).
+test("a component update keeps running past a closed tab, and keeps its claim, until the ten-minute bound", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "orphan-bound");
+  mkdirSync(dir, { recursive: true });
+  const pidFile = join(dir, "child.pid");
+  const wrapper = join(dir, "fake-sortie-sleep");
+  writeFileSync(wrapper, `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 60\n`, { mode: 0o755 });
+  const clock = fakeTimers();
+  const boundCfg = { ...cfg, sortie: wrapper, timers: clock, now: clock.now };
+  const probeBound = startServer(boundCfg, parseSchema(schemaDoc.data), token);
+  const boundPort = defined(probeBound.port);
+  await probeBound.stop(true);
+  const srv = startServer({ ...boundCfg, port: boundPort }, parseSchema(schemaDoc.data), token);
+  const update = () => new Promise<WebSocket | null>((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${boundPort}/ws/term?kind=components&id=20261211-122115&mode=update`, { headers: { ...authed, origin: `http://127.0.0.1:${boundPort}` } } as unknown as string[]);
+    ws.onopen = () => resolve(ws);
+    ws.onerror = () => resolve(null);
+  });
+  const until = async (cond: () => boolean) => {
+    const deadline = Date.now() + 5_000;
+    while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(cond()).toBe(true);
+  };
+  try {
+    const ws = await update();
+    expect(ws).not.toBeNull();
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    // Two-minute steps, so the claim's heartbeat fires on its own schedule. Closing two
+    // minutes after a beat puts the bound past the claim's own ten-minute life.
+    for (let i = 0; i < 3; i++) clock.advance(2 * 60_000);
+    const armed = clock.timers.length;
+    defined(ws ?? undefined).close();
+    await until(() => clock.timers.length > armed);
+    for (let i = 0; i < 4; i++) clock.advance(2 * 60_000);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(() => process.kill(pid, 0), "alive eight minutes after the tab closed").not.toThrow();
+    clock.advance(2 * 60_000 - 1);
+    expect(await update(), "its claim still refuses a second update").toBeNull();
+    clock.advance(1);
+    await expectReaped(pid);
+  } finally {
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("a failed release gives an open stats socket its stream back", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "stats-failed-release");
+  mkdirSync(dir, { recursive: true });
+  const pidFile = join(dir, "collector.pid");
+  const gate = join(dir, "rm.hold");
+  const wrapper = join(dir, "fake-sortie-collector");
+  writeFileSync(wrapper, `#!/bin/sh
+if [ "\${1:-}" = ssh ]; then echo $$ >> '${pidFile}'; exec sleep 60; fi
+if [ "\${3:-}" = rm ]; then while [ -e '${gate}' ]; do sleep 0.02; done; fi
+exec '${fake}' "$@"
+`, { mode: 0o755 });
+  const id = "20261211-122115";
+  const relCfg = { ...cfg, sortie: wrapper };
+  const probeRel = startServer(relCfg, parseSchema(schemaDoc.data), token, new Registry());
+  const relPort = defined(probeRel.port);
+  await probeRel.stop(true);
+  const srv = startServer({ ...relCfg, port: relPort }, parseSchema(schemaDoc.data), token, new Registry());
+  const obase = `http://127.0.0.1:${relPort}`;
+  const pids = () => existsSync(pidFile) ? readFileSync(pidFile, "utf8").split("\n").filter(Boolean).map(Number) : []; // an empty file is no pid, never 0
+  const spawned = async (n: number) => {
+    const deadline = Date.now() + 5_000;
+    while (pids().length < n && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(pids().length, "telemetry streams spawned").toBe(n);
+    return defined(pids()[n - 1]);
+  };
+  const openStats = () => new Promise<{ ws: WebSocket; closed: Promise<void> }>((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${relPort}/ws/stats?id=${id}`, { headers: { ...authed, origin: obase } } as unknown as string[]);
+    const closed = new Promise<void>((r) => { ws.onclose = () => r(); });
+    ws.onopen = () => resolve({ ws, closed });
+    ws.onerror = () => reject(new Error("stats socket errored"));
+  });
+  const release = async () => {
+    const res = await fetch(`${obase}/api/sessions/${id}/release`, { method: "POST", headers: { ...authed, origin: obase }, body: "{}" });
+    await res.text();
+    return res.status;
+  };
+  try {
+    const first = await openStats();
+    const before = await spawned(1);
+    expect(await release()).toBe(502);
+    await expectReaped(before);
+    const revived = await spawned(2);
+    // A second socket joins that stream instead of starting its own beside it.
+    const second = await openStats();
+    writeFileSync(gate, "held\n");
+    const held = release();
+    await expectReaped(revived);
+    // Opened while `rm` runs: this one starts a new stream, so the two older sockets are
+    // closed when the release fails, and the page offers to reopen them.
+    const third = await openStats();
+    const successor = await spawned(3);
+    rmSync(gate);
+    expect(await held).toBe(502);
+    await Promise.all([first.closed, second.closed]);
+    expect(() => process.kill(successor, 0)).not.toThrow();
+    expect(third.ws.readyState).toBe(WebSocket.OPEN);
+    third.ws.close();
+    await expectReaped(successor);
+  } finally {
+    srv.stopAll();
+    for (const pid of pids()) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
+
+test("a stats socket closed after a failed release leaves the history watcher's stream running", async () => {
+  // A stats socket and the history watcher share one collector; a release stops
+  // its proc C0, its rm fails, and the collector restarts as C1; the socket then
+  // closes. The contract: C1 keeps streaming for the history watcher (live gauge
+  // stays 1, C1's proc alive). The test above covers a socket pinned to a
+  // collector that another one replaced.
   const dir = join(import.meta.dir, "..", ".scratch", "stats-close-release");
   mkdirSync(dir, { recursive: true });
   const pidFile = join(dir, "collector.pid");
@@ -2038,7 +2165,7 @@ exec '${fake}' "$@"
     expect(await liveNow(), "one live stream after history start").toBe(1);
     first = await openStats();
     const rel = await fetch(`${obase}/api/sessions/${id}/release`, { method: "POST", headers: { ...authed, origin: obase }, body: "{}" });
-    expect(rel.status, "fake rm fails, so release revives via the history watcher").toBe(502);
+    expect(rel.status, "fake rm fails, so the stream comes back").toBe(502);
     await rel.text();
     await until(() => {
       const procPids = pids();
@@ -2357,6 +2484,111 @@ process.exit(1);
     expect(await provRes.json()).toEqual({ ok: false, checks: [{ name: "args", status: "fail", message: "-o json doctor --backend=provider --provider=hetzner-1" }] });
     expect((await fetch(`${base}/api/doctor?backend=grok&host=me@box`, { headers: hdrs })).status).toBe(400);
     expect((await fetch(`${base}/api/doctor?backend=provider&provider=Bad_Name`, { headers: hdrs })).status).toBe(400);
+  } finally {
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("remote text is redacted before it is cut, so a tail never starts just past a credential's name", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "redact-cut");
+  mkdirSync(dir, { recursive: true });
+  const secret = "hunter2secret";
+  // A tail of exactly `n` characters that starts right after a flag's name.
+  const after = (n: number) => ` ${secret} `.padEnd(n, "done ").slice(0, n - 1).concat(".");
+  // Both cuts these call sites use: the last 1000 characters start past one name, the last 500 past another.
+  const line = `starting ${"wait ".repeat(4000)}--token${after(1000 - 507)} --token${after(500)}`;
+  expect(line.slice(-1000).startsWith(`${` ${secret}`}`) || line.slice(-1000).startsWith(secret)).toBe(true);
+  expect(line.slice(-500).startsWith(` ${secret}`)).toBe(true);
+  const files = { out: join(dir, "out"), err: join(dir, "err"), code: join(dir, "code"), fail: join(dir, "fail") };
+  const say = (out: string, err: string, code: number) => { writeFileSync(files.out, out); writeFileSync(files.err, err); writeFileSync(files.code, String(code)); };
+  const wrapper = join(dir, "fake-sortie-loud");
+  writeFileSync(wrapper, `#!/bin/sh
+case "\${3:-}" in schema) exec '${fake}' "$@";; esac
+if [ "\${1:-}" = ssh ] || [ -e '${files.fail}' ]; then cat '${files.out}'; cat '${files.err}' >&2; exit "$(cat '${files.code}')"; fi
+exec '${fake}' "$@"
+`, { mode: 0o755 });
+  const jsonError = (kind: string) => `${JSON.stringify({ error: { kind, message: line } })}\n`;
+  const cutCfg = { ...cfg, sortie: wrapper, nomad: { port: 9, managed: true, jobs: [{ ID: "batch" }] } };
+  const probeCut = startServer(cutCfg, parseSchema(schemaDoc.data), token, new Registry());
+  const cutPort = defined(probeCut.port);
+  await probeCut.stop(true);
+  const srv = startServer({ ...cutCfg, port: cutPort }, parseSchema(schemaDoc.data), token, new Registry());
+  const obase = `http://127.0.0.1:${cutPort}`;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  const ask = async (path: string, body?: unknown) => (await fetch(`${obase}${path}`, { headers: { ...authed, origin: obase }, ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) })).text();
+  const shell = "20261211-122115";
+  const paseo = "20261211-122116";
+  const answers: string[] = [];
+  try {
+    say("", `${line}\n`, 1);
+    answers.push(await ask(`/api/sessions/${shell}/probe?profile=gauntlet`));
+    // The window the redactor reads is itself a cut: a name just outside it, with the rest redacted away.
+    say("", `--token ${secret} --key ${"k".repeat(500 + REDACT_MARGIN - secret.length - 8)}\n`, 1);
+    answers.push(await ask(`/api/sessions/${shell}/probe?profile=gauntlet`));
+    say(`${line}\n`, `${line}\n`, 1);
+    answers.push(await ask(`/api/sessions/${paseo}/paseo`));
+    say(`${line}\n`, "", 0);
+    await ask(`/api/sessions/${paseo}/paseo`, { localPort: 5999 });
+    say(`1.2.3-bun.1-${"a".repeat(64)} 4000\n${line}\n`, "", 0);
+    answers.push(await ask(`/api/sessions/${paseo}/paseo`));
+    // The desktop's close reason is the head of a stderr tail kept at 2048 characters.
+    say("", `starting --token ${secret} ${"done ".repeat(500)}`.slice(0, 2048 + "starting --token".length), 1);
+    answers.push(await new Promise<string>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${cutPort}/ws/desktop?id=${shell}`, { headers: { ...authed, origin: obase } } as unknown as string[]);
+      ws.onclose = (e) => resolve(e.reason);
+    }));
+    say("", `${line}\n`, 1);
+    answers.push(await new Promise<string>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${cutPort}/ws/desktop?id=${shell}`, { headers: { ...authed, origin: obase } } as unknown as string[]);
+      ws.onclose = (e) => resolve(e.reason);
+    }));
+    writeFileSync(files.fail, "");
+    say("", jsonError("remote"), 1);
+    await ask(`/api/sessions/${shell}/pull`, {}); // drops the cached list
+    await ask("/metrics");
+    await ask("/api/sessions");
+    await ask("/api/nomad", { action: "run", job: "batch" });
+    say(`${line}\n`, jsonError("check_failed"), 1);
+    await ask("/api/doctor");
+  } finally {
+    restoreStderr();
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const logged = parseLog(seen);
+  const leaks = answers.flatMap((a, i) => a.includes(secret) ? [`answer ${i}`] : []);
+  for (const msg of ["ssh probe failed", "paseo probe unparseable", "paseo agents unparseable", "paseo tunnel probe unparseable", "desktop stream ended", "fleet metrics inventory failed", "managed nomad start failed", "doctor report unparseable", "sortie command failed"]) {
+    // A fresh `sortie command failed` line is src/sortie.ts's own; only the cached replay is logged here.
+    const rows = JSON.stringify(logged.filter((o) => o.msg === msg && (msg !== "sortie command failed" || o.cached === true)));
+    expect(rows, `${msg} keeps its tail`).toContain("done done");
+    if (rows.includes(secret)) leaks.push(msg);
+  }
+  expect(leaks).toEqual([]);
+}, 15_000);
+
+test("a failed journal or kill answers with a bounded last line, not the whole of it", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "long-line");
+  mkdirSync(dir, { recursive: true });
+  const errFile = join(dir, "err");
+  writeFileSync(errFile, `${"wait ".repeat(20_000)}gave up\n`);
+  const wrapper = join(dir, "fake-sortie-long");
+  writeFileSync(wrapper, `#!/bin/sh\nif [ "\${1:-}" = ssh ]; then cat '${errFile}' >&2; exit 1; fi\nexec '${fake}' "$@"\n`, { mode: 0o755 });
+  const longCfg = { ...cfg, sortie: wrapper };
+  const probeLong = startServer(longCfg, parseSchema(schemaDoc.data), token, new Registry());
+  const longPort = defined(probeLong.port);
+  await probeLong.stop(true);
+  const srv = startServer({ ...longCfg, port: longPort }, parseSchema(schemaDoc.data), token, new Registry());
+  const obase = `http://127.0.0.1:${longPort}`;
+  const id = "20261211-122115";
+  try {
+    const stats = await (await fetch(`${obase}/api/gauntlet?ids=${id}`, { headers: authed })).json() as { machines: Record<string, { error: string }> };
+    const journal = defined(stats.machines[id]).error;
+    expect(journal).toEndWith("gave up");
+    expect(journal.length).toBeLessThanOrEqual(1000);
+    const kill = await (await fetch(`${obase}/api/sessions/${id}/kill`, { method: "POST", headers: { ...authed, origin: obase }, body: JSON.stringify({ pid: 4242 }) })).text();
+    expect(kill).toContain("gave up");
+    expect(kill.length).toBeLessThanOrEqual(1100);
   } finally {
     srv.stopAll();
     rmSync(dir, { recursive: true, force: true });

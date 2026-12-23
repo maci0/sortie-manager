@@ -26,7 +26,7 @@ import { LaunchError } from "./launcherror.ts";
 import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
 import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
-import { redact, redactDeep } from "./redact.ts";
+import { redact, redactDeep, redactedHead, redactedTail } from "./redact.ts";
 import { cancelReader, drainStderr, endStdin, GROUP_SPAWN, collectOutput, killGroup, releaseReader } from "./spawn.ts";
 import { everyMs, MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { AgentTraces } from "./agent-telemetry.ts";
@@ -107,13 +107,12 @@ const NOMAD_DEDUP_MAX = 512;
  */
 const STREAMING_MAX = 256;
 /**
- * Grace for a keepOnClose terminal's local client (detached launch, components update) after
- * its socket closes: the client exits on its own once provisioned, and if it has not exited
- * within the grace it is wedged, holding its pty, fd and streaming slot with no socket left
- * to end it (`close` below cannot kill it by design). The exited handler reaps it past the
- * grace; a client that exits first just clears the timer.
+ * How long a keepOnClose terminal's local client (detached launch, components update) may run
+ * after its socket closes. It is still provisioning or installing, and the group kill skips
+ * sortie's rollback, so the bound is the one the same work gets over HTTP. Past it the client
+ * is wedged, holding its pty and streaming slot with no socket left to end it.
  */
-const ORPHAN_MS = 30_000;
+const ORPHAN_MS = PROVISION_RUNTIME_MS;
 
 /**
  * Document policy for one server: same-origin scripts, styles and fonts only; no framing or
@@ -131,7 +130,7 @@ function cspFor(port: number): string {
   const wsHosts = `ws://127.0.0.1:${port} ws://localhost:${port}`;
   return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 }
-/** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. `cross-origin-opener-policy` severs a window.opener link from an opened page; `permissions-policy` denies camera/mic/geolocation/payment features this page never uses. */
+/** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. `cross-origin-opener-policy` severs a window.opener link from an opened page; `permissions-policy` denies every feature it names. */
 function securityHeaders(port: number): Readonly<Record<string, string>> {
   return {
     "content-security-policy": cspFor(port),
@@ -139,11 +138,12 @@ function securityHeaders(port: number): Readonly<Record<string, string>> {
     "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",
     "cross-origin-opener-policy": "same-origin",
-    // No feature beyond the page's own (fullscreen for the desktop view, clipboard/system
-    // calls it already makes from the operator's click) is granted to any framed embedding or
-    // future page code path the headers travel with; `*` would name camera/mic/geo/etc. defaults.
-    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), interest-cohort=(), clipboard-read=(), clipboard-write=(), fullscreen=(), screen-wake-lock=()"
+    "permissions-policy": permissionsPolicy("()"),
   };
+}
+/** Every feature is denied. The cockpit page alone passes `(self)`, for its desktop tab's Fullscreen and Send clipboard buttons. */
+function permissionsPolicy(desktopTools: "()" | "(self)"): string {
+  return `camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), accelerometer=(), gyroscope=(), magnetometer=(), clipboard-read=${desktopTools}, clipboard-write=(), fullscreen=${desktopTools}, screen-wake-lock=()`;
 }
 /** The login page's own headers: the shared set with its inline-script policy substituted. */
 function loginHeaders(port: number): Readonly<Record<string, string>> {
@@ -399,6 +399,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let streamingLive = 0;
   /** Live terminal/desktop procs, so `stopAll` kills them as it stops collectors (see stopAll). */
   const streamProcs = new Set<TermData | DesktopData>();
+  /** Running ssh probes, killed by `stopAll` too: their timeouts end with this process. */
+  const sshProcs = new Set<Subprocess>();
   // `streamSlot`/`streamDone` own only the server's cap counter. The registry live
   // gauge is claimed by the concrete spawn paths (`streamStart` on spawn, `streamEnd`
   // on exit) so one claim cannot double-count gauge and total.
@@ -504,11 +506,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // a local install fact the page never needs; the log line above keeps it via errFields.
         return { out: "", err: "cannot run sortie", code: -1, spawn: true };
       }
-      const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: probeTimeoutMs, maxBytes: SSH_STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) });
+      sshProcs.add(proc);
+      const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: probeTimeoutMs, maxBytes: SSH_STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) }).finally(() => sshProcs.delete(proc));
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       const secs = ageOf(now(), started) / 1000;
       reg.sshEnd(outcome, secs, kind);
-      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: code, outcome, durationMs: durationMsOf(now(), started), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
+      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: code, outcome, durationMs: durationMsOf(now(), started), stderr: redactedTail(lastLines(err, 1), 500) || null }, undefined, ts);
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${probeTimeoutMs} ms`, code: -1 } : { out, err, code };
     } catch (e) {
       const secs = ageOf(now(), started) / 1000;
@@ -626,7 +629,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const { out, err, code, spawn } = await sshProbe(id, journalScript(id), "journal");
       const stats = parseJournal(out);
       if (stats) return stats;
-      const error = redact(lastLines(err, 1)) || `journal probe exited ${code}`;
+      const error = redactedTail(lastLines(err, 1), 1000) || `journal probe exited ${code}`;
       return spawn ? { error, spawn: true } : { error };
     }, (r) => "error" in r);
   }
@@ -668,7 +671,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         else readings.delete(id);
       }
       if (code !== 0) {
-        const error = redact(lastLines(err, 1)) || `metrics scrape exited ${code}`;
+        const error = redactedTail(lastLines(err, 1), 1000) || `metrics scrape exited ${code}`;
         return spawn ? { ok: false, error, spawn: true } : { ok: false, error };
       }
       return { ok: true, text: out };
@@ -701,7 +704,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // identically to a refused port. `sshProbe` already logged spawn/timeout/
     // non-zero exits; this arm reaches only a code-0 answer that did not parse.
     if (r.code === 0 && !info) {
-      logLine("warn", "paseo tunnel probe unparseable", { ...ridField(), id, exitCode: r.code, stdoutTail: tailChars(r.out, 500) || null }, undefined, ts);
+      logLine("warn", "paseo tunnel probe unparseable", { ...ridField(), id, exitCode: r.code, stdoutTail: redactedTail(r.out, 500) || null }, undefined, ts);
     }
     return info;
   };
@@ -714,7 +717,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // A cached non-spawn failure (remote/internal/protocol) replays for LS_TTL_MS with no fresh probe and no fresh sortie line: each replay re-logs under the asking request's rid so its 502 pivots to the cause (the fresh serve already logged inside sortieJSON under the probing request's rid; a falsy replay joins that flight and adds nothing). Spawn failures evict at once and never replay.
     return answer.then((r) => {
       if (replay && !r.ok && r.kind !== "spawn") {
-        logLine("warn", "sortie command failed", { ...ridField(), cmd: "ls", kind: r.kind, exitCode: r.exitCode, durationMs: 0, error: tailChars(r.message, 1000) || null, cached: true }, undefined, ts);
+        logLine("warn", "sortie command failed", { ...ridField(), cmd: "ls", kind: r.kind, exitCode: r.exitCode, durationMs: 0, error: redactedTail(r.message, 1000) || null, cached: true }, undefined, ts);
       }
       return r;
     });
@@ -743,7 +746,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // line cannot pivot to which dependency failed (ls spawn/protocol) or on
       // which request the cached failure replayed, so the scrape reads as a
       // server fault with no cause in the log beside the rid.
-      logLine("warn", "fleet metrics inventory failed", { ...ridField(), cmd: "ls", kind: ls.kind, exitCode: ls.exitCode, error: tailChars(ls.message, 1000) || null }, undefined, ts);
+      logLine("warn", "fleet metrics inventory failed", { ...ridField(), cmd: "ls", kind: ls.kind, exitCode: ls.exitCode, error: redactedTail(ls.message, 1000) || null }, undefined, ts);
       throw new Error(`sortie ls: ${ls.message}`);
     }
     const fleet = (ls.data as { items?: LsItem[] }).items ?? [];
@@ -1200,7 +1203,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, 200, m === "GET" ? req : undefined);
       } catch (e) {
         if (e instanceof ManagedNomadStart) {
-          logLine("warn", "managed nomad start failed", { rid, job: job.ID, action: action ?? null, cmd: "nomad start", kind: e.result.kind, exitCode: e.result.exitCode, error: tailChars(e.result.message, 1000) || null }, undefined, ts);
+          logLine("warn", "managed nomad start failed", { rid, job: job.ID, action: action ?? null, cmd: "nomad start", kind: e.result.kind, exitCode: e.result.exitCode, error: redactedTail(e.result.message, 1000) || null }, undefined, ts);
           return bad("Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP.", 502);
         }
         logLine("warn", "nomad request failed", { rid, job: job.ID, action: action ?? null, ...errFields(e) }, undefined, ts);
@@ -1291,8 +1294,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (session.machine === "running" && result && !info) {
           logLine("warn", "paseo probe unparseable", { rid, id, exitCode: result.code,
             detail: result.code === 0 ? "unparseable probe output" : "probe exited non-zero",
-            stdoutTail: tailChars(out.slice(0, split), 500) || null,
-            stderr: tailChars(lastLines(result.err, 1), 500) || null }, undefined, ts);
+            stdoutTail: redactedTail(out.slice(0, split), 500) || null,
+            stderr: redactedTail(lastLines(result.err, 1), 500) || null }, undefined, ts);
         }
         // A valid daemon line with an agents body that does not parse (bad JSON
         // or a row without a string status) answers `agents: null`, the same
@@ -1301,7 +1304,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const agents = info && result?.code === 0 ? parsePaseoAgents(out.slice(split)) : null;
         if (info && result?.code === 0 && agents === null) {
           logLine("warn", "paseo agents unparseable", { rid, id, exitCode: result.code,
-            stdoutTail: tailChars(out.slice(split), 500) || null }, undefined, ts);
+            stdoutTail: redactedTail(out.slice(split), 500) || null }, undefined, ts);
         }
         return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id), agents }, 200, req);
       }
@@ -1321,7 +1324,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const script = probeScript(profile, id);
       if (script === null) return json({ cards: [] }, 200, req);
       const { out, err, code } = await profileProbe(id, script);
-      if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redact(tailChars(err.trim(), 500)) || `probe exited ${code}` } }, 502);
+      if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redactedTail(err.trim(), 500) || `probe exited ${code}` } }, 502);
       return json({ cards: parseProbe(profile, out) }, 200, req);
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") {
@@ -1344,7 +1347,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // race the first). A key is required to replay: unkeyed duplicates coalesce
       // while in flight, since a later deliberate release is a new logical operation.
       const runRelease = async () => {
-        collectors.get(id)?.stop();
+        const watched = collectors.get(id);
+        watched?.stop();
         collectors.delete(id);
         // Drop cached probe answers too: a scrape finishing after release must not resurrect readings for a gone machine.
         const dropProbeCaches = () => {
@@ -1355,7 +1359,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         dropProbeCaches();
         const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), "--", id], undefined, { logFailure: true });
         if (r.ok) paseoTunnels.stop(id);
-        else if (cfg.history?.watch.includes(id)) watchHistory(id);
+        else {
+          // The machine is still there, and its open panes are subscribed to the collector
+          // stopped above: give them their stream back. When a pane opened during `rm`
+          // already runs a new one, close them instead, so the page offers to reopen.
+          if (watched?.subs.size) {
+            if (collectors.has(id)) for (const sub of [...watched.subs]) sub.close?.();
+            else {
+              collectors.set(id, watched);
+              watched.start();
+            }
+          }
+          if (cfg.history?.watch.includes(id)) watchHistory(id);
+        }
         // `rm` awaited above: a poll during that window (the cached `ls` still lists the
         // machine until the bust below) can have started a fresh probe and cached its
         // answer and readings. Drop again so nothing probe-shaped outlives the release:
@@ -1382,7 +1398,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const run = async () => {
         const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components", undefined, COMPONENTS_TIMEOUT_MS);
         // Bytes, not code units, and never a split character at the cut.
-        const output = truncateUtf8(redact(lastLines(`${out}${err}`, COMPONENTS_LINES)), COMPONENTS_BYTES);
+        const output = truncateUtf8(redactedHead(lastLines(`${out}${err}`, COMPONENTS_LINES), COMPONENTS_BYTES), COMPONENTS_BYTES);
         return JSON.stringify({ ok: code === 0, output });
       };
       // An update installs binaries: two overlapping updates of one machine (double-click,
@@ -1425,7 +1441,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const killRun = async (): Promise<{ ok: true } | { ok: false; message: string }> => {
         const script = started === undefined ? `kill ${pid}` : `s=$(LC_ALL=C awk '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); print f[20]}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
         const { err, code } = await sshProbe(id, script, "kill");
-        return code === 0 ? { ok: true as const } : { ok: false as const, message: redact(lastLines(err, 1)) || `kill exited ${code}` };
+        return code === 0 ? { ok: true as const } : { ok: false as const, message: redactedTail(lastLines(err, 1), 1000) || `kill exited ${code}` };
       };
       const clientKillKey = idempotencyKey(req.headers);
       const done = await killActions.guarded(clientKillKey, killKey, killKey, killRun);
@@ -1542,7 +1558,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           // No report on stdout: fall through to the error envelope, naming why
           // the printed report was unusable instead of discarding it silently.
-          logLine("warn", "doctor report unparseable", { rid, cmd: args[0] ?? null, exitCode: r.exitCode, stdoutTail: tailChars(r.stdout, 500) || null, ...errFields(e) }, undefined, ts);
+          logLine("warn", "doctor report unparseable", { rid, cmd: args[0] ?? null, exitCode: r.exitCode, stdoutTail: redactedTail(r.stdout, 500) || null, ...errFields(e) }, undefined, ts);
         }
       }
       return fromSortie(r);
@@ -1766,7 +1782,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // session. Same refusal log/count as a bad token, value never logged.
           if (sessionExpired()) {
             reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "expired session" }, undefined, ts);
-            return bad("wrong or missing token", 401);
+            return finish(bad("wrong or missing token", 401));
           }
           loginFailures.length = 0;
           reg.login("ok");
@@ -1789,7 +1805,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
-        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts), "page_build"));
+        return finish(await guarded("page asset failed", async () => {
+          const page = await assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts);
+          page.headers.set("permissions-policy", permissionsPolicy("(self)"));
+          return page;
+        }, "page_build"));
       }
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/xterm.css") {
         const no = denied(req, false);
@@ -1960,7 +1980,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const componentsKey = kind === "components" && url.searchParams.get("mode") !== "check" ? validIdempotencyKey(url.searchParams.get("idem")) : null;
           const cc = coalesceKey ? componentUpdates.claimScoped(componentsKey, coalesceKey, coalesceKey) : undefined;
           if (cc?.verdict === "hit" || cc?.verdict === "mismatch") return finish(bad("component update already in progress for this machine", 409));
-          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", coalesceKey, coalesceToken: cc?.verdict === "claimed" ? cc.token : undefined, ...(componentsKey ? { componentsKey } : {}), ...(cc?.verdict === "replay" ? { componentsValue: cc.value } : {}), id };
+          // A replay claims nothing, so it names no keys: a release without a token is
+          // unconditional and would free a running update's claim and this key's own replay.
+          const claim = cc?.verdict === "claimed" ? { coalesceKey, coalesceToken: cc.token, ...(componentsKey ? { componentsKey } : {}) } : {};
+          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", ...claim, ...(cc?.verdict === "replay" ? { componentsValue: cc.value } : {}), id };
         } else {
           return finish(bad("no such endpoint", 404));
         }
@@ -2238,8 +2261,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // (not the kill in `close`) is what ends the stream.
             endStdin(vnc);
             const last = lastLines(drained.text(), 1);
-            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { ...ridField(), id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: tailChars(last, 500) || null }, undefined, ts);
-            if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(redact(last), CLOSE_REASON_MAX) || "desktop stream ended");
+            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { ...ridField(), id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: redactedTail(last, 500) || null }, undefined, ts);
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(redactedTail(last, CLOSE_REASON_MAX), CLOSE_REASON_MAX) || "desktop stream ended");
           })();
           return;
         }
@@ -2404,6 +2427,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             streamProcs.delete(d);
             if (code !== 0) logLine("warn", "terminal exited nonzero", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "error" }, undefined, ts);
             else logLine("info", "terminal stream ended", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "ok" }, undefined, ts);
+            // Before the exit frame: the page polls the fleet as soon as it reads one.
+            if (d.launchScopeKey) lsBust();
             // The launch ran (or the backend refused it): keep the launch claim for the dedup
             // window so a retried socket cannot provision a second machine.
             if (ws.readyState !== WebSocket.OPEN) return;
@@ -2554,23 +2579,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           return;
         }
-        // Attach/logs/shell end with their tab (the remote run keeps going in tmux).
-        // The components claim heartbeat must stop with the socket too: left running,
-        // it would refresh the dedup claim forever for a process whose client is gone
-        // (the exited handler clears it only when the proc actually exits, and a
-        // keepOnClose install keeps running remotely past this close).
-        if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
         clearTermStall(d, timers);
-        // Cancel pipe-term readers first, as the desktop arm does: the child's
-        // pipes outlive the group kill when a grandchild holds them, and a reader
-        // left pending pins its stream past the tab's life.
-        d.stopStdout?.();
-        if (!d.keepOnClose) { streamProcs.delete(d); if (d.proc) killGroup(d.proc); }
-        else if (d.proc && d.proc.exitCode === null) {
-          // `keepOnClose`: the remote run (tmux) outlives the tab by design, and the
-          // detached local client exits once provisioned. A client still running
-          // past the grace is wedged holding its pty and streaming slot with no
-          // socket left to end it, so reap the local group (never the remote run).
+        if (!d.keepOnClose) {
+          // Attach/logs/shell end with their tab (the remote run keeps going in tmux).
+          // Cancel pipe-term readers first, as the desktop arm does: the child's
+          // pipes outlive the group kill when a grandchild holds them, and a reader
+          // left pending pins its stream past the tab's life.
+          d.stopStdout?.();
+          streamProcs.delete(d);
+          if (d.proc) killGroup(d.proc);
+        } else if (d.proc && d.proc.exitCode === null) {
+          // `keepOnClose`: the local client works on without its tab, so its claim
+          // heartbeat and pipe readers stay until it exits (a cancelled reader would
+          // break its next write). Past `ORPHAN_MS` reap the local group (never the
+          // remote run).
           // Clear any timer a duplicate close armed first: overwriting it would
           // strand the earlier timer (uncancellable) and kill the group twice.
           if (d.orphan) timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>);
@@ -2657,6 +2679,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (d.proc) { const proc = d.proc; step(() => killGroup(proc)); }
     }
     streamProcs.clear();
+    for (const proc of sshProcs) step(() => killGroup(proc));
     step(() => server.stop(true));
     if (failure !== undefined) throw failure;
   };

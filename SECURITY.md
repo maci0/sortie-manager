@@ -77,7 +77,7 @@ moving to a current release. There is no backport promise.
   `ws://127.0.0.1:<port>`/`ws://localhost:<port>` at this server's
   bound port only (7777 by default), never a wildcard or another port, `nosniff`, `DENY`,
   `no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, denying
-  `Permissions-Policy` (including `clipboard-read`/`clipboard-write`/`fullscreen`/`screen-wake-lock`) on documents/API/assets (unknown endpoints and 503s included), and on
+  `Permissions-Policy` (including `clipboard-read`/`clipboard-write`/`fullscreen`/`screen-wake-lock`; the `/` page alone may use `fullscreen` and `clipboard-read`, for its desktop tab) on documents/API/assets (unknown endpoints and 503s included), and on
   the `POST /login` reply and its errors. The bare `GET /login` page alone carries a
   relaxed CSP (`loginHeaders(port)`,
   `script-src 'unsafe-inline'`, `img-src data:`) for its inline fragment script and tab icon; it still
