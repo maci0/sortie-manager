@@ -910,3 +910,14 @@ test("an action that ends after the pick moved names its machine and leaves the 
   expect(refresh.indexOf("was = current()")).toBeGreaterThan(refresh.indexOf("if (gen !== fleetGen) return;"));
   expect(refresh.indexOf("was = current()")).toBeLessThan(refresh.indexOf("items = fresh;"));
 });
+
+test("the machine page never shows another machine's cards, a stale lamp or a stale run", () => {
+  const pick = fnBody("function select(");
+  expect(pick.indexOf('$("profile-cards").replaceChildren();')).toBeGreaterThan(-1);
+  expect(pick.indexOf('$("profile-cards").replaceChildren();')).toBeLessThan(pick.indexOf("watchStats(id)"));
+  // The heading takes its name before it takes focus, and its lamp follows every poll.
+  expect(pick.indexOf("syncGauntletActions(i)")).toBeLessThan(pick.indexOf('$("machine-title").focus()'));
+  expect(fnBody("function syncGauntletActions(")).toContain('$("machine-title").replaceChildren(');
+  expect(fnBody("function renderFacts(")).toContain("syncGauntletActions(i)");
+  expect(fnBody("async function refreshFleet(")).toContain("if (was?.id === selected && was.machine !== current()?.machine) readStatus(selected);");
+});

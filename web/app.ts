@@ -339,7 +339,7 @@ let fleetLoaded = false;
 /** True once the first fleet poll has failed: the empty state names the retry, never "Reading…" forever. */
 let fleetFailed = false;
 let selected: string | null = null;
-/** Last `status` answer for the selected machine; kept across fleet refreshes. */
+/** Last `status` answer for the selected machine; kept across fleet refreshes until its machine state changes. */
 let lastStatus: Status | undefined;
 let statsWS: WebSocket | null = null;
 let stopProbePoll: (() => void) | null = null;
@@ -844,7 +844,11 @@ async function refreshFleet(withStats = false) {
     $("machine-hint").textContent = `${name} left the fleet.`;
   }
   renderFleet();
-  if (selected) renderFacts(lastStatus);
+  if (selected) {
+    renderFacts(lastStatus);
+    // The run's state was read for the old machine state: a stopped machine must not keep "Run running".
+    if (was?.id === selected && was.machine !== current()?.machine) readStatus(selected);
+  }
   if (withStats) await refreshGauntlet();
 }
 
@@ -1438,6 +1442,8 @@ const LIVE_ACTIONS: ReadonlySet<string> = new Set(Object.entries(MACHINE_ACTIONS
 const ACTION_VERB: Record<MachineAction, string> = Object.fromEntries(Object.entries(MACHINE_ACTIONS).map(([k, a]) => [k, a.verb])) as Record<MachineAction, string>;
 
 function syncGauntletActions(i: Item) {
+  // Every poll, not only the pick: the heading's lamp must not stay green over a machine that failed since.
+  $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "visually-hidden" }, `${i.machine}: `), shortName(i));
   const live = i.profile === "gauntlet" && i.machine === "running";
   for (const a of ["check", "update"]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${a}"]`);
@@ -1493,6 +1499,17 @@ function renderFacts(status?: Status) {
   );
 }
 
+function readStatus(id: string) {
+  void api<Status>(`sessions/${encodeURIComponent(id)}`).then(
+    (s) => {
+      if (id !== selected) return;
+      lastStatus = s;
+      renderFacts(s);
+    },
+    (e: Error) => id === selected && setStatus("action-status", `Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`, "bad"),
+  );
+}
+
 let openerKey: string | undefined;
 
 function select(id: string, focusDetail = false) {
@@ -1505,7 +1522,7 @@ function select(id: string, focusDetail = false) {
   document.getElementById("job-timeline-results")?.replaceChildren();
   const timelineStatus = document.getElementById("job-timeline-status");
   if (timelineStatus) timelineStatus.textContent = "";
-  $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "visually-hidden" }, `${i.machine}: `), shortName(i));
+  syncGauntletActions(i); // names the heading before it takes focus
   // Keyboard selection (map Enter, dashboard/launch flows) moves focus to the detail heading so the
   // new content is in reading order; a plain fleet-row click keeps focus on the row the user is on (WCAG 2.4.3).
   if (focusDetail) $("machine-title").focus();
@@ -1523,8 +1540,8 @@ function select(id: string, focusDetail = false) {
   $("machine").scrollTop = 0;
   history.replaceState(null, "", `#${id}`);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
-  syncGauntletActions(i);
   $("profile-title").textContent = `Profile: ${i.profile}`;
+  $("profile-cards").replaceChildren(); // the last machine's cards must not stand under this one's name while its probe runs
   for (const b of $("fleet").querySelectorAll<HTMLButtonElement>(".pick")) {
     if (b.dataset.id === id) b.setAttribute("aria-current", "true");
     else b.removeAttribute("aria-current");
@@ -1533,14 +1550,7 @@ function select(id: string, focusDetail = false) {
   lastStatus = undefined;
   renderFacts();
   setStatus("action-status", "");
-  void api<Status>(`sessions/${encodeURIComponent(id)}`).then(
-    (s) => {
-      if (id !== selected) return;
-      lastStatus = s;
-      renderFacts(s);
-    },
-    (e: Error) => id === selected && setStatus("action-status", `Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`, "bad"),
-  );
+  readStatus(id);
   renderRunCard();
   watchStats(id);
   paseo?.connection(null);
