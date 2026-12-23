@@ -2065,9 +2065,47 @@ test("a page that closes mid-paste leaves one input warning, not one per queued 
       if (opts.terminal) throw new Error("Failed to open PTY");
       return spawn(argv, opts as Parameters<typeof spawn>[1]);
     }) as typeof Bun.spawn;
-    expect(await warnings("/ws/term?kind=shell&id=20261211-122115", JSON.stringify({ t: "i", d: "x".repeat(65_536) }), "terminal input write failed", "terminal exited nonzero")).toBe(1);
+    expect(await warnings("/ws/term?kind=shell&id=20261211-122115", JSON.stringify({ t: "i", d: "x".repeat(65_536) }), "terminal input write failed", "terminal stream ended")).toBe(1);
   } finally {
     Bun.spawn = spawn;
+    restore();
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("a terminal or desktop the server ended counts as ended, and one that died still as an error", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "ended-streams");
+  mkdirSync(dir, { recursive: true });
+  const wrapper = join(dir, "fake-sortie-ends");
+  // The second machine's client dies of the same signal the server uses.
+  writeFileSync(wrapper, "#!/bin/sh\ncase \"$*\" in *20261211-000002*) kill -9 $$ ;; esac\necho ready\nexec sleep 60\n", { mode: 0o755 });
+  const registry = new Registry();
+  const srv = startServer({ ...cfg, port: 0, sortie: wrapper }, parseSchema(schemaDoc.data), token, registry);
+  const { lines, restore } = captureStderr();
+  const open = async (path: string) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}${path}`, { headers: { ...authed, origin: `http://127.0.0.1:${srv.port}` } } as unknown as string[]);
+    await new Promise<void>((resolve) => { ws.onmessage = () => resolve(); ws.onclose = () => resolve(); });
+    return ws;
+  };
+  const ends = () => lines.flatMap((l) => l.trim().split("\n")).map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.kind === "terminal" || l.kind === "desktop");
+  try {
+    for (const [i, [kind, path]] of ([["terminal", "/ws/term?kind=logs&id="], ["desktop", "/ws/desktop?id="]] as const).entries()) {
+      (await open(`${path}20261211-000001`)).close();
+      await until(() => ends().length === 3 * i + 1);
+      await open(`${path}20261211-000002`);
+      await until(() => ends().length === 3 * i + 2);
+      const last = await open(`${path}20261211-000001`);
+      if (kind === "desktop") srv.stopAll();
+      else last.close();
+      await until(() => ends().length === 3 * i + 3);
+      expect(ends().slice(3 * i).map((l) => [l.kind, l.level, l.outcome, l.exitCode])).toEqual([[kind, "info", "ended", 137], [kind, "warn", "error", 137], [kind, "info", "ended", 137]]);
+      const text: string[] = [];
+      registry.renderInto(text);
+      expect(text).toContain(`sortie_manager_streams_total{kind="${kind}",outcome="ended"} 2`);
+      expect(text).toContain(`sortie_manager_streams_total{kind="${kind}",outcome="error"} 1`);
+    }
+  } finally {
     restore();
     srv.stopAll();
     rmSync(dir, { recursive: true, force: true });
@@ -2110,8 +2148,15 @@ test("a component update keeps running past a closed tab, and keeps its claim, u
     second.close();
     const code = await new Promise<number>((resolve) => { second.onclose = (e) => resolve(e.code); });
     expect(code, "its claim still refuses a second update").toBe(1008);
-    clock.advance(1);
-    await expectReaped(pid);
+    const { lines, restore } = captureStderr();
+    try {
+      clock.advance(1);
+      await expectReaped(pid);
+      await until(() => lines.some((l) => l.includes('"terminal stream ended"')));
+    } finally {
+      restore();
+    }
+    expect(lines.filter((l) => l.includes('"level":"warn"')).map((l) => (JSON.parse(l) as Record<string, unknown>).msg)).toEqual(["terminal client stopped at its time limit"]);
   } finally {
     srv.stopAll();
     rmSync(dir, { recursive: true, force: true });

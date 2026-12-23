@@ -191,6 +191,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] `make demo` lists all five processes of a machine. Four of them got a new start time with every sample, so the page took them for new ones and left them out (`scripts/demo-sortie`).
 - [Internal] `make demo` answers in every terminal, for artifacts and with a machine budget. **Attach**, **Logs**, **Shell**, **Session shell**, **Kernel log** and a commit ended in a raw usage error, **Preview** and **Download** of a listed artifact answered 502, and every launch with `SORTIE_MANAGER_MAX_MACHINES` answered 503. Logs now stay open, and a shell tab says that the demo has none. The `status` of a `shell` machine is `disabled`, as `sortie` prints it (`scripts/demo-sortie`).
 - [Fixed] The fleet `/metrics` page describes `sortie_manager_machine_info` with a `# HELP` line, so `promtool check metrics` no longer rejects the page over it.
+- [Fixed] Closing an Attach, Logs, Kernel log or desktop tab no longer logs a `terminal exited nonzero` warning with exit code 137 or counts an error on `/metrics`. A stream the manager itself stopped now logs at info and counts as `outcome="ended"`, as telemetry streams already do; one that dies on its own still warns and counts as `error`. A launch or component update stopped at its time limit gets its own warning.
 
 ## [0.15.0] - 2026-12-23
 

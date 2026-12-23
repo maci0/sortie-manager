@@ -157,8 +157,8 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean; refused?: { message: string; status: number } };
-type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; inputFailed?: boolean; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean; ended?: boolean; refused?: { message: string; status: number } };
+type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; inputFailed?: boolean; ended?: boolean; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
@@ -253,6 +253,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const clearOrphan = (d: TermData): void => {
     if (d.orphan) { timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>); d.orphan = null; }
   };
+  /** Kills a terminal's or desktop's process group for the server's own reasons (tab closed, stall, time limit,
+   *  shutdown). Its exit is then an end like any other (`ended`), not a fault of `sortie` or the machine. */
+  const endStream = (d: TermData | DesktopData): void => {
+    if (!d.proc) return;
+    if (d.proc.exitCode === null) d.ended = true;
+    killGroup(d.proc);
+  };
+  /** Ends a launch or update that outran its time limit. Its exit only reads `ended`, so the limit is named here. */
+  const endOverdue = (d: TermData): void => {
+    if (d.proc?.exitCode !== null) return;
+    logLine("warn", "terminal client stopped at its time limit", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}) }, undefined, ts);
+    endStream(d);
+  };
+  const streamOutcome = (d: TermData | DesktopData, code: number): "ok" | "ended" | "error" => code === 0 ? "ok" : d.ended ? "ended" : "error";
   // `let`: a configured port of 0 binds ephemeral; `secHeaders` (and the host/origin
   // allowlists below) are re-scoped to the bound port after the listen call, or every
   // request bearing the real port's Host would 421.
@@ -2265,7 +2279,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             logLine("warn", "desktop socket stalled, ending stream", { ...ridField(), id: d.id }, undefined, ts);
             d.stopStdout?.();
             endStdin(vnc);
-            killGroup(vnc);
+            endStream(d);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, "desktop reader stalled");
           };
           void (async () => {
@@ -2301,7 +2315,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // or it stays pending (stream + lock) for the grandchild life.
             d.stopStdout?.();
             streamProcs.delete(d);
-            reg.streamEnd("desktop", code === 0 ? "ok" : "error");
+            const outcome = streamOutcome(d, code);
+            reg.streamEnd("desktop", outcome);
             streamDone();
             // EOF on the child's stdin: the DESKTOP_SCRIPT's `cat >&3` then sees the
             // client side is gone and the script exits even if the VNC read never ends.
@@ -2309,7 +2324,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // (not the kill in `close`) is what ends the stream.
             endStdin(vnc);
             const last = lastLines(drained.text(), 1);
-            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { ...ridField(), id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: redactedTail(last, 500) || null }, undefined, ts);
+            logLine(outcome === "error" ? "warn" : "info", "desktop stream ended", { ...ridField(), id: d.id, kind: "desktop", exitCode: code, outcome, stderr: redactedTail(last, 500) || null }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(redactedTail(last, CLOSE_REASON_MAX), CLOSE_REASON_MAX) || "desktop stream ended");
           })();
           return;
@@ -2360,7 +2375,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             if (ws.sendBinary(bytes) < 0) {
               termStall(d, () => {
                 logLine("warn", "terminal socket stalled, ending stream", { ...ridField(), ...(d.id ? { id: d.id } : {}), argv0: d.argv[0] ?? null }, undefined, ts);
-                if (d.proc) killGroup(d.proc);
+                endStream(d);
                 if (ws.readyState === WebSocket.OPEN) ws.close(1011, "terminal reader stalled");
               }, TERM_STALL_MS, timers);
             }
@@ -2445,7 +2460,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // A components install can outrun the claim TTL: heartbeat the claim while it runs,
         // or a duplicate terminal admitted past the TTL would race the same renames.
         if (d.coalesceKey) { const coalesceKey = d.coalesceKey; d.claimRefresh = everyMs(timers, () => componentUpdates.refresh(coalesceKey, d.coalesceToken), Math.floor(COMPONENTS_DEDUP_TTL_MS / 3)); }
-        const provisionTimer = d.provisionSlot && timers.setTimeout(() => { if (proc.exitCode === null) killGroup(proc); }, PROVISION_RUNTIME_MS);
+        const provisionTimer = d.provisionSlot && timers.setTimeout(() => endOverdue(d), PROVISION_RUNTIME_MS);
         // `exited` can reject (a wait failure; see collectOutput in spawn.ts): settle
         // it with the runtime's exit code (-1) so the slot, provision slot and socket
         // cleanup below still run instead of leaking for the tab's life.
@@ -2454,6 +2469,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return proc.exitCode ?? -1;
         });
         void settledExited.then((code) => {
+          const outcome = streamOutcome(d, code);
           // The slot/metric bookkeeping sits in `finally`: a throw
           // in the log or socket half must not skip the stream-slot release and
           // strand the counter at its cap for the server's life. The send arm
@@ -2468,8 +2484,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // stay pending until that grandchild exits on its own.
             d.stopStdout?.();
             streamProcs.delete(d);
-            if (code !== 0) logLine("warn", "terminal exited nonzero", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "error" }, undefined, ts);
-            else logLine("info", "terminal stream ended", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "ok" }, undefined, ts);
+            if (outcome === "error") logLine("warn", "terminal exited nonzero", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome }, undefined, ts);
+            else logLine("info", "terminal stream ended", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome }, undefined, ts);
             // Before the exit frame: the page polls the fleet as soon as it reads one.
             if (d.launchScopeKey) lsBust();
             // The launch ran (or the backend refused it): keep the launch claim for the dedup
@@ -2488,7 +2504,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           } catch (e) {
             logLine("error", "terminal exit cleanup failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code, ...errFields(e) }, undefined, ts);
           } finally {
-            reg.streamEnd("terminal", code === 0 ? "ok" : "error");
+            reg.streamEnd("terminal", outcome);
             streamDone();
             if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
             // The dedup window runs from exit, not from claim: a launch client reaped at
@@ -2626,7 +2642,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           d.stopStdout?.();
           if (d.proc) {
             endStdin(d.proc);
-            killGroup(d.proc);
+            endStream(d);
           }
           return;
         }
@@ -2638,7 +2654,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // left pending pins its stream past the tab's life.
           d.stopStdout?.();
           streamProcs.delete(d);
-          if (d.proc) killGroup(d.proc);
+          endStream(d);
         } else if (d.proc && d.proc.exitCode === null) {
           // `keepOnClose`: the local client works on without its tab, so its claim
           // heartbeat and pipe readers stay until it exits (a cancelled reader would
@@ -2647,7 +2663,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // Clear any timer a duplicate close armed first: overwriting it would
           // strand the earlier timer (uncancellable) and kill the group twice.
           if (d.orphan) timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>);
-          d.orphan = timers.setTimeout(() => { d.orphan = null; if (d.proc && d.proc.exitCode === null) killGroup(d.proc); }, cfg.orphanMs ?? ORPHAN_MS);
+          d.orphan = timers.setTimeout(() => { d.orphan = null; endOverdue(d); }, cfg.orphanMs ?? ORPHAN_MS);
         } else {
           clearOrphan(d);
           streamProcs.delete(d);
@@ -2725,7 +2741,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         step(() => clearTermStall(d, timers));
         if (d.claimRefresh) { const refresh = d.claimRefresh; d.claimRefresh = null; step(refresh); }
       }
-      if (d.proc) { const proc = d.proc; step(() => killGroup(proc)); }
+      step(() => endStream(d));
     }
     streamProcs.clear();
     for (const proc of sshProcs) step(() => killGroup(proc));
