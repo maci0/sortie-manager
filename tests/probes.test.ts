@@ -393,6 +393,13 @@ test("a lone surrogate in remote text is replacement-char data, never a wire hal
   expect(hasLoneSurrogate(JSON.stringify(proc))).toBe(false);
 });
 
+test("a colored run log hides credentials and shows no escape codes", () => {
+  const log = ["\x1b[0;36m(APIServer pid=12)\x1b[0;0m INFO ready", "\x1b[36mtoken\x1b[0m=hunter2", '\x1b[34;1m"password"\x1b[0m: \x1b[0;32m"hunter2"\x1b[0m'];
+  const cards = parseProbe("shell", `@@exit\n@@result\nnot json \x1b[36mtoken\x1b[0m=hunter2\n@@runlog\n${log.join("\n")}\n@@end\n`);
+  expect(JSON.stringify(cards)).not.toContain("hunter2");
+  expect(cards.find((c) => c.title === "Run log")).toEqual({ kind: "lines", title: "Run log", lines: ["(APIServer pid=12) INFO ready", "token=[redacted]", '"password": [redacted]'] });
+});
+
 test("credential assignments and authorization headers are redacted too", () => {
   const out = [
     "@@runlog",

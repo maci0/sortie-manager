@@ -67,6 +67,16 @@ const SECRET_BARE = /(?:\b(?:gh[opusr]|github_pat)_[A-Za-z0-9_-]{20,}(?:\.[A-Za-
  */
 const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<!\S)-u/i;
 
+/**
+ * From an escape character to the end of its line, the part `withoutEscapes` gives to `Bun.stripANSI`.
+ * Given more, it reads a title or link that was never closed to the end of the text, and lines without
+ * an escape character lose text to its 8-bit introducers (U+0090, U+009B), which text encoded twice contains.
+ */
+// eslint-disable-next-line no-control-regex -- match the escape character explicitly
+const FROM_ESCAPE = /\x1b[^\n]*/g;
+/** `text` without terminal escape sequences, complete or cut off: between a name and its value they defeat every pattern above. */
+const withoutEscapes = (text: string): string => (text.includes("\x1b") ? text.replace(FROM_ESCAPE, (rest) => Bun.stripANSI(rest)) : text);
+
 type JsonFrame =
   | { kind: "array"; source: unknown[]; out: unknown[]; index: number }
   | { kind: "object"; entries: [string, unknown][]; out: [string, unknown][]; index: number };
@@ -123,8 +133,9 @@ export function redactDeep(v: unknown): unknown {
   return mapJsonStrings(v, redact);
 }
 
-/** Redact credential values in one displayed remote/log line. */
-export function redact(line: string): string {
+/** Redact credential values in displayed remote/log text, and drop its terminal escape sequences. */
+export function redact(text: string): string {
+  const line = withoutEscapes(text);
   if (!REDACT_HINT.test(line)) return line;
   // Colon shapes run before FLAG: FLAG's `\s+` separator would otherwise eat the spaced colon
   // of `x-api-key : v` as the value (emitting `x-api-key [redacted] v`, leaving the secret).
@@ -169,7 +180,10 @@ const RUN_END = /[\s"']/;
  */
 export function redactedTail(s: string, max: number): string {
   if (s.length <= max + REDACT_MARGIN) return tailChars(redact(s), max);
-  const clean = redact(s.slice(s.length - max - REDACT_MARGIN)).slice(REDACT_EDGE);
+  const read = s.slice(s.length - max - REDACT_MARGIN);
+  // The edge counts text as received. Escape sequences and masked values leave less of it here, and
+  // dropping `REDACT_EDGE` characters of a log that is mostly colors would drop its message too.
+  const clean = redact(read).slice(redact(read.slice(0, REDACT_EDGE)).length);
   const end = clean.search(RUN_END);
   return end < 0 ? "" : tailChars(clean.slice(end), max);
 }
@@ -179,8 +193,9 @@ export function redactedTail(s: string, max: number): string {
  * has lost the `@` that marks it. The last word read is left out, as it may be such a value.
  */
 export function redactedHead(s: string, max: number): string {
-  if (s.length <= max + REDACT_MARGIN) return headChars(redact(s), max);
-  const clean = redact(s.slice(0, max + REDACT_MARGIN));
+  const text = withoutEscapes(s);
+  if (text.length <= max + REDACT_MARGIN) return headChars(redact(text), max);
+  const clean = redact(text.slice(0, max + REDACT_MARGIN));
   const last = clean.slice(-REDACT_EDGE).split(RUN_END).at(-1) ?? "";
   return headChars(clean, Math.min(max, clean.length - last.length));
 }

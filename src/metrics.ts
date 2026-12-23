@@ -73,10 +73,11 @@ const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
  * A credential-shaped value (`--api-key=x`) also needs it: verbatim would leak past redact.
  * `\r` and NUL need it too: escapeLabel renders CR as the text `\r` and folds a literal NUL to `\`
  * (the unescape placeholder), so copying them verbatim would emit raw control bytes the
- * slow path never emits. The `-u` hint subsumes the attached `-uuser:pass` spelling.
+ * slow path never emits. So does ESC: redact drops escape sequences, which can also split a
+ * credential word. The `-u` hint subsumes the attached `-uuser:pass` spelling.
  */
 // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
-const NEEDS_REESCAPE = /\\|\r|\x00|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA/iu;
+const NEEDS_REESCAPE = /\\|\r|\x00|\x1b|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA/iu;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
 const VALUE_AT = new RegExp(`([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|[+-]?Inf|NaN)([ \\t]+-?\\d+)?${EXEMPLAR}$`, "y");
 /** Prometheus sample timestamps are epoch milliseconds. A modern seconds-range

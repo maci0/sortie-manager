@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { cancelReader, endStdin, GROUP_SPAWN, collectOutput, drainStderr, killGroup, releaseReader, STDERR_KEEP } from "../src/spawn.ts";
 import { everyMs, type CollectTimers } from "../src/timers.ts";
 import { bounded } from "../src/concurrency.ts";
+import { REDACT_MARGIN } from "../src/redact.ts";
 
 const sh = (script: string) =>
   Bun.spawn(["sh", "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
@@ -299,17 +300,31 @@ test("drainStderr hides a value whose name its cut drops", async () => {
   expect(long.drained.text()).toBe(" refused\n");
 });
 
+test("drainStderr hides a value whose name it dropped when little but escape sequences follows", async () => {
+  // Stripped, the text held is short, but it still lost its start: it must not pass for whole text.
+  for (let at = 0; at <= 24; at++) {
+    const fed = fedStderr();
+    await fed.push(`run \x1b[36m--token\x1b[0m hunter2secret${"\x1b[0m".repeat(6000)}`.slice(0, STDERR_KEEP + REDACT_MARGIN + at));
+    await fed.push("\nfatal: refused\n");
+    await fed.end();
+    expect(fed.drained.text(), `${at} more`).toBe("\nfatal: refused\n");
+  }
+});
+
 test("drainStderr hides a value split across chunks, also while the rest is still to come", async () => {
   for (const [shape, clean] of [
     ["--token hunter2secret rest", "--token [redacted] rest"],
     ["clone https://me:hunter2secret@host/x failed", "clone https://me:[redacted]@host/x failed"],
     ['--password "correct hunter2 secret" rest', "--password [redacted] rest"],
     [`remote: ghp_${"hunter2".repeat(5)} rejected`, "remote: [redacted] rejected"],
+    ["\x1b[36mtoken\x1b[0m=\x1b[1mhunter2secret\x1b[0m rest", "token=[redacted] rest"],
+    ["\x1b]0;a title\x07--token\x1b(B\x1b[m hunter2secret rest", "--token [redacted] rest"],
   ] as const) {
     for (let at = 1; at < shape.length; at++) {
       const fed = fedStderr();
       await fed.push(shape.slice(0, at));
-      expect(fed.drained.text(), `${shape} split at ${at}`).not.toMatch(/hunt|secret/);
+      expect(fed.drained.text(), `${shape} split at ${at}`).not.toMatch(/hunt|secret|\[\d/);
+      expect(fed.drained.text(), `${shape} split at ${at}`).not.toContain("\x1b"); // nor half of an escape sequence
       await fed.push(shape.slice(at));
       await fed.end();
       expect(fed.drained.text(), `${shape} split at ${at}`).toBe(clean);
