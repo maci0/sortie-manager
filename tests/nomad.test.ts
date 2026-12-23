@@ -475,3 +475,17 @@ test("Nomad allocations endpoint accepts replies past 2 MiB (up to 64 MiB) while
     restoreStderr();
   }
 });
+
+test("a second spelling of ID in a job is refused: Nomad would register the job under it", () => {
+  // Go's decoder matches keys in any case and keeps the last one, so `id` replaced the checked `ID`.
+  const dir = mkdtempSync(join(tmpdir(), "manager-nomad-id-"));
+  const catalog = join(dir, "nomad.json");
+  try {
+    for (const key of ["id", "Id", "iD"]) {
+      writeFileSync(catalog, JSON.stringify({ port: 4646, jobs: [{ ID: "example", [key]: "prod" }] }), { mode: 0o600 });
+      blankThrow(() => readNomad(catalog));
+    }
+    writeFileSync(catalog, JSON.stringify({ port: 4646, jobs: [{ ID: "example", Name: "prod" }] }), { mode: 0o600 });
+    expect(readNomad(catalog).jobs[0]).toMatchObject({ ID: "example", Name: "prod" });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

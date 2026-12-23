@@ -123,7 +123,8 @@ export function readNomad(path: string): Nomad {
         // the exact-spelling checks below — a stopped or non-default job the
         // operator believes refused. Any case variant is a typo, not a pass.
         // `token` likewise: a job-level `Token`/`token` would ride to Nomad
-        // as job ACL material the catalog never declared.
+        // as job ACL material the catalog never declared, and a second `id` would replace
+        // the validated `ID`, so Nomad registers a job the catalog does not list.
         Object.keys(j).some((k) => {
           // Full case fold (upper+lower rounds + NFC, as `web/app.ts`/`src/log-search.ts`),
           // not bare `toLowerCase()`: Go's decoder folds by `EqualFold`, where the long s
@@ -132,7 +133,7 @@ export function readNomad(path: string): Nomad {
           // Twice so capital ẞ folds to ss too; final sigma folds to σ. The fold also
           // covers the ordinary ASCII/Unicode case variants this check exists to refuse.
           const folded = k.toWellFormed().normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
-          return folded === "stop" || folded === "token" ||
+          return folded === "stop" || folded === "token" || (folded === "id" && k !== "ID") ||
             ((folded === "namespace" && k !== "Namespace") || (folded === "region" && k !== "Region"));
         }) ||
         typeof j.ID !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(j.ID) ||
