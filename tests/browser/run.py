@@ -901,6 +901,18 @@ def races(page: Page, base: str) -> None:
     page.locator("#refresh-fleet").click()
     expect(status).to_have_text("")
 
+    # A long message with a path in it neither covers the machine list nor makes the page scroll sideways.
+    denied = "open /home/you/src/customer_checkout_service_integration_tests/.sortie/state.json: permission denied"
+    page.route("**/api/prune", lambda route: route.fulfill(status=502, json=dict(error=dict(kind="internal", message=denied))))
+    page.locator("#prune").click()
+    page.locator("#confirm-ok").click()
+    note = page.locator("#fleet-action-status")
+    expect(note).to_contain_text("permission denied")
+    for width, height in ((1200, 700), (1440, 960), (320, 640)):
+        page.set_viewport_size({"width": width, "height": height})
+        assert note.evaluate("el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth"), (width, height)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+
 
 def main() -> None:
     scratch = ROOT / ".scratch"

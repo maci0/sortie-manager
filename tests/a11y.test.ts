@@ -651,3 +651,10 @@ test("a11y round 18: no interactive title duplicating its aria-label", () => {
   expect(profileViews).not.toContain('title: `Sort by');
   expect(profileViews).toContain('"aria-label":');
 });
+
+test("a long status line keeps its own lines and width", () => {
+  // Squeezed to one line in the sidebar's column, its text covered the first machine.
+  expect(css).toContain(".fleet > .status-line { flex: none; }");
+  // One path or ref in an error made the whole page scroll sideways on a phone.
+  expect(css).toMatch(/\n\.status-line \{[^}]*overflow-wrap: anywhere;/);
+});

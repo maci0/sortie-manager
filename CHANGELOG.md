@@ -140,6 +140,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A closed launch form comes back with **Keep the VM** ticked after a page reload, like its other fields. The box was empty, so a cloud machine launched from that form was removed when its profile ended.
 - [Fixed] In the Nomad dialog, the allocation list comes back after one failed refresh even while the task menu has keyboard focus. It stayed blank with nothing said until you moved away. A failed log read also no longer hides the next failure to refresh the list (`web/nomad.ts`).
 - [Fixed] Starting or stopping a Paseo forward from the keyboard moves focus to the button that undoes it. Focus used to fall back to the page, because the pressed button stays disabled.
+- [Fixed] A long status message no longer covers the machine list or widens the page. With the terminal dock open, "Launch outcome unknown…" was drawn over the first machine. A file path in an error made the whole page scroll sideways on a phone, and the sidebar at any width (`web/style.css`).
 
 ## [0.15.0] - 2026-12-23
 

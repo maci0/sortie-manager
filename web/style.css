@@ -338,7 +338,9 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 
 .hint { color: var(--dim); margin: 0.25rem 0; }
 p, .hint { text-wrap: pretty; }
-.status-line { min-height: 1.4em; margin: 0.375rem 0; font-size: var(--step--1); color: var(--dim); }
+.status-line { min-height: 1.4em; margin: 0.375rem 0; font-size: var(--step--1); color: var(--dim); overflow-wrap: anywhere; }
+/* The minimum height would let this column squeeze the line and paint its text over the machine list. */
+.fleet > .status-line { flex: none; }
 .status-line.bad { color: var(--red); }
 .status-line.good { color: var(--green); }
 #action-status:empty { display: none; }
