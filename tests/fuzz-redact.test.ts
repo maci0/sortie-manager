@@ -214,6 +214,21 @@ test("redact does not take a flag or half a sign for the value", () => {
   }
 });
 
+test("redact hides a value assigned to a quoted or bracketed name", () => {
+  for (const [text, clean] of [
+    ['{"password"=>"hunter2 x", "port"=>22}', '{"password"=>[redacted], "port"=>22}'],
+    ["    os.environ['HF_TOKEN'] = 'hunter2 x'", "    os.environ['HF_TOKEN'] = [redacted]"],
+    ['headers["x-api-key"]="hunter2"; go()', 'headers["x-api-key"]=[redacted]; go()'],
+    ["    [db_password] => hunter2", "    [db_password] => [redacted]"],
+    ['{\\"token\\"=>\\"hunter2\\"}', '{\\"token\\"=>[redacted]'],
+    // The name inside another attribute's value is no assignment.
+    ['<input name="password" value="on">', '<input name="password" value="on">'],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
 test("redact hides a value on the line after its name", () => {
   for (const [text, clean] of [
     // `Bearer` or the `\` of a wrapped command was taken as the value, and the value after it stayed.
