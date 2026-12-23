@@ -311,6 +311,31 @@ test("an artifact preview closed mid-read does not leave its busy label on the n
   }
 });
 
+test("a retried artifact listing keeps keyboard focus in the dialog", async () => {
+  const g = globalThis as { fetch: unknown };
+  const real = g.fetch;
+  const replies: ReturnType<typeof held<Response>>[] = [];
+  g.fetch = () => { const r = held<Response>(); replies.push(r); return r.promise; };
+  const answer = async (r: Response) => { replies.at(-1)?.resolve(r); await new Promise((done) => setTimeout(done)); };
+  try {
+    openArtifacts("20261211-122115", null, fakeTimers());
+    for (const [entries, focused] of [[[{ path: "report.txt", size: 18 }], "artifact-file"], [[], "Close"]] as const) {
+      await answer(Response.json({ error: { message: "ssh refused" } }, { status: 502 }));
+      dom.get("artifact-retry").focus();
+      dom.get("artifact-retry").click();
+      await answer(Response.json({ error: { message: "ssh refused" } }, { status: 502 }));
+      expect(dom.document.activeElement.id).toBe("artifact-retry");
+      dom.get("artifact-retry").click();
+      await answer(Response.json({ entries, truncated: false }));
+      expect(dom.document.activeElement.id || dom.document.activeElement.textContent).toBe(focused);
+      dom.get("artifacts").close();
+      openArtifacts("20261211-122115", null, fakeTimers());
+    }
+  } finally {
+    g.fetch = real;
+  }
+});
+
 function doctorDialog() {
   dom.document.body.insertAdjacentHTML("beforeend", `<dialog id="doctor">
     <select id="doctor-backend"><option value="ssh">ssh</option><option value="grok">grok</option></select>

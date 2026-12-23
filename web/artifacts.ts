@@ -76,6 +76,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
     if (busy || closed.signal.aborted) return;
     const path = files.value;
     if (mode !== "list" && !path) return;
+    const retried = document.activeElement === retry;
     busy = true;
     if (mode === "list") listFailed = false;
     controls(mode);
@@ -120,7 +121,13 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
       status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts: ${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}. ${mode === "list" ? "Press Retry listing to try again." : "Press the same button to try again, or close and reopen."}`;
     } finally {
       busy = false;
-      if (!closed.signal.aborted) controls();
+      if (!closed.signal.aborted) {
+        controls();
+        // The retry button is hidden while it reads, which drops the focus it held.
+        if (retried && (document.activeElement === document.body || document.activeElement === retry)) {
+          (listFailed ? retry : files.disabled ? defined(dialog.querySelector<HTMLElement>(".map-head button")) : files).focus({ preventScroll: true });
+        }
+      }
     }
   }
   defined(dialog.querySelector<HTMLElement>("#artifact-session")).textContent = id;
