@@ -137,6 +137,34 @@ test("a terminal resized while its socket was connecting sends its size when the
   k.close("shell");
 });
 
+test("output that comes faster than xterm draws loses its oldest part, never its end", () => {
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  const done: (() => void)[] = [];
+  const wrote: (string | Uint8Array)[] = [];
+  let ahead = 0;
+  let most = 0;
+  spyOn(Terminal.prototype, "write").mockImplementation((data, drawn) => {
+    if (!drawn) return;
+    wrote.push(data);
+    ahead += data.length;
+    most = Math.max(most, ahead);
+    done.push(() => { ahead -= data.length; drawn(); });
+  });
+  void dock().d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  const [ws] = Socket.all;
+  ws?.fire("open");
+  const MB = 1_000_000;
+  for (let n = 0; n < 60; n++) ws?.fire("message", { data: new Uint8Array(MB).fill(n).buffer });
+  ws?.fire("message", { data: JSON.stringify({ t: "exit", code: 0 }) });
+  ws?.fire("close", { code: 1000, reason: "process exited" });
+  while (done.length) done.shift()?.();
+  // xterm throws past 50 MB.
+  expect(most).toBeLessThan(10 * MB);
+  expect(wrote.slice(0, -1).map((d) => d[0])).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 53, 54, 55, 56, 57, 58, 59]);
+  expect(String(wrote.at(-1))).toContain("exited 0");
+});
+
 test("the shown tab scrolls into a full strip, and many tabs never widen the page", () => {
   const k = dock();
   const strip = dom.get("tabs");

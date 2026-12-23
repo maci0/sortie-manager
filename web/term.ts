@@ -57,6 +57,9 @@ function adoptXtermStyles(screen: Element): () => void {
   };
 }
 
+/** The most output one terminal keeps waiting for xterm, twice: handed over, and still queued. */
+const BACKLOG_BYTES = 8_000_000;
+
 /**
  * Remote output controls terminal links. xterm’s default OSC 8 handler prompts once without
  * checking schemes. Clicking javascript: or data: from a machine or its workloads could
@@ -296,6 +299,28 @@ export class Dock {
       term.dispose();
       dropStyles();
     });
+    // xterm throws away what comes in past a backlog of 50 MB: the end of a long listing, and the prompt after Ctrl+C.
+    // Skip the oldest waiting output instead, which the scrollback of 5,000 lines would drop anyway.
+    let backlog = 0;
+    let queue: (string | Uint8Array)[] = [];
+    let queued = 0;
+    const put = (d: string | Uint8Array) => {
+      if (queue.length || backlog >= BACKLOG_BYTES) {
+        queue.push(d);
+        queued += d.length;
+        while (queued > BACKLOG_BYTES) queued -= queue.shift()?.length ?? 0;
+        return;
+      }
+      backlog += d.length;
+      term.write(d, () => {
+        backlog -= d.length;
+        if (backlog) return;
+        const next = queue;
+        queue = [];
+        queued = 0;
+        for (const q of next) put(q);
+      });
+    };
     term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: "i", d })));
 
     return new Promise((resolve) => {
@@ -319,7 +344,7 @@ export class Dock {
         // The first output replaces the "Connecting to…" line instead of running on after it.
         if (waiting) term.write("\r\x1b[2K");
         waiting = false;
-        term.write(new Uint8Array(e.data as ArrayBuffer));
+        put(new Uint8Array(e.data as ArrayBuffer));
       });
       ws.addEventListener("error", () => {
         // The close event that follows already reports the failure in the pane;
@@ -336,7 +361,7 @@ export class Dock {
         const detached = opened && code === null && e.code !== 1011 && params.kind === "components" && params.mode !== "check";
         const hint = detached ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : cut ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
-        term.write(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
+        put(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         resolve(code);
       });
     });
