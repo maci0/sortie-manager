@@ -694,6 +694,8 @@ def races(page: Page, base: str) -> None:
     launches: list[WebSocketRoute] = []
     page.unroute_all()
     page.route("**/api/sessions", lambda route: route.fulfill(json=dict(items=fleet)))
+    # The demo server does not know these machines: its late "no session" replaced the line a step waits for.
+    page.route("**/api/sessions/*", lambda route: route.fulfill(json=dict(run="running", machine="running", machine_error=None)))
     page.route("**/release", lambda route: held.append(route))
     page.route_web_socket("**/ws/launch?*", lambda ws: launches.append(ws))
     page.route_web_socket("**/ws/term?*", lambda ws: None)
@@ -735,15 +737,43 @@ def races(page: Page, base: str) -> None:
     expect(status).to_have_text("Released alpha")
     expect(title).to_contain_text("bravo")
 
+    def arrived(requests: list[Route] | list[WebSocketRoute], count: int) -> None:
+        for _ in range(200):
+            if len(requests) >= count:
+                return
+            page.wait_for_timeout(50)
+        raise AssertionError(f"{len(requests)} of {count} requests arrived")
+
+    def wake() -> None:
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # a returning tab reads everything again
+
+    # The browser stops a launch with an invalid field, a saved preset keeps focus, and a closed form comes back whole.
+    checkout, backend = page.locator("#launch [name=dir]"), page.locator("#launch-backend")
+    page.locator("#open-launch").click()
+    checkout.fill("")
+    page.locator("#launch-go").click()
+    expect(checkout).to_be_focused()
+    checkout.fill("/tmp/worker")
+    backend.select_option("ssh")
+    page.locator("#launch [name=host]").fill("me@box")
+    page.locator("#launch-profile").select_option("shell")
+    page.locator("#preset-save").click()
+    page.locator("#preset-name").fill("box")
+    page.keyboard.press("Enter")
+    expect(page.locator("#preset-save")).to_be_focused()
+    page.keyboard.press("Escape")
+    page.locator("#open-launch").click()
+    expect(backend).to_have_value("ssh")
+    expect(page.locator("#launch-profile")).to_have_value("shell")
+    backend.select_option("grok")
+    page.keyboard.press("Escape")
+
     # A refused launch retries under a new key; a launched machine picked early stays picked.
     for tries, code in enumerate((1, 0), 1):
         page.locator("#open-launch").click()
-        page.locator("#launch [name=dir]").fill("/tmp/worker")
+        checkout.fill("/tmp/worker")
         page.locator("#launch-go").click()
-        for _ in range(200):
-            if len(launches) == tries:
-                break
-            page.wait_for_timeout(50)
+        arrived(launches, tries)
         if code == 0:
             fleet.append(dict(fleet[0], id="20261103-090009", name="charlie"))
             page.locator("#refresh-fleet").click()
@@ -756,6 +786,62 @@ def races(page: Page, base: str) -> None:
     expect(title).to_contain_text("charlie")
     keys = [re.search(r"idem=([^&]+)", ws.url) for ws in launches]
     assert len(keys) == 2 and all(keys) and keys[0][1] != keys[1][1], "a refused launch reused its key"
+
+    # A launched machine is picked even when another poll starts while the launch reads the list.
+    lists: list[Route] = []
+
+    def hold(route: Route) -> None:
+        lists.append(route)
+
+    page.locator("#open-launch").click()
+    page.locator("#launch-go").click()
+    arrived(launches, 3)
+    page.route("**/api/sessions", hold)
+    launches[-1].send(json.dumps(dict(t="exit", code=0)))
+    launches[-1].close(code=1000)
+    arrived(lists, 1)
+    wake()
+    arrived(lists, 2)
+    fleet.append(dict(fleet[0], id="20261103-090010", name="delta"))
+    page.unroute("**/api/sessions", hold)
+    for route in lists:
+        route.fulfill(json=dict(items=fleet))
+    expect(title).to_contain_text("delta")
+    expect(page.get_by_role("tab", name=re.compile("^attach delta"))).to_be_visible()
+
+    # A probe keeps the place in a scrolled card, and leaves focus that moved on where it went.
+    probes: list[Route] = []
+    page.route("**/probe?*", lambda route: probes.append(route))
+    cards = dict(cards=[dict(kind="lines", title="Output", lines=[f"line {n}" for n in range(80)])])
+    output, search = page.locator("#profile-cards pre"), page.locator("#fleet-filter")
+    for n, focused in enumerate((search, output, search)):
+        wake()
+        arrived(probes, 1)
+        search.focus()
+        focused.focus()
+        for route in probes:
+            route.fulfill(json=cards)
+        probes.clear()
+        page.wait_for_timeout(500)
+        expect(focused).to_be_focused()
+        if n:
+            assert output.evaluate("e => e.scrollTop") == 400, "a probe scrolled its card"
+        output.evaluate("e => { e.scrollTop = 400; }")
+        output.focus()
+
+    # An activity entry keeps focus when another change arrives, and leaves the machine open that it names.
+    fleet[-1]["machine"] = "failed"
+    page.locator("#refresh-fleet").click()
+    page.locator("#activity-toggle").click()
+    entry = page.locator("#activity-list button", has_text="running to failed")
+    entry.focus()
+    fleet[0]["machine"] = "stopped"
+    page.locator("#refresh-fleet").dispatch_event("click")
+    expect(page.locator("#activity-list button", has_text="running to idle")).to_be_visible()
+    expect(entry).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(title).to_contain_text("delta")
+    expect(page.locator("#machine-body")).to_be_visible()
 
 
 def main() -> None:
