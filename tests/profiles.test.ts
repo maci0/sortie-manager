@@ -536,3 +536,31 @@ test("a stepped-back wall clock cannot make the newest trash copy prune first", 
   expect(trash).toHaveLength(32);
   expect(readFileSync(join(d, ".trash", defined(trash.at(-1))), "utf8")).toBe("#!/bin/sh\necho v34\n");
 });
+
+test("a clock behind the copies an earlier server run left cannot prune the newest trash copy", async () => {
+  const d = dir();
+  const trash = join(d, ".trash");
+  mkdirSync(trash);
+  // A full trash stamped by an earlier process: nothing in this process has seen these stamps.
+  const earlier = 1_800_000_000_000;
+  for (let i = 0; i < 32; i++) writeFileSync(join(trash, `demo.${(earlier + i).toString(36).padStart(11, "0")}.sh`), `#!/bin/sh\necho old${i}\n`);
+  const now = () => 1_700_000_000_000;
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n", undefined, now);
+  await saveProfile(d, "demo", "#!/bin/sh\necho v2\n", undefined, now);
+  await deleteProfile(d, "demo", now);
+  const names = readdirSync(trash).sort();
+  expect(names).toHaveLength(32);
+  expect(names.slice(-2).map((f) => readFileSync(join(trash, f), "utf8"))).toEqual(["#!/bin/sh\necho v1\n", "#!/bin/sh\necho v2\n"]);
+});
+
+test("a file in the trash whose name is no stamp neither moves later stamps nor gets overwritten", async () => {
+  const d = dir();
+  const trash = join(d, ".trash");
+  mkdirSync(trash);
+  // "zzzzzzzzzzz" parses as a base36 number past any clock (and past safe integers).
+  writeFileSync(join(trash, "demo.zzzzzzzzzzz.sh"), "#!/bin/sh\necho mine\n");
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n");
+  await deleteProfile(d, "demo", () => 1_700_000_000_000);
+  expect(readdirSync(trash).sort()).toEqual(["demo.000loyw3v28.sh", "demo.zzzzzzzzzzz.sh"]);
+  expect(readFileSync(join(trash, "demo.zzzzzzzzzzz.sh"), "utf8")).toBe("#!/bin/sh\necho mine\n");
+});

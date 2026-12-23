@@ -138,40 +138,31 @@ async function fsyncDir(dir: string, now?: () => number): Promise<void> {
   }
 }
 
-/** Zero-padded epoch-ms stamp for a trash copy name: lexicographic name order stays chronological. A non-finite or negative reading (stepped wall clock) names no instant; fall back to 0 so the copy still lands and prunes first rather than last. A stepped-back clock must not make the newest copy sort (and prune) as the oldest: when the reading is behind the largest stamp already in the trash, stamp one past it instead, so deletion order — not a skewed wall clock — decides which copies are newest. */
-const LAST_TRASH_STAMP_MAX = 1024;
-const lastTrashStamp = new Map<string, number>();
-function trashStamp(now: () => number, dir?: string, name?: string): string {
-  const at = now();
-  let ms = Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0;
-  if (dir !== undefined && name !== undefined) {
-    const key = `${dir}\0${name}`;
-    const hi = lastTrashStamp.get(key);
-    if (hi !== undefined && ms < hi) ms = hi + 1;
-    // Bounded: profile names are finite in practice, but distinct names (create/delete
-    // churn, or a dir path per test) must not grow this map for the server's life.
-    // Past the cap the oldest-inserted entry goes; a forgotten high-water mark can
-    // only re-stamp a stepped-back clock from `now`, never lose the trash copy.
-    if (hi === undefined && lastTrashStamp.size >= LAST_TRASH_STAMP_MAX) lastTrashStamp.delete(defined(lastTrashStamp.keys().next().value));
-    lastTrashStamp.set(key, ms);
-  }
-  return ms.toString(36).padStart(11, "0");
+/** Epoch-ms stamp and same-stamp sequence number in the trash file name `f` of profile `name` (`_000001` form, legacy `-2` form, 0 when bare). An unparseable stamp is -1. */
+function trashKey(f: string, name: string): [stamp: number, seq: number] {
+  const tail = f.slice(name.length + 1, -EXT.length);
+  const m = /[-_](\d+)$/.exec(tail);
+  const stamp = Number.parseInt(m ? tail.slice(0, -m[0].length) : tail, 36);
+  return [Number.isFinite(stamp) ? stamp : -1, m ? Number(m[1]) : 0];
 }
 
-/** Next trash destination for `name` at `stamp`, one past the largest same-stamp suffix present (bare stamp = first copy, then zero-padded `_000001`, `_000002`, …; legacy `-2`/`-3` suffixes count as their number). The delete path allocates the same way (`deleteProfileLocked`): never the lowest free slot, or a copy made after the prune evicted older ones would sort oldest and be pruned immediately, losing the very version this preservation copy exists to keep. */
-async function trashDest(trash: string, name: string, stamp: string): Promise<string> {
-  // `name` passed `pathOf` (`PROFILE_NAME`: [a-z0-9-] only) before any caller reaches
-  // here, so the prefix/suffix compare below is the old regex's match without compiling
-  // it per delete.
-  const prefix = `${name}.${stamp}`;
+/** Next trash destination for `name`: `<name>.<stamp>.sh`, the stamp zero-padded so name order is chronological, and a zero-padded `_000001`, `_000002`, … suffix one past the largest present when copies share a stamp (never the lowest free slot, which would sort oldest and be pruned first). A clock behind the newest stamp in the trash (stepped back, also across a server restart, or not finite) stamps one past it instead, so deletion order decides which copies `pruneTrash` keeps: the copy being made is the only restore point and must not sort oldest. */
+async function trashDest(trash: string, name: string, now: () => number): Promise<string> {
+  let newest = -1;
   let seq = -1;
   for (const f of await readdir(trash)) {
-    if (!f.startsWith(prefix) || !f.endsWith(EXT)) continue;
-    const tail = f.slice(prefix.length, -EXT.length);
-    if (tail === "") seq = Math.max(seq, 0);
-    else if ((tail.startsWith("-") || tail.startsWith("_")) && /^\d+$/.test(tail.slice(1))) seq = Math.max(seq, Number(tail.slice(1)));
+    if (!f.startsWith(`${name}.`) || !f.endsWith(EXT)) continue;
+    const [stamp, n] = trashKey(f, name);
+    // A name past safe integers is some other file, not a stamp: `+ 1` could not get past it.
+    if (stamp < newest || !Number.isSafeInteger(stamp + 1)) continue;
+    seq = stamp === newest ? Math.max(seq, n) : n;
+    newest = stamp;
   }
-  return seq < 0 ? join(trash, `${name}.${stamp}${EXT}`) : join(trash, `${name}.${stamp}_${String(seq + 1).padStart(6, "0")}${EXT}`);
+  const at = now();
+  let stamp = Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0;
+  if (stamp < newest) stamp = newest + 1;
+  const suffix = stamp === newest ? `_${String(seq + 1).padStart(6, "0")}` : "";
+  return join(trash, `${name}.${stamp.toString(36).padStart(11, "0")}${suffix}${EXT}`);
 }
 
 /** Writes `script` as profile `name` in `dir` and returns it as stored. Serialized per profile path against a concurrent delete; `mintTmp` is the test seam for the tmp-file name. When a different script already lives at the path, the prior version is first copied to `<dir>/.trash/` (newest `TRASH_KEEP` kept per name) so an overwrite stays recoverable by renaming it back, like a delete; a failed preservation copy refuses the save (`ProfileError`, live file untouched) rather than destroying the only restore point and reporting success; see `docs/recovery.md`. `now` stamps that copy. */
@@ -236,7 +227,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
     if (prior !== undefined) {
       const trash = join(dir, TRASH_DIR);
       await mkdir(trash, { recursive: true, mode: 0o700 });
-      const dest = await trashDest(trash, name, trashStamp(now, dir, name));
+      const dest = await trashDest(trash, name, now);
       await copyFile(path, dest);
       // `copyFile` preserves the source mode: a hand-chmodded 0644 live script (the
       // manager only ever writes 0700) would otherwise make its only pre-overwrite
@@ -340,16 +331,9 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
   // one) stays recoverable until the operator removes `.trash`. The destination is
   // unique per call; a failed move refuses the delete (below), never hard-removes.
   const trash = join(dir, TRASH_DIR);
-  // Zero-pad the epoch-ms stamp so lexicographic name order is chronological order:
-  // bare `toString(36)` varies in length (epoch 0 is "0"), and the recovery doc's
-  // "rename the newest back" plus the 32-copy prune both rely on name order.
-  const stamp = trashStamp(now, dir, name);
   try {
     await mkdir(trash, { recursive: true, mode: 0o700 });
-    // Destination via `trashDest`: one instant can hold several deletes, so later
-    // copies take the next zero-padded suffix after the largest present (see there).
-    const dest = await trashDest(trash, name, stamp);
-    await rename(path, dest);
+    await rename(path, await trashDest(trash, name, now));
   } catch (e) {
     // The trash move failed (trash dir unwritable, cross-device rename, ...):
     // refuse the delete instead of hard-unlinking. The soft-delete to trash is
@@ -374,20 +358,13 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
 async function pruneTrash(trash: string, name: string, now?: () => number): Promise<void> {
   // Order by the numeric stamp, not the filename: base36 stamps sort lexicographically
   // only at equal length, so a seven-digit stamp would read newer than an eight-digit one
-  // and the prune would discard the newest copies. The same-instant suffix (`_000001` new
-  // form, `-n` legacy form; see deleteProfileLocked) breaks ties in deletion order;
-  // unparseable stamps sort oldest.
-  const stampOf = (f: string): [number, number] => {
-    const m = /[-_](\d+)$/.exec(f.slice(name.length + 1, -EXT.length));
-    const stampText = m ? f.slice(name.length + 1, -EXT.length - m[0].length) : f.slice(name.length + 1, -EXT.length);
-    const stamp = Number.parseInt(stampText, 36);
-    return [Number.isFinite(stamp) ? stamp : -1, m ? Number(m[1]) : 0];
-  };
-  // Decorate-then-sort: `stampOf` slices and regexes its argument, so parsing
+  // and the prune would discard the newest copies. The same-instant sequence breaks ties
+  // in deletion order; unparseable stamps sort oldest.
+  // Decorate-then-sort: `trashKey` slices and regexes its argument, so parsing
   // both operands inside the comparator re-parses every name O(log n) times.
   const stamped = (await readdir(trash))
     .filter((f) => f.startsWith(`${name}.`) && f.endsWith(EXT))
-    .map((f) => ({ f, key: stampOf(f) }))
+    .map((f) => ({ f, key: trashKey(f, name) }))
     .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1]);
   const pruned = stamped.slice(0, Math.max(0, stamped.length - TRASH_KEEP));
   for (const { f } of pruned) {
