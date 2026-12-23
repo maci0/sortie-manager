@@ -640,3 +640,27 @@ test("stall watchdog fires off the injected timers, so one seed replays the stal
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a failed stream's message hides credentials in the remote stderr", async () => {
+  // The log line was redacted by its sink; the same text went to the page as it came.
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-down-redacted");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  writeFileSync(fake, "#!/bin/sh\necho 'dial failed: --token hunter2secret refused' >&2\nexit 1\n", { mode: 0o755 });
+  const sent: string[] = [];
+  const cap = captureStderr();
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115");
+  c.subs.add({ send: (s: string) => sent.push(s) });
+  try {
+    c.start();
+    const deadline = Date.now() + 5_000;
+    while (!sent.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(JSON.parse(defined(sent[0]))).toMatchObject({ t: "down", message: "dial failed: --token [redacted] refused" });
+    expect(cap.lines.join("")).not.toContain("hunter2");
+  } finally {
+    c.stop();
+    cap.restore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -14,6 +14,16 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Stopping the manager ends the `sortie ssh` probes it still had running. They were left behind, and with nothing to enforce their timeout, one on an unreachable machine could stay until its connection died.
 - [Security] A password or token at the start of a shortened error message is now masked. The server cut remote text before masking it, so a cut just after `--token` hid the name and left the value readable in a failed probe, a desktop close message and the logs. Failed journal, scrape and kill answers are also cut to 1000 characters, since masking one very long line could hold up the whole server for seconds.
 - [Fixed] The desktop tab's Fullscreen and Send clipboard buttons work again. The `Permissions-Policy` header denied both features to the page itself, so the browser always refused. Only the cockpit page may use them now, clipboard writing and everything else stay denied, and `bluetooth` and `interest-cohort` are gone because Chromium logged a warning about each on every load.
+- [Fixed] Desktop thumbnails and the desktops wall connect again: the view-only filter held the client's opening VNC handshake as an unknown message, so the picture never started.
+- [Fixed] A desktop whose VNC server has gone closes within a second. A thumbnail, which never types, used to keep its last frame and its connection until the page left it.
+- [Fixed] A desktop on a port other than 5901 opens on machines whose login shell is zsh.
+- [Fixed] Profile panels stay whole when remote text has no final newline or starts a line with `@@`: the k0s and Nomad cards no longer lose the section after a health answer, and a run log caught mid-line or holding a diff no longer empties the panel or cuts the log short.
+- [Fixed] The Tailscale paths, Nomad client and Result cards read real answers again. Field names such as `PublicKey`, `TokenTTL` and `tokens_per_s` were redacted before the JSON was parsed, which showed raw text or dropped the card. A result field named like a credential now shows `[redacted]`.
+- [Fixed] The k0s panel lists only the worker's processes. It also listed the shell running the probe, and showed a `tailscale: not found` card on machines without Tailscale.
+- [Fixed] The k0s panel shows `n/a` for a data directory that is missing or unreadable. It showed 1 entry, the error line itself.
+- [Fixed] The gauntlet panel lists its agents on machines whose BusyBox `ps` prints a STAT column; it read that column as the command and stayed empty.
+- [Security] A failed telemetry stream's message no longer shows credentials from the remote error text, and the log line for a rejected artifact answer is redacted before it is shortened, so the cut cannot leave a credential's value without its name.
+- [Changed] The desktop delivery notes in the source say what a backed-up socket does with a frame (it is queued, not dropped). No behavior change.
 
 ## [0.15.0] - 2026-12-23
 

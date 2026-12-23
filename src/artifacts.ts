@@ -6,6 +6,8 @@ import { hasLoneSurrogate, lastLines, tailChars, truncateUtf8, utf8ByteLengthCap
 
 const DOWNLOAD_MAX_BYTES = 4 * 1024 * 1024;
 const PREVIEW_MAX_BYTES = 32 * 1024;
+/** How much of a rejected answer's last line is redacted for the log: a torn one is megabytes on one line. */
+const LOG_SCAN_CHARS = 4096;
 type Entry = { path: string; size: number };
 type ArtifactResult =
   | { entries: Entry[]; truncated: boolean }
@@ -24,6 +26,16 @@ function validPath(path: unknown): path is string {
   // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
   return typeof path === "string" && utf8ByteLengthCapped(path, 512) <= 512 && !hasLoneSurrogate(path) && !/[\u0000-\u001f\u007f]/.test(path) &&
     path.split("/").every(part => part && part !== "." && part !== "..");
+}
+
+/**
+ * Last `max` characters of `line` for the log, redacted before the cut: a cut between a credential's name
+ * and its value leaves the value unrecognized. A longer line is scanned from LOG_SCAN_CHARS before its end,
+ * without the word the scan starts in, whose name may lie before it.
+ */
+function redactedTail(line: string, max: number): string {
+  const scan = line.length > LOG_SCAN_CHARS ? tailChars(line, LOG_SCAN_CHARS).replace(/^\S+/, "") : line;
+  return tailChars(redact(scan), max);
 }
 
 const reader = `
@@ -226,7 +238,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
   } catch (e) {
     // The 502 stands, but which shape broke (unparseable stdout, bad entries, bad
     // base64, oversize data) must reach the operator log, not only "invalid".
-    logLine("warn", "artifact response invalid", { ...ridField(), id, mode, exitCode: code, stdoutTail: tailChars(lastLines(out, 1), 500) || null, ...errFields(e) }, undefined, ts);
+    logLine("warn", "artifact response invalid", { ...ridField(), id, mode, exitCode: code, stdoutTail: redactedTail(lastLines(out, 1), 500) || null, ...errFields(e) }, undefined, ts);
     return { error: "Invalid artifact response", status: 502 };
   }
 }

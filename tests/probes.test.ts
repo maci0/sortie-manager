@@ -588,3 +588,118 @@ test("every finite remote script runs under POSIX sh, not only under bash", asyn
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+/** Runs a profile's probe under sh with stub commands first on PATH and files under a stub session directory, and parses what it prints. */
+async function runProbe(profile: string, opts: { bin?: Record<string, string>; files?: Record<string, string>; edit?: (script: string) => string }) {
+  const id = "20261211-122115";
+  const root = join(import.meta.dir, "..", ".scratch", `probe-${Bun.randomUUIDv7()}`);
+  const bin = join(root, "bin");
+  const session = join(root, ".sortie", id);
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(session, { recursive: true });
+  for (const [name, body] of Object.entries(opts.bin ?? {})) writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  for (const [name, body] of Object.entries(opts.files ?? {})) writeFileSync(join(session, name), body);
+  try {
+    const script = defined(probeScript(profile, id));
+    const proc = Bun.spawn(["sh", "-c", opts.edit?.(script) ?? script], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: root } });
+    return parseProbe(profile, await new Response(proc.stdout).text());
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+}
+const cardOf = (cards: ReturnType<typeof parseProbe>, title: string) => cards.find((c) => c.title === title);
+
+test("answers and logs without a final newline keep the next section and the frame end", async () => {
+  // The kubelet answers a bare `ok` and Nomad compact JSON, neither newline-terminated, and a
+  // running job can leave run.log mid-line: `echo @@next` then landed on the end of that line.
+  const curl = 'for a; do u=$a; done; case "$u" in *10248*) printf ok;; *health*) printf \'{"client":{"ok":true}}\';; *) printf \'{"member":{"Name":"vm-1"}}\';; esac';
+  const files = { "run.log": "step 1\nstep 2: 42%" };
+  const log = { kind: "lines", title: "Run log", lines: ["step 1", "step 2: 42%"] };
+  const k0s = await runProbe("k0s", { bin: { curl }, files });
+  expect(cardOf(k0s, "Worker")).toMatchObject({ rows: [["Kubelet health", "ok"], ["Data dir entries", expect.any(String)]] });
+  expect(cardOf(k0s, "Run log")).toEqual(log as never);
+  const nomad = await runProbe("nomad", { bin: { curl }, files });
+  expect(cardOf(nomad, "Client health")).toEqual({ kind: "lines", title: "Client health", lines: ['{"client":{"ok":true}}'] });
+  expect(cardOf(nomad, "Nomad client")).toMatchObject({ rows: expect.arrayContaining([["Node", "vm-1"]]) });
+  expect(cardOf(nomad, "Run log")).toEqual(log as never);
+  expect(cardOf(await runProbe("bench", { files }), "Run log")).toEqual(log as never);
+});
+
+test("a run log holding diff hunks or a literal @@end is shown whole", async () => {
+  // `@@ -1,3 +1,4 @@` at a line start read as a section header, so the log stopped there.
+  const cards = await runProbe("bench", { files: { "run.log": "before\n@@ -1,3 +1,4 @@ func main\n+added\n@@end\nafter\n" } });
+  expect(cardOf(cards, "Run log")).toEqual({ kind: "lines", title: "Run log", lines: ["before", " @@ -1,3 +1,4 @@ func main", "+added", " @@end", "after"] });
+});
+
+test("remote JSON is parsed before it is redacted, so credential-named fields cannot break a card", () => {
+  // The shapes real services print. Redacting the text first turned `"PublicKey": "nodekey:…",`
+  // and `"TokenTTL":30000000000}` into invalid JSON, and the card fell back to raw text.
+  const peer = { ID: "n2", PublicKey: "nodekey:bbbb", HostName: "worker", Online: true, Active: true, CurAddr: "198.51.100.7:41641", Relay: "iad" };
+  const status = JSON.stringify({ Version: "1.80.0", HaveNodeKey: true, Self: { PublicKey: "nodekey:aaaa", HostName: "me" }, Peer: { "nodekey:bbbb": peer } }, null, 2).replaceAll("\n", "");
+  expect(cardOf(parseProbe("k0s", `@@tailscale\n${status}\n@@end\n`), "Tailscale paths")).toEqual({
+    kind: "kv", title: "Tailscale paths", rows: [["worker", "direct 198.51.100.7:41641"]], paths: ["Direct"],
+  });
+  const agent = JSON.stringify({ config: { ACL: { ReplicationToken: "", TokenTTL: 30000000000 }, Datacenter: "dc1", Client: { NodeClass: "gpu" } }, member: { Name: "vm-1" }, stats: { client: { num_allocations: "3" } } });
+  expect(cardOf(parseProbe("nomad", `@@agent\n${agent}\n@@end\n`), "Nomad client")).toMatchObject({
+    kind: "kv", rows: [["Node", "vm-1"], ["Datacenter", "dc1"], ["Node class", "gpu"], ["Known servers", "n/a"], ["Allocations", "3"], ["Last heartbeat", "n/a"]],
+  });
+  expect(parseProbe("bench", '@@result\n{"tokens_per_s": 123.4, "wall_s": 9}\n@@end\n')).toEqual([{ kind: "kv", title: "Result", rows: [["tokens_per_s", "123.4"], ["wall_s", "9"]] }]);
+});
+
+test("a result field named like a credential hides its value", () => {
+  const result = { password: "hunter2", api_key: "k-123", admin_password: 4711, has_token: true, secret: null, note: "--token abc123 ok" };
+  expect(parseProbe("bench", `@@result\n${JSON.stringify(result)}\n@@end\n`)).toEqual([{
+    kind: "kv", title: "Result",
+    rows: [["admin_password", "[redacted]"], ["api_key", "[redacted]"], ["has_token", "true"], ["note", "--token [redacted] ok"], ["password", "[redacted]"], ["secret", "n/a"]],
+  }]);
+  // Text that is not JSON is still redacted before it is cut for display.
+  const raw = JSON.stringify(parseProbe("nomad", "@@agent\nPermission denied: token=abc123\n@@end\n"));
+  expect(raw).toContain("token=[redacted]");
+  expect(raw).not.toContain("abc123");
+});
+
+test("the k0s probe does not list its own shell or take it for a tailscaled", async () => {
+  // sshd runs the probe as `$SHELL -c SCRIPT`, so ps shows the script text, which names both
+  // `kubelet` and `tailscaled`: three rows of it per panel, and a `tailscale: not found` card.
+  const id = "20261211-122115";
+  const script = defined(probeScript("k0s", id));
+  const ps = `cat <<'ROWS'\n  PID ELAPSED COMMAND\n  700    5000 /usr/bin/kubelet --node-ip=10.0.0.2\n  900       0 bash -c ${script}\nROWS`;
+  const cards = await runProbe("k0s", { bin: { ps, tailscale: "echo called" } });
+  const rows = cardOf(cards, "Processes");
+  expect(rows?.kind === "lines" ? rows.lines.map((l) => l.trim()) : null).toEqual(["700    5000 /usr/bin/kubelet --node-ip=10.0.0.2"]);
+  expect(cardOf(cards, "Tailscale paths")).toBeUndefined();
+});
+
+test("an unreadable k0s data directory reads n/a, never as one entry", async () => {
+  // The `ls: cannot access …` line was counted as an entry while k0s was still installing.
+  const entries = async (make: string | null) => {
+    const dir = join(import.meta.dir, "..", ".scratch", `k0s-data-${Bun.randomUUIDv7()}`);
+    if (make !== null) mkdirSync(join(dir, make), { recursive: true });
+    try {
+      const worker = cardOf(await runProbe("k0s", { edit: (s) => s.replaceAll("/var/lib/k0s-sortie", dir) }), "Worker");
+      return worker?.kind === "kv" ? worker.rows[1] : null;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  expect(await entries(null)).toEqual(["Data dir entries", "n/a"]);
+  expect(await entries("")).toEqual(["Data dir entries", "0"]);
+  expect(await entries("bin")).toEqual(["Data dir entries", "1"]);
+});
+
+test("process panels read BusyBox ps built without -o, whose columns are PID USER VSZ STAT COMMAND", async () => {
+  // BusyBox prints these columns exactly on the builds that reject `-o` (procps/ps.c without
+  // ENABLE_DESKTOP); taking field 4 as the command read STAT and matched no agent.
+  const ps = [
+    'case "$*" in *-*) echo "ps: invalid option" >&2; exit 1;; esac',
+    "cat <<'ROWS'",
+    "  PID USER       VSZ STAT COMMAND",
+    "    2 root         0 SW   [kthreadd]",
+    "  123 root      1216 S    /bin/gauntlet -j 6",
+    "  124 root      1216 S N  /usr/bin/microagent review",
+    "123456 root      1216 S    /bin/gauntlet -j 7",
+    "ROWS",
+  ].join("\n");
+  const rows = cardOf(await runProbe("gauntlet", { bin: { ps } }), "Agents");
+  expect(rows?.kind === "lines" ? rows.lines.map((l) => l.replace(/\s+/g, " ")) : null).toEqual(["123 0 /bin/gauntlet -j 6", "124 0 /usr/bin/microagent review", "123456 0 /bin/gauntlet -j 7"]);
+});
