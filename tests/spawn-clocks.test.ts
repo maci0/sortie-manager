@@ -34,6 +34,34 @@ test("collectOutput fires its timeout off the injected timers, never the real cl
   expect(result.err).toBe("");
 });
 
+test("collectOutput settles after the deadline's grace when the child never exits", async () => {
+  // A child the kill cannot end (uninterruptible sleep, or owned by another uid through a
+  // setuid wrapper) never resolves `exited`: the call and its probe slot used to hang for good.
+  // Both pipe states count: still held open, and already closed.
+  for (const open of [true, false]) {
+    let kills = 0;
+    const stream = (text: string) => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode(text)); if (!open) c.close(); } });
+    const proc = {
+      pid: 999998,
+      kill: () => { kills++; },
+      stdout: stream("partial"),
+      stderr: stream("why"),
+      exited: new Promise<number>(() => {}),
+      exitCode: null,
+    } as unknown as Parameters<typeof collectOutput>[0];
+    const fake = fakeTimers();
+    const pending = collectOutput(proc, { timeoutMs: 100, maxBytes: 1024, timers: fake });
+    await Bun.sleep(0); // let the readers take the queued chunk
+    fake.advance(100);
+    fake.advance(1_000);
+    fake.advance(1_000);
+    const r = await Promise.race([pending, Bun.sleep(2_000).then(() => "hung" as const)]);
+    expect(r, `pipes open: ${open}`).toEqual({ out: "partial", err: "why", code: -1, timedOut: true });
+    expect(kills).toBeGreaterThan(0);
+    expect(fake.timers.every((t) => t.cleared)).toBe(true);
+  }
+});
+
 test("browserClocks production pair reads the real clocks", () => {
   expect(Number.isFinite(browserClocks.wall())).toBe(true);
   expect(Number.isFinite(browserClocks.mono())).toBe(true);

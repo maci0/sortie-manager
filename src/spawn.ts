@@ -188,12 +188,19 @@ export async function collectOutput(
     const arm = (left: number) => timers.push(timersImpl.setTimeout(left > MAX_TIMER_MS ? () => arm(left - MAX_TIMER_MS) : fn, Math.min(Math.floor(left), MAX_TIMER_MS)));
     arm(ms);
   };
+  // Resolves when the post-kill grace runs out: past a deadline the child itself may never exit
+  // (uninterruptible sleep, or another uid's process behind a setuid wrapper), and waiting on
+  // `exited` alone would hold the call, and its caller's probe slot, for good.
+  let giveUp!: () => void;
+  const abandoned = new Promise<void>((res) => (giveUp = res));
+  let exited = false;
   const settleOnGrace = () =>
     later(PIPE_GRACE_MS, () => {
-      if (pipesDone) return;
+      if (pipesDone && exited) return;
       killGroup(proc); // closing the pipes is the point; the reads then finish with what they kept
       later(PIPE_GRACE_MS, () => {
         if (!pipesDone) settle({ out: outR.text(), err: errR.text() });
+        giveUp();
       });
     });
 
@@ -211,11 +218,12 @@ export async function collectOutput(
   // pipe output to an unhandled rejection.
   const exitedSettled: Promise<null> = proc.exited.then(() => null, () => null);
   void exitedSettled.then(() => {
+    exited = true;
     if (!pipesDone) settleOnGrace();
   });
 
   try {
-    const [{ out, err }] = await Promise.all([settled, exitedSettled]);
+    const [{ out, err }] = await Promise.all([settled, Promise.race([exitedSettled, abandoned])]);
     return { out, err, code: proc.exitCode ?? -1, timedOut };
   } finally {
     for (const t of timers) timersImpl.clearTimeout(t);

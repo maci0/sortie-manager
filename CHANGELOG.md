@@ -5,6 +5,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - [Fixed] One long remote log line can no longer freeze the server: credential redaction took time quadratic in the length of a dotted or dashed run (64 KiB took about a second, 1 MiB minutes) and now takes under 10 ms for the same line. Redaction also covers values it used to leave on screen: GitHub App installation tokens in the current `ghs_APPID_JWT` format, URL passwords with no user (`redis://:pass@host`) or with an `@` in them, quoted values with an escaped quote, credentials in JSON nested in a JSON string or in a Python dict, `Authorization: ApiKey`/`Key`/`Bot`/`Negotiate` values, and `Bearer` values behind a credential name (`token: Bearer x`).
+- [Fixed] A `sortie` call or SSH probe whose process cannot be killed (stuck in the kernel, or running as another user) now ends two seconds after its deadline as timed out. It used to wait for that process for good and keep its probe slot.
 
 ## [0.15.0] - 2026-12-23
 
