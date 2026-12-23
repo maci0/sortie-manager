@@ -506,3 +506,20 @@ test("a second spelling of ID in a job is refused: Nomad would register the job 
     expect(readNomad(catalog).jobs[0]).toMatchObject({ ID: "example", Name: "prod" });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("the job `nomad job run -output` prints loads as it is, with its unset fields null", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nomad-output-"));
+  const catalog = join(dir, "jobs.json");
+  // The top-level fields Nomad 2.1.1 prints for a job file that names neither a region nor a namespace.
+  const printed = { Region: null, Namespace: null, ID: "example", Name: "example", Type: "batch", TaskGroups: [], Stop: null, Dispatched: false, NomadTokenID: null, Status: null };
+  const load = (change: object) => {
+    writeFileSync(catalog, JSON.stringify({ port: 4646, jobs: [{ ...printed, ...change }] }), { mode: 0o600 });
+    return readNomad(catalog).jobs;
+  };
+  try {
+    for (const change of [{}, { Region: "global", Namespace: "default", Stop: false }]) expect(load(change)).toEqual([{ ...printed, ...change }]);
+    for (const change of [{ Stop: true }, { stop: null }, { Region: "eu" }, { Namespace: "" }, { namespace: null }]) {
+      expect(() => load(change), JSON.stringify(change)).toThrow();
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
