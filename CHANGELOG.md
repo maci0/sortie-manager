@@ -142,6 +142,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The profile panel keeps working while a script draws a progress bar for hours. A bar rewrites one line, which grew in the run log until the panel said "the probe printed no complete answer" and lost the exit status and the result too: after about two hours for a Python `tqdm` bar. The run log card now shows each line as a terminal does, with its last state.
 - [Fixed] The k0s and Nomad panels show the worker's health on a machine that sets `http_proxy` without an exception for its own address. They asked the proxy, which refused, so a healthy worker read "403".
 - [Fixed] The k0s panel lists Tailscale paths when the `tailscale` command is newer than the running daemon. The command then prints a version warning ahead of its answer, and the card showed both as raw text.
+- [Fixed] Render progress works with Blender 5. It writes its log lines in a new form, so the card stayed at "waiting for the first frame" until the render was over.
 
 ## [0.15.0] - 2026-12-23
 

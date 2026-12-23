@@ -257,7 +257,7 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
   }
 }
 
-/** Blender renders FIRST..LAST and logs `Fra:N` per frame (profile_blender.sh). */
+/** Blender renders FIRST..LAST (profile_blender.sh) and logs `Fra:N` per frame, `Fra: N` since 5.0. */
 function blenderProgress(processes: string[], log: string[]): Card | null {
   const range = processes.join(" ").match(/-f\s+"?(\d+)\.\.(\d+)/);
   if (!range) return null;
@@ -266,7 +266,7 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || last < first) return null;
   let current: number | null = null;
   for (const l of log) {
-    const m = l.match(/\bFra:(\d+)/);
+    const m = l.match(/\bFra: ?(\d+)/);
     if (m) {
       const v = Number(m[1]);
       if (Number.isSafeInteger(v)) current = v;

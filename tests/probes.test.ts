@@ -795,3 +795,15 @@ test("tailscale paths survive the client's version warning", () => {
   expect(cardOf(parseProbe("k0s", `@@tailscale\n${warning}${status}\n@@end\n`), "Tailscale paths")).toMatchObject({ kind: "kv", rows: [["worker", "direct 198.51.100.7:41641"]] });
   expect(cardOf(parseProbe("k0s", `@@tailscale\n${warning}failed to connect\n@@end\n`), "Tailscale paths")).toMatchObject({ kind: "lines", lines: [`${warning}failed to connect`] });
 });
+
+test("blender progress reads the log lines of Blender 5", () => {
+  const log = (frame: number) => [
+    `00:00.594  render           | Rendering frame ${frame}`,
+    `00:00.594  render           | Fra: ${frame} | Mem: 0M | Synchronizing object | Light`,
+    `00:00.608  render           | Fra: ${frame} | Mem: 1M | Finished`,
+    `00:00.610  render           | Saved: '/out/frame-0000${frame}.png'`,
+    "00:00.610  render           | Time: 00:00.00 (Saving: 00:00.00)",
+  ].join("\n");
+  const cards = parseProbe("blender", `@@processes\n 812 600 blender --background --disable-autoexec /s.blend -o /out/frame-###### -F PNG -x 1 -f 10..12\n@@runlog\n${log(10)}\n${log(11)}\n@@end\n`);
+  expect(cards.find((c) => c.kind === "progress")).toEqual({ kind: "progress", title: "Render", done: 2, total: 3, label: "frame 11 of 10..12" });
+});
