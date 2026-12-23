@@ -261,3 +261,45 @@ test("desktop script connects through python3 where bash is absent, and fails cl
     rmSync(root, { recursive: true });
   }
 });
+
+test("desktop script ends when either side of the bridge closes", async () => {
+  // `cat >&3` alone in the foreground outlived a closed VNC server until the client next typed,
+  // which a view-only thumbnail never does: a dead desktop stayed on screen and held its slot.
+  if (!Bun.which("bash")) throw new Error("test prerequisite missing from PATH: bash");
+  const connector = /bash -c '([^']+)' _ "\$port"/.exec(DESKTOP_SCRIPT)?.[1];
+  if (!connector) throw new Error("DESKTOP_SCRIPT has no bash connector");
+  let closeServer = false;
+  const srv = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      open(sock) { sock.write("RFB-"); if (closeServer) sock.end(); },
+      data(sock, data) { sock.write(data); },
+    },
+  });
+  const bridge = () => Bun.spawn(["bash", "-c", connector, "_", String(srv.port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+  try {
+    // Client gone (stdin EOF), server still open; bytes reach both ways first.
+    const live = bridge();
+    const reader = live.stdout.getReader();
+    let got = "";
+    live.stdin.write("hi");
+    live.stdin.flush();
+    while (got.length < 6) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += new TextDecoder().decode(value);
+    }
+    expect(got).toBe("RFB-hi");
+    live.stdin.end();
+    expect(await live.exited).toBe(0);
+    // Server gone, client stdin held open.
+    closeServer = true;
+    const dead = bridge();
+    expect(await dead.exited).toBe(0);
+    expect(await new Response(dead.stdout).text()).toBe("RFB-");
+    dead.stdin.end();
+  } finally {
+    srv.stop(true);
+  }
+}, 25_000);

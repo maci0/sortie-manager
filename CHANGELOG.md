@@ -5,6 +5,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - [Fixed] Desktop thumbnails and the desktops wall connect again: the view-only filter held the client's opening VNC handshake as an unknown message, so the picture never started.
+- [Fixed] A desktop whose VNC server has gone closes within a second. A thumbnail, which never types, used to keep its last frame and its connection until the page left it.
 
 ## [0.15.0] - 2026-12-23
 
