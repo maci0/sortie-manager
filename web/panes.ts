@@ -54,17 +54,23 @@ export function mountPanes(): void {
       background: "currentColor" });
     grip.append(mark);
     deck.append(grip);
-    const min = side ? 300 : 170;
-    const max = () => Math.max(min, deck.getBoundingClientRect()[axis] - (side ? 490 : 260));
-    const clamp = (n: number) => Math.min(max(), Math.max(min, n));
+    const least = side ? 300 : 170;
+    let min = least;
+    let max = least;
+    const clamp = (n: number) => Math.min(max, Math.max(min, n));
+    /**
+     * A resize leaves this panel `least` and the other 490 or 260 px. Where the default size leaves one of them less, as
+     * the map's does with a terminal open, that is the limit. Not for `pointermove`: no drag changes it, and each call reflows.
+     */
+    function measure() {
+      const set = deck.style.getPropertyValue(template);
+      deck.style.removeProperty(template);
+      const usual = target.getBoundingClientRect()[axis];
+      min = Math.round(Math.min(least, usual));
+      max = Math.round(Math.max(least, deck.getBoundingClientRect()[axis] - (side ? 490 : 260), usual));
+      deck.style.setProperty(template, set);
+    }
     function layout() {
-      // Read the deck size once before any write below: `clamp`/`max` re-read it per
-      // call, so a drag `pointermove` paid deck-rect reads after the template/display
-      // writes dirtied layout (a forced reflow per read site). The deck's own rect is
-      // viewport-driven and unchanged by the template write, so one pre-write read
-      // serves every clamp and the aria-valuemax in this call.
-      const deckMax = max();
-      const clampNow = (n: number) => Math.min(deckMax, Math.max(min, n));
       const hidden = target.hidden;
       toggle.setAttribute("aria-expanded", String(!hidden));
       // State in the accessible name, not title+color alone: title is hover-only and
@@ -80,10 +86,10 @@ export function mountPanes(): void {
       if (gripHidden) grip.setAttribute("aria-hidden", "true"); else grip.removeAttribute("aria-hidden");
       if (!side) fleet.style.gridRow = hidden && !compact.matches ? "1" : "";
       deck.style.setProperty(template, hidden ? "minmax(0, 1fr)"
-        : size > 0 ? `${clampNow(size)}px minmax(0, 1fr)` : "");
+        : size > 0 ? `${clamp(size)}px minmax(0, 1fr)` : "");
       grip.setAttribute("aria-valuemin", String(min));
-      grip.setAttribute("aria-valuemax", String(deckMax));
-      const now = String(clampNow(Math.round(target.getBoundingClientRect()[axis])));
+      grip.setAttribute("aria-valuemax", String(max));
+      const now = String(clamp(Math.round(target.getBoundingClientRect()[axis])));
       grip.setAttribute("aria-valuenow", now);
       grip.setAttribute("aria-valuetext", `${name} panel ${now} pixels ${side ? "wide" : "tall"}`);
     }
@@ -95,21 +101,24 @@ export function mountPanes(): void {
       }
     }
     function reset() { size = 0; layout(); save(); }
-    toggle.onclick = () => { target.hidden = !target.hidden; layout(); };
+    function relayout() { measure(); layout(); }
+    toggle.onclick = () => { target.hidden = !target.hidden; layout(); relayout(); };
     grip.ondblclick = reset;
     grip.onkeydown = e => {
       if (e.key === "Home") { e.preventDefault(); reset(); return; }
-      if (e.key === "End") { e.preventDefault(); size = max(); layout(); save(); return; }
+      if (e.key === "End") { e.preventDefault(); measure(); size = max; layout(); save(); return; }
       const k = e.key;
       const dir = k === "PageDown" || k === (side ? "ArrowRight" : "ArrowDown") ? 1 : k === "PageUp" || k === (side ? "ArrowLeft" : "ArrowUp") ? -1 : 0;
       if (!dir) return;
       e.preventDefault();
+      measure();
       size = clamp(target.getBoundingClientRect()[axis] + dir * (k[0] === "P" ? 240 : 24));
       layout(); save();
     };
     let offset = 0;
     grip.onpointerdown = e => {
       if (e.button !== 0) return;
+      measure();
       offset = e[coordinate] - target.getBoundingClientRect()[axis];
       grip.setPointerCapture(e.pointerId);
     };
@@ -119,9 +128,11 @@ export function mountPanes(): void {
       layout();
     };
     grip.onlostpointercapture = save;
-    new ResizeObserver(layout).observe(deck);
-    compact.addEventListener("change", layout);
-    layout();
+    new ResizeObserver(relayout).observe(deck);
+    // The map's default height differs with no machine picked (`.deck:has(#machine-body[hidden])`).
+    if (!side) new MutationObserver(relayout).observe(defined(document.getElementById("machine-body")), { attributeFilter: ["hidden"] });
+    compact.addEventListener("change", relayout);
+    relayout();
     if (side) {
       const reveal = () => { if (target.hidden) toggle.click(); };
       defined(document.querySelector('a[href="#fleet-filter"]')).addEventListener("click", reveal);

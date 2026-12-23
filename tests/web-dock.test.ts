@@ -4,6 +4,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { readFileSync } from "node:fs";
 import { showDesktop } from "../web/desktop.ts";
+import { mountPanes } from "../web/panes.ts";
 import { Dock } from "../web/term.ts";
 import { FakeElement, installDom, settle } from "./fixtures/fake-dom.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
@@ -73,6 +74,8 @@ beforeEach(() => {
     CSSStyleSheet: Sheet,
     MutationObserver: Watcher,
     requestAnimationFrame: (fn: () => void) => { fn(); return 0; },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    localStorage: { getItem: () => null, setItem() {} },
   });
   Object.assign(dom.document, { adoptedStyleSheets: [] });
 });
@@ -418,4 +421,53 @@ test("a desktop that ends while it is being typed into keeps keyboard focus in i
   canvas.remove();
   Client.last.tell("disconnect", { clean: true });
   expect(dom.document.activeElement).toBe(d.pane);
+});
+
+test("the map's splitter announces the height shown and never moves against its key", () => {
+  const { document } = dom;
+  Object.assign(document, { createElementNS: (_ns: string, tag: string) => document.createElement(tag) });
+  document.body.insertAdjacentHTML("beforeend", `<a href="#fleet-filter"></a><div class="bar-actions"></div><div class="deck"><div class="fleet"></div><div class="map"></div><div id="machine-body"></div></div>`);
+  const deck = document.querySelector(".deck") as FakeElement;
+  const map = document.querySelector(".map") as FakeElement;
+  const set = new Map<string, string>();
+  Object.assign(deck.style, { setProperty: (k: string, v: string) => { set.set(k, v); }, getPropertyValue: (k: string) => set.get(k) ?? "", removeProperty: (k: string) => { set.delete(k); } });
+  // 1280x900 with a terminal open and no machine picked: by default the map takes more than leaves 260 px below it.
+  let room = 458.40625;
+  let usual = "264.6";
+  let reads = 0;
+  deck.getBoundingClientRect = () => { reads++; return { left: 0, right: 0, width: 1280, height: room }; };
+  map.getBoundingClientRect = () => ({ left: 0, right: 0, width: 960, height: Number.parseFloat(set.get("--rows") || usual) });
+  mountPanes();
+  const grip = deck.children.find((e) => e.getAttribute("aria-orientation") === "horizontal") as FakeElement;
+  const at = () => ["aria-valuenow", "aria-valuemax", "aria-valuetext"].map((k) => grip.getAttribute(k));
+  const press = (key: string) => { (grip as unknown as { onkeydown(e: object): void }).onkeydown({ key, preventDefault() {} }); return at()[0]; };
+  expect(at()).toEqual(["265", "265", "Topology panel 265 pixels tall"]);
+  expect(["ArrowDown", "End", "ArrowUp", "ArrowUp", "ArrowDown", "PageDown", "Home"].map(press)).toEqual(["265", "265", "241", "217", "241", "265", "265"]);
+  const pointer = grip as unknown as Record<"onpointerdown" | "onpointermove", (e: object) => void>;
+  Object.assign(grip, { setPointerCapture() {}, hasPointerCapture: () => true });
+  pointer.onpointerdown({ button: 0, clientY: 265 });
+  reads = 0;
+  expect([295, 255, 100].map((clientY) => { pointer.onpointermove({ clientY }); return at()[0]; })).toEqual(["265", "255", "170"]);
+  // Each read between the writes of a drag would lay out the page once more.
+  expect(reads).toBe(0);
+  // A picked machine lowers the map's default, and with it the limit of a chosen height.
+  expect(press("End")).toBe("265");
+  usual = "192.5";
+  for (const w of Watcher.all) if (w.on.has(document.getElementById("machine-body"))) w.run();
+  expect(at().slice(0, 2)).toEqual(["198", "198"]);
+  expect(press("ArrowDown")).toBe("198");
+  press("Home");
+  // A chosen height is no default: in a lower window it still leaves the other panel its room.
+  room = 900;
+  expect(["ArrowDown", "PageDown"].map(press)).toEqual(["217", "457"]);
+  room = 600;
+  for (const w of Watcher.all) w.run();
+  expect(at().slice(0, 2)).toEqual(["340", "340"]);
+  // 1280x720 with a machine picked: the default is below the least height of a resize.
+  press("Home");
+  room = 323.5;
+  usual = "135.9";
+  for (const w of Watcher.all) w.run();
+  expect([...at().slice(0, 2), grip.getAttribute("aria-valuemin")]).toEqual(["136", "170", "136"]);
+  expect(["ArrowUp", "ArrowDown", "End", "PageUp"].map(press)).toEqual(["136", "160", "170", "136"]);
 });

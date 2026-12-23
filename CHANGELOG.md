@@ -198,6 +198,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Selected reverse video and black text in a terminal can be read in Plain graphics. The selection kept the dark text on its dark background.
 - [Fixed] The metric history and the terminals can be read in forced colors (contrast themes). The chart keeps its dark background, and each line and its key keep their color: under a light theme one line was white on white, and all keys had one color. A terminal showed no cursor, no selection, no reverse video and no colors.
 - [Fixed] A terminal follows its output again after the window changed size while the terminal was out of view. In a narrow window the dock sits below the page, and widening the window could leave the terminal where it was, with new lines below it, until a key was pressed.
+- [Fixed] The arrow keys on the topology's splitter no longer move it the wrong way, and it announces the height shown, in whole pixels, also after a machine is picked or left. With a terminal open, the topology can start outside the limits of a resize. In a 1280x900 window with no machine picked it showed 265 pixels, announced 198.40625, and Arrow Down, End or a short drag set it to that; at 1280x720 with a machine picked it showed 136, announced 170, and Arrow Up set it to that.
 
 ## [0.15.0] - 2026-12-23
 
