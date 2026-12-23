@@ -700,6 +700,24 @@ test("a disconnect after a restart alerts when stored readings show the last one
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("the log route alone starts empty: alerts stored under an earlier history route silence nothing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-alerts-log-only-"));
+  const file = join(dir, "metrics.db");
+  const logged: string[] = [];
+  const open = (routes: string) => new MetricHistory(defined(historyConfig(file, undefined, routes)), (_id, kind) => logged.push(kind));
+  const m = { ...metrics(), psi: { memory: 20 } };
+  let store = open("history");
+  try {
+    store.sample(a, t, m);
+    store.disconnect(b, t);
+    store.close();
+    store = open("log");
+    store.sample(a, t + 60_000, m);
+    store.disconnect(b, t + 60_000);
+    expect(logged).toEqual(["disk-full", "memory-pressure", "disconnect"]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("verifying the copy of a stopped database leaves nothing beside it; a live one still reads through its log", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-verify # ?%-"));
   const file = join(dir, "metrics.db");

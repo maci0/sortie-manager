@@ -117,6 +117,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **Submit job** in the Nomad dialog starts the job again after a stop, even when an earlier submit of that job lost its answer within the last ten minutes. The page said "Submitted" and the job stayed stopped; the same held for a repeated stop.
 - [Internal] Keeping each metric name in one family on the fleet `/metrics` page takes time in line with the page size, also when one machine sends a long chain of names (`h_sum`, `h_sum_sum`, and so on) that all belong to one large histogram.
 - [Fixed] A sample that carries both of the labels the fleet `/metrics` page adds (`machine` and `repo`) and one already named `exported_machine` or `exported_repo` no longer gets that label twice, which made Prometheus reject the whole page. Such a sample is dropped, as it already was with its labels in another order.
+- [Fixed] After changing `SORTIE_MANAGER_ALERT_ROUTES` from `history` to `log`, a disk that is still full, memory still under pressure or a machine still disconnected is written to the log. Alerts stored under the old setting silenced it for up to seven days.
 
 ## [0.15.0] - 2026-12-23
 
