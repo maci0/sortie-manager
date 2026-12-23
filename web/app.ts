@@ -2035,6 +2035,8 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
         image: "",
         message: "",
         args: "",
+        count: "1",
+        ttlSeconds: "",
       })) {
         const ctl = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
         if (ctl) ctl.value = v;
@@ -2265,10 +2267,10 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   for (const k of LAUNCH_DRAFT_FIELDS) {
     const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!input) continue;
-    // A non-empty draft value reopens verbatim; an emptied draft field falls back to the remembered launch.
-    const fromDraft = typeof draft[k] === "string" ? draft[k] : "";
-    if (fromDraft) input.value = fromDraft;
-    else if (typeof last[k] === "string") input.value = last[k];
+    // A non-empty draft value reopens verbatim; an emptied draft field falls back to the remembered
+    // launch, then to blank: the page still holds the last launch's session name, which sortie refuses twice.
+    const saved = draft[k] || last[k];
+    input.value = typeof saved === "string" ? saved : k === "count" ? "1" : "";
   }
   syncLaunchFields();
   fillPresets("");

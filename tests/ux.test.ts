@@ -938,6 +938,15 @@ test("a launch sortie refused gets a fresh key, and one with no answer keeps its
   expect(launch).toContain('if (!lost) clearSubmitKey(launchSubmit, "launch");');
 });
 
+test("reopening Launch or cloning drops the last launch's name, copies and lifetime", () => {
+  const open = fnBody("async function openLaunch(");
+  expect(open).toContain("const saved = draft[k] || last[k];");
+  expect(open).toContain('input.value = typeof saved === "string" ? saved : k === "count" ? "1" : "";');
+  const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
+  expect(clone).toContain('count: "1",');
+  expect(clone).toContain('ttlSeconds: "",');
+});
+
 test("totals without one answering machine stay hidden instead of reading zero", () => {
   expect(fnBody("async function refreshGauntlet(")).toContain("box.hidden = !f.machines;");
 });
