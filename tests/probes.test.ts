@@ -663,6 +663,10 @@ test("a result field named like a credential hides its value", () => {
   expect(parseProbe("bench", `@@result\n${JSON.stringify({ "\x1b[36mscore\x1b[0m": "fast", "\x1b[36mtoken\x1b[0m": "abc123" })}\n@@end\n`)).toEqual([{
     kind: "kv", title: "Result", rows: [["score", "fast"], ["token", "[redacted]"]],
   }]);
+  // A plural in the name excuses a count, not a second credential word: `keystore` holds `keys`.
+  expect(parseProbe("bench", '@@result\n{"input_tokens": 512, "keystore_password": 123456}\n@@end\n')).toEqual([{
+    kind: "kv", title: "Result", rows: [["input_tokens", "512"], ["keystore_password", "[redacted]"]],
+  }]);
   // Text that is not JSON is still redacted before it is cut for display.
   const raw = JSON.stringify(parseProbe("nomad", "@@agent\nPermission denied: token=abc123\n@@end\n"));
   expect(raw).toContain("token=[redacted]");

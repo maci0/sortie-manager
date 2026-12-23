@@ -336,6 +336,29 @@ test("the python bridge keeps a large paste whole while the VNC server is busy",
   }
 }, 25_000);
 
+test("the python bridge sends on the rest of a block that was written in part", async () => {
+  // A write cut short by a stopped and continued process (a paused container, a suspended host)
+  // returns the bytes it took. The rest was dropped, and every later screen byte was misplaced.
+  const py = Bun.which("python3");
+  if (!py) throw new Error("test prerequisite missing from PATH: python3");
+  const code = /exec \$py -c '([^']+)' "\$port"/.exec(DESKTOP_SCRIPT)?.[1];
+  if (!code) throw new Error("DESKTOP_SCRIPT has no python connector");
+  const screen = Uint8Array.from({ length: 100_000 }, (_, i) => i % 251);
+  const { createServer } = await import("node:net");
+  const srv = createServer((sock) => { sock.end(screen); });
+  await new Promise<void>((resolve) => { srv.listen(0, "127.0.0.1", () => { resolve(); }); });
+  const shortWrites = "import os\nwrite=os.write\nos.write=lambda fd,d: write(fd,d[:1000])\n";
+  const bridge = Bun.spawn([py, "-c", shortWrites + code, String((srv.address() as { port: number }).port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+  try {
+    const got = await new Response(bridge.stdout).bytes();
+    expect([got.length, await bridge.exited]).toEqual([screen.length, 0]);
+    expect(Buffer.compare(got, screen)).toBe(0);
+  } finally {
+    bridge.kill();
+    srv.close();
+  }
+}, 15_000);
+
 test("desktop script reads the VNC port without word splitting, so a zsh login shell finds it too", async () => {
   // zsh does not split an unquoted `$a`: the scan saw one word and dialed the 5901 default.
   if (!existsSync("/proc/self/cmdline")) {

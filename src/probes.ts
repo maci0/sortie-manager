@@ -280,12 +280,13 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
 
 /**
  * A result field's displayed value. A field named like a credential hides its string or number, except a
- * number under a plural name (`tokens_per_s`, `keys_checked`), which counts something.
+ * number whose name has only a plural (`tokens_per_s`, `keys_checked`), which counts something.
  */
 function resultValue(key: string, v: unknown): string {
   if (v === null) return "n/a";
-  const hideable = typeof v === "string" || (typeof v === "number" && !/tokens|keys/i.test(key));
-  if (hideable && redact(`${key}: x`) !== `${redact(key)}: x`) return "[redacted]";
+  const name = typeof v === "number" ? key.replace(/tokens|keys/gi, "") : key;
+  const hideable = typeof v === "string" || typeof v === "number";
+  if (hideable && redact(`${name}: x`) !== `${redact(name)}: x`) return "[redacted]";
   return typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v);
 }
 
