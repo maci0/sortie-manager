@@ -754,7 +754,7 @@ test("noVNC modules are served to the session only, and nothing else under that 
   expect(ok.headers.get("content-type")).toStartWith("text/javascript");
   expect(await ok.text()).toContain("export default class RFB");
   expect((await fetch(`${base}/novnc/core/rfb.js`)).status).toBe(401);
-  for (const p of ["/novnc/package.json", "/novnc/core/../package.json", "/novnc/core/%2e%2e/package.json", "/novnc/docs/API.md", "/novnc/core/nope.js"]) {
+  for (const p of ["/novnc/package.json", "/novnc/core/../package.json", "/novnc/core/%2e%2e/package.json", "/novnc/docs/API.md", "/novnc/core/nope.js", `/novnc/core/${"a".repeat(5000)}.js`]) {
     expect((await fetch(`${base}${p}`, { headers: authed })).status).toBe(404);
   }
 });

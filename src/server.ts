@@ -1880,6 +1880,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const no = denied(req, false);
         if (no) return finish(no);
         const mod = defined(novnc[1]);
+        // `Bun.file` throws on a path past the system's limit; module names are far shorter.
+        if (mod.length > 255) return finish(bad("not found", 404));
         let bytes = novncBytes.get(mod);
         if (!bytes) {
           if (IS_EMBEDDED) {
