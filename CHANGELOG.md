@@ -5,6 +5,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - [Fixed] After an upgrade the browser no longer keeps running part of the old page. A script chunk that only imported a changed chunk kept its file name, and chunks are cached as unchanging, so a browser could reuse the old one, which then asked for files the new server does not have. Chunk names now also cover the chunks they import.
+- [Internal] Removed font-renaming branches from the page build that could not run, and corrected its comments. The built page is byte-identical.
 
 ## [0.15.0] - 2026-12-23
 
