@@ -13,7 +13,7 @@ import { hasLoneSurrogate, truncateUtf8 } from "./text.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 
-type Job = { ID: string; Namespace?: string; Region?: string; Stop?: boolean };
+type Job = { ID: string; Namespace?: string | null; Region?: string | null; Stop?: boolean | null };
 export type Nomad = { port: number; managed?: boolean; token?: string; tls?: BunFetchRequestInitTLS; jobs: Job[] };
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -133,11 +133,12 @@ export function readNomad(path: string): Nomad {
           // Twice so capital ẞ folds to ss too; final sigma folds to σ. The fold also
           // covers the ordinary ASCII/Unicode case variants this check exists to refuse.
           const folded = k.toWellFormed().normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
-          return folded === "stop" || folded === "token" || (folded === "id" && k !== "ID") ||
+          return folded === "token" || (folded === "id" && k !== "ID") || (folded === "stop" && k !== "Stop") ||
             ((folded === "namespace" && k !== "Namespace") || (folded === "region" && k !== "Region"));
         }) ||
         typeof j.ID !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(j.ID) ||
-        (j.Namespace !== undefined && j.Namespace !== "default") || (j.Region !== undefined && j.Region !== "global") || j.Stop) ||
+        // `nomad job run -output` (docs/nomad.md) prints every unset field as null, which Nomad reads as absent.
+        (j.Namespace ?? "default") !== "default" || (j.Region ?? "global") !== "global" || j.Stop) ||
       new Set(cfg.jobs.map(j => j.ID)).size !== cfg.jobs.length) throw Error();
   const { tlsDir, tokenFile } = cfg;
   const result: Nomad = { port: cfg.port, jobs: cfg.jobs, ...(cfg.managed !== undefined ? { managed: cfg.managed } : {}),

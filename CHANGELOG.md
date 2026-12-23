@@ -137,6 +137,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Security] A credential printed in color inside tmux is hidden. There `tput sgr0` ends a color with a shift-in character, which stayed between the name and its value, so `token=…` in a run log kept its value on screen.
 - [Security] Redaction no longer takes something in front of a credential for the credential and leaves the real one on screen. This covers a flag behind a switch named like one (`--use_auth_token --hub_token x`), the signs `:=`, `=>`, `==` and `===`, a `Bearer` at the end of a line under a credential name, and a command wrapped with `\` between a flag and its value.
 - [Security] A credential assigned to a quoted name is hidden: a hash as Ruby prints it (`{"password"=>"x"}`) or a source line in a traceback (`os.environ["HF_TOKEN"] = "x"`).
+- [Fixed] A Nomad catalog made as `docs/nomad.md` describes loads again. `nomad job run -output` prints the fields a job file leaves out as null, and since 0.11.0 a null `Stop`, `Namespace` or `Region` stopped the server at startup with "invalid catalog". `"Stop": false` is accepted too; `true` is still refused.
 
 ## [0.15.0] - 2026-12-23
 

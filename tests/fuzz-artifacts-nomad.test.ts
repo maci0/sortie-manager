@@ -324,10 +324,10 @@ function catalogOk(doc: unknown): boolean {
 		if (j === null || typeof j !== "object") return false;
 		const job = j as Record<string, unknown>;
 		if (typeof job.ID !== "string" || !JOB_ID_RE.test(job.ID)) return false;
-		// readNomad rejects empty strings like absent ones (see src/nomad.ts): a
-		// truthy guard would model `Namespace: ""` as accepted.
-		if (job.Namespace !== undefined && job.Namespace !== "default") return false;
-		if (job.Region !== undefined && job.Region !== "global") return false;
+		// readNomad reads null as absent and rejects empty strings (see src/nomad.ts):
+		// a truthy guard would model `Namespace: ""` as accepted.
+		if ((job.Namespace ?? "default") !== "default") return false;
+		if ((job.Region ?? "global") !== "global") return false;
 		if (job.Stop) return false;
 		if (seen.has(job.ID)) return false;
 		seen.add(job.ID);
@@ -353,9 +353,9 @@ function fuzzCatalog(rand: () => number): string {
 	for (let i = 0, n = Math.floor(rand() * 4); i < n; i++) {
 		jobs.push({
 			ID: pick(rand, ["example", "ok_job-1.2", "", "bad id", "x".repeat(129), "__proto__", 42, null] as const),
-			...(rand() < 0.3 ? { Namespace: pick(rand, ["default", "other", "", 42] as const) } : {}),
-			...(rand() < 0.3 ? { Region: pick(rand, ["global", "other"] as const) } : {}),
-			...(rand() < 0.2 ? { Stop: pick(rand, [true, false] as const) } : {}),
+			...(rand() < 0.3 ? { Namespace: pick(rand, ["default", "other", "", 42, null] as const) } : {}),
+			...(rand() < 0.3 ? { Region: pick(rand, ["global", "other", null] as const) } : {}),
+			...(rand() < 0.2 ? { Stop: pick(rand, [true, false, null] as const) } : {}),
 		});
 	}
 	if (rand() < 0.2 && jobs.length > 0) jobs.push({ ...(jobs[0] as object) }); // duplicate ID
@@ -410,12 +410,12 @@ test("fuzz: Nomad catalog accepts only documented shapes and never trusts fuzz c
 				expect(new Set(ids).size, `${where} jobs unique`).toBe(cfg.jobs.length);
 				for (const j of cfg.jobs) {
 					expect(JOB_ID_RE.test(j.ID), `${where} job id`).toBe(true);
-					// Mirror catalogOk's !== undefined guards (src/nomad.ts comment):
+					// Mirror catalogOk's `??` guards (src/nomad.ts comment):
 					// a truthy guard here let Namespace:"" through unasserted, the
 					// exact empty-string slip readNomad rejects downstream.
-					expect(j.Namespace === undefined || j.Namespace === "default", `${where} namespace`).toBe(true);
-					expect(j.Region === undefined || j.Region === "global", `${where} region`).toBe(true);
-					expect(j.Stop === undefined || j.Stop === false, `${where} stopped job`).toBe(true);
+					expect(j.Namespace ?? "default", `${where} namespace`).toBe("default");
+					expect(j.Region ?? "global", `${where} region`).toBe("global");
+					expect(j.Stop ?? false, `${where} stopped job`).toBe(false);
 				}
 				if (cfg.managed) {
 					expect(cfg.port, `${where} managed port`).toBe(4646);
