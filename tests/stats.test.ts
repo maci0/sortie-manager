@@ -723,6 +723,20 @@ test("credential-shaped comm and info text is redacted at parse", () => {
   expect(parseInfo(defined(f))?.hostname).toBe("Bearer [redacted]");
 });
 
+test("traffic of a container counts once in the network total", () => {
+  // A container downloads 20 MB: the same bytes enter by eth0 and leave through the bridge and the container's interface.
+  const row = (name: string, rx: number, tx: number) => `${name}: ${rx} 0 0 0 0 0 0 0 ${tx} 0 0 0 0 0 0 0`;
+  const at = (up: number, rows: string[], prev: Parameters<typeof parseSample>[1]) => defined(parseSample(new Map([["uptime", [`${up} 1`]], ["loadavg", ["0 0 0 1/2 3"]], ["netdev", rows]]), prev, 4));
+  const a = at(10, [row("eth0", 0, 0), row("docker0", 0, 0), row("veth7bb7984", 0, 0)], null);
+  const b = at(20, [row("eth0", 20e6, 1000), row("docker0", 1000, 20e6), row("veth7bb7984", 1000, 20e6), row("vethnew", 0, 0)], a);
+  const m = toMetrics(b, a);
+  expect([m.netRxBps, m.netTxBps]).toEqual([2e6, 100]);
+  expect(m.ifaces.map((i) => i.name)).toEqual(["eth0", "docker0", "veth7bb7984", "vethnew"]); // each still has its row
+  // Without any other interface these are all there is.
+  const c = at(10, [row("tun0", 0, 0)], null);
+  expect(toMetrics(at(20, [row("tun0", 5000, 0)], c), c).netRxBps).toBe(500);
+});
+
 test("an NVMe drive with multipath counts once", () => {
   // The kernel lists the path device (nvme0c0n1) beside the drive (nvme0n1). Linux 6.8 counts
   // each request on both; before, the drive stayed at zero and only the path counted.

@@ -55,6 +55,8 @@ const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
 const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
 /** One path (`nvme0c0n1`) to a multipath NVMe drive (`nvme0n1`): the kernel lists both. */
 const NVME_PATH = /^(nvme\d+)c\d+(n\d+)$/;
+/** Bridges, container and VM ends, tunnels, bonds and VLANs: another interface carries their outside traffic too. */
+const STACKED_IFACE = /^(veth|docker|podman|br|virbr|lxdbr|vmbr|vnet|lxc|cni|cali|cilium|flannel|vxlan|kube-|nomad|tailscale|tun|tap|wg|zt|dummy|bond|team)|\.\d+$/;
 
 /**
  * Telemetry stream modes, named once: `full` runs the continuous detailed loop;
@@ -631,6 +633,8 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     rxBps: rate(v.rx, prev?.net.get(name)?.rx, dt),
     txBps: rate(v.tx, prev?.net.get(name)?.tx, dt),
   }));
+  const outside = ifaces.filter((i) => !STACKED_IFACE.test(i.name));
+  const counted = outside.length ? outside : ifaces;
   const bad = [...cur.net].map(([name, v]) => rate(v.bad, prev?.net.get(name)?.bad, dt));
   const disks = [...cur.disk].map(([name, v]) => ({
     r: rate(v.read, prev?.disk.get(name)?.read, dt),
@@ -661,8 +665,8 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     memUsedKiB: total !== null && avail !== null && Number.isFinite(total - avail) && total - avail >= 0 ? total - avail : null,
     memCachedKiB: m.Cached ?? null,
     swapUsedKiB: m.SwapTotal !== undefined && m.SwapFree !== undefined && Number.isFinite(m.SwapTotal - m.SwapFree) && m.SwapTotal - m.SwapFree >= 0 ? m.SwapTotal - m.SwapFree : null,
-    netRxBps: prev ? sum(ifaces.map((i) => i.rxBps)) : null,
-    netTxBps: prev ? sum(ifaces.map((i) => i.txBps)) : null,
+    netRxBps: prev ? sum(counted.map((i) => i.rxBps)) : null,
+    netTxBps: prev ? sum(counted.map((i) => i.txBps)) : null,
     ifaces,
     diskReadBps: prev ? sum(disks.map((x) => x.r)) : null,
     diskWriteBps: prev ? sum(disks.map((x) => x.w)) : null,
