@@ -70,10 +70,12 @@ export function meter(fraction: number): HTMLElement {
 export function refocus(before: HTMLElement | null, container: ParentNode): void {
   if (!before || before === document.activeElement) return;
   const key = before.isConnected ? null : before.getAttribute("data-focus-key");
-  (key ? container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`) : before)?.focus({ preventScroll: true });
+  const to = key ? container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`) : before;
+  if ((to as HTMLButtonElement | null)?.disabled) parked = to as HTMLElement; // takes no focus yet: `keepFocus` gives it once it is enabled
+  to?.focus({ preventScroll: true });
 }
 
-/** The control that held focus when it was disabled, or that opened a dialog and is disabled as it closes. */
+/** The control that held focus when it was disabled, or that `refocus` found disabled. */
 let parked: HTMLElement | undefined;
 /** Disabling the focused control drops keyboard focus to body (WCAG 2.4.3): hand it back once the control, or its successor from a rebuild meanwhile, is enabled, unless focus moved on. */
 export function keepFocus(): void {
@@ -105,10 +107,7 @@ export async function withRestoredFocus<T>(dialog: HTMLDialogElement, fn: () => 
   const restore = () => {
     const active = document.activeElement;
     if (opener && (!active || active === document.body || dialog.contains(active))) {
-      if ((opener as HTMLButtonElement).disabled) {
-        parked = opener;
-        (active as HTMLElement | null)?.blur(); // still the closed dialog's button until the next frame
-      }
+      if ((opener as HTMLButtonElement).disabled) (active as HTMLElement | null)?.blur(); // still the closed dialog's button until the next frame
       refocus(opener, document);
     }
   };

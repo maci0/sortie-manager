@@ -162,9 +162,9 @@ test("a disabled control gets focus back once enabled, unless focus moved on", a
     fire([{ target: c }]);
     if (disabled && page.activeElement === c) page.activeElement = body;
   };
-  const names = ["document", "MutationObserver", "HTMLElement"] as const;
+  const names = ["document", "MutationObserver", "HTMLElement", "CSS"] as const;
   const had = names.map((n) => Object.getOwnPropertyDescriptor(globalThis, n));
-  const fakes = { document: page, MutationObserver: class { constructor(f: typeof fire) { fire = f; } observe() {} }, HTMLElement: Object };
+  const fakes = { document: page, MutationObserver: class { constructor(f: typeof fire) { fire = f; } observe() {} }, HTMLElement: Object, CSS: { escape: String } };
   for (const n of names) Object.defineProperty(globalThis, n, { configurable: true, writable: true, value: fakes[n] });
   try {
     keepFocus();
@@ -207,6 +207,14 @@ test("a disabled control gets focus back once enabled, unless focus moved on", a
     expect(page.activeElement).toBe(body);
     set(rebuilt, false);
     expect(page.activeElement).toBe(rebuilt);
+    // The worker filter comes back disabled from a rebuild, until its first check ends.
+    page.activeElement = body;
+    const filter = control("filter", "worker-filter");
+    filter.disabled = true;
+    refocus({ isConnected: false, getAttribute: () => "worker-filter" } as unknown as HTMLElement, { querySelector: () => filter } as unknown as ParentNode);
+    expect(page.activeElement).toBe(body);
+    set(filter, false);
+    expect(page.activeElement).toBe(filter);
   } finally {
     names.forEach((n, k) => {
       const d = had[k];

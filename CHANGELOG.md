@@ -130,6 +130,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] When the launch form cannot read your custom profiles, it says so and keeps the one you last chose. It showed `gauntlet` without a word, and closing the form stored that as your choice (`web/app.ts`).
 - [Fixed] "Could not read this machine's status" goes away once the page has read the status again after the machine changed state. It stayed beside the run state it called unreadable, until the next pick (`web/app.ts`).
 - [Fixed] The readings table on a profile page keeps its sort order and worker filter when a machine in it changes state, joins or leaves. Both went back to the default each time.
+- [Fixed] The worker filter of a readings table keeps keyboard focus when the fleet changes. The rebuilt filter is disabled until its first check ends, so focus fell to the page body.
 
 ## [0.15.0] - 2026-12-23
 
