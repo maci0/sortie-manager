@@ -1714,6 +1714,11 @@ test(".gitignore covers .env variants and exempts the committed config template"
   // one-off filename.
   expect(ignore).not.toContain("rejected.");
   expect(ignore).not.toMatch(/^n$/m);
+  // Redirected server stderr holds the sign-in link: ask git, since the pattern
+  // shipped as `_.log` under a `# logs` heading and matched no log file.
+  for (const name of ["server.log", "report.20261223.120000.1234.0.json"]) {
+    expect(spawnSync("git", ["check-ignore", "-q", name], { cwd: root, timeout: 10_000 }).status, `${name} ignored`).toBe(0);
+  }
   expect(read("config.example")).toContain("SORTIE_MANAGER_PORT=");
 });
 
