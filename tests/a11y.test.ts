@@ -668,6 +668,8 @@ test("in forced colors a focused control that is also pressed or checked looks f
 test("terminal tabs do not widen the page, nor a long name its confirm dialog", () => {
   // An auto column grew to the width of all the tabs, and the page cut off what lay right of the window.
   expect(css).toMatch(/\nbody \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  // xterm sets the width of its screen reader copy inline and keeps the old one when only the columns change.
+  expect(panelsCss).toMatch(/\n\.xterm-accessibility \{[^}]*max-width: 100%;/);
   // Machine names hold underscores, where a line does not break.
   expect(css).toMatch(/\n#confirm :is\(h2, p\) \{[^}]*overflow-wrap: anywhere;/);
 });

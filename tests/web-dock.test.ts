@@ -137,7 +137,7 @@ test("a terminal resized while its socket was connecting sends its size when the
   k.close("shell");
 });
 
-test("the shown tab scrolls into a full strip, and many tabs never widen the page", () => {
+test("the shown tab scrolls into a full strip", () => {
   const k = dock();
   const strip = dom.get("tabs");
   // A strip 250 px wide from x = 12, tabs of 100 px.
@@ -155,7 +155,6 @@ test("the shown tab scrolls into a full strip, and many tabs never widen the pag
   expect(at(() => k.select("one"))).toBe(0);
   // The next shown tab is the last one, out of view on the right.
   expect(at(() => k.close("one"))).toBe(50);
-  expect(readFileSync("web/panels.css", "utf8")).toContain(".dock { min-width: 0;");
 });
 
 test("focus rings inside scrolling panels are drawn inside, and a selected tab in forced colors shows focus", () => {
