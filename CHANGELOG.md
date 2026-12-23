@@ -205,6 +205,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A launch or component update that was killed, for example at its time limit, no longer has its old process group killed a second time after its tab closed. By then the system could have given that process ID to another program of yours.
 - [Fixed] A page left open in Full graphics no longer grows without end. Every telemetry sample and every redraw of the map kept the drawing data of the one before: about 90 MB an hour with one machine open, and 0.3 MB for each redraw of a 60-machine map.
 - [Fixed] The pulse on the selected route of the Full map moves at 30 frames a second on a 60 Hz screen. It ran at about 22, unevenly.
+- [Fixed] A launch submitted again after its waiting copies were cancelled, by hand or by the ten-minute wait limit, starts machines again. While copies of the first submission were still being provisioned, the page said the new one was submitted, but it was joined to the first and nothing started.
 
 ## [0.15.0] - 2026-12-23
 

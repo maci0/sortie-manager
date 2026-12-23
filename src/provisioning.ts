@@ -86,7 +86,8 @@ export class Provisioning {
         if (j.hash !== hash) return { kind: "mismatch" };
         return { kind: "ok", id, done: j.done, replay: true };
       }
-      if (!hashMatch && j.hash === hash && j.settled === undefined) hashMatch = [id, j];
+      // Cancelled copies never run, so a job with one cannot answer for a new submission.
+      if (!hashMatch && j.hash === hash && j.settled === undefined && !j.copies.some((c) => c.state === "cancelled")) hashMatch = [id, j];
     }
     if (hashMatch) {
       const [id, j] = hashMatch;
