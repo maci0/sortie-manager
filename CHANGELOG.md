@@ -136,6 +136,14 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Deleting a launch preset moves keyboard focus to the preset list. It fell to the page, because **Delete preset** stays disabled until another preset is chosen.
 - [Fixed] A healthy trace export from gauntlet or microagent no longer logs `OTLP spans dropped`. Their spans that are neither a review nor an agent run, such as tool calls, now count as `sortie_manager_otlp_spans_total{outcome="ignored"}` instead of `dropped`.
 - [Fixed] A Nomad catalog made as `docs/nomad.md` describes loads again. `nomad job run -output` prints the fields a job file leaves out as null, and since 0.11.0 a null `Stop`, `Namespace` or `Region` stopped the server at startup with "invalid catalog". `"Stop": false` is accepted too; `true` is still refused.
+- [Fixed] The gauntlet panel no longer gets in the way of an agent's commit. It asks for `git status` every 30 seconds, which took git's index lock on the machine, and a `git commit` or `git add` in that moment failed with "Unable to create index.lock: File exists".
+- [Fixed] **Uncommitted work** on the gauntlet panel says n/a when git cannot tell: before the checkout exists, or when its index is damaged. It said "clean" in green, as if there were nothing to lose.
+- [Fixed] The profile panel keeps working while a script draws a progress bar for hours. A bar rewrites one line, which grew in the run log until the panel said "the probe printed no complete answer" and lost the exit status and the result too: after about two hours for a Python `tqdm` bar. The run log card now shows each line as a terminal does, with its last state.
+- [Fixed] The k0s and Nomad panels show the worker's health on a machine that sets `http_proxy` without an exception for its own address. They asked the proxy, which refused, so a healthy worker read "403".
+- [Fixed] The k0s panel lists Tailscale paths when the `tailscale` command is newer than the running daemon. The command then prints a version warning ahead of its answer, and the card showed both as raw text.
+- [Fixed] Render progress works with Blender 5. It writes its log lines in a new form, so the card stayed at "waiting for the first frame" until the render was over.
+- [Fixed] Disk read and write rates are no longer doubled on machines whose NVMe drives support multipath, as many server drives do. The kernel lists such a drive twice (`nvme0n1` and `nvme0c0n1`) with the same traffic, and both were added up.
+- [Fixed] **Uncommitted work** on the gauntlet panel says "clean" for a clean checkout when git on the machine is set to show the branch in every status (`status.branch`). It listed the branch line as if it were a change.
 
 ## [0.15.0] - 2026-12-23
 

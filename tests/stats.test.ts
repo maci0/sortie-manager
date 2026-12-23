@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { collectorScript, parseInfo, parseSample, toMetrics, type StatsMode } from "../src/stats.ts";
+import { collectorScript, parseInfo, parseSample, toMetrics, type Sample, type StatsMode } from "../src/stats.ts";
 import { splitFrames } from "../src/frames.ts";
 
 // Captured from a Grok VM (2026-12-11), trimmed; the second frame advances the counters.
@@ -699,4 +699,20 @@ test("credential-shaped comm and info text is redacted at parse", () => {
   expect(m?.top[0]?.comm).toBe("Bearer [redacted] x");
   const [f] = splitFrames('@@info\n@@ostype\nLinux\n@@hostname\nBearer INFOSECRETVALUE1\n@@end\n').frames;
   expect(parseInfo(defined(f))?.hostname).toBe("Bearer [redacted]");
+});
+
+test("an NVMe drive with multipath counts once", () => {
+  // The kernel lists the path device (nvme0c0n1) beside the drive (nvme0n1). Linux 6.8 counts
+  // each request on both; before, the drive stayed at zero and only the path counted.
+  const row = (name: string, read: number, written: number, busy: number) => ` 259 0 ${name} 10 0 ${read} 5 10 0 ${written} 5 0 ${busy} 9 0 0 0 0 0 0\n`;
+  const at = (up: number, disks: string, prev: Sample | null = null) => defined(parseSample(defined(splitFrames(`@@uptime\n${up} 1\n@@loadavg\n0 0 0 1/1 1\n@@diskstats\n${disks}@@end\n`).frames[0]), prev, 4));
+  const rates = (before: string, after: string) => {
+    const a = at(100, before);
+    const m = toMetrics(at(101, after, a), a);
+    return [m.diskReadBps, m.diskWriteBps, m.diskBusyPct];
+  };
+  const path = [row("nvme0c0n1", 2000, 4000, 100), row("nvme0c0n1", 4000, 8000, 600)] as const;
+  const want = [2000 * 512, 4000 * 512, 50];
+  expect(rates(path[0] + row("nvme0n1", 2000, 4000, 100), path[1] + row("nvme0n1", 4000, 8000, 600))).toEqual(want);
+  expect(rates(path[0] + row("nvme0n1", 0, 0, 0), path[1] + row("nvme0n1", 0, 0, 0))).toEqual(want);
 });

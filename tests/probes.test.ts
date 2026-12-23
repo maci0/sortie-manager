@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { componentsScript } from "../src/components.ts";
@@ -717,4 +718,95 @@ test("process panels read BusyBox ps built without -o, whose columns are PID USE
   ].join("\n");
   const rows = cardOf(await runProbe("gauntlet", { bin: { ps } }), "Agents");
   expect(rows?.kind === "lines" ? rows.lines.map((l) => l.replace(/\s+/g, " ")) : null).toEqual(["123 0 /bin/gauntlet -j 6", "124 0 /usr/bin/microagent review", "123456 0 /bin/gauntlet -j 7"]);
+});
+
+/** A checkout with one commit, for the gauntlet probe to run in, and the environment that keeps git off the host's configuration. */
+function checkout(): { dir: string; env: Record<string, string>; git: (...args: string[]) => string } {
+  const dir = join(import.meta.dir, "..", ".scratch", `checkout-${Bun.randomUUIDv7()}`);
+  mkdirSync(dir, { recursive: true });
+  const env = { PATH: process.env.PATH ?? "", HOME: dir, GIT_CEILING_DIRECTORIES: join(dir, ".."), GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, env, encoding: "utf8", timeout: 10_000 });
+  git("init", "-q");
+  writeFileSync(join(dir, "a.txt"), "one\n");
+  git("add", "a.txt");
+  git("commit", "-q", "-m", "first");
+  return { dir, env, git };
+}
+const probeIn = (at: { dir: string; env: Record<string, string> }) =>
+  parseProbe("gauntlet", execFileSync("sh", ["-c", defined(probeScript("gauntlet", "20261211-122115"))], { cwd: at.dir, env: at.env, encoding: "utf8", timeout: 10_000 }));
+
+test("the gauntlet probe leaves the checkout's index alone", () => {
+  // A plain `git status` rewrites the index under index.lock when a file's times changed, and an
+  // agent's `git commit` in that moment fails with "Unable to create index.lock: File exists".
+  const repo = checkout();
+  try {
+    const index = join(repo.dir, ".git", "index");
+    utimesSync(join(repo.dir, "a.txt"), 1_700_000_000, 1_700_000_000);
+    const before = readFileSync(index);
+    expect(cardOf(probeIn(repo), "Uncommitted work")).toEqual({ kind: "lines", title: "Uncommitted work", lines: ["clean"] });
+    expect(readFileSync(index).equals(before)).toBe(true);
+    repo.git("status", "--short");
+    expect(readFileSync(index).equals(before), "premise: a plain status rewrites it").toBe(false);
+  } finally {
+    rmSync(repo.dir, { recursive: true });
+  }
+});
+
+test("uncommitted work reads n/a when git cannot tell, never clean", () => {
+  const repo = checkout();
+  const work = () => cardOf(probeIn(repo), "Uncommitted work");
+  try {
+    writeFileSync(join(repo.dir, "a.txt"), "two\n");
+    expect(work()).toMatchObject({ lines: [" M a.txt"] });
+    repo.git("checkout", "-q", "a.txt");
+    repo.git("config", "status.branch", "true"); // adds a `## main` line to --short
+    expect(work()).toMatchObject({ lines: ["clean"] });
+    writeFileSync(join(repo.dir, ".git", "index"), "junk");
+    expect(work()).toMatchObject({ lines: ["n/a"] });
+    rmSync(join(repo.dir, ".git"), { recursive: true }); // sortie ssh stays in the home directory until the checkout exists
+    expect(work()).toMatchObject({ lines: ["n/a"] });
+  } finally {
+    rmSync(repo.dir, { recursive: true });
+  }
+});
+
+test("a progress bar in the run log shows its last state, as a terminal does", async () => {
+  // Hours of updates are one line of many megabytes: past the probe's output cap the frame end was lost, and every card with it.
+  const bar = Array.from({ length: 200 }, (_, i) => `\rEpoch 1/3: ${i}/200`).join("");
+  const cards = await runProbe("bench", { files: { "run.log": `loading\r\n${bar}\n10%\r@@ 20%\r\n${bar}` } });
+  expect(cardOf(cards, "Run log")).toEqual({ kind: "lines", title: "Run log", lines: ["loading", "Epoch 1/3: 199/200", " @@ 20%", "Epoch 1/3: 199/200"] });
+});
+
+test("the kubelet and Nomad APIs are asked directly, not through the login's proxy", async () => {
+  // A proxy refuses loopback addresses, so a healthy worker read "403" wherever http_proxy was set without no_proxy.
+  using api = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
+  using proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("denied", { status: 403 }) });
+  const via = `http://127.0.0.1:${proxy.port}`;
+  const health = async (without: string) => {
+    const edit = (s: string) => `http_proxy=${via} all_proxy=${via}; export http_proxy all_proxy; ${s.replaceAll("127.0.0.1:10248", `127.0.0.1:${api.port}`).replaceAll(`command -v ${without} `, "false ")}`;
+    const worker = cardOf(await runProbe("k0s", { edit }), "Worker");
+    return worker?.kind === "kv" ? worker.rows[0] : null;
+  };
+  if (Bun.which("curl")) expect(await health("wget")).toEqual(["Kubelet health", "ok"]);
+  if (Bun.which("wget")) expect(await health("curl")).toEqual(["Kubelet health", "ok"]);
+});
+
+test("tailscale paths survive the client's version warning", () => {
+  // The client writes it to stderr, ahead of the JSON, while a tailscaled from before an upgrade still runs.
+  const warning = 'Warning: client version "1.90.1" != tailscaled server version "1.88.0"';
+  const status = '{  "Peer": {"p": {"HostName": "worker", "Online": true, "Active": true, "CurAddr": "198.51.100.7:41641"}}}';
+  expect(cardOf(parseProbe("k0s", `@@tailscale\n${warning}${status}\n@@end\n`), "Tailscale paths")).toMatchObject({ kind: "kv", rows: [["worker", "direct 198.51.100.7:41641"]] });
+  expect(cardOf(parseProbe("k0s", `@@tailscale\n${warning}failed to connect\n@@end\n`), "Tailscale paths")).toMatchObject({ kind: "lines", lines: [`${warning}failed to connect`] });
+});
+
+test("blender progress reads the log lines of Blender 5", () => {
+  const log = (frame: number) => [
+    `00:00.594  render           | Rendering frame ${frame}`,
+    `00:00.594  render           | Fra: ${frame} | Mem: 0M | Synchronizing object | Light`,
+    `00:00.608  render           | Fra: ${frame} | Mem: 1M | Finished`,
+    `00:00.610  render           | Saved: '/out/frame-0000${frame}.png'`,
+    "00:00.610  render           | Time: 00:00.00 (Saving: 00:00.00)",
+  ].join("\n");
+  const cards = parseProbe("blender", `@@processes\n 812 600 blender --background --disable-autoexec /s.blend -o /out/frame-###### -F PNG -x 1 -f 10..12\n@@runlog\n${log(10)}\n${log(11)}\n@@end\n`);
+  expect(cards.find((c) => c.kind === "progress")).toEqual({ kind: "progress", title: "Render", done: 2, total: 3, label: "frame 11 of 10..12" });
 });

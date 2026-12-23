@@ -51,6 +51,8 @@ const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "proc", "sysfs", "ov
 const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
 /** Not disks, or stacked on disks already counted (device mapper, md RAID). */
 const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
+/** One path (`nvme0c0n1`) to a multipath NVMe drive (`nvme0n1`): the kernel lists both. */
+const NVME_PATH = /^(nvme\d+)c\d+(n\d+)$/;
 
 /**
  * Telemetry stream modes, named once: `full` runs the continuous detailed loop;
@@ -451,6 +453,11 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const written = writtenSectors * SECTOR_BYTES;
     if (!Number.isFinite(read) || !Number.isFinite(written)) continue; // a sector count past ~3.5e305 overflows the byte product
     sample.disk.set(replaceLoneSurrogates(name).normalize("NFC"), { read, written, busyMs });
+  }
+  // Newer kernels count a request on the drive and on its path; older ones leave the drive at zero.
+  for (const name of sample.disk.keys()) {
+    const drive = sample.disk.get(name.replace(NVME_PATH, "$1$2"));
+    if (NVME_PATH.test(name) && drive && drive.read + drive.written > 0) sample.disk.delete(name);
   }
   // Same whole-count rule as meminfo: "inuse 19.9" is malformed, never a truncated 19.
   const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)(?=\s|$)/);

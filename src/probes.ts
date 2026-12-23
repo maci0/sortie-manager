@@ -51,10 +51,10 @@ const PSLIST =
  * show the login shell's `curl: not found` 127 in place of the API's own answer). With
  * neither, one plain line names the missing tool where the answer would have been. The kubelet
  * and Nomad end their answers without a newline, so one is added: a section header or the
- * frame end must start its own line.
+ * frame end must start its own line. A proxy set for the login is skipped: it cannot reach this loopback.
  */
 const fetchCmd = (url: string): string =>
-  `(if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 3 ${url}; echo; elif command -v wget >/dev/null 2>&1; then wget -q -O - -T 3 ${url}; echo; else echo 'curl or wget required'; fi) 2>&1`;
+  `(if command -v curl >/dev/null 2>&1; then curl -fsS --noproxy '*' --max-time 3 ${url}; echo; elif command -v wget >/dev/null 2>&1; then http_proxy= wget -q -O - -T 3 ${url}; echo; else echo 'curl or wget required'; fi) 2>&1`;
 /**
  * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
  * binary sits beside tailscaled and its socket is tailscaled's --socket (the k0s lab runs both
@@ -97,8 +97,9 @@ function scriptRunLog(id: string): string {
     `echo @@exit; cat ${d}/exit-code 2>/dev/null;`,
     `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1;`,
     // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
-    // ends a line the job is still writing.
-    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed 's/^@@/ @@/'; echo;`,
+    // ends a line the job is still writing. A progress bar rewrites its line after a carriage return,
+    // for hours: only the last state is sent, or the line outgrows the output cap and takes `@@end` with it.
+    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed -e 's/\r*$//' -e 's/.*\r//' -e 's/^@@/ @@/'; echo;`,
   ].join(" ");
 }
 
@@ -113,7 +114,8 @@ export function probeScript(profile: string, id: string): string | null {
       // sortie ssh already cd's into the gauntlet checkout.
       body = [
         `echo @@commits; git log --oneline -n ${GIT_LOG_LINES} 2>/dev/null;`,
-        `echo @@worktree; git status --short 2>/dev/null | head -n ${GIT_STATUS_LINES};`,
+        // Without optional locks: a plain status takes index.lock, and an agent's commit in that moment fails.
+        `echo @@worktree; { GIT_OPTIONAL_LOCKS=0 git status --porcelain 2>/dev/null || echo @@noworktree; } | head -n ${GIT_STATUS_LINES};`,
         // Match command names. Searching args also matched paths containing "gauntlet".
         // No `ps -C` (procps-only; BSD/BusyBox ps have no -C and would print usage
         // or nothing): list all, keep rows whose command word is exactly the agent.
@@ -230,7 +232,8 @@ function peerPath(p: TailscalePeer): [kind: string, label: string] {
 function tailscaleCard(statusJSON: string | undefined): Card | null {
   if (!statusJSON) return null; // no tailscaled on the machine
   try {
-    const doc = jsonRecord(statusJSON);
+    // From the first brace: a client newer than the running tailscaled prints a warning ahead of the JSON.
+    const doc = jsonRecord(statusJSON.slice(Math.max(0, statusJSON.indexOf("{"))));
     if (!doc) throw new Error("tailscale status JSON is not an object");
     // A null or non-object peer is one bad entry, not a reason to drop the card.
     // HostName is parsed JSON text: a "\ud800" escape inside it is a lone surrogate the
@@ -254,7 +257,7 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
   }
 }
 
-/** Blender renders FIRST..LAST and logs `Fra:N` per frame (profile_blender.sh). */
+/** Blender renders FIRST..LAST (profile_blender.sh) and logs `Fra:N` per frame, `Fra: N` since 5.0. */
 function blenderProgress(processes: string[], log: string[]): Card | null {
   const range = processes.join(" ").match(/-f\s+"?(\d+)\.\.(\d+)/);
   if (!range) return null;
@@ -263,7 +266,7 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || last < first) return null;
   let current: number | null = null;
   for (const l of log) {
-    const m = l.match(/\bFra:(\d+)/);
+    const m = l.match(/\bFra: ?(\d+)/);
     if (m) {
       const v = Number(m[1]);
       if (Number.isSafeInteger(v)) current = v;
@@ -345,7 +348,7 @@ export function parseProbe(profile: string, output: string): Card[] {
   switch (profile) {
     case "gauntlet":
       cards.push({ kind: "lines", title: "Commits on the machine", lines: get("commits") });
-      cards.push({ kind: "lines", title: "Uncommitted work", lines: get("worktree").length ? get("worktree") : ["clean"] });
+      cards.push({ kind: "lines", title: "Uncommitted work", lines: get("worktree").length ? get("worktree") : [s.has("noworktree") ? "n/a" : "clean"] });
       cards.push({ kind: "lines", title: "Agents", lines: get("processes") });
       break;
     case "k0s":
