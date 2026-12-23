@@ -227,9 +227,13 @@ test("a stopped Paseo machine names why the forward is unavailable", () => {
   expect(paseoWeb).not.toContain("connectBtn.title");
 });
 
-test("launch validation names the on-screen label, not the field key", () => {
-  const submit = app.slice(app.indexOf('addEventListener("submit"'));
-  expect(submit).toContain('closest("label")');
+test("the browser itself stops a launch with an invalid field, on the field", () => {
+  // It never fires `submit` for one, so a check in the submit handler is dead code. Behaviour: `races` in tests/browser/run.py.
+  expect(html).toContain('<form method="dialog" id="launch-form">');
+  expect(html).toContain('<button type="submit" value="launch" class="primary" id="launch-go">');
+  const submit = app.slice(app.indexOf('$<HTMLFormElement>("launch-form").addEventListener("submit"'), app.indexOf('$("open-profiles").addEventListener'));
+  expect(submit).toContain('launch(f)');
+  expect(submit).not.toContain("checkValidity");
   expect(app).not.toContain("Check “" + "$" + "{id}” before launching");
 });
 

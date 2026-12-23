@@ -1251,11 +1251,11 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
         const relPayload = "{}";
         await api(`sessions/${encodeURIComponent(i.id)}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
         clearSubmitKey(releaseSubmits, i.id);
-      } else if (verb === "pull") {
+      } else {
         const pullPayload = "{}";
         await api(`sessions/${encodeURIComponent(i.id)}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
         clearSubmitKey(pullSubmits, i.id);
-      } else await api(`sessions/${encodeURIComponent(i.id)}/${verb}`, { method: "POST", body: "{}" });
+      }
       done++;
       if (verb === "update") doneNames.push(shortName(i));
       if (verb === "release") checked.delete(i.id);
@@ -3111,6 +3111,7 @@ async function boot() {
     }
     row.hidden = false;
     const input = $<HTMLInputElement>("preset-name");
+    input.removeAttribute("aria-invalid"); // left by a refused name from last time
     input.value = $<HTMLSelectElement>("launch-preset").value;
     input.focus();
   });
@@ -3144,35 +3145,6 @@ async function boot() {
   $<HTMLFormElement>("launch-form").addEventListener("submit", (e) => {
     const f = e.target as HTMLFormElement;
     if ((e.submitter as HTMLButtonElement | null)?.value !== "launch") return;
-    // Native validation (required, count range) cannot see a field syncLaunchFields
-    // hid: an off-screen required-message strands a keyboard/SR user (WCAG 3.3.1).
-    // Name the first invalid visible field in the status line and move focus there.
-    const invalid = [...f.elements].filter((el): el is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement => el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement).filter((el) => !el.disabled && !el.closest("[hidden]") && !el.checkValidity());
-    if (invalid.length) {
-      e.preventDefault();
-      const first = defined(invalid[0]);
-      const label = (first.closest("label")?.textContent?.replace(/\s+/g, " ").trim().split(/\s{2,}/)[0] ?? "").trim() || first.name || first.id || "a field";
-      const why = first.validity.valueMissing ? "is required"
-        : first instanceof HTMLInputElement && first.type === "number" && first.validity.badInput ? "needs a whole number"
-        : first.validity.rangeOverflow ? `must be at most ${first instanceof HTMLInputElement ? first.max || "the maximum" : "the maximum"}`
-        : first.validity.rangeUnderflow ? `must be at least ${first instanceof HTMLInputElement ? first.min || "the minimum" : "the minimum"}`
-        : "is not valid yet";
-      setStatus("launch-status", `${label} ${why}. Fix it, then launch again.`, "bad");
-      first.setAttribute("aria-invalid", "true");
-      // describeByStatus preserves the static hint (launch-dir-hint/count-hint) beside the error (WCAG 1.3.1);
-      // the naive join duplicated launch-status on a repeat submit, which AT read twice.
-      describeByStatus(first, "launch-status");
-      first.focus();
-      return;
-    }
-    // Clear the previous submit's error marking with launch-status removed, static hint kept (WCAG 3.3.1):
-    // a fixed field otherwise still announced invalid with a stale error description.
-    for (const el of f.querySelectorAll("[aria-invalid]")) {
-      el.removeAttribute("aria-invalid");
-      const ids = (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "launch-status");
-      if (ids.length) el.setAttribute("aria-describedby", ids.join(" "));
-      else el.removeAttribute("aria-describedby");
-    }
     void guard(launch(f), "launch-status");
   });
   $("open-profiles").addEventListener("click", (e) => void guard(openProfiles(false, e.currentTarget as HTMLElement), "action-status"));
