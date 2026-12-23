@@ -2112,6 +2112,30 @@ test("a terminal or desktop the server ended counts as ended, and one that died 
   }
 }, 15_000);
 
+test("an update killed by a signal is not killed again ten minutes after its tab closed", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "signal-death");
+  mkdirSync(dir, { recursive: true });
+  const wrapper = join(dir, "fake-sortie-killed");
+  writeFileSync(wrapper, "#!/bin/sh\nkill -9 $$\n", { mode: 0o755 });
+  const clock = fakeTimers();
+  const srv = startServer({ ...cfg, port: 0, sortie: wrapper, timers: clock, now: clock.now }, parseSchema(schemaDoc.data), token, new Registry());
+  const { kill } = process;
+  const signalled: number[] = [];
+  try {
+    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/ws/term?kind=components&id=20261211-122115&mode=update`, { headers: { ...authed, origin: `http://127.0.0.1:${srv.port}` } } as unknown as string[]);
+    await new Promise((resolve) => { ws.onclose = resolve; });
+    await new Promise((r) => setTimeout(r, 100));
+    // By then the system may have given the pid to another process.
+    process.kill = (pid) => { signalled.push(pid); return true; };
+    clock.advance(10 * 60_000);
+  } finally {
+    process.kill = kill;
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  expect(signalled).toEqual([]);
+});
+
 test("a component update keeps running past a closed tab, and keeps its claim, until the ten-minute bound", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "orphan-bound");
   mkdirSync(dir, { recursive: true });

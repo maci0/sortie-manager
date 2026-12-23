@@ -2655,7 +2655,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           d.stopStdout?.();
           streamProcs.delete(d);
           endStream(d);
-        } else if (d.proc && d.proc.exitCode === null) {
+        } else if (streamProcs.has(d)) { // still running: `exitCode` is null after a death by signal too
           // `keepOnClose`: the local client works on without its tab, so its claim
           // heartbeat and pipe readers stay until it exits (a cancelled reader would
           // break its next write). Past `ORPHAN_MS` reap the local group (never the

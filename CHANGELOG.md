@@ -193,6 +193,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The fleet `/metrics` page describes `sortie_manager_machine_info` with a `# HELP` line, so `promtool check metrics` no longer rejects the page over it.
 - [Fixed] Closing an Attach, Logs, Kernel log or desktop tab no longer logs a `terminal exited nonzero` warning with exit code 137 or counts an error on `/metrics`. A stream the manager itself stopped now logs at info and counts as `outcome="ended"`, as telemetry streams already do; one that dies on its own still warns and counts as `error`. A launch or component update stopped at its time limit gets its own warning.
 - [Fixed] After Ctrl-C in a launch terminal, **Launch** works again at once. sortie ends such a launch with exit code 130, which the manager took for a killed client, so it refused the same launch for ten minutes.
+- [Fixed] A launch or component update that was killed, for example at its time limit, no longer has its old process group killed a second time ten minutes after its tab closed. By then the system could have given that process ID to another program of yours.
 
 ## [0.15.0] - 2026-12-23
 
