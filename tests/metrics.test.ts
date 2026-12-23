@@ -169,6 +169,20 @@ x{machine="20261211-122115",repo="o/a",a="1"} 7
 `);
 });
 
+test("a renamed label that meets its new name in any order drops the sample, never writes the name twice", () => {
+  // Two injected labels: the first rename is over when the plain `exported_…` label and its namesake arrive.
+  for (const own of [
+    'repo="1",exported_machine="2",machine="3"',
+    'repo="1",machine="2",exported_machine="3"',
+    'exported_machine="1",repo="2",machine="3"',
+    'machine="1",exported_repo="2",a="3",repo="4"',
+  ]) {
+    const page: Page = new Map();
+    addPage(page, `x{${own}} 1\ngood 1\n`, { machine: "m", repo: "o/r" });
+    expect(render(page), own).toBe('# TYPE good untyped\ngood{machine="m",repo="o/r"} 1\n');
+  }
+});
+
 test("a remote page's own label values fold to NFC too: one spelling per agent across machines", () => {
   const page: Page = new Map();
   addPage(page, "# TYPE m gauge\nm{agent=\"cafe\u0301\"} 1\n", { machine: "a" });

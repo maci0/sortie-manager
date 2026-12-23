@@ -162,6 +162,7 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
         own.push(`${rendered}="${val}"`);
       } else {
         if (renderedSeen?.has(key)) return null;
+        renderedSeen?.add(key);
         own.push(`${key}="${val}"`);
       }
       pos = valEnd + 1;

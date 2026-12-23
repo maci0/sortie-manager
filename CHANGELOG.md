@@ -116,6 +116,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A failure you did not ask for no longer replaces the line of an action. When a machine's status could not be read, "Releasing storefront…" or "Pulled 3 refs" turned into that error; it now shows as a toast while the line is in use, and so does a lost GPU. If part of the page had failed to load, a finished release read "Could not complete the action". A slow status answer also no longer overwrites a newer one (`web/app.ts`).
 - [Fixed] **Submit job** in the Nomad dialog starts the job again after a stop, even when an earlier submit of that job lost its answer within the last ten minutes. The page said "Submitted" and the job stayed stopped; the same held for a repeated stop.
 - [Internal] Keeping each metric name in one family on the fleet `/metrics` page takes time in line with the page size, also when one machine sends a long chain of names (`h_sum`, `h_sum_sum`, and so on) that all belong to one large histogram.
+- [Fixed] A sample that carries both of the labels the fleet `/metrics` page adds (`machine` and `repo`) and one already named `exported_machine` or `exported_repo` no longer gets that label twice, which made Prometheus reject the whole page. Such a sample is dropped, as it already was with its labels in another order.
 
 ## [0.15.0] - 2026-12-23
 
