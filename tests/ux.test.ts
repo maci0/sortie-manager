@@ -991,3 +991,8 @@ test("the text filter finds a machine without a repository under the name its gr
   expect(fnBody("function groupOf(")).toContain('i.repo ?? "no repo"');
   expect(readFileSync("web/insights.ts", "utf8")).toContain('i.repo ?? "no repo"');
 });
+
+test("a map that takes over from the interim one draws the keyboard outline", () => {
+  const publish = fnBody("function publishViews(");
+  expect(publish.indexOf("topo?.onFocus?.(topoFocus);")).toBeGreaterThan(publish.indexOf("drawTopology();"));
+});

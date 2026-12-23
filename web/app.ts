@@ -378,6 +378,8 @@ function ensureTelemetry(): Promise<void> {
 let runs: Record<string, Run | { error: string }> = {};
 let agentTraces: Record<string, AgentTelemetry> = {};
 let topo: TopologyView | null = null;
+/** Machine the arrow keys stand on while the map has focus. */
+let topoFocus: string | null = null;
 let scope: ScopeView | null = null;
 const mode = () => (storeGet(MODE_KEY) === "potato" ? "potato" : "auto");
 const gpuAllowed = () => mode() === "auto" && (topo?.renderer ?? "") !== "Canvas 2D";
@@ -401,6 +403,7 @@ function publishViews(topoHost: HTMLElement, scopeHost: HTMLElement) {
   hideCanvases(scopeHost);
   $("renderer").textContent = topo?.renderer ?? "";
   drawTopology();
+  topo?.onFocus?.(topoFocus); // a machine picked out by keyboard keeps its outline when Full replaces Plain
   drawScope();
 }
 
@@ -2984,7 +2987,6 @@ async function boot() {
   // Keyboard on the map: arrows step through machines (layout order), Enter selects the focused one.
   // Focus rests on the host; stepMachine walks the layout, and the tip names the machine. The detail
   // pane is also reached with the "/" filter arrows or the fleet list; every machine stays there.
-  let topoFocus: string | null = null;
   const topoHost = $("topology");
   topoHost.dataset.focusKey = "map";
   const topoName = (id: string | null) => {
