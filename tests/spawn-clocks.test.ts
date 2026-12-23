@@ -12,7 +12,7 @@ test("collectOutput fires its timeout off the injected timers, never the real cl
   let exit!: (code: number) => void;
   const exited = new Promise<number>((res) => (exit = res));
   const proc = {
-    pid: 999998,
+    pid: 4194304, // past every real pid: a group kill reaches nobody
     kill: () => { exit(137); },
     stdout: held(),
     stderr: held(),
@@ -42,7 +42,7 @@ test("collectOutput settles after the deadline's grace when the child never exit
     let kills = 0;
     const stream = (text: string) => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode(text)); if (!open) c.close(); } });
     const proc = {
-      pid: 999998,
+      pid: 4194304, // past every real pid: a group kill reaches nobody
       kill: () => { kills++; },
       stdout: stream("partial"),
       stderr: stream("why"),
