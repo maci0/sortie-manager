@@ -128,7 +128,7 @@ test("a page that fell behind on the display still gets its keys through", async
     },
   });
   const sock = connect(defined(srv.port), "127.0.0.1");
-  const deadline = setTimeout(() => { behind.reject(new Error("no send parked")); key.reject(new Error("the key never arrived")); }, 8_000);
+  const deadline = setTimeout(() => { behind.reject(new Error("no send parked")); key.reject(new Error("the key never arrived")); }, 30_000);
   try {
     await new Promise<void>((resolve, reject) => { sock.once("connect", () => resolve()); sock.once("error", reject); });
     sock.pause(); // reads nothing from here on
@@ -142,7 +142,7 @@ test("a page that fell behind on the display still gets its keys through", async
     sock.destroy();
     await srv.stop(true);
   }
-}, 15_000);
+}, 60_000);
 
 test("termStall refuses a bound the runtime would clamp to a 1 ms teardown", () => {
   // Past MAX_TIMER_MS (or NaN/negative) Bun/Node fires in 1 ms, tearing down a

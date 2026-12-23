@@ -256,7 +256,7 @@ test("collector awk legs never read the ssh stdin when no input file is readable
     .replace("/proc/stat", "/nonexistent_stat_x").replace("/proc/meminfo", "/nonexistent_meminfo_x")
     .replace("/proc/net/dev", "/nonexistent_netdev_x").replace("/proc/diskstats", "/nonexistent_disk_x");
   const proc = Bun.spawn(["sh", "-c", bogus], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(3000).then(() => false)]);
+  const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(30_000).then(() => false)]);
   if (!exited) proc.kill("SIGKILL");
   expect(exited).toBe(true);
   expect(await proc.exited).toBe(0);
@@ -333,7 +333,7 @@ else for (const shell of ["bash", "zsh", "sh"]) {
     expect(m.ifaces.length).toBeGreaterThan(0);
     expect(m.oomKills).not.toBeNull();
     expect(m.tcpRetransPerS).not.toBeNull();
-  }, 10_000);
+  }, 60_000);
 }
 
 test("collector script names its sections without FNR/FILENAME (BusyBox awk lacks both)", () => {

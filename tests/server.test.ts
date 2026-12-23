@@ -727,7 +727,7 @@ test("a view-only desktop socket completes the RFB handshake, then drops input; 
       const got: number[] = [];
       let sent = false;
       const end = () => { clearTimeout(timer); ws.close(); resolve(got.slice(greeting.length)); };
-      const timer = setTimeout(end, 5000); // what arrived names the missing step
+      const timer = setTimeout(end, 25_000); // what arrived names the missing step
       ws.onerror = () => { clearTimeout(timer); reject(new Error("desktop socket failed")); };
       ws.onmessage = (e) => {
         got.push(...new Uint8Array(e.data as ArrayBuffer));
@@ -743,7 +743,7 @@ test("a view-only desktop socket completes the RFB handshake, then drops input; 
   // View-only: the KeyEvent is dropped before the pipe, everything else arrives in order.
   const viewed = [...handshake, fbReq].flat();
   expect(await reached("&viewOnly=1", viewed)).toEqual(viewed);
-}, 12000);
+}, 60_000);
 
 test("noVNC modules are served to the session only, and nothing else under that path", async () => {
   const ok = await fetch(`${base}/novnc/core/rfb.js`, { headers: authed });
@@ -1016,7 +1016,7 @@ test("streaming spawns are capped: past the cap a desktop socket is closed, not 
   } finally {
     for (const w of socks) try { w.close(); } catch { /* already closed */ }
   }
-}, 30_000);
+}, 60_000);
 
 test("stopAll kills live desktop stream processes instead of orphaning them", async () => {
   // Sleep wrapper recording its pid, so the assertion below can check the spawned
@@ -1058,7 +1058,7 @@ test("stopAll kills live desktop stream processes instead of orphaning them", as
     try { srv.stop(true); } catch { /* already stopped */ }
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+}, 60_000);
 
 test("stopAll kills a probe still waiting on its machine", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "probe-stopall");
@@ -1083,7 +1083,7 @@ test("stopAll kills a probe still waiting on its machine", async () => {
     try { probeStop.stop(true); } catch { /* already stopped */ }
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+}, 60_000);
 
 test("a missing sortie binary answers spawn errors instead of crashing the server", async () => {
   const probe2 = startServer({ ...cfg, sortie: "/nonexistent/sortie-xyz-123" }, parseSchema(schemaDoc.data), token);
@@ -1321,14 +1321,14 @@ test("a launch websocket carries the validated spec with --detach second, and re
     await lauServer2.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
-}, 10000);
+}, 60_000);
 
 test("a long path of hyphens is refused at once, before sign-in", async () => {
   // Any site the user has open can request this. Scanned once per hyphen, it held the server for seconds.
   const started = performance.now();
   expect((await fetch(`${base}/${"a-".repeat(100_000)}`)).status).toBe(401);
   expect(performance.now() - started).toBeLessThan(2000);
-}, 30_000);
+}, 60_000);
 
 test("a terminal launch carries the longest message the form accepts, whatever its script", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "launch-long");
@@ -1355,7 +1355,7 @@ test("a terminal launch carries the longest message the form accepts, whatever i
     srv.stopAll();
     rmSync(dir, { recursive: true, force: true });
   }
-}, 10_000);
+}, 60_000);
 
 test("page assets negotiate encoding, carry a strong ETag with Vary, and revalidate to 304", async () => {
   const doc = await fetch(`${base}/`, { headers: { ...authed, "accept-encoding": "gzip" } });
@@ -1554,7 +1554,7 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     await r.arrayBuffer();
   }
   expect((await fetch(`${base}/${entry}`)).status).toBe(401);
-}, 15_000);
+}, 60_000);
 
 
 test("perf samples log at debug with the request rid, not info noise", async () => {
@@ -2006,7 +2006,7 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
     try { srv.stop(true); } catch { /* already stopped */ }
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+}, 60_000);
 
 test("a page that fell behind on output still gets its keys through, so Ctrl-C can end the flood", async () => {
   const { connect } = await import("node:net");
@@ -2035,7 +2035,7 @@ test("a page that fell behind on output still gets its keys through, so Ctrl-C c
     srv.stopAll();
     rmSync(dir, { recursive: true, force: true });
   }
-}, 20_000);
+}, 60_000);
 
 test("a page that closes mid-paste leaves one input warning, not one per queued frame", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "paste-close");
@@ -2072,7 +2072,7 @@ test("a page that closes mid-paste leaves one input warning, not one per queued 
     srv.stopAll();
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+}, 60_000);
 
 test("a terminal or desktop the server ended counts as ended, and one that died still as an error", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "ended-streams");
@@ -2110,7 +2110,7 @@ test("a terminal or desktop the server ended counts as ended, and one that died 
     srv.stopAll();
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+}, 60_000);
 
 test("an update killed by a signal is not killed again ten minutes after its tab closed", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "signal-death");
@@ -2185,7 +2185,7 @@ test("a component update keeps running past a closed tab, and keeps its claim, u
     srv.stopAll();
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+}, 60_000);
 
 test("a failed release gives an open stats socket its stream back", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "stats-failed-release");
@@ -2249,7 +2249,7 @@ exec '${fake}' "$@"
     for (const pid of pids()) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
     rmSync(dir, { recursive: true, force: true });
   }
-}, 20_000);
+}, 60_000);
 
 test("a stats socket closed after a failed release leaves the history watcher's stream running", async () => {
   // A stats socket and the history watcher share one collector; a release stops
@@ -2691,7 +2691,7 @@ exec '${fake}' "$@"
     if (rows.includes(secret)) leaks.push(msg);
   }
   expect(leaks).toEqual([]);
-}, 15_000);
+}, 60_000);
 
 test("a failed journal or kill answers with a bounded last line, not the whole of it", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "long-line");

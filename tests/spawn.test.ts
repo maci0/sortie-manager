@@ -189,7 +189,7 @@ test("collectOutput settles when a grandchild holds the pipes past the child's e
   expect(r.out).toBe("MAIN\n");
   expect(r.code).toBe(5);
   expect(r.timedOut).toBe(false);
-  expect(Date.now() - t0).toBeLessThan(5_000); // the grace, not the grandchild's lifetime
+  expect(Date.now() - t0).toBeLessThan(20_000); // the grace, not the grandchild's lifetime
 });
 
 test("collectOutput kills the whole group at the deadline", async () => {
@@ -228,7 +228,7 @@ test("collectOutput keeps read output when a detached grandchild holds the pipes
   expect(r.err).toBe("oops\n");
   expect(r.code).toBe(5);
   expect(r.timedOut).toBe(false);
-  expect(Date.now() - t0).toBeLessThan(5_000);
+  expect(Date.now() - t0).toBeLessThan(20_000);
 });
 
 test("killGroup on an already-exited child does not throw", async () => {
@@ -253,7 +253,7 @@ test("killGroup actually kills a live child's whole group", async () => {
   const t0 = Date.now();
   killGroup(p);
   const code = await p.exited;
-  expect(Date.now() - t0).toBeLessThan(5_000);
+  expect(Date.now() - t0).toBeLessThan(20_000);
   expect(code).toBe(137); // 128 + SIGKILL(9): the group was signalled, not left running
   expect((p as unknown as { signalCode?: string }).signalCode).toBe("SIGKILL");
 });

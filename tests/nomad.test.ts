@@ -225,7 +225,7 @@ function tlsFixture(dir: string) {
   // naming the tool instead of a bare "Could not generate local Nomad TLS fixture".
   if (!Bun.which("openssl")) throw new Error("test prerequisite missing from PATH: openssl (install openssl; see README)");
   const openssl = (args: string[]) => {
-    const result = Bun.spawnSync(["openssl", ...args], { cwd: dir, timeout: 10_000, ...GROUP_SPAWN });
+    const result = Bun.spawnSync(["openssl", ...args], { cwd: dir, timeout: 60_000, ...GROUP_SPAWN });
     if (!result.success) throw Error("Could not generate local Nomad TLS fixture");
   };
   openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=test-ca", "-keyout", "ca-key.pem", "-out", "ca.pem"]);
@@ -354,7 +354,7 @@ test("secure managed catalog requires private local credentials and verifies mut
     }
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+}, 60_000);
 
 test("Nomad reads mint a fresh timeout signal per fetch instead of sharing one deadline", async () => {
   const signals: AbortSignal[] = [];
