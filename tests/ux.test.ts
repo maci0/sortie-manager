@@ -1023,12 +1023,15 @@ test("a probe keeps the reader's place in the profile cards and leaves focus tha
   expect(probe.indexOf("places.get(e.dataset.focusKey)")).toBeGreaterThan(probe.indexOf("const places = new Map("));
 });
 
-test("a closed launch form reopens with its backend and profile", () => {
+test("a closed launch form reopens with its backend, profile and Keep", () => {
   expect(fnBody("function storeLaunchDraft(")).toContain('["backend", "profile", ...LAUNCH_DRAFT_FIELDS]');
   const open = fnBody("async function openLaunch(");
   expect(open).toContain('draft.backend || last.backend, "grok"');
   expect(open).toContain("const profile = draft.profile || last.profile;");
   expect(open).toContain('profile, "gauntlet"');
+  // Keep the VM too: without it a cloud machine is removed when its profile ends.
+  expect(fnBody("function storeLaunchDraft(")).toContain('namedItem("keep") as HTMLInputElement).checked) d.keep = "on";');
+  expect(open).toContain('if (draft.keep) (form.elements.namedItem("keep") as HTMLInputElement).checked = true;');
 });
 
 test("a launch form that could not read the custom profiles says so and keeps the chosen one", () => {

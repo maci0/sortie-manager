@@ -796,6 +796,22 @@ def races(page: Page, base: str) -> None:
     page.keyboard.press("Escape")
     page.unroute("**/api/profiles")
 
+    # Keep the VM comes back with the rest of the form after a page reload.
+    keep = page.locator("#launch [name=keep]")
+    page.locator("#open-launch").click()
+    keep.check()
+    page.keyboard.press("Escape")
+    page.reload()
+    page.locator("#open-launch").click()
+    expect(checkout).to_have_value("/tmp/worker")
+    expect(keep).to_be_checked()
+    keep.uncheck()
+    page.keyboard.press("Escape")
+    page.reload()
+    page.locator("#open-launch").click()
+    expect(keep).not_to_be_checked()
+    page.keyboard.press("Escape")
+
     # A refused launch retries under a new key; a launched machine picked early stays picked.
     for tries, code in enumerate((1, 0), 1):
         page.locator("#open-launch").click()

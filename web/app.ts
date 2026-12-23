@@ -2235,6 +2235,7 @@ function storeLaunchDraft(): void {
   const f = $<HTMLFormElement>("launch-form");
   const d: Record<string, string> = {};
   for (const k of ["backend", "profile", ...LAUNCH_DRAFT_FIELDS]) d[k] = (f.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null)?.value ?? "";
+  if ((f.elements.namedItem("keep") as HTMLInputElement).checked) d.keep = "on";
   storeSet(LAUNCH_DRAFT_KEY, JSON.stringify(d));
 }
 
@@ -2294,6 +2295,8 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
     const saved = draft[k] || last[k];
     input.value = typeof saved === "string" ? saved : k === "count" ? "1" : "";
   }
+  // A page reload unticks the box: a form that comes back whole but for it would let the machine go with its profile.
+  if (draft.keep) (form.elements.namedItem("keep") as HTMLInputElement).checked = true;
   syncLaunchFields();
   fillPresets("");
   syncLaunchCount();
