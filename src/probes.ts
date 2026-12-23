@@ -14,7 +14,7 @@ import { redact } from "./redact.ts";
 const LOG_TAIL_LINES = 40;
 const GIT_LOG_LINES = 15;
 const GIT_STATUS_LINES = 40;
-const NOMAD_API = "http://127.0.0.1:4646";
+const NOMAD_API = "127.0.0.1:4646";
 const KUBELET_HEALTHZ = "http://127.0.0.1:10248/healthz";
 const K0S_DATA_DIR = "/var/lib/k0s-sortie";
 // The remote `cut -c` count and the server re-cut share this number, in graphemes
@@ -56,6 +56,13 @@ const PSLIST =
 const fetchCmd = (url: string): string =>
   `(if command -v curl >/dev/null 2>&1; then curl -fsS --noproxy '*' --max-time 3 ${url}; echo; elif command -v wget >/dev/null 2>&1; then http_proxy= wget -q -O - -T 3 ${url}; echo; else echo 'curl or wget required'; fi) 2>&1`;
 /**
+ * Fetch from the Nomad client's API. A worker with TLS (profile_nomad.sh keeps its files in nomad-tls/)
+ * serves HTTPS and requires a client certificate. The optional ACL token goes to curl on stdin, never
+ * argv. That profile needs curl, so there is no wget leg for it.
+ */
+const nomadFetch = (id: string, path: string): string =>
+  `(t=~/.sortie/${id}/nomad-tls; if [ -r "$t/key.pem" ]; then { [ ! -r "$t/token" ] || printf 'header = "X-Nomad-Token: %s"\\n' "$(cat "$t/token")"; } | curl -K - -fsS --noproxy '*' --max-time 3 --cacert "$t/ca.pem" --cert "$t/cert.pem" --key "$t/key.pem" 'https://${NOMAD_API}${path}'; echo; else ${fetchCmd(`'http://${NOMAD_API}${path}'`)}; fi) 2>&1`;
+/**
  * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
  * binary sits beside tailscaled and its socket is tailscaled's --socket (the k0s lab runs both
  * from a private directory: docs/labs/grok-tailscale-kubernetes.md in sortie).
@@ -94,7 +101,8 @@ const TAILSCALE_STATUS = [
 function scriptRunLog(id: string): string {
   const d = `~/.sortie/${id}`;
   return [
-    `echo @@exit; cat ${d}/exit-code 2>/dev/null;`,
+    // Without an exit status or tmux session (sortie's `gone`: a reboot, say) nothing runs. Quoted: zsh expands a leading `=`.
+    `echo @@exit; cat ${d}/exit-code 2>/dev/null || ! command -v tmux >/dev/null 2>&1 || tmux has-session -t '=sortie-${id}' 2>/dev/null || echo @@gone;`,
     `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1;`,
     // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
     // ends a line the job is still writing. A progress bar rewrites its line after a carriage return,
@@ -137,16 +145,17 @@ export function probeScript(profile: string, id: string): string | null {
       break;
     case "nomad":
       body = [
-        `echo @@health; ${fetchCmd(`'${NOMAD_API}/v1/agent/health?type=client'`)};`,
+        `echo @@health; ${nomadFetch(id, "/v1/agent/health?type=client")};`,
         // `dd bs=1 count=N` byte cap, not `head -c N` (a GNU/BSD extension;
         // see the Tailscale leg above for the POSIX spelling).
-        `echo @@agent; ${fetchCmd(`${NOMAD_API}/v1/agent/self`)} | dd bs=1 count=${NOMAD_SELF_BYTES} 2>/dev/null; echo;`,
+        `echo @@agent; ${nomadFetch(id, "/v1/agent/self")} | dd bs=1 count=${NOMAD_SELF_BYTES} 2>/dev/null; echo;`,
         scriptRunLog(id),
       ].join(" ");
       break;
     case "blender":
       body = [
-        `echo @@processes; ${PSLIST}pslist | grep '[b]lender ' | cut -c1-${BLENDER_PS_ARGS_CHARS} | head -n 5;`,
+        // Several sessions can render on one machine: launch.sh keeps this one's pid, except in a container.
+        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk -v p="$(cat ~/.sortie/${id}/profile.pid 2>/dev/null)" '/[b]lender / && (p == "" || $1 == p)' | cut -c1-${BLENDER_PS_ARGS_CHARS} | head -n 5;`,
         scriptRunLog(id),
       ].join(" ");
       break;
@@ -163,8 +172,7 @@ export type Card =
   | { kind: "progress"; title: string; done: number; total: number; label: string };
 
 type NomadSelf = {
-  member?: { Name?: unknown; Status?: unknown };
-  config?: { Datacenter?: unknown; Client?: { NodeClass?: unknown } };
+  config?: { NodeName?: unknown; Datacenter?: unknown; Client?: { NodeClass?: unknown } };
   stats?: { client?: Record<string, unknown> };
 };
 
@@ -197,7 +205,8 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
       kind: "kv",
       title: "Nomad client",
       rows: [
-        ["Node", s(a.member?.Name)],
+        // `member` is for servers and empty on a client; NodeName is empty unless NODE_NAME set it.
+        ["Node", s(a.config?.NodeName || c.node_id)],
         ["Datacenter", s(a.config?.Datacenter)],
         ["Node class", s(a.config?.Client?.NodeClass)],
         ["Known servers", s(c.known_servers)],
@@ -343,7 +352,7 @@ export function parseProbe(profile: string, output: string): Card[] {
   const cards: Card[] = [];
   const exit = get("exit")[0];
   if (s.has("exit")) {
-    cards.push({ kind: "kv", title: "Profile", rows: [["Exit status", exit ?? "still running"]] });
+    cards.push({ kind: "kv", title: "Profile", rows: [["Exit status", exit ?? (s.has("gone") ? "n/a (no tmux session)" : "still running")]] });
   }
   switch (profile) {
     case "gauntlet":

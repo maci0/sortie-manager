@@ -193,6 +193,12 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In a narrow window the page no longer scrolls sideways after a terminal gets narrower, as when a phone turns upright. The terminal's hidden copy for screen readers kept its old width: 654 pixels in a 390 pixel window.
 - [Fixed] Keyboard focus in the machine panel is no longer hidden behind its sticky heading. With a terminal open in a 1280x720 window, 13 of 18 stops on a machine were completely covered.
 - [Fixed] The fleet summary keeps some height when a terminal is open. In windows of about 673 to 780 pixels high the map took all the room, and the summary showed nothing below its heading.
+- [Fixed] The panel of a Nomad worker with TLS shows its health and client details. It asked the worker over plain HTTP, so a healthy one showed `The requested URL returned error: 400` twice. With ACLs it uses the token sortie stored on that machine.
+- [Fixed] The Nomad panel names the worker: the node name set with `NODE_NAME`, else its Nomad node ID. It read a field that only servers fill, so "Node" always said `n/a`.
+- [Fixed] A profile panel no longer says "still running" for a run that a reboot or a killed tmux server ended. Such a run leaves no exit status, and its panel now says `n/a (no tmux session)`.
+- [Fixed] Ctrl-C in the terminal tab of a component check or update stops it. On machines with GNU `timeout` the updater ran outside the terminal's process group and kept going for up to eleven minutes.
+- [Fixed] Snap images in an Ubuntu container no longer raise "is 100% full" alerts or show as filesystems. snapd mounts them through FUSE there; as `squashfs` they were already left out.
+- [Fixed] Render progress is that of the session shown when several Blender sessions run on one machine. The panel took the frame range of the first Blender process it found, so it could show another session's range, or no progress once five other commands mentioned Blender.
 
 ## [0.15.0] - 2026-12-23
 

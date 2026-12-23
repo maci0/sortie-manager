@@ -46,7 +46,7 @@ const INFO_FILTER = [
 const PID_FILTER = '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); c=$0; sub(/^[0-9]+ \\(/,"",c); sub(/\\) [^)]*$/,"",c); print $1, f[12], f[13], f[20], f[22], c}';
 const SECTOR_BYTES = 512; // /proc/diskstats always counts 512-byte sectors
 /** `df` types that are not storage the workload fills. */
-const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "proc", "sysfs", "overlay", "efivarfs", "ramfs"]);
+const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "fuse.squashfuse", "fuse.snapfuse", "proc", "sysfs", "overlay", "efivarfs", "ramfs"]);
 /** Whole disks only: partitions would double-count their parent's I/O. */
 const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
 /** Not disks, or stacked on disks already counted (device mapper, md RAID). */

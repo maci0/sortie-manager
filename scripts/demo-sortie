@@ -323,7 +323,7 @@ bench_probe() {
 }
 
 nomad_probe() { # client health + agent self the nomad panel parses
-  printf '@@health\nok\n@@agent\n%s\n' '{"member":{"Name":"demo-client-1","Status":"alive"},"config":{"Datacenter":"dc1","Client":{"NodeClass":"demo"}},"stats":{"client":{"known_servers":"3","num_allocations":"2","last_heartbeat":"5s ago"}}}'
+  printf '@@health\nok\n@@agent\n%s\n' '{"config":{"NodeName":"demo-client-1","Datacenter":"dc1","Client":{"NodeClass":"demo"}},"stats":{"client":{"known_servers":"3","num_allocations":"2","last_heartbeat":"5s ago"}}}'
   printf '@@exit\n@@result\n@@runlog\nnomad client running\n@@end\n'
 }
 

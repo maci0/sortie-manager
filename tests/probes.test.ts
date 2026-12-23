@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { componentsScript } from "../src/components.ts";
 import { DESKTOP_SCRIPT } from "../src/desktop.ts";
 import { journalScript } from "../src/gauntlet.ts";
@@ -48,10 +48,11 @@ test("blender progress comes from the frame range and the last Fra: line", () =>
 });
 
 test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
-  const agent = JSON.stringify({ member: { Name: "vm-1" }, config: { Datacenter: "dc1", Client: { NodeClass: "" } }, stats: { client: { known_servers: "10.0.0.1:4647", num_allocations: "3" } } });
-  const cards = parseProbe("nomad", `@@health\n{"client":{"ok":true}}\n@@agent\n${agent}\n@@exit\n@@result\n@@runlog\n@@end\n`);
-  const client = cards.find((c) => c.title === "Nomad client");
-  expect(client).toEqual({
+  // What a Nomad 2.1.1 client answers: `member` describes servers, so its name is empty here.
+  const agent = (NodeName: string) => JSON.stringify({ member: { Name: "", Status: "none" }, config: { NodeName, Datacenter: "dc1", Client: { NodeClass: "" } }, stats: { client: { node_id: "4c9c3d92-a5a2-27ff-f3c1-17bce1153ed6", known_servers: "10.0.0.1:4647", num_allocations: "3" } } });
+  const client = (name: string) => parseProbe("nomad", `@@health\n{"client":{"ok":true}}\n@@agent\n${agent(name)}\n@@exit\n@@result\n@@runlog\n@@end\n`).find((c) => c.title === "Nomad client");
+  expect(client("")).toMatchObject({ rows: expect.arrayContaining([["Node", "4c9c3d92-a5a2-27ff-f3c1-17bce1153ed6"]]) });
+  expect(client("vm-1")).toEqual({
     kind: "kv",
     title: "Nomad client",
     rows: [["Node", "vm-1"], ["Datacenter", "dc1"], ["Node class", "n/a"], ["Known servers", "10.0.0.1:4647"], ["Allocations", "3"], ["Last heartbeat", "n/a"]],
@@ -520,7 +521,7 @@ test("nested JSON lone surrogates cannot reach a card field", () => {
   expect(JSON.stringify(result)).toContain("a\uFFFDb");
   expect(hasLoneSurrogate(JSON.stringify(result))).toBe(false);
   expect(result).toEqual([{ kind: "kv", title: "Result", rows: [["k\uFFFDx", "a\uFFFDb"], ["n", "2"]] }]);
-  const nomad = parseProbe("nomad", '@@agent\n{"member":{"Name":"a\\ud800b"}}\n@@end\n');
+  const nomad = parseProbe("nomad", '@@agent\n{"config":{"NodeName":"a\\ud800b"}}\n@@end\n');
   expect(JSON.stringify(nomad)).toContain("a\uFFFDb");
   expect(hasLoneSurrogate(JSON.stringify(nomad))).toBe(false);
   const ts = parseProbe("k0s", '@@tailscale\n{"Peer":{"p":{"HostName":"a\\ud800b","Online":true,"CurAddr":"c\\udc00d"}}}\n@@end\n');
@@ -537,7 +538,7 @@ test("JSON-escaped credential shapes are redacted after parse, not only as line 
   // are redacted again on their parsed values.
   expect(parseProbe("bench", '@@result\n{"note":"Bearer\\u0020USECRETVALUE1"}\n@@end\n'))
     .toEqual([{ kind: "kv", title: "Result", rows: [["note", "Bearer [redacted]"]] }]);
-  const nomad = parseProbe("nomad", '@@agent\n{"member":{"Name":"Bearer\\u0020NSECRETVALUE1"}}\n@@end\n');
+  const nomad = parseProbe("nomad", '@@agent\n{"config":{"NodeName":"Bearer\\u0020NSECRETVALUE1"}}\n@@end\n');
   expect(JSON.stringify(nomad)).not.toContain("NSECRETVALUE1");
   expect(nomad).toContainEqual({ kind: "kv", title: "Nomad client", rows: [["Node", "Bearer [redacted]"], ["Datacenter", "n/a"], ["Node class", "n/a"], ["Known servers", "n/a"], ["Allocations", "n/a"], ["Last heartbeat", "n/a"]] });
   const ts = parseProbe("k0s", '@@tailscale\n{"Peer":{"p":{"HostName":"Bearer\\u0020TSECRETVALUE1","CurAddr":""}}}\n@@end\n');
@@ -606,7 +607,10 @@ async function runProbe(profile: string, opts: { bin?: Record<string, string>; f
   mkdirSync(bin, { recursive: true });
   mkdirSync(session, { recursive: true });
   for (const [name, body] of Object.entries(opts.bin ?? {})) writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  for (const [name, body] of Object.entries(opts.files ?? {})) writeFileSync(join(session, name), body);
+  for (const [name, body] of Object.entries(opts.files ?? {})) {
+    mkdirSync(dirname(join(session, name)), { recursive: true });
+    writeFileSync(join(session, name), body);
+  }
   try {
     const script = defined(probeScript(profile, id));
     const proc = Bun.spawn(["sh", "-c", opts.edit?.(script) ?? script], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: root } });
@@ -620,7 +624,7 @@ const cardOf = (cards: ReturnType<typeof parseProbe>, title: string) => cards.fi
 test("answers and logs without a final newline keep the next section and the frame end", async () => {
   // The kubelet answers a bare `ok` and Nomad compact JSON, neither newline-terminated, and a
   // running job can leave run.log mid-line: `echo @@next` then landed on the end of that line.
-  const curl = 'for a; do u=$a; done; case "$u" in *10248*) printf ok;; *health*) printf \'{"client":{"ok":true}}\';; *) printf \'{"member":{"Name":"vm-1"}}\';; esac';
+  const curl = 'for a; do u=$a; done; case "$u" in *10248*) printf ok;; *health*) printf \'{"client":{"ok":true}}\';; *) printf \'{"config":{"NodeName":"vm-1"}}\';; esac';
   const files = { "run.log": "step 1\nstep 2: 42%" };
   const log = { kind: "lines", title: "Run log", lines: ["step 1", "step 2: 42%"] };
   const k0s = await runProbe("k0s", { bin: { curl }, files });
@@ -631,6 +635,33 @@ test("answers and logs without a final newline keep the next section and the fra
   expect(cardOf(nomad, "Nomad client")).toMatchObject({ rows: expect.arrayContaining([["Node", "vm-1"]]) });
   expect(cardOf(nomad, "Run log")).toEqual(log as never);
   expect(cardOf(await runProbe("bench", { files }), "Run log")).toEqual(log as never);
+});
+
+test("a Nomad worker with TLS is asked over HTTPS with its own certificate and token", async () => {
+  // Nomad answers plain HTTP on a TLS listener with 400, so a healthy worker showed an error.
+  const curl = [
+    'args="$*"; [ "$1 $2" = "-K -" ] && conf=$(cat)',
+    'case "$args" in *abc-123*) echo "token on argv";; esac',
+    'case "$args" in *"--cacert $HOME/.sortie/"*"/ca.pem --cert $HOME/"*"/cert.pem --key $HOME/"*"/key.pem https://127.0.0.1:4646/"*) ;; *) echo "curl: (22) The requested URL returned error: 400" >&2; exit 22;; esac',
+    'case "$args" in *health*) printf \'{"client":{"ok":true}}\'; exit;; esac',
+    'if [ "$conf" = \'header = "X-Nomad-Token: abc-123"\' ]; then printf \'{"config":{"NodeName":"vm-1"}}\'; else echo "curl: (22) The requested URL returned error: 403" >&2; exit 22; fi',
+  ].join("\n");
+  const tls = { "nomad-tls/ca.pem": "", "nomad-tls/cert.pem": "", "nomad-tls/key.pem": "" };
+  const withToken = await runProbe("nomad", { bin: { curl }, files: { ...tls, "nomad-tls/token": "abc-123" } });
+  expect(cardOf(withToken, "Client health")).toEqual({ kind: "lines", title: "Client health", lines: ['{"client":{"ok":true}}'] });
+  expect(cardOf(withToken, "Nomad client")).toMatchObject({ rows: expect.arrayContaining([["Node", "vm-1"]]) });
+  const without = await runProbe("nomad", { bin: { curl }, files: tls });
+  expect(cardOf(without, "Client health")).toEqual({ kind: "lines", title: "Client health", lines: ['{"client":{"ok":true}}'] });
+  expect(cardOf(without, "Nomad client")).toEqual({ kind: "lines", title: "Nomad client", lines: ["curl: (22) The requested URL returned error: 403"] });
+});
+
+test("a run without an exit status is still running only while its tmux session exists", async () => {
+  // A reboot ends the run and leaves no exit-code; sortie calls that run gone.
+  const tmux = (code: number) => `[ "$*" = "has-session -t =sortie-20261211-122115" ] && exit ${code}; exit 0`;
+  const status = async (code: number, files: Record<string, string>) => cardOf(await runProbe("bench", { bin: { tmux: tmux(code) }, files }), "Profile");
+  expect(await status(1, { "run.log": "x\n" })).toMatchObject({ rows: [["Exit status", "n/a (no tmux session)"]] });
+  expect(await status(0, { "run.log": "x\n" })).toMatchObject({ rows: [["Exit status", "still running"]] });
+  expect(await status(1, { "run.log": "x\n", "exit-code": "3\n" })).toMatchObject({ rows: [["Exit status", "3"]] });
 });
 
 test("a run log holding diff hunks or a literal @@end is shown whole", async () => {
@@ -647,7 +678,7 @@ test("remote JSON is parsed before it is redacted, so credential-named fields ca
   expect(cardOf(parseProbe("k0s", `@@tailscale\n${status}\n@@end\n`), "Tailscale paths")).toEqual({
     kind: "kv", title: "Tailscale paths", rows: [["worker", "direct 198.51.100.7:41641"]], paths: ["Direct"],
   });
-  const agent = JSON.stringify({ config: { ACL: { ReplicationToken: "", TokenTTL: 30000000000 }, Datacenter: "dc1", Client: { NodeClass: "gpu" } }, member: { Name: "vm-1" }, stats: { client: { num_allocations: "3" } } });
+  const agent = JSON.stringify({ config: { NodeName: "vm-1", ACL: { ReplicationToken: "", TokenTTL: 30000000000 }, Datacenter: "dc1", Client: { NodeClass: "gpu" } }, stats: { client: { num_allocations: "3" } } });
   expect(cardOf(parseProbe("nomad", `@@agent\n${agent}\n@@end\n`), "Nomad client")).toMatchObject({
     kind: "kv", rows: [["Node", "vm-1"], ["Datacenter", "dc1"], ["Node class", "gpu"], ["Known servers", "n/a"], ["Allocations", "3"], ["Last heartbeat", "n/a"]],
   });
@@ -797,6 +828,19 @@ test("tailscale paths survive the client's version warning", () => {
   const status = '{  "Peer": {"p": {"HostName": "worker", "Online": true, "Active": true, "CurAddr": "198.51.100.7:41641"}}}';
   expect(cardOf(parseProbe("k0s", `@@tailscale\n${warning}${status}\n@@end\n`), "Tailscale paths")).toMatchObject({ kind: "kv", rows: [["worker", "direct 198.51.100.7:41641"]] });
   expect(cardOf(parseProbe("k0s", `@@tailscale\n${warning}failed to connect\n@@end\n`), "Tailscale paths")).toMatchObject({ kind: "lines", lines: [`${warning}failed to connect`] });
+});
+
+test("blender progress takes the frame range of this session's own render", async () => {
+  // Two sessions on one server: the first process listed is the other one's.
+  const line = (pid: number, range: string) => `echo "  ${pid} 60 blender --background /s.blend -F PNG -x 1 -f ${range}"`;
+  const others = [101, 102, 103, 104, 105].map((pid) => line(pid, "1..100"));
+  const progress = async (ps: string[], files: Record<string, string>) => cardOf(await runProbe("blender", { bin: { ps: ps.join("\n") }, files: { "run.log": "Fra: 550 | Mem: 9M\n", ...files } }), "Render");
+  const own = { kind: "progress", title: "Render", done: 50, total: 100, label: "frame 550 of 501..600" };
+  expect(await progress([...others, line(777, "501..600")], { "profile.pid": "777\n" })).toEqual(own as never);
+  // Once it ended, the other render's range says nothing about this log.
+  expect(await progress(others, { "profile.pid": "777\n", "exit-code": "0\n" })).toBeUndefined();
+  // In a container (--image) sortie writes no pid.
+  expect(await progress([line(777, "501..600")], {})).toEqual(own as never);
 });
 
 test("blender progress reads the log lines of Blender 5", () => {
