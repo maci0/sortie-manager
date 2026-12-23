@@ -579,6 +579,19 @@ test("collector df leg requires a data row before accepting a fallback (header-o
   expect(out.match(/Filesystem/g)?.length).toBe(1);
 });
 
+test("snap images mounted through FUSE are not storage", () => {
+  // An Ubuntu container cannot mount squashfs, so snapd uses FUSE. The rows are from a Proxmox container
+  // (forum.proxmox.com, thread 171791): the images are read-only, always full, and raised a disk alert.
+  const df = [
+    "Filesystem Type 1024-blocks Used Available Capacity Mounted on",
+    "vmpool/subvol-111-disk-0 zfs 536870912 229638144 307232768 43% /",
+    "snapfuse fuse.snapfuse 51200 51200 0 100% /snap/snapd/24792",
+    "squashfuse fuse.squashfuse 57344 57344 0 100% /snap/core18/2934",
+  ];
+  const s = defined(parseSample(new Map([["uptime", ["1.00 1"]], ["loadavg", ["0 0 0 1/2 3"]], ["df", df]]), null, 4));
+  expect(s.fs).toEqual([{ mount: "/", type: "zfs", sizeKiB: 536870912, usedKiB: 229638144 }]);
+});
+
 test("df without a type column (BSD/BusyBox fallback) still parses, pseudo filesystems dropped", () => {
   const noType = first
     .replace("Filesystem     Type  1024-blocks", "Filesystem 1024-blocks")

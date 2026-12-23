@@ -193,6 +193,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The Nomad panel names the worker: the node name set with `NODE_NAME`, else its Nomad node ID. It read a field that only servers fill, so "Node" always said `n/a`.
 - [Fixed] A profile panel no longer says "still running" for a run that a reboot or a killed tmux server ended. Such a run leaves no exit status, and its panel now says `n/a (no tmux session)`.
 - [Fixed] Ctrl-C in the terminal tab of a component check or update stops it. On machines with GNU `timeout` the updater ran outside the terminal's process group and kept going for up to eleven minutes.
+- [Fixed] Snap images in an Ubuntu container no longer raise "is 100% full" alerts or show as filesystems. snapd mounts them through FUSE there; as `squashfs` they were already left out.
 
 ## [0.15.0] - 2026-12-23
 
