@@ -148,6 +148,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The GPU line of an open machine shows VRAM in whole MiB. A card that reports bytes, as AMD cards do, read "VRAM 3525.34765625/26608 MiB".
 - [Fixed] With Full graphics, the token rate beside a machine with a Hebrew or Arabic name stays whole on the map. Its number stood in front of the name and "tok/s" behind it; Plain graphics were right.
 - [Fixed] With Full graphics, the squares of many backends or SSH hosts on the map stay separate, as in Plain. From about 12 hosts on they merged into one tall box.
+- [Fixed] The Connections map shows every machine of a fleet with many backends or SSH hosts. In a 1440x960 window everything from the 19th host on was below the edge, with no way to scroll to it; those hosts now stand beside the first ones.
 
 ## [0.15.0] - 2026-12-23
 

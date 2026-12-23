@@ -162,7 +162,8 @@ export class PotatoTopology implements TopologyView {
       ctx.font = "12px 'B612', system-ui, sans-serif";
       ctx.fillStyle = COLORS.dim;
       ctx.textAlign = "right";
-      ctx.fillText(routeCaption(name, ms, b.x - 40), b.x - LABEL_GAP_PX, b.y, Math.max(1, b.x - LABEL_GAP_PX - 12));
+      const room = b.x % L.stack;
+      ctx.fillText(routeCaption(name, ms, room - 40), b.x - LABEL_GAP_PX, b.y, Math.max(1, room - LABEL_GAP_PX - 12));
     }
   }
 

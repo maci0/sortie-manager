@@ -256,11 +256,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     const el = document.createElement("div");
     el.className = `topo-label ${cls}`;
     el.textContent = text;
-    if (cls === "hub" && L) {
-      el.style.maxWidth = `${Math.max(1, p.x - 12)}px`;
-      el.style.overflow = "hidden";
-      el.style.textOverflow = "ellipsis";
-    } else if (maxWidthPx !== undefined) {
+    if (maxWidthPx !== undefined) {
       el.style.maxWidth = `${Math.max(1, maxWidthPx)}px`;
       el.style.overflow = "hidden";
       el.style.textOverflow = "ellipsis";
@@ -364,7 +360,8 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       // Packed hubs overlap: each one goes on top of the one before it, as in the plain map.
       disc(b, HUB_HALF_PX + HUB_STROKE_PX / 2, COLORS.cyan, hubZ += hubStep);
       disc(b, HUB_HALF_PX - HUB_STROKE_PX / 2, COLORS.night, hubZ += hubStep);
-      label(routeCaption(bname, ms, b.x - 40), "hub", { x: b.x - LABEL_GAP_PX, y: b.y }, 1, 0.5);
+      const room = b.x % L.stack;
+      label(routeCaption(bname, ms, room - 40), "hub", { x: b.x - LABEL_GAP_PX, y: b.y }, 1, 0.5, "", room - LABEL_GAP_PX - 12);
     }
     labels.render(scene, camera); // Lay out labels only on rebuild, when they move.
     // Present here, not on the loop's next tick: setSize cleared the canvas, and the throttled tick can be

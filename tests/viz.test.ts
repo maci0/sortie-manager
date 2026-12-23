@@ -1042,6 +1042,21 @@ test("the GPU map draws overlapping hub squares one over the other, like the pla
   });
 });
 
+test("both maps end a hub's caption inside its own stack", async () => {
+  const captions: [string, number][] = [];
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get: (t, k) => k === "measureText" ? () => ({ width: 0 }) : k === "fillText" ? (text: string, _x: number, _y: number, room: number) => captions.push([text, room]) : t[String(k)] ?? (() => {}),
+  });
+  await withMaps(ctx, (gpu, plain, made) => {
+    gpu.render(onHosts(45)); // three stacks on a 900px map
+    plain.render(onHosts(45));
+    const hubs = made.filter((e) => e.className === "topo-label hub").map((e) => [e.textContent, parseFloat(String(e.style["maxWidth"]))]);
+    expect(hubs).toHaveLength(45);
+    expect(hubs).toEqual(captions);
+    for (const [, room] of captions) expect(room).toBeLessThan(170);
+  });
+});
+
 test("the plain map draws a packed fleet's connectors and outlines under its state squares", async () => {
   const drawn: string[] = [];
   let shape = "";
