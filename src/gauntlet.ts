@@ -47,11 +47,12 @@ function epochSeconds(raw: number): number {
 const MAX_RUNS = 100;
 
 /** Shell test on the journal `$f`: true when its run started in another session's directory. Sessions on one SSH server
- *  each check out under `~/.sortie/<id>/` but share gauntlet's state directory and its default metrics port. A run
- *  outside any session directory (a Grok VM's `/workspace`) counts as this session's. */
+ *  each check out under `~/.sortie/<id>/` but share gauntlet's state directory and its default metrics port. gauntlet
+ *  writes no journal line until the first review ends: until then the lock in the checkout names the run. A run outside
+ *  any session directory (a Grok VM's `/workspace`) counts as this session's. */
 export function otherSessionsRun(id: string): string {
   requireSessionId(id);
-  return `case $(sed -n '/"ev":"run_start"/{p;q;}' "$f") in *"/.sortie/${id}"[/\\"]*) false ;; *"/.sortie/"*) true ;; *) false ;; esac`;
+  return `{ d=$(sed -n '/"ev":"run_start"/{p;q;}' "$f"); case \${d:-$(grep -l "run $(basename "$f" .jsonl)[^0-9a-f]" ~/.sortie/*/*/.gauntlet.lock 2>/dev/null)} in *"/.sortie/${id}"[/\\"]*) false ;; *"/.sortie/"*) true ;; *) false ;; esac; }`;
 }
 
 /**

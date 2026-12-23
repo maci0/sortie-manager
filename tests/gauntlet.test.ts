@@ -283,6 +283,12 @@ test("sessions that share one SSH server each read their own run, and a new one 
     expect(await started(one)).toEqual(["2026-12-11T12:01:00Z", 1]);
     expect(await started(two)).toEqual(["2026-12-11T12:16:00Z", 1]);
     expect(await started(relaunched)).toEqual([null, 0]);
+    // `one` starts again: until its first review ends the journal is empty and only its lock names the run.
+    writeFileSync(join(runs, "20261211T121800Z-abc.jsonl"), "");
+    mkdirSync(join(home, ".sortie", one, "alpha"), { recursive: true });
+    writeFileSync(join(home, ".sortie", one, "alpha", ".gauntlet.lock"), "gauntlet 1.69.0 (pid 2748, run 20261211T121800Z-abc): starting\n");
+    expect(await started(one)).toEqual([null, 0]);
+    expect(await started(two)).toEqual(["2026-12-11T12:16:00Z", 1]);
     // A Grok VM checks out at /workspace, outside any session directory.
     write("20261211T122000Z-cccc", "/workspace", "2026-12-11T12:20:00Z");
     expect(await started(relaunched)).toEqual(["2026-12-11T12:20:00Z", 1]);
