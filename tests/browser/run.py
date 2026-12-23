@@ -999,7 +999,7 @@ def races(page: Page, base: str) -> None:
     page.route("**/api/sessions", hold)
     page.clock.run_for(150_000)
     expect(page.locator("#sync-time")).to_have_text("Refresh failed")
-    for route in lists:
+    for route in lists + probes:  # one still held when the browser closes prints a traceback
         route.abort()
 
 
