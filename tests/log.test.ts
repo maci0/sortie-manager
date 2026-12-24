@@ -336,7 +336,8 @@ test("process uptime is always present", () => {
   r.renderInto(lines);
   const text = lines.join("\n");
   expect(text).toContain("sortie_manager_process_uptime_seconds ");
-  const m = /sortie_manager_process_uptime_seconds (\d+\.\d+)/.exec(text);
+  // Read right after the start it can be a plain 0.
+  const m = /sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)$/m.exec(text);
   expect(Number(m?.[1])).toBeLessThan(60);
 });
 
