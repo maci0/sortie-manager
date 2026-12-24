@@ -158,6 +158,8 @@ function privateDatabase(path: string, ts?: () => number): Database {
     }
     const db = new Database(path);
     try {
+      // Apple's SQLite keeps `-wal` and `-shm` after the last close unless told not to: a stopped database is one file.
+      db.fileControl(sqlite.SQLITE_FCNTL_PERSIST_WAL, 0);
       // A restored snapshot (or a torn live file) must prove itself before
       // any write lands on it: `CREATE TABLE IF NOT EXISTS` on a corrupt
       // page can succeed while later reads fail mid-traffic, and silently

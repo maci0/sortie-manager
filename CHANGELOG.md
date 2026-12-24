@@ -4,6 +4,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Fixed] A k0s machine that runs macOS shows its Tailscale paths and its exit status again. The `cut` of macOS does not end the last line, so the status ran into the next part of the answer, and the card showed raw JSON.
+- [Fixed] On macOS, stopping the manager leaves one metric history file, as `docs/recovery.md` says. Apple's SQLite kept `metrics.db-wal` and `metrics.db-shm` beside it.
+
 ## [0.16.0] - 2026-12-24
 
 - [Breaking] sortie commands run by the manager see `XDG_CONFIG_HOME`, so they use the same backend defaults and contexts (`$XDG_CONFIG_HOME/sortie/config.yaml`) as sortie in your shell. The manager used to remove the variable, and sortie fell back to `~/.config`. If you set it only to move the profiles directory, use `SORTIE_MANAGER_PROFILES_DIR` instead.

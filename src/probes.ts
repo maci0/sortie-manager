@@ -96,8 +96,9 @@ const TAILSCALE_STATUS = [
   // UTF-8 collation `[A-Za-z]` is a collation range, not the ASCII letters, so a remote
   // login locale could admit a byte outside the named set (or refuse a name inside it).
   `sock=$(printf '%s' "$tsd" | sed -n 's/.*--socket[= ]\\([^ ]*\\).*/\\1/p'); printf '%s' "$sock" | LC_ALL=C grep -Eq '^/[A-Za-z0-9_./-]+$' || sock="";`,
-  // Cut by `cut`, not `head -c N` (a GNU/BSD extension absent from POSIX head) or `dd bs=1` (seconds at this size). It ends the line.
-  `"$ts" \${sock:+--socket="$sock"} status --json 2>&1 | tr -d '\\n' | LC_ALL=C cut -c1-${TAILSCALE_JSON_BYTES};`,
+  // Cut by `cut`, not `head -c N` (a GNU/BSD extension absent from POSIX head) or `dd bs=1` (seconds at this size).
+  // `echo` ends the line: only GNU `cut` adds the newline that the input lacks, and on macOS the next header would join it.
+  `{ "$ts" \${sock:+--socket="$sock"} status --json 2>&1 | tr -d '\\n'; echo; } | LC_ALL=C cut -c1-${TAILSCALE_JSON_BYTES};`,
   "fi;",
 ].join(" ");
 

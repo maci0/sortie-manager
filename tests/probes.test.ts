@@ -347,6 +347,10 @@ test("the tailscale probe calls the client beside the running tailscaled with it
     expect(await run(`"${dir}/tailscaled --state=/x/s --socket=/x/ts.sock --tun=ts0"`)).toBe('@@tailscale\n{"args":"--socket=/x/ts.sock status --json"}\n');
     expect(await run(`"/bin/sh ${dir}/tailscaled"`)).toBe('@@tailscale\n{"args":"status --json"}\n'); // default socket
     expect(await run("")).toBe("@@tailscale\n");
+    // The `cut` of macOS prints a last line without a newline as it came; the next header must not join it.
+    writeFileSync(join(dir, "cut"), "#!/bin/sh\nx=$(cat; echo .)\nprintf '%s' \"${x%.}\"\n", { mode: 0o755 });
+    expect(await run(`"/bin/sh ${dir}/tailscaled"`)).toBe('@@tailscale\n{"args":"status --json"}\n');
+    rmSync(join(dir, "cut"));
     // BusyBox ps has no `-o` on common builds: the first form prints nothing
     // matching and the bare-`ps` fallback must still find the daemon.
     const busy = async (psLines: string) => {

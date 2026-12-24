@@ -195,7 +195,8 @@ test("collectOutput settles when a grandchild holds the pipes past the child's e
 test("collectOutput kills the whole group at the deadline", async () => {
   // Simulated timers, so the deadline comes once the child has printed, however long the shell took to start.
   // No grace timer fires either: only the end of both sleeps closes the pipes and settles the call.
-  const p = sh("(sleep 90) & echo MAIN; sleep 90");
+  // MAIN comes after both forks: macOS lets a process that is being forked miss the group kill.
+  const p = sh("sleep 90 & sleep 90 & echo MAIN; wait");
   let printed!: () => void;
   const print = new Promise<void>((done) => (printed = done));
   const stdout = p.stdout.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({ transform(chunk, out) { out.enqueue(chunk); printed(); } }));
