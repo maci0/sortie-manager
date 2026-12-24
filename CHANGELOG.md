@@ -6,6 +6,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 - [Fixed] A k0s machine that runs macOS shows its Tailscale paths and its exit status again. The `cut` of macOS does not end the last line, so the status ran into the next part of the answer, and the card showed raw JSON.
 - [Fixed] On macOS, stopping the manager leaves one metric history file, as `docs/recovery.md` says. Apple's SQLite kept `metrics.db-wal` and `metrics.db-shm` beside it.
+- [Fixed] Terminal text stays readable when a program sets a color on itself: Midnight Commander wrote cyan on the same cyan, `ls` world-writable directories blue on green, vim errors white on light red. Such text now has a contrast of at least 4.5:1.
+- [Fixed] The letters of a terminal no longer overlap in Plain graphics when the browser enforces a larger minimum font size; the terminal uses that size.
+- [Fixed] A terminal that the manager did not accept says so, and no longer suggests to open Shell, which was refused as well.
 
 ## [0.16.0] - 2026-12-24
 

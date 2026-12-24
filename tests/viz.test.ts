@@ -702,7 +702,7 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(pv).toContain("size = 11");
   expect(pv).toContain("label(x, y - 3, name, color, 13)");
   // Terminal face is --step--1 (13px) like the potato labels; xterm takes a number.
-  expect(term).toContain("fontSize: 13");
+  expect(term).toContain("fontSize: drawnSize(13)");
   expect(term).toContain("--step--1 (0.8125rem)");
 });
 

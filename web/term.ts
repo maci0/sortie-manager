@@ -57,16 +57,37 @@ function adoptXtermStyles(screen: Element): () => void {
   };
 }
 
-type XtermRenderer = { _rowFactory?: { _addStyle?: (e: HTMLElement, css: string) => void } };
+type XtermCell = { isInverse(): number; isBgDefault(): boolean };
+type XtermRows = {
+  _themeService?: { colors: { background: unknown } };
+  _addStyle?: (e: HTMLElement, css: string) => void;
+  _applyMinimumContrast?: (e: HTMLElement, bg: unknown, fg: unknown, cell: XtermCell, ...overrides: unknown[]) => boolean;
+};
+type XtermRenderer = { _rowFactory?: XtermRows };
+
+/** Prototypes whose contrast check is already wrapped. */
+const patched = new WeakSet<object>();
 
 /**
  * xterm's DOM renderer writes 24-bit colors into `style` attributes, which the policy blocks too. It allows
- * the same text set through `style`. The patched prototype serves every later renderer. Call it after `open`.
+ * the same text set through `style`. For inverse text it also checks the contrast of the foreground color where it
+ * draws the background color, which turned dark text on white gray, so it is given the color that it draws.
+ * The patched prototype serves every later renderer. Call it after `open`.
  */
 function allowXtermColors(term: Terminal): void {
   const core = (term as unknown as { _core?: { _renderService?: { _renderer?: { value?: XtermRenderer } } } })._core;
   const rows = core?._renderService?._renderer?.value?._rowFactory;
-  if (rows?._addStyle) Object.getPrototypeOf(rows)._addStyle = (e: HTMLElement, css: string) => { e.style.cssText += `${css};`; };
+  if (!rows) return;
+  const proto = Object.getPrototypeOf(rows) as XtermRows;
+  if (proto._addStyle) proto._addStyle = (e, css) => { e.style.cssText += `${css};`; };
+  const check = proto._applyMinimumContrast;
+  if (check && !patched.has(proto)) {
+    patched.add(proto);
+    proto._applyMinimumContrast = function (e, bg, fg, cell, ...overrides) {
+      const drawn = cell.isInverse() && cell.isBgDefault() ? this._themeService?.colors.background ?? fg : fg;
+      return check.call(this, e, bg, drawn, cell, ...overrides);
+    };
+  }
 }
 
 /** The emoji that programs count as two cells (glibc `wcwidth`). A flag is two of these characters, one cell each. */
@@ -128,6 +149,20 @@ const THEME = {
 };
 /** The DOM renderer puts the selection in place of a cell's background, so dark text needs another color there. WebGL mixes the two and dark text stays readable. */
 const DOM_THEME = { ...THEME, selectionForeground: COLORS.text };
+
+/**
+ * The size in px at which the browser draws text of `size`. Its minimum font size applies to the letters of the DOM
+ * renderer, but not to the canvas where xterm measures a cell, so larger letters stood in cells for the smaller size.
+ */
+function drawnSize(size: number): number {
+  const line = el("div", {}, "0");
+  line.style.fontSize = `${size}px`;
+  line.style.lineHeight = "1";
+  document.body.append(line);
+  const drawn = Math.round(line.getBoundingClientRect().height);
+  line.remove();
+  return Math.max(size, drawn);
+}
 
 /** `shown` runs when the tab comes to the front; `dispose` ends its connection. */
 type Tab = { tab: HTMLElement; pane: HTMLElement; shown: (focus?: boolean) => void; dispose: () => void };
@@ -261,7 +296,8 @@ export class Dock {
     // A failed stylesheet leaves the terminal usable but unstyled (xterm layout helpers gone): say so at the top of the pane instead of letting it read as a broken terminal. The hint survives term.open (xterm appends its own nodes, it does not clear the pane).
     if (xtermCssFailed) pane.append(el("p", { className: "hint" }, "Terminal styles failed to load, so this terminal is unstyled. Reload the page to retry."));
     // 13px terminal face is --step--1 (0.8125rem) in the pinned mono, like potato labels; xterm takes a number, so quote the step's px.
-    const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: DOM_THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
+    // Several ANSI slots share a paint (blue and cyan), and programs set one on the other: 4.5:1 keeps such text readable (WCAG 1.4.3).
+    const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: drawnSize(13), minimumContrastRatio: 4.5, theme: DOM_THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);
@@ -401,10 +437,10 @@ export class Dock {
         // a bare numeric code tells the user nothing about what to do next. With 1011 the server
         // refused or ended the stream, so an exit code before it is no process's.
         const cut = code === null || e.code === 1011;
-        const why = cut ? (e.reason || `connection closed (${e.code})`) : `exited ${code}`;
+        const why = cut ? (e.reason || (opened ? `connection closed (${e.code})` : "sortie-manager did not accept the connection")) : `exited ${code}`;
         // A components update the server took is detached from its tab (keepOnClose), and a second one is refused while it runs.
         const detached = opened && code === null && e.code !== 1011 && params.kind === "components" && params.mode !== "check";
-        const hint = detached ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : cut ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
+        const hint = detached ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : cut ? " Close this tab and try again." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
         put(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         resolve(code);

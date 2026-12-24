@@ -309,6 +309,18 @@ test("selected reverse video stays readable in both renderers", () => {
   expect(light()).toBe("#f2f5ff");
 });
 
+test("a terminal takes the font size that the browser draws under its minimum font size", () => {
+  const opened = openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  const size = (drawn: number) => {
+    const rect = spyOn(FakeElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, right: 0, height: drawn } as never);
+    void dock().d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+    rect.mockRestore();
+    return (opened.mock.contexts.at(-1) as unknown as Terminal).options.fontSize;
+  };
+  expect([size(20), size(14.0057), size(12.9897), size(0)]).toEqual([20, 14, 13, 13]);
+});
+
 test("xterm's style blocks, which the page's policy blocks, apply through an adopted sheet", () => {
   openXterm();
   spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
@@ -349,12 +361,13 @@ test("a terminal the server refuses says why, and only an update it started is s
     return /\[(?!\d+m|\?)(.*?)\](.*?)\./.exec(String(wrote.mock.lastCall?.[0]))?.slice(1, 3);
   };
   const update = { kind: "components", mode: "update" };
-  const again = " Close this tab and try again, or open Shell instead";
+  const again = " Close this tab and try again"; // not "open Shell": the same server would refuse that too
   // `src/server.ts` at `STREAMING_MAX`, and a sortie that cannot run.
   expect(ending({ kind: "shell" }, true, -1, { code: 1011, reason: "too many live streams" })).toEqual(["too many live streams", again]);
   expect(ending(update, true, -1, { code: 1011, reason: "cannot run sortie" })).toEqual(["cannot run sortie", again]);
   // Refused before the upgrade, or no server: nothing was started.
-  expect(ending(update, false, null, { code: 1006, reason: "" })).toEqual(["connection closed (1006)", again]);
+  expect(ending(update, false, null, { code: 1006, reason: "" })).toEqual(["sortie-manager did not accept the connection", again]);
+  expect(ending({ kind: "shell" }, true, null, { code: 1006, reason: "" })).toEqual(["connection closed (1006)", again]);
   // A stalled reader: the server ends the update with its socket.
   expect(ending(update, true, null, { code: 1011, reason: "terminal reader stalled" })).toEqual(["terminal reader stalled", again]);
   expect(ending(update, true, null, { code: 1006, reason: "" })).toEqual(["connection closed (1006)", " The update keeps running without this tab"]);
