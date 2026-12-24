@@ -2043,7 +2043,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
     case "clone": {
       if (!(await openLaunch(opener))) return;
       const form = $<HTMLFormElement>("launch-form");
-      // sortie lists every script as "custom", never its path: a saved script of that name need not be this one.
+      // sortie never lists a script's path: `run` shows "custom", Compose the service's `profile_name`. A saved script of that name need not be this one.
       const script = i.profile === "custom";
       const custom = script || meta?.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile);
       const profile = custom ? `custom:${custom.name}` : i.profile;
@@ -2069,7 +2069,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       const offers = $<HTMLSelectElement>("launch-profile").value === profile;
       syncLaunchFields();
       syncLaunchCount();
-      setStatus("launch-status", `${offers ? `Cloning ${shortName(i)}` : unread || `${script ? `sortie does not say which script ${shortName(i)} runs` : `${i.profile} is no longer offered`}; pick a profile before launching`}${i.backend === "ssh" ? ". sortie does not list the SSH user: add user@ before the host if it needs one" : ""}`, offers ? "" : "bad");
+      setStatus("launch-status", `${offers ? `Cloning ${shortName(i)}${custom ? ` with your script ${custom.name}. sortie lists only the name: check that it is the same script` : ""}` : unread || `${script ? `sortie does not say which script ${shortName(i)} runs` : `No profile or saved script is called ${i.profile}`}; pick a profile before launching`}${i.backend === "ssh" ? ". sortie does not list the SSH user: add user@ before the host if it needs one" : ""}`, offers ? "" : "bad");
       return;
     }
     case "check":

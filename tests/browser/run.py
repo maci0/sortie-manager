@@ -1040,6 +1040,21 @@ def races(page: Page, base: str) -> None:
     expect(page.locator("#launch-status")).to_contain_text("sortie does not say which script bravo runs")
     expect(page.locator("#launch-profile")).to_have_value("")
     page.keyboard.press("Escape")
+
+    # A script that Compose started goes by its profile_name. It has a view of its own, and Clone takes a saved
+    # script of that name, but says that it is a guess.
+    fleet[0].update(profile="queue-worker")
+    page.locator("#refresh-fleet").click()
+    expect(page.locator("#fleet-view option", has_text="queue-worker")).to_be_attached()
+    page.locator('[data-act="clone"]').click()
+    expect(page.locator("#launch-status")).to_contain_text("No profile or saved script is called queue-worker; pick a profile")
+    expect(page.locator("#launch-profile")).to_have_value("")
+    page.keyboard.press("Escape")
+    same["custom"].append(dict(name="queue-worker", path="/tmp/queue-worker.sh", script="true"))
+    page.locator('[data-act="clone"]').click()
+    expect(page.locator("#launch-status")).to_contain_text("Cloning bravo with your script queue-worker. sortie lists only the name")
+    expect(page.locator("#launch-profile")).to_have_value("custom:queue-worker")
+    page.keyboard.press("Escape")
     page.unroute("**/api/profiles")
     fleet[0]["profile"] = "shell"
     page.locator("#refresh-fleet").click()

@@ -974,6 +974,9 @@ test("cloning a script machine asks for the script instead of guessing one", () 
   expect(clone).not.toContain("c.path");
   expect(clone).toContain('const custom = script || meta?.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile);');
   expect(clone).toContain("sortie does not say which script ${shortName(i)} runs");
+  // A Compose service's `profile_name` is no profile that sortie dropped, and a saved script of that name may be another.
+  expect(clone).toContain("No profile or saved script is called ${i.profile}");
+  expect(clone).toContain("with your script ${custom.name}. sortie lists only the name: check that it is the same script");
 });
 
 test("a machine without a checkout reads n/a, not an empty value", () => {
@@ -1104,7 +1107,8 @@ test("Select all visible leaves out the machines of a folded group", () => {
 });
 
 test("a profile that could not be read is not called removed by Clone or a preset", () => {
-  expect(app).toContain("offers ? `Cloning ${shortName(i)}` : unread || `${script ? ");
+  const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
+  expect(clone).toContain(": unread || `${script ? ");
   expect(fnBody("function applyPreset(")).toContain('gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ');
 });
 

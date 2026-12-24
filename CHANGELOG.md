@@ -4,6 +4,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Added] Works with `sortie` 0.34.0 to 0.36.0.
+- [Added] **Desktop** and the desktop previews also find a VNC server that names no port on its command line, such as `Xvnc :2`: the lowest port from 5900 to 5999 that listens on 127.0.0.1 or all addresses, the display that `sortie screenshot` and `sortie libvirt` show. Only port 5901 was tried before.
+- [Fixed] **Clone** of a machine whose script was started by `sortie compose` asks for the script. sortie lists it by the service's `profile_name`, which Compose requires since 0.36.0, and the form said that this name "is no longer offered". If one of your scripts has that name, the form still picks it, and now says that you should check it is the same one.
 - [Fixed] A k0s machine that runs macOS shows its Tailscale paths and its exit status again. The `cut` of macOS does not end the last line, so the status ran into the next part of the answer, and the card showed raw JSON.
 - [Fixed] On macOS, stopping the manager leaves one metric history file, as `docs/recovery.md` says. Apple's SQLite kept `metrics.db-wal` and `metrics.db-shm` beside it.
 - [Fixed] Terminal text stays readable when a program sets a color on itself: Midnight Commander wrote cyan on the same cyan, `ls` world-writable directories blue on green, vim errors white on light red. Such text now has a contrast of at least 4.5:1.

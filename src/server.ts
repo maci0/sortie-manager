@@ -407,7 +407,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // line here read as two failures for one `info` call and doubled every outage.
       const r = await sortieJSON(cfg, ["info"], undefined, { timeoutMs: 5_000, maxBytes: 8192, logFailure: true });
       if (!r.ok) return null;
-      // sortie after 0.33.0 counts the records it can read and warns about the rest; each of those can be a machine.
+      // sortie 0.33.1 and later counts the records it can read and warns about the rest; each of those can be a machine.
       if (r.warnings) throw new Error(r.warnings.join("; "));
       const sessions = (r.data as { sessions?: unknown } | null)?.sessions;
       return typeof sessions === "number" && Number.isSafeInteger(sessions) && sessions >= 0 ? sessions : null;

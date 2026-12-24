@@ -154,12 +154,14 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
   return { fwd, carry: carryOut };
 }
 
-/** TigerVNC's port for display :1, used when no VNC server names its port on its command line. */
+/** TigerVNC's port for display :1, used when neither a command line nor the kernel names another. */
 const DEFAULT_RFB_PORT = 5901;
 
 /**
  * Remote command joining stdio to the VNC port. The port is the running server's own
- * `-rfbport`, discovered in the outer (login) shell, which runs everywhere; one `grep -l`
+ * `-rfbport`, else the lowest from 5900 to 5999 (hex 170C to 176F in `/proc/net/tcp`) that listens
+ * on 127.0.0.1 or every address, as `sortie screenshot` picks it. Both are discovered in the outer
+ * (login) shell, which runs everywhere; one `grep -l`
  * picks the candidate cmdlines, since a `tr` fork per process cost ~2 s on 1,450. Words come
  * from `$(…)`, which every shell splits: zsh leaves a bare `$a` whole. Only the
  * connector is branch-local, chosen by capability probe: bash's /dev/tcp where bash is
@@ -169,4 +171,4 @@ const DEFAULT_RFB_PORT = 5901;
  * exec failure closes the stream, never a hang. The bash connector ends within a second of
  * either side closing; it polls because `wait -n` needs bash 4.3.
  */
-export const DESKTOP_SCRIPT: string = `port=${DEFAULT_RFB_PORT}; for f in $(grep -l -e -rfbport /proc/[0-9]*/cmdline 2>/dev/null); do a=$(tr "\\000" " " 2>/dev/null < $f); case "$a" in *vnc*-rfbport*) prev=; for w in $(printf "%s" "$a"); do [ "$prev" = -rfbport ] && [ "$w" -gt 0 ] 2>/dev/null && port=$w; prev=$w; done;; esac; done; if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 || { echo "no VNC server on port $1" >&2; exit 1; }; exec 4<&0; cat <&3 & r=$!; cat <&4 >&3 & w=$!; while kill -0 $r && kill -0 $w; do sleep 1; done 2>/dev/null; kill $r $w 2>/dev/null; exit 0' _ "$port"; else py=$(command -v python3 || command -v python || true); if [ -z "$py" ]; then echo "desktop: bash or python3/python required" >&2; exit 127; fi; exec $py -c 'import socket,sys,threading,os\ns=socket.create_connection(("127.0.0.1",int(sys.argv[1])))\ndef pump():\n while True:\n  try: d=os.read(0,65536)\n  except OSError: break\n  if not d: break\n  try: s.sendall(d)\n  except OSError: break\n try: s.shutdown(socket.SHUT_WR)\n except OSError: pass\nthreading.Thread(target=pump,daemon=True).start()\nwhile True:\n try: d=s.recv(65536)\n except OSError: break\n if not d: break\n try:\n  while d: d=d[os.write(1,d):]\n except OSError: break' "$port"; fi`;
+export const DESKTOP_SCRIPT: string = `port=; for f in $(grep -l -e -rfbport /proc/[0-9]*/cmdline 2>/dev/null); do a=$(tr "\\000" " " 2>/dev/null < $f); case "$a" in *vnc*-rfbport*) prev=; for w in $(printf "%s" "$a"); do [ "$prev" = -rfbport ] && [ "$w" -gt 0 ] 2>/dev/null && port=$w; prev=$w; done;; esac; done; [ -n "$port" ] || { p=$(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | LC_ALL=C awk '$4=="0A" {split($2,a,":"); if ((a[1]=="0100007F" || a[1]~/^0+$/) && a[2]~/^17[0-6][0-9A-F]$/ && a[2]>="170C" && (p=="" || a[2]<p)) p=a[2]} END {print p}' 2>/dev/null); port=${DEFAULT_RFB_PORT}; [ -z "$p" ] || port=$((0x$p)); }; if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 || { echo "no VNC server on port $1" >&2; exit 1; }; exec 4<&0; cat <&3 & r=$!; cat <&4 >&3 & w=$!; while kill -0 $r && kill -0 $w; do sleep 1; done 2>/dev/null; kill $r $w 2>/dev/null; exit 0' _ "$port"; else py=$(command -v python3 || command -v python || true); if [ -z "$py" ]; then echo "desktop: bash or python3/python required" >&2; exit 127; fi; exec $py -c 'import socket,sys,threading,os\ns=socket.create_connection(("127.0.0.1",int(sys.argv[1])))\ndef pump():\n while True:\n  try: d=os.read(0,65536)\n  except OSError: break\n  if not d: break\n  try: s.sendall(d)\n  except OSError: break\n try: s.shutdown(socket.SHUT_WR)\n except OSError: pass\nthreading.Thread(target=pump,daemon=True).start()\nwhile True:\n try: d=s.recv(65536)\n except OSError: break\n if not d: break\n try:\n  while d: d=d[os.write(1,d):]\n except OSError: break' "$port"; fi`;

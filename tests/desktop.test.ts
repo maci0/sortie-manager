@@ -354,7 +354,7 @@ test("the python bridge sends on the rest of a block that was written in part", 
   }
 }, 60_000);
 
-test("desktop script reads the VNC port without word splitting, so a zsh login shell finds it too", async () => {
+test("desktop script finds the VNC port on a command line or among the listeners, in a zsh login shell too", async () => {
   // zsh does not split an unquoted `$a`: the scan saw one word and dialed the 5901 default.
   if (!existsSync("/proc/self/cmdline")) {
     console.error("SKIP desktop port scan: no /proc on this host (pinned on the Linux CI leg)");
@@ -368,11 +368,32 @@ test("desktop script reads the VNC port without word splitting, so a zsh login s
   cmdline("1", "sh", "-c", "grep -rfbport 7777"); // not a VNC server
   cmdline("2", "/usr/bin/Xtigervnc", ":2", "-localhost", "-rfbport", "5902", "-SecurityTypes", "None");
   cmdline("3", "vncviewer", "-rfbport", "none");
+  // The kernel's tables: local address, peer, state (0A listens). `sortie screenshot` takes the lowest of these too.
+  const table = (name: string, ...rows: [local: string, state: string][]) =>
+    writeFileSync(join(root, name), `  sl  local_address rem_address   st\n${rows.map(([local, state], n) => `   ${n}: ${local} 00000000:0000 ${state} 00000000:00000000\n`).join("")}`);
+  table("net-tcp",
+    ["0100007F:170B", "0A"], // 5899 and 6000 are outside the range
+    ["0100007F:1770", "0A"],
+    ["0100007F:170C", "01"], // a connection, not a listener
+    ["0200A8C0:170D", "0A"], // another address does not answer on 127.0.0.1
+    ["0100007F:1713", "0A"],
+    ["0100007F:171E", "0A"]);
+  table("net-tcp6", ["00000000000000000000000001000000:170E", "0A"], ["00000000000000000000000000000000:1710", "0A"]);
+  table("none");
+  const found = async (shell: string, cmdlines: string, tcp: string, tcp6: string) => {
+    const p = Bun.spawn([shell, "-c", `${scan.replace("/proc/[0-9]*/cmdline", cmdlines).replace("/proc/net/tcp ", `${tcp} `).replace("/proc/net/tcp6", tcp6)} echo "$port"`], { stdout: "pipe", stderr: "pipe" });
+    return [await new Response(p.stdout).text(), await new Response(p.stderr).text()];
+  };
   try {
     for (const shell of ["sh", "bash", "zsh"]) {
       if (!Bun.which(shell)) { console.error(`SKIP desktop port scan under ${shell}: not on PATH`); continue; }
-      const p = Bun.spawn([shell, "-c", `${scan.replace("/proc/[0-9]*/cmdline", `${root}/[0-9]*`)} echo "$port"`], { stdout: "pipe", stderr: "pipe" });
-      expect([shell, await new Response(p.stdout).text(), await new Response(p.stderr).text()]).toEqual([shell, "5902\n", ""]);
+      const [tcp, tcp6, none] = [join(root, "net-tcp"), join(root, "net-tcp6"), join(root, "none")];
+      expect(await found(shell, `${root}/[0-9]*`, tcp, tcp6), shell).toEqual(["5902\n", ""]);
+      // `Xvnc :19` names no port: the listener does.
+      expect(await found(shell, `${root}/1`, tcp, none), shell).toEqual(["5907\n", ""]);
+      expect(await found(shell, `${root}/1`, tcp, tcp6), shell).toEqual(["5904\n", ""]);
+      expect(await found(shell, `${root}/1`, none, none), shell).toEqual(["5901\n", ""]);
+      expect(await found(shell, `${root}/1`, `${root}/absent`, `${root}/absent`), shell).toEqual(["5901\n", ""]);
     }
   } finally {
     rmSync(root, { recursive: true });

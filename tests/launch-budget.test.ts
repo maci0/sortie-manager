@@ -147,7 +147,7 @@ test("a failing budget info probe logs sortie command failed once, not twice", a
 test("a session count that leaves records out blocks a launch under the machine budget", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sortie-infopart-"));
   const sortie = join(dir, "sortie");
-  // sortie after 0.33.0: exit 0, the readable records counted, the others named on stderr.
+  // sortie 0.33.1 and later: exit 0, the readable records counted, the others named on stderr.
   writeFileSync(sortie, "#!/bin/sh\necho 'warning: session 20261211-122115: written by a newer sortie' >&2\nprintf '%s\\n' '{\"sessions\":1}'\n", { mode: 0o700 });
   const server = startServer({ ...loadConfig({}), launchLimits: { maxMachines: 2 }, port: 0, sortie, profilesDir: dir }, schema, "test-token");
   const base = `http://127.0.0.1:${server.port}`;

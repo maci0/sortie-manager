@@ -100,7 +100,7 @@ demo_usage() {
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
-demo_version() { cli_out 'demo-sortie 0.33.0 (demo fleet; sortie schema version 0.33.0)'; }
+demo_version() { cli_out 'demo-sortie 0.36.0 (demo fleet; sortie schema version 0.36.0)'; }
 # Help/version take no further arguments (same map as the server): extra
 # argv after them is usage exit 2, never silent help exit 0. `-o <fmt>` takes
 # json only (the declared output): `-o` alone, `-o text`, or `-ojson` is usage
@@ -374,11 +374,11 @@ show_commit() { # $1 commit id from the machine's own list
 case ${1:-} in
   schema)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: schema takes no arguments (try --help)"}}'; exit 2; }
-    printf '%s\n' '{"version":"0.33.0","commands":[{"name":"prune","args":[{"name":"--dry-run"},{"name":"--yes"}]},{"name":"run","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--ttl"},{"name":"--name"},{"name":"--label"},{"name":"--rendezvous","enum":["tailcat","ntfy","gitref","tailnet","boot"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
+    printf '%s\n' '{"version":"0.36.0","commands":[{"name":"prune","args":[{"name":"--dry-run"},{"name":"--yes"}]},{"name":"run","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--ttl"},{"name":"--name"},{"name":"--label"},{"name":"--rendezvous","enum":["tailcat","ntfy","gitref","tailnet","boot"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
     ;;
   info)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: info takes no arguments (try --help)"}}'; exit 2; }
-    printf '{"backends":["agy","grok","provider","ssh"],"profiles":["bench","blender","gauntlet","geekbench","k0s","nomad","shell"],"sessions":%s,"version":"0.33.0"}\n' "$size"
+    printf '{"backends":["agy","grok","provider","ssh"],"profiles":["bench","blender","gauntlet","geekbench","k0s","nomad","shell"],"sessions":%s,"version":"0.36.0"}\n' "$size"
     ;;
   ls)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ls takes no arguments (try --help)"}}'; exit 2; }
@@ -387,7 +387,7 @@ case ${1:-} in
       host=null
       [[ -n ${hosts[i]} ]] && host="\"${hosts[i]}\""
       ((i)) && out+=,
-      out+=$(printf '{"name":null,"labels":[],"id":"%s","backend":"%s","host":%s,"machine":"%s","repo":"%s","branch":"main","profile":"%s","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.33.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
+      out+=$(printf '{"name":null,"labels":[],"id":"%s","backend":"%s","host":%s,"machine":"%s","repo":"%s","branch":"main","profile":"%s","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.36.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
         "${ids[i]}" "${backends[i]}" "$host" "${states[i]}" "${repos[i]}" "${profiles[i]}" "${repos[i]#acme/}" "$(iso_or_die $((now - 7200 - i * 900 * 6 / size)))")
     done
     printf '%s]}\n' "$out"

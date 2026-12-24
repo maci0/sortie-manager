@@ -93,7 +93,7 @@ Precedence: the real environment wins, then `.env.<NODE_ENV>.local`, `.env.local
 
 ## Status
 
-Works with `sortie` 0.31.0 to 0.33.0 (`sortie run` schema with `dir`, `host`, `--ttl`, `--name`, `--label` and `--rendezvous`). Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`), so a sortie that moves those breaks the profile panels, not the rest. Live tok/s and gauntlet Prometheus series require a gauntlet exporter on loopback. If it is unavailable, the page uses the journal rate and `/metrics` reports `sortie_manager_scrape_up 0` for that machine. Planned work is in [docs/features.md](docs/features.md).
+Works with `sortie` 0.31.0 to 0.36.0 (`sortie run` schema with `dir`, `host`, `--ttl`, `--name`, `--label` and `--rendezvous`). Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`), so a sortie that moves those breaks the profile panels, not the rest. Live tok/s and gauntlet Prometheus series require a gauntlet exporter on loopback. If it is unavailable, the page uses the journal rate and `/metrics` reports `sortie_manager_scrape_up 0` for that machine. Planned work is in [docs/features.md](docs/features.md).
 
 ## Develop
 
