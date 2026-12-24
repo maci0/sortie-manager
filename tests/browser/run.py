@@ -479,6 +479,22 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#machine-body")).to_be_hidden()
     expect(page.locator("#fleet-filter")).to_have_value("acme/ledger")
     page.locator("#fleet .pick").click()
+    # The logo leads to the start page: no machine open, the whole fleet listed, and no reload, which would close terminals.
+    page.evaluate("window.notReloaded = true")
+    page.get_by_role("link", name="sortie manager").click()
+    expect(page.locator("#machine-body")).to_be_hidden()
+    expect(page.locator("#machine-title")).to_have_text("Fleet summary")
+    expect(page.locator("#machine-title")).to_be_focused()
+    expect(page.locator("#fleet-filter")).to_have_value("")
+    assert page.locator("#fleet .pick").count() > 1
+    assert page.evaluate("window.notReloaded && location.pathname + location.hash") == "/"
+    view.select_option("gauntlet")
+    expect(page.locator("#machine-title")).to_have_text("gauntlet overview")
+    page.get_by_role("link", name="sortie manager").press("Enter")
+    expect(page.locator("#machine-title")).to_have_text("Fleet summary")
+    expect(view).to_have_value("")
+    page.locator("#fleet-filter").fill("acme/ledger")
+    page.locator("#fleet .pick").click()
     page.get_by_text("Job timeline", exact=True).click()
     expect(page.locator("#job-timeline-results")).to_contain_text("started", timeout=ANSWER_MS)
 
@@ -891,15 +907,24 @@ def races(page: Page, base: str) -> None:
 
     # Keep the VM comes back with the rest of the form after a page reload.
     keep = page.locator("#launch [name=keep]")
+    # The form is stored on the dialog's close event, a moment after the key: a reload in between keeps the old draft.
+    def close_launch(kept: bool) -> None:
+        page.keyboard.press("Escape")
+        for _ in range(100):
+            if ('"keep"' in page.evaluate("localStorage.getItem('sortie-manager.launch-draft') ?? ''")) == kept:
+                return
+            page.wait_for_timeout(20)
+        raise AssertionError(f"the closed launch form was not stored with keep={kept}")
+
     page.locator("#open-launch").click()
     keep.check()
-    page.keyboard.press("Escape")
+    close_launch(True)
     page.reload()
     page.locator("#open-launch").click()
     expect(checkout).to_have_value("/tmp/worker")
     expect(keep).to_be_checked()
     keep.uncheck()
-    page.keyboard.press("Escape")
+    close_launch(False)
     page.reload()
     page.locator("#open-launch").click()
     expect(checkout).to_have_value("/tmp/worker")  # the form is open: a hidden box is never ticked

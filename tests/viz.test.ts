@@ -223,7 +223,8 @@ test("rounded controls and lamps frame square chart marks in both renderers", ()
   expect(css).toContain("border-radius: var(--radius);");
   expect(css).toMatch(/\.lamp \{[^}]*border-radius: 50%/);
   expect(css).toContain("border: 1px solid var(--hair);");
-  expect(css).toContain(".mark { display: flex; align-items: center; gap: 0.3rem; font-size: var(--step-1); letter-spacing: -0.02em; }");
+  expect(css).toContain(".mark { font-size: var(--step-1); }");
+  expect(css).toContain(".mark a { color: inherit; text-decoration: none; text-transform: capitalize; }");
   expect(css).not.toContain("font-size: 1.375rem;");
   expect(css).not.toContain("font-size: 1rem;");
   expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");

@@ -2885,10 +2885,19 @@ async function boot() {
       machine.scrollTop += title.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
     } else title.scrollIntoView({ block: "start" });
   };
-  $("overview").onclick = () => {
+  const showSummary = () => {
     if (selected) void deselect();
     $("machine").scrollTop = 0;
     $("machine-title").focus();
+  };
+  $("overview").onclick = showSummary;
+  // The start page: the whole fleet, no machine open. Loading it again would close the terminals; a new tab still can.
+  $("home").onclick = (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    if (fleetQuery || view.value || stateFilter) clearFilters();
+    showSummary();
+    scrollTo(0, 0); // on a small screen the summary is below the list
   };
   const logDetails = $<HTMLDetailsElement>("log-search");
   const timelineDetails = $<HTMLDetailsElement>("job-timeline");

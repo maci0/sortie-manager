@@ -979,6 +979,15 @@ test("cloning a script machine asks for the script instead of guessing one", () 
   expect(clone).toContain("with your script ${custom.name}. sortie lists only the name: check that it is the same script");
 });
 
+test("the logo leads to the start page without loading it again", () => {
+  // A plain link to "/" from "/#<id>" is a page load, which closes every terminal and desktop tab.
+  expect(html).toContain('<a id="home" href="/">');
+  const home = app.slice(app.indexOf('$("home").onclick'), app.indexOf("const logDetails"));
+  expect(home).toContain("if (e.ctrlKey || e.metaKey || e.shiftKey) return;"); // a new tab or window
+  expect(home).toContain("e.preventDefault();");
+  expect(home).toContain("clearFilters();");
+});
+
 test("a machine without a checkout reads n/a, not an empty value", () => {
   // `sortie session import` keeps no local path, and `sortie ls` then prints "dir":"".
   expect(fnBody("function renderFacts(")).toContain('["Checkout", i.dir || na]');
