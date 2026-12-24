@@ -19,6 +19,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A long name without spaces on a profile card (an image digest, a path) breaks instead of making the page scroll sideways.
 - [Fixed] Printing the page includes every machine and all of a scrolled list, in both orientations, and the history chart keeps its dark plate, on which its light lines can be seen.
 - [Changed] The chosen half of the **Full**/**Plain** switch has an outline; before, only a slightly lighter background marked it.
+- [Internal] `make test-browser` and `.tool-versions` pin uv 0.14.0 (was 0.13.15).
 
 ## [0.16.0] - 2026-12-24
 
