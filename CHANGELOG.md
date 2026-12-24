@@ -9,6 +9,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Terminal text stays readable when a program sets a color on itself: Midnight Commander wrote cyan on the same cyan, `ls` world-writable directories blue on green, vim errors white on light red. Such text now has a contrast of at least 4.5:1.
 - [Fixed] The letters of a terminal no longer overlap in Plain graphics when the browser enforces a larger minimum font size; the terminal uses that size.
 - [Fixed] A terminal that the manager did not accept says so, and no longer suggests to open Shell, which was refused as well.
+- [Fixed] A click is no longer lost when the page refreshes while the button is down. It happened to machine rows, tick boxes, group headings, dashboard rows, commits on a card and **Cancel queued copies**, with the mouse and with the space bar.
+- [Fixed] A long fleet error no longer pushes the label of **Launch machine** out of its button and past the edge of the window.
+- [Fixed] A bookmark or link to another machine (`#<id>`) opens it in a tab that already shows the page, and a skip link no longer makes a reload forget the open machine.
+- [Fixed] After the graphics device is lost, the page says so once, and the line goes when you pick a renderer again.
+- [Fixed] A long name without spaces on a profile card (an image digest, a path) breaks instead of making the page scroll sideways.
+- [Fixed] Printing the page includes every machine and all of a scrolled list, in both orientations, and the history chart keeps its dark plate, on which its light lines can be seen.
+- [Changed] The chosen half of the **Full**/**Plain** switch has an outline; before, only a slightly lighter background marked it.
 
 ## [0.16.0] - 2026-12-24
 

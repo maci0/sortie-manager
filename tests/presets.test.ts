@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { deletePreset, decodePresetBytes, importRefusal, mergePresets, parsePresets, parseTrash, presetName, setupLaunchBudget, trashCorrupt, PRESET_TRASH_KEEP, savePreset, serializePresets, trashPreset, validName, type PresetForm } from "../web/presets.ts";
+import { deletePreset, decodePresetBytes, importRefusal, mergePresets, parsePresets, parseTrash, presetName, setupLaunchBudget, trashCorrupt, PRESET_TRASH_KEEP, savePreset, serializePresets, trashLost, trashPreset, validName, type PresetForm } from "../web/presets.ts";
 import { MAX_TTL_SECONDS } from "../launchlimits.ts";
 
 const form: PresetForm = { dir: "/src/app", backend: "ssh", host: "me@box", provider: "", profile: "k0s", envFile: "/src/k0s.env", image: "", message: "", args: "--labels\na=b", keep: true };
@@ -172,7 +172,7 @@ test("a deleted preset stays restorable from the browser trash (docs/recovery.md
 
 test("an overwritten preset restores its prior form from the same trash (docs/recovery.md)", () => {
   // The ordering that makes this true is `web/app.ts` `savePresetAs` (source-pinned in
-  // tests/ux.test.ts): it trashes the prior form through `trashPreset` before the live
+  // tests/ux.test.ts): it trashes the prior form through `trashLost` before the live
   // write, refuses the save when that write fails, and skips the trash on an identical
   // re-save, the profile preservation rule in `src/profiles.ts`. Here the pure pieces
   // that ordering composes: the prior reaches the trash, and its newest copy merges
@@ -181,19 +181,21 @@ test("an overwritten preset restores its prior form from the same trash (docs/re
   if (!prior) throw new Error("preset a missing");
   const all = savePreset([], "a", { ...form, dir: "/bad-edit" });
   expect(all[0]?.form.dir).toBe("/bad-edit");
-  const trash = trashPreset([], prior);
+  const trash = trashLost([], [prior], all);
   const restored = newestTrash(parseTrash(JSON.stringify(trash)), "a");
   expect(restored?.form).toEqual(form);
   expect(mergePresets(all, JSON.stringify([restored]))).toEqual([{ name: "a", form }]);
-  // An identical re-save replaces nothing: prior and replacement forms serialize
-  // identically, so the app's byte-compare gate trashes nothing at all.
-  const same = savePreset([prior], "a", form)[0];
-  expect(JSON.stringify(same?.form)).toBe(JSON.stringify(prior.form));
+  // An identical re-save loses nothing: the same trash comes back, and the app writes none.
+  expect(trashLost(trash, [prior], savePreset([prior], "a", form))).toBe(trash);
+  // A delete loses the preset, and a name compares in either Unicode spelling.
+  const pair = savePreset(savePreset([], "a", form), "Zoe\u0301", form);
+  expect(trashLost([], pair, deletePreset(pair, "a")).map((p) => p.name)).toEqual(["a"]);
+  expect(trashLost([], [{ name: "Zoe\u0301", form }], savePreset([], "Zo\u00e9", form))).toEqual([]);
 });
 
 test("an import overwriting a live preset restores its prior form from the same trash (docs/recovery.md)", () => {
   // The ordering that makes this true is `web/app.ts` `importPresets` (source-pinned in
-  // tests/ux.test.ts): it trashes each overwritten live form through `trashPreset` before
+  // tests/ux.test.ts): it trashes each overwritten live form through `trashLost` before
   // the live write, refuses the import whole when that write fails, and trashes nothing
   // for identical forms. Here the pure pieces that ordering composes: an import wins by
   // name, so the replaced live form is the prior the trash must keep.
@@ -203,14 +205,14 @@ test("an import overwriting a live preset restores its prior form from the same 
   const incoming = savePreset([], "a", { ...form, dir: "/stale-backup" });
   const merged = mergePresets(live, JSON.stringify(incoming));
   expect(merged?.[0]?.form.dir).toBe("/stale-backup");
-  const trash = trashPreset([], prior);
+  const trash = trashLost([], live, merged ?? []);
   const restored = newestTrash(parseTrash(JSON.stringify(trash)), "a");
   expect(restored?.form).toEqual(form);
   expect(mergePresets(merged ?? [], JSON.stringify([restored]))).toEqual([{ name: "a", form }]);
-  // An identical import replaces nothing: same form, so the app's byte-compare gate
-  // trashes nothing at all.
+  // An identical import loses nothing.
   const same = mergePresets(live, JSON.stringify(live));
   expect(same).toEqual(live);
+  expect(trashLost(trash, live, same ?? [])).toBe(trash);
 });
 
 test("a corrupt preset trash is named corrupt, never read as an empty trash to overwrite", () => {

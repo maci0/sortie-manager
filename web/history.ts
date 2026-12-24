@@ -55,6 +55,9 @@ export function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], m
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(scale, 0, 0, scale, 0, 0); // not ctx.scale: a repaint must not compound the transform
+  // Opaque, like the Plain map: print drops the panel color behind the canvas, and some lines are near-white.
+  ctx.fillStyle = COLORS.night;
+  ctx.fillRect(0, 0, width, height);
   ctx.strokeStyle = COLORS.grid;
   ctx.globalAlpha = GRID_ALPHA;
   ctx.lineWidth = 1;

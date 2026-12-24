@@ -242,7 +242,7 @@ test("view dispose steps, backup verify close, read cancel, and download revokes
   expect(readFileSync("src/history.ts", "utf8")).toContain("history backup verify close failed");
   expect(readFileSync("web/artifacts.ts", "utf8")).toContain("link.click();\n        } finally {");
   expect(readFileSync("web/desktop.ts", "utf8")).toContain("try { a.click(); } finally");
-  expect(readFileSync("web/app.ts", "utf8")).toContain("link.click();\n  } finally {");
+  expect(readFileSync("web/presets.ts", "utf8")).toContain("link.click();\n  } finally {");
   const app = readFileSync("web/app.ts", "utf8");
   // The device-loss remount and the render-radio remount name a failed mount
   // alike; the initial boot mount stays deliberately unhandled (its catch

@@ -474,8 +474,12 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   // (docs/recovery.md), refuses the save when that write fails, and skips the trash on an
   // identical re-save — the profile preservation rule (`src/profiles.ts`) in the browser.
   expect(app).toContain('new Error("browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data")');
-  expect(app).toContain('JSON.stringify(prior.form) !== JSON.stringify(replacement.form)');
-  expect(app).toContain("trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), prior)");
+  // `trashLost` picks what a save, an import or a delete loses (tests/presets.test.ts); each asks before its live write.
+  for (const [fn, next, refusal] of [["function savePresetAs(", "(list, next)", "throw"], ["async function deleteChosenPreset(", "(list, next)", "setStatus("], ["async function importPresets(", "(existingBefore, merged)", "setStatus("]] as const) {
+    const body = fnBody(fn);
+    expect(body).toMatch(new RegExp(`if \\(!trashLost${next.replace(/[()]/g, "\\$&")}\\) \\{\\s+${refusal.replace("(", "\\(")}`));
+    expect(body.indexOf("storeSet(PRESETS_KEY")).toBeGreaterThan(body.indexOf("trashLost("));
+  }
   // A corrupt preset trash refuses save/delete/import instead of being read as
   // empty and overwritten with [victim] alone (older restore copies destroyed).
   expect(app).toContain("function refuseCorruptTrash()");
@@ -485,7 +489,6 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   // the live write (docs/recovery.md), and refuses the import whole when that
   // write fails — the save/delete preservation rule on the import path.
   expect(app).toContain("no restore copy of the presets being replaced could be kept. Nothing was changed");
-  expect(app).toContain('JSON.stringify(incoming.form) !== JSON.stringify(p.form)');
   expect(app).not.toContain('"could not import presets:');
   expect(app).not.toContain('"could not delete the preset:');
   expect(app).toContain(["(status check failed: $", "{status.machine_error}", "). The fleet state above is still listed; reload the page to re-check."].join(""));
@@ -754,8 +757,7 @@ test("empty preset export and bare sign-in link name the next step, clipped labe
   // touch/keyboard, where the resources row label already named itself.
   const exportFn = app.slice(app.indexOf("function exportPresets"), app.indexOf("// Presets live only"));
   expect(exportFn).toContain('if (!list.length) { setStatus("launch-status", "No presets to export. Save a preset first, then Export presets."); return; }');
-  expect(exportFn).toContain("serializePresets(list)");
-  expect(exportFn).not.toContain("serializePresets(storedPresets().list)");
+  expect(exportFn).toContain("downloadPresets(list, browserTimers)");
   const login = readFileSync("src/loginpage.ts", "utf8");
   expect(login).toContain("append its token after #, e.g. /login#…token…, then press Try again");
   const insights = readFileSync("web/insights.ts", "utf8");
@@ -1084,6 +1086,9 @@ test("what no click asked for never replaces the line of an action", () => {
   // Two reads of one machine overlap when its state changes: the older answer must not win.
   expect(read.match(/gen (!==|===) statusGen/g)).toHaveLength(2);
   expect(app).toContain('report("GPU lost. Using plain graphics.")');
+  // Both views report one lost device, and the second told of it again; picking a renderer clears the line.
+  expect(app).toContain("const lost = () => {\n        if (gen !== graphicsGen) return;");
+  expect(app).toContain('if ($("action-status").textContent.startsWith("GPU lost")) setStatus("action-status", "");');
   expect(app).toContain('report("Plain graphics failed to load, ');
   // Every redraw retries these two chunks, so their failure would come back over the line at each poll.
   expect(fnBody("function drawTopology(")).toContain('}), "action-status", true);');

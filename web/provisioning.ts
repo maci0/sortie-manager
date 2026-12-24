@@ -74,7 +74,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
       say(notice || (jobs.length ? "" : "No provisioning jobs. Launch machines to fill the queue."), noticeBad);
       if (document.activeElement === retry) closeBtn.focus({ preventScroll: true });
       retry.hidden = true;
-      if (snapshot === rendered) return;
+      if (snapshot === rendered || list.querySelector(":active")) return; // a pressed Cancel stays until its click; the next poll draws
       rendered = snapshot;
       const focused = (document.activeElement as HTMLElement | null)?.dataset.cancel;
       list.replaceChildren(...jobs.map((job) => {

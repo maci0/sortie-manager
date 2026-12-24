@@ -10,12 +10,12 @@ import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
 import type { TelemetrySample } from "./telemetry.ts";
 import { lampOf, layout, pickMachine, stepMachine, type Graph, type Lamp, type ScopeView, type TopologyView } from "./viz/model.ts";
-import type { PresetForm } from "./presets.ts";
+import type { Preset, PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
 import { formatBytes, formatCount } from "./bytes.ts";
 import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
-import { everyMs, REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.ts";
+import { everyMs, REAL_BROWSER_TIMERS, released, withDeadline, type BrowserTimers } from "./timers.ts";
 import type { Card, Item, Run } from "./types.ts";
 
 const FLEET_POLL_MS = 15_000;
@@ -506,6 +506,7 @@ async function mountGraphics() {
       const gpu = await import("./viz/gpu.ts");
       if (gen !== graphicsGen) return; // a newer mount owns the hosts now
       const lost = () => {
+        if (gen !== graphicsGen) return; // both views tell of one lost device
         setMode("potato");
         report("GPU lost. Using plain graphics.");
         syncModeRadios();
@@ -802,6 +803,7 @@ async function refreshFleet(withStats = false) {
     // below, and announce "0 machines" for a server that answered garbage.
     if (!Array.isArray(body.items)) throw new ApiError("sessions: response has no items array", "protocol");
     const fresh = body.items;
+    await released(browserTimers);
     if (gen < fleetShown) return;
     fleetShown = gen;
     was = current(); // read as the answer lands: the pick may have moved since the request
@@ -1335,6 +1337,7 @@ async function refreshGauntlet() {
     totalsNote(`Could not read gauntlet stats: ${errMessage(e)}. They retry automatically on the next fleet refresh; if this persists, check the manager logs.`, "bad");
     return;
   }
+  await released(browserTimers);
   if (gen !== gauntletGen) return;
   runs = r.machines;
   agentTraces = r.traces;
@@ -1879,6 +1882,7 @@ async function probe(id: string, profile: string) {
     } else {
       ({ cards } = await api<{ cards: Card[] }>(`sessions/${encodeURIComponent(id)}/probe?profile=${encodeURIComponent(profile)}`));
     }
+    await released(browserTimers);
     if (id !== selected || gen !== probeGen) return;
     // Read as the answer lands, not at the ask: focus and scroll may have moved in between.
     const probeFocus = document.activeElement as HTMLElement | null;
@@ -2555,8 +2559,15 @@ function describeByStatus(field: HTMLElement, statusId: string): void {
   field.setAttribute("aria-describedby", [...ids].join(" "));
 }
 
+/** Puts what `next` drops or replaces into the preset trash. False when the browser cannot store it. */
+function trashLost(live: Preset[], next: Preset[]): boolean {
+  const kept = launchPresets.parseTrash(storeGet(PRESET_TRASH_KEY));
+  const trash = launchPresets.trashLost(kept, live, next);
+  return trash === kept || storeSet(PRESET_TRASH_KEY, JSON.stringify(trash));
+}
+
 function savePresetAs() {
-  const { savePreset, trashPreset, parseTrash, presetName } = launchPresets;
+  const { savePreset } = launchPresets;
   const nameEl = $<HTMLInputElement>("preset-name");
   const name = nameEl.value.trim();
   if (refuseCorruptPresets() || refuseCorruptTrash()) { nameEl.setAttribute("aria-invalid", "true"); describeByStatus(nameEl, "launch-status"); nameEl.focus(); return; }
@@ -2566,12 +2577,8 @@ function savePresetAs() {
     // Preserve the version an overwrite would destroy, like a profile save (src/profiles.ts):
     // a same-name save replaces the stored form with no other copy, so a fat-fingered or buggy
     // overwrite is unrecoverable past this point. A failed trash write refuses the save with the
-    // prior preset still listed (docs/recovery.md); an identical re-save trashes nothing. The name
-    // is valid by now (savePreset threw otherwise), and the prior lookup folds NFC like savePreset.
-    const prior = list.find((p) => presetName(p.name) === presetName(name));
-    const replacement = next.find((p) => presetName(p.name) === presetName(name));
-    if (prior && replacement && JSON.stringify(prior.form) !== JSON.stringify(replacement.form)
-      && !storeSet(PRESET_TRASH_KEY, JSON.stringify(trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), prior)))) {
+    // prior preset still listed (docs/recovery.md); an identical re-save trashes nothing.
+    if (!trashLost(list, next)) {
       throw new Error("browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data");
     }
     if (!storeSet(PRESETS_KEY, JSON.stringify(next))) throw new Error("browser storage is unavailable");
@@ -2592,7 +2599,6 @@ function savePresetAs() {
 }
 
 async function deleteChosenPreset() {
-  const { deletePreset, trashPreset, parseTrash, presetName } = launchPresets;
   const name = $<HTMLSelectElement>("launch-preset").value;
   if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes. It stays in the browser trash for restore.", "Delete", true))) { if (name) setStatus("launch-status", `Delete cancelled. Preset ${name} is still listed. Press Delete preset to delete it.`); return; }
   const delBtn = $<HTMLButtonElement>("preset-delete");
@@ -2601,15 +2607,15 @@ async function deleteChosenPreset() {
   try {
     if (refuseCorruptPresets() || refuseCorruptTrash()) return;
     const list = storedPresets().list;
-    const victim = list.find((p) => presetName(p.name) === presetName(name));
+    const next = launchPresets.deletePreset(list, name);
     // Soft-delete first, like a profile trash move: if the trash write
     // fails the delete refuses and the preset stays listed, never gone
     // past its only in-browser restore point (docs/recovery.md).
-    if (victim && !storeSet(PRESET_TRASH_KEY, JSON.stringify(trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), victim)))) {
+    if (!trashLost(list, next)) {
       setStatus("launch-status", "Could not delete the preset: browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
       return;
     }
-    if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(list, name)))) {
+    if (!storeSet(PRESETS_KEY, JSON.stringify(next))) {
       setStatus("launch-status", "Could not delete the preset: browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again.", "bad");
       return;
     }
@@ -2623,25 +2629,13 @@ async function deleteChosenPreset() {
 }
 
 function exportPresets() {
-  const { serializePresets } = launchPresets;
   if (refuseCorruptPresets()) return;
   // Exporting an empty list downloads `[]`, which import reads as a no-op merge:
   // the "Exported presets" line looked like a completed backup with nothing in it.
   // Name the empty state instead, like every other empty surface in the dialog.
   const list = storedPresets().list;
   if (!list.length) { setStatus("launch-status", "No presets to export. Save a preset first, then Export presets."); return; }
-  const blob = new Blob([serializePresets(list)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  // The revoke timer is armed in `finally`: a `link.click()` throw otherwise
-  // leaks this URL for the page's life and the export never names itself.
-  try {
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "sortie-manager-presets.json";
-    link.click();
-  } finally {
-    browserTimers.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  launchPresets.downloadPresets(list, browserTimers);
   setStatus("launch-status", "Exported presets as sortie-manager-presets.json.");
 }
 
@@ -2650,7 +2644,7 @@ function exportPresets() {
 // same parse gate as stored data, so a corrupt file refuses loudly instead
 // of silently restoring nothing.
 async function importPresets(file: File) {
-  const { decodePresetBytes, importRefusal, mergePresets, parseTrash, trashPreset, presetName } = launchPresets;
+  const { decodePresetBytes, importRefusal, mergePresets, parseTrash, presetName } = launchPresets;
   if (refuseCorruptPresets() || refuseCorruptTrash()) return;
   let merged: ReturnType<typeof mergePresets>;
   let raw: string | null;
@@ -2676,17 +2670,9 @@ async function importPresets(file: File) {
   // Identical forms trash nothing.
   const existingBefore = storedPresets().list;
   const before = new Set(existingBefore.map((p) => presetName(p.name)));
-  const overwritten = existingBefore.filter((p) => {
-    const incoming = merged.find((q) => presetName(q.name) === presetName(p.name));
-    return incoming && JSON.stringify(incoming.form) !== JSON.stringify(p.form);
-  });
-  if (overwritten.length) {
-    let trash = parseTrash(storeGet(PRESET_TRASH_KEY));
-    for (const p of overwritten) trash = trashPreset(trash, p);
-    if (!storeSet(PRESET_TRASH_KEY, JSON.stringify(trash))) {
-      setStatus("launch-status", "Could not import presets: browser storage is unavailable, so no restore copy of the presets being replaced could be kept. Nothing was changed; allow this site to store data, then Import again.", "bad");
-      return;
-    }
+  if (!trashLost(existingBefore, merged)) {
+    setStatus("launch-status", "Could not import presets: browser storage is unavailable, so no restore copy of the presets being replaced could be kept. Nothing was changed; allow this site to store data, then Import again.", "bad");
+    return;
   }
   if (!storeSet(PRESETS_KEY, JSON.stringify(merged))) {
     setStatus("launch-status", "Could not import presets: browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");
@@ -2965,6 +2951,7 @@ async function boot() {
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) {
     r.addEventListener("change", () => {
       setMode(r.value);
+      if ($("action-status").textContent.startsWith("GPU lost")) setStatus("action-status", "");
       void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
     });
   }
@@ -3282,6 +3269,12 @@ async function boot() {
   };
   // A reload keeps the machine, unless one was picked while meta loaded: select() would toggle that pick off.
   if (!selected) select(location.hash.slice(1));
+  // Another machine's bookmark opened in this tab. Any other hash (a skip link) gives way to the pick, for the next reload.
+  addEventListener("hashchange", () => {
+    const id = location.hash.slice(1);
+    if (id !== selected && items.some((i) => i.id === id)) select(id);
+    else if (selected) history.replaceState(null, "", `#${selected}`);
+  });
   // Hidden tabs do not poll or re-render: ticks check visibility, and returning
   // refreshes at once so a long-hidden page never shows a stale fleet. Notify is
   // the exception: a notification is for a page out of sight.

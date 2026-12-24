@@ -3,6 +3,7 @@ import { defined } from "../defined.ts";
 import { graphemeSegmenter } from "../grapheme.ts";
 import { hasInvisible } from "../invisible.ts";
 import { MAX_TTL_SECONDS, NO_ARGS_PROFILES } from "../launchlimits.ts";
+import type { BrowserTimers } from "./timers.ts";
 export { NO_ARGS_PROFILES };
 /**
  * Named presets store the full launch form as localStorage JSON. Treat other tabs, older
@@ -147,6 +148,21 @@ export function serializePresets(all: Preset[]): string {
   return JSON.stringify(all);
 }
 
+/** Downloads `all` as the backup file. */
+export function downloadPresets(all: Preset[], timers: BrowserTimers): void {
+  const url = URL.createObjectURL(new Blob([serializePresets(all)], { type: "application/json" }));
+  // The revoke timer is armed in `finally`: a `link.click()` throw otherwise
+  // leaks this URL for the page's life and the export never names itself.
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "sortie-manager-presets.json";
+    link.click();
+  } finally {
+    timers.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 /** Deleted presets per name kept in the trash: the browser counterpart of the
  * profile `.trash/` (`src/profiles.ts`), so a mistaken delete restores without
  * an exported backup. The trash is a separate localStorage value, never the
@@ -161,6 +177,13 @@ const MAX_TRASH = MAX_PRESETS * PRESET_TRASH_KEEP;
 export function trashPreset(trash: Preset[], preset: Preset): Preset[] {
   const kept = trash.filter((p) => presetName(p.name) === presetName(preset.name)).slice(-(PRESET_TRASH_KEEP - 1));
   return [...trash.filter((p) => presetName(p.name) !== presetName(preset.name)), ...kept, preset].slice(-MAX_TRASH);
+}
+
+/** `trash` with every preset of `live` whose form `next` no longer has: a save or an import replaces it, a
+ * delete drops it, and no other copy exists. `trash` itself when there is none. */
+export function trashLost(trash: Preset[], live: Preset[], next: Preset[]): Preset[] {
+  const forms = new Map(next.map((p) => [presetName(p.name), JSON.stringify(p.form)]));
+  return live.filter((p) => forms.get(presetName(p.name)) !== JSON.stringify(p.form)).reduce(trashPreset, trash);
 }
 
 /** Parse a stored trash value with the live list's shape checks, allowing the

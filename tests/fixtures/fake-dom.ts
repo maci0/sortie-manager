@@ -108,7 +108,7 @@ export class FakeElement {
     }
   }
 
-  // Selectors: comma lists of descendant compounds made of tag, #id, .class and [attr], [attr=v], [attr^=v]
+  // Selectors: comma lists of descendant compounds made of tag, #id, .class, :active and [attr], [attr=v], [attr^=v]
   matches(selector: string): boolean {
     return selector.split(",").some((s) => {
       const parts = s.trim().split(/\s+/);
@@ -123,6 +123,7 @@ export class FakeElement {
     });
   }
   private compound(part: string): boolean {
+    if (part.endsWith(":active")) return (this.owner.pressed?.lineage.includes(this) ?? false) && this.compound(part.slice(0, -7));
     for (const [, id, cls, attr, op, value, tag] of part.matchAll(/#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:(\^?=)["']?([^"'\]]*)["']?)?\]|([\w-]+)/g)) {
       if (id !== undefined ? this.id !== id
         : cls !== undefined ? !this.classList.contains(cls)
@@ -194,6 +195,8 @@ export class FakeElement {
 }
 
 export class FakeDocument {
+  /** What the pointer holds down: it and what it is in match `:active`. */
+  pressed: FakeElement | null = null;
   readonly body: FakeElement;
   readonly head: FakeElement;
   hidden = false;

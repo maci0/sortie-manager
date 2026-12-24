@@ -360,7 +360,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     fleetOrder = order;
     const key = sort;
     const sorted = key ? order.toSorted((a, b) => compareReading(readings.get(a.id)?.[key], readings.get(b.id)?.[key], ascending) || codepoint(a.id, b.id)) : order;
-    if (sorted.some((i, n) => rows.get(i.id) !== body.rows[n])) {
+    // Moving a pressed button loses its click; the next scan sorts again.
+    if (sorted.some((i, n) => rows.get(i.id) !== body.rows[n]) && !body.querySelector(":active")) {
       const active = document.activeElement;
       body.replaceChildren(...sorted.map(i => defined(rows.get(i.id))));
       if (active instanceof HTMLElement && body.contains(active)) active.focus({ preventScroll: true });

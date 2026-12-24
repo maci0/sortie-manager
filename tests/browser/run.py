@@ -87,7 +87,7 @@ import subprocess
 import tempfile
 
 try:
-    from playwright.sync_api import Page, Route, WebSocketRoute, expect, sync_playwright
+    from playwright.sync_api import Locator, Page, Route, WebSocketRoute, expect, sync_playwright
 except ModuleNotFoundError:  # bare `python3 tests/browser/run.py` on a clean clone (no uv resolve)
     _cli_write(
         "browser-e2e: playwright is not installed for this Python; "
@@ -348,6 +348,17 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
             "resizing away and back did not restore the same presented topology pixels: "
             "a stale-size/stretched GPU target or a half-drawn restore (section 7)"
         )
+        # A lost graphics device says so once, and picking Full again clears the line.
+        if page.locator("#renderer").inner_text() == "WebGL2":
+            page.locator("#topology canvas, #scope canvas").evaluate_all(
+                "els => els.forEach(c => c.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext())")
+            line = page.locator("#action-status")
+            expect(line).to_have_text("GPU lost. Using plain graphics.")
+            expect(page.locator("#renderer")).to_have_text("Canvas 2D")
+            expect(page.locator("#toasts")).not_to_contain_text("GPU lost")
+            page.get_by_role("radio", name="Full").check()
+            expect(line).to_have_text("")
+            expect(page.locator("#renderer")).to_have_text("WebGL2", timeout=15000)
         page.get_by_role("radio", name="Plain").check()
         expect(page.locator("#renderer")).to_have_text("Canvas 2D")
         expect(host.locator("canvas")).to_have_count(1)
@@ -769,6 +780,72 @@ def races(page: Page, base: str) -> None:
     def wake() -> None:
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")  # a returning tab reads everything again
 
+    search = page.locator("#fleet-filter")
+
+    # Text that a program colors like its background is readable, and inverse text stays dark on light.
+    terminals: list[WebSocketRoute] = []
+    page.route_web_socket("**/ws/term?*", lambda ws: terminals.append(ws))
+    page.locator('[data-act="shell"]').click()
+    arrived(terminals, 1)
+    terminals[0].send(b"\x1b[44;36mcyan on blue\x1b[0m \x1b[7minverse\x1b[0m \x1b[38;2;20;20;30;7mdark inverse\x1b[0m\r\n")
+    for text, least in (("cyan on blue", 4.4), ("inverse", 15), ("dark inverse", 4.4)):
+        cell = page.locator(".xterm-rows span").get_by_text(text, exact=True)
+        ratio = cell.evaluate("""e => {
+            const light = c => { const [r, g, b] = c.match(/[\\d.]+/g).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05; };
+            const s = getComputedStyle(e), [a, b] = [light(s.color), light(s.backgroundColor)];
+            return Math.max(a, b) / Math.min(a, b);
+        }""")
+        assert ratio >= least, f"{text}: contrast {ratio:.2f}"
+    page.route_web_socket("**/ws/term?*", lambda ws: None)
+    page.locator("#tabs .close").click()
+
+    # A refresh that answers while a row, a tick box or a dashboard row is pressed does not take the click.
+    page.locator("#back-to-summary").click()
+
+    def over_refresh(target: Locator, key: str | None = None) -> None:
+        box = target.bounding_box()
+        assert box
+        if key:
+            target.focus()
+            page.keyboard.down(key)
+        else:
+            page.mouse.move(box["x"] + min(20, box["width"] / 2), box["y"] + box["height"] / 2)
+            page.mouse.down()
+        with page.expect_response("**/api/sessions"):
+            page.locator("#refresh-fleet").dispatch_event("click")
+        page.wait_for_timeout(150)  # a page that does not wait has drawn the new list by now
+        if key:
+            page.keyboard.up(key)
+        else:
+            page.mouse.up()
+
+    tick = page.locator("#fleet input")
+    for key in (None, "Space"):
+        over_refresh(tick, key)
+        expect(tick).to_be_checked()
+        expect(page.locator("#refresh-fleet")).to_be_enabled()
+        tick.uncheck()
+        over_refresh(pick, key)
+        expect(title).to_contain_text("bravo")
+        expect(page.locator("#refresh-fleet")).to_be_enabled()
+        page.locator("#back-to-summary").click()
+    over_refresh(page.locator("#dashboard .dash-row", has_text="grok").first)
+    expect(search).to_have_value("grok")
+    page.locator("#clear-filters").click()
+
+    # A bookmark of another machine opens it in the same tab, and a skip link leaves the address of the open one.
+    fleet.append(dict(fleet[0], id="20261103-090002", name="echo"))
+    page.locator("#refresh-fleet").click()
+    pick.filter(has_text="bravo").click()
+    page.evaluate("location.hash = '#20261103-090002'")
+    expect(title).to_contain_text("echo")
+    page.locator(".skip-link", has_text="machine detail").press("Enter")
+    expect(page).to_have_url(base + "/#20261103-090002")
+    fleet.pop()
+    page.goto(base + "/#" + fleet[0]["id"])
+    page.reload()
+    expect(title).to_contain_text("bravo")
+
     # The browser stops a launch with an invalid field, a saved preset keeps focus, and a closed form comes back whole.
     checkout, backend = page.locator("#launch [name=dir]"), page.locator("#launch-backend")
     page.locator("#open-launch").click()
@@ -902,7 +979,7 @@ def races(page: Page, base: str) -> None:
     # A probe keeps the place in a scrolled card, and leaves focus that moved on where it went.
     probes: list[Route] = []
     page.route("**/probe?*", lambda route: probes.append(route))
-    output, search = page.locator("#profile-cards pre"), page.locator("#fleet-filter")
+    output = page.locator("#profile-cards pre")
     for n, focused in enumerate((search, output, search)):
         wake()
         arrived(probes, 1)
@@ -995,6 +1072,32 @@ def races(page: Page, base: str) -> None:
     page.keyboard.press("Escape")
     fleet[0]["name"] = "bravo"
     page.set_viewport_size({"width": 1440, "height": 960})
+    page.reload()
+    expect(title).to_contain_text("bravo")
+
+    # A long fleet error leaves the Launch button its label, and a long name in a card breaks.
+    digest = "sha256:" + "0123456789abcdef" * 8
+    page.route("**/probe?*", lambda route: route.fulfill(json=dict(cards=[dict(kind="kv", title="Images", rows=[[digest, digest]])])))
+    page.reload()
+    expect(page.locator("#profile-cards dt")).to_have_text(digest)
+    count_line = page.locator("#fleet-count")
+    for width in (320, 768, 1000, 1366):
+        page.set_viewport_size({"width": width, "height": 960})
+        count_line.evaluate("(el, text) => { el.textContent = text; }", "fleet unavailable: sortie ls: exit status 1: open "
+                            "/home/you/src/customer_checkout_service_integration_tests/.sortie/state.json: permission denied (retrying automatically)")
+        assert page.locator("#open-launch").evaluate("el => el.scrollWidth <= el.clientWidth"), width
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        assert page.locator("#machine").evaluate("el => el.scrollWidth <= el.clientWidth"), width
+
+    # Paper does not scroll: every machine of a long list is on it.
+    page.emulate_media(media="print")
+    for width in (720, 1050):
+        page.set_viewport_size({"width": width, "height": 700})
+        assert page.locator(".fleet-list").evaluate("el => getComputedStyle(el).overflowY === 'visible' && getComputedStyle(el).maxHeight === 'none'"), width
+        assert page.evaluate("document.body.scrollHeight > innerHeight && getComputedStyle(document.body).overflowY === 'visible'"), width
+    page.emulate_media(media="null")
+    page.set_viewport_size({"width": 1440, "height": 960})
+
     page.reload()
     expect(title).to_contain_text("bravo")
 

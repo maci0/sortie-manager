@@ -45,9 +45,12 @@ test("the history canvas caps its device-pixel scale like the viz canvases", () 
 
 test("the history plot has crisp gridlines from its top to its zero line, inside the canvas", () => {
   const lines: number[][] = [];
+  const plates: unknown[] = [];
   let from: number[] = [];
   const ctx = {
-    setTransform() {}, beginPath() {}, stroke() {}, fillRect() {},
+    fillStyle: "",
+    setTransform() {}, beginPath() {}, stroke() {},
+    fillRect(...box: number[]) { plates.push([this.fillStyle, ...box, lines.length]); },
     moveTo(x: number, y: number) { from = [x, y]; },
     lineTo(x: number, y: number) { lines.push([...from, x, y]); },
   };
@@ -62,6 +65,8 @@ test("the history plot has crisp gridlines from its top to its zero line, inside
   }
   // A half-pixel centre keeps each 1px line on one pixel row; 3.5 and 227.5 sit inside the 230px canvas.
   expect(lines).toEqual([3.5, 59.5, 115.5, 171.5, 227.5].map((y) => [0, y, 600, y]));
+  // Under them an opaque plate: on paper, which drops the panel color, near-white traces were on white.
+  expect(plates).toEqual([[COLORS.night, 0, 0, 600, 230, 0]]);
 });
 
 test("both topology paths draw unselected wires in the one rule colour, selected in route", () => {

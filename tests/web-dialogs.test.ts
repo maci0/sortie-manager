@@ -6,6 +6,7 @@ import { mountHistory } from "../web/history.ts";
 import { mountNomad } from "../web/nomad.ts";
 import { mountPaseo } from "../web/paseo.ts";
 import { provisioningPanel } from "../web/provisioning.ts";
+import { released } from "../web/timers.ts";
 import { hideWall, wallCard } from "../web/wall.ts";
 import { FakeElement, held, installDom, settle } from "./fixtures/fake-dom.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
@@ -336,6 +337,46 @@ test("the provisioning poll writes its live region only when the text changes", 
   for (let i = 0; i < 3; i++) { await p.tick(); await p.net.answer({ jobs: [] }); }
   expect(p.writes).toEqual([]);
   p.dialog.close();
+});
+
+test("a pressed Cancel stays on the page until it is released, however the queue changes", async () => {
+  const p = provisioning();
+  const jobs = (started: number) => ({ jobs: [{ id: "a", profile: "shell", copies: ["queued", started ? "started" : "running"].map((state) => ({ state })) }] });
+  await p.net.answer(jobs(0));
+  const cancel = p.dialog.querySelector("[data-cancel]") as FakeElement;
+  dom.document.pressed = cancel;
+  await p.tick();
+  await p.net.answer(jobs(1));
+  expect(cancel.isConnected).toBe(true);
+  dom.document.pressed = null;
+  await p.tick();
+  await p.net.answer(jobs(1));
+  expect(p.dialog.querySelector(".card")?.textContent).toContain("1 queued, 0 running, 1 started");
+  p.dialog.close();
+});
+
+test("a rebuild waits for the release of what is pressed, two seconds at most", async () => {
+  const timers = fakeTimers();
+  let done = 0;
+  const wait = async () => { done = 0; void released(timers).then(() => { done = 1; }); await settle(); };
+  const pass = async (ms: number) => { for (let t = 0; t < ms; t += 100) { timers.advance(100); await settle(); } };
+  await wait();
+  expect(done).toBe(1); // nothing is pressed
+  const button = dom.document.createElement("button");
+  dom.document.body.append(button);
+  dom.document.pressed = button;
+  await wait();
+  await pass(500);
+  expect(done).toBe(0);
+  dom.document.pressed = null;
+  await pass(100);
+  expect(done).toBe(1);
+  dom.document.pressed = button; // left set by a context menu
+  await wait();
+  await pass(1900);
+  expect(done).toBe(0);
+  await pass(100);
+  expect(done).toBe(1);
 });
 
 test("a dead provisioning endpoint is announced once and keeps its retry button and focus", async () => {
