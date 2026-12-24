@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-24
+
 - [Added] Works with `sortie` 0.34.0 to 0.36.0.
 - [Added] **Desktop** and the desktop previews also find a VNC server that names no port on its command line, such as `Xvnc :2`: the lowest port from 5900 to 5999 that listens on 127.0.0.1 or all addresses, the display that `sortie screenshot` and `sortie libvirt` show. Only port 5901 was tried before.
 - [Added] A click on the logo at the top left leads to the start page: it closes the open machine and clears the filters. Terminals stay open, and a middle click opens the page in a new tab.
