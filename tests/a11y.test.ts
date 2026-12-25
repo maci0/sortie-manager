@@ -457,7 +457,6 @@ test("focus is always drawn, with a line along the top edge of a terminal", () =
 test("what scrolls is a tab stop with a name", () => {
   // Without one, the keyboard cannot reach what lies below the edge (WCAG 2.1.1).
   expect(profileViews).toContain('{ className: reviews ? "board counts" : "board", tabIndex: 0, role: "region"');
-  expect(profileViews).toContain('{ tabIndex: 0, role: "region", "aria-label": "k0s network diagram" }');
   expect(readFileSync("web/resources.ts", "utf8")).toContain('tabindex="0" role="region" aria-label="Resource readings of the listed machines"');
   expect(machine).toContain('{ tabIndex: 0, role: "region", "aria-label": "Machine output"');
   expect(machine).toContain('el("ul", { className: "commits", tabIndex: 0, "aria-label": "Recent commits. Scrollable."');

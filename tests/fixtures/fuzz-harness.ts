@@ -12,7 +12,6 @@ export function fuzzEnv(name: string, fallback: number): number {
 }
 
 /**
-/**
  * Iteration count of a fuzz suite. Zero is a valid seed but not a valid count: no loop would run,
  * and every test of the file would pass having checked nothing.
  */

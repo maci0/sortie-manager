@@ -22,6 +22,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] The tables of the workload views name a machine as the list does, by its repository when it has no name, and a run reads `exited 0` instead of `0`.
 - [Changed] **Resources** sorts by its column headings, has the state and the session under the machine's name, and shows a GPU column only when a machine reports a GPU. It no longer sorts by state or session.
 - [Changed] On a narrow page, **Resources** and the workload views list each machine as a block of named readings, with the headings that sort above them. Most columns were scrolled out of view on a phone.
+- [Changed] On a narrow card the plan of the k0s lab runs from top to bottom. It was cut off at the right edge of a phone, with words 8 pixels high.
 - [Changed] Amber and red mean what the alerts mean: a filesystem at 90%, or tasks that wait for memory 10% of the time, which is also written beside the bar. A busy processor or graphics card and well used memory no longer change color.
 - [Changed] Measured bars look alike everywhere: a pale body with a bright edge at the reading.
 - [Changed] An empty fleet has one heading, **No machines yet**, over the first steps, and only the launch button in the header stands out. Filters with nothing to filter are gone, and so is the line that asks to select a machine.

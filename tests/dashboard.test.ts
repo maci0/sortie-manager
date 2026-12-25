@@ -491,7 +491,7 @@ test("scroll regions keep their position over a poll, and start at the top on an
   try {
     for (const n of show("k0s")) { n.scrollTop = 90; n.scrollLeft = 40; }
     show("k0s");
-    expect(at()).toEqual([["readings", 90, 40], ["k0s-diagram", 90, 40]]);
+    expect(at()).toEqual([["readings", 90, 40]]);
     show("bench");
     expect(at()).toEqual([["readings", 0, 0]]);
   } finally {

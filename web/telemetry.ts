@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { duration } from "../duration.ts";
 import { troubles, type Health } from "./alerts.ts";
 import { autoscale, COLORS, HISTORY, type Chart, type Series } from "./viz/model.ts";
-import { pctOf } from "../pct.ts";
+import { MEMORY_PRESSURE_PCT, pctOf } from "../pct.ts";
 import { meanStep } from "./mean.ts";
 import { formatBytes, formatKiB, formatPct } from "./bytes.ts";
 import { dd, el, fillRows, keepItems, meter, missing, num, refocus, share, valueUnit } from "./dom.ts";
@@ -72,7 +72,6 @@ export const hasGpu = (m: TelemetrySample): boolean => [m.gpuPct, m.gpuMemoryUse
 /** What stands under a chart: name, value and, where the maximum is real, the filled part of its meter. */
 export type Reading = { name: string; text: string; part?: number; tone?: "" | "caution"; kind?: "wide" | "cache" };
 
-const MEMORY_PRESSURE_CAUTION_PCT = 10;
 const count = (v: number | null | undefined, unit = ""): string => (finite(v) ? `${v > 0 && v < 1 ? "<1" : Math.round(v).toLocaleString()}${unit}` : na);
 const pressure = (v: number | null | undefined, caution = Number.POSITIVE_INFINITY): Reading =>
   finite(v) ? { name: "Pressure, 10 s", text: `${v}%`, part: v / 100, tone: v >= caution ? "caution" : "" } : { name: "Pressure, 10 s", text: na };
@@ -94,7 +93,7 @@ export function readings(m: Metrics, means: Point["values"]): Record<ChartKey, R
       { name: "Cache", text: formatKiB(m.memCachedKiB), kind: "cache" },
       { name: "Swap used", text: formatKiB(m.swapUsedKiB) },
       { name: "OOM kills since boot", text: count(m.oomKills), tone: m.oomKills ? "caution" : "" },
-      pressure(m.psi.memory, MEMORY_PRESSURE_CAUTION_PCT),
+      pressure(m.psi.memory, MEMORY_PRESSURE_PCT),
     ],
     net: [
       { name: "Average in", text: formatBytes(means.rx, "/s") },

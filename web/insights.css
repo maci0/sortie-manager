@@ -233,6 +233,11 @@
   :where(.dashboard) .readings > :is(select, button) { min-height: 2.75rem; }
   .dashboard .grid th button { min-height: 2.75rem; min-width: 2.75rem; }
 }
+/* The lab's plan runs across where its words stay readable, and down on a narrow card. */
+:where(.dashboard) .plan { display: block; width: 100%; max-height: 13rem; }
+:where(.dashboard) .plan.down { max-width: 26rem; max-height: none; margin-inline: auto; }
+@container (width >= 48rem) { .dashboard .plan.down { display: none; } }
+@container (width < 48rem) { .dashboard .plan.across { display: none; } }
 /* Figures end where words begin: more room between them than between two figures. */
 @container (width > 54rem) {
   .dashboard .board .num + :not(.num) { min-width: 8rem; padding-left: 1.75rem; }

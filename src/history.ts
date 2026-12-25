@@ -8,6 +8,7 @@ import { errnoCode } from "./errno.ts";
 import { errFields, logLine } from "./log.ts";
 import { SESSION_ID } from "./session.ts";
 import { hasInvisible } from "../invisible.ts";
+import { DISK_FULL_PCT, MEMORY_PRESSURE_PCT } from "../pct.ts";
 import { redact } from "./redact.ts";
 import { replaceLoneSurrogates, truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
 import type { Metrics } from "./stats.ts";
@@ -407,16 +408,16 @@ export class MetricHistory {
     // A disk that `df` left out this time is unknown, not emptied, so its guard stays (as for PSI below).
     for (const key of state.active) if (key.startsWith("disk:") && !listed.has(key) && active.size < MAX_DISKS) active.add(key);
     for (const { key, fill } of disks) {
-      if (fill === null || fill < 90) continue;
+      if (fill === null || fill < DISK_FULL_PCT) continue;
       active.add(key);
       if (!state.active.has(key)) pending.push({ kind: "disk-full", detail: `${key.slice(5)} is ${Math.floor(fill)}% full` });
     }
     // A missing or malformed PSI reading is unknown, not cleared: only a valid one below the
     // threshold ends the incident, or the next sample under pressure would alert again.
     if (m.psi.memory !== null && m.psi.memory !== undefined && Number.isFinite(m.psi.memory) && m.psi.memory >= 0 && m.psi.memory <= 100) {
-      if (m.psi.memory >= 10) {
+      if (m.psi.memory >= MEMORY_PRESSURE_PCT) {
         active.add("memory");
-        if (!state.active.has("memory")) pending.push({ kind: "memory-pressure", detail: "Memory pressure reached 10%" });
+        if (!state.active.has("memory")) pending.push({ kind: "memory-pressure", detail: `Memory pressure reached ${MEMORY_PRESSURE_PCT}%` });
       }
     } else if (state.active.has("memory")) active.add("memory");
     // The same for a kill count that is missing or not a whole number.

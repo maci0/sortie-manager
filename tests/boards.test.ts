@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { defined } from "../defined.ts";
 import { DISK_FULL_PCT, MEMORY_PRESSURE_PCT } from "../pct.ts";
 import { troubles } from "../web/alerts.ts";
@@ -50,7 +51,7 @@ async function board(profile: string, answers: (object[] | null)[], over: Partia
     const cards = answers[Number(/s(\d+)/.exec(path)?.[1])];
     return cards ? Promise.resolve({ cards } as T) : Promise.reject(new Error("ssh timed out"));
   };
-  const [panel] = profilePanel(profile, items, {}, () => {}, { api, interval: 2, nowMs: () => 0, monoMs: () => 0, timers, hubOf: (i) => `ssh ${i.host}`, hostOf: () => "build-01" }) as unknown as FakeElement[];
+  const [panel, plan] = profilePanel(profile, items, {}, () => {}, { api, interval: 2, nowMs: () => 0, monoMs: () => 0, timers, hubOf: (i) => `ssh ${i.host}`, hostOf: () => "build-01" }) as unknown as FakeElement[];
   dom.document.body.append(defined(panel));
   const warn = console.warn;
   console.warn = () => {};
@@ -60,7 +61,7 @@ async function board(profile: string, answers: (object[] | null)[], over: Partia
   const table = defined(defined(panel).querySelector("table"));
   const rows = table.querySelectorAll("tbody tr");
   return {
-    panel: defined(panel), table, rows,
+    panel: defined(panel), plan, table, rows,
     heads: table.querySelectorAll("th").map((h) => h.textContent),
     cell: (row: number, name: string) => defined(rows[row]?.querySelectorAll("td").find((c) => c.dataset["name"] === name)),
     read: (row: number, name: string) => { const c = defined(rows[row]?.querySelectorAll("td").find((x) => x.dataset["name"] === name)); return c.children.map((line) => line.textContent); },
@@ -87,6 +88,16 @@ test("a board has a column for each reading of its workload, and its figure says
   defined(b.panel.querySelector("select")).choose("DERP");
   expect(b.rows.map((r) => r.hidden)).toEqual([false, true, true]);
   expect(b.read(0, "Peer paths")).toEqual(["worker-z: DERP sin"]);
+});
+
+test("both drawings of the k0s plan say how many peers were seen on each route", async () => {
+  const b = await board("k0s", [[exit("still running"), kv("Worker", [["Kubelet health", "ok"]]), kv("Tailscale paths", [["gw", "direct 198.51.100.7"], ["w1", "peer relay"], ["w2", "peer relay"]], ["Direct", "Peer relay", "Peer relay"])]]);
+  const drawings = defined(b.plan).querySelectorAll("svg");
+  expect(drawings.map((d) => d.querySelectorAll("text").map((t) => t.textContent).slice(-3))).toEqual(Array(2).fill(["Direct UDP · 1 path", "Public DERP fallback", "Encrypted worker traffic · 2 paths"]));
+  // The style sheet shows one of the two at any width.
+  const css = readFileSync("web/insights.css", "utf8");
+  expect(css).toContain("@container (width >= 48rem) { .dashboard .plan.down { display: none; } }");
+  expect(css).toContain("@container (width < 48rem) { .dashboard .plan.across { display: none; } }");
 });
 
 test("what a workload measured gets columns of its own, the rest is counted, and a missing one reads n/a", async () => {

@@ -367,7 +367,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         )
         assert resized_pixels == full_pixels, (
             "resizing away and back did not restore the same presented topology pixels: "
-            "a stale-size/stretched GPU target or a half-drawn restore (section 7)"
+            "a stretched GPU target of the old size, or a restore that is half drawn"
         )
         # A lost graphics device says so once, and picking Full again clears the line.
         if page.locator("#renderer").inner_text() == "WebGL2":

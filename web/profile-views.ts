@@ -131,50 +131,53 @@ export function profileFocus(name: string): Focus {
   return Object.hasOwn(profiles, name) ? defined(profiles[name]) : script;
 }
 
+/** A drawing of the lab's plan: its size, its boxes (middle, width, name, detail), its routes, and where the words of each route stand. */
+type Plan = {
+  className: string; box: string; size: number;
+  nodes: readonly (readonly [x: number, y: number, width: number, name: string, detail: string])[];
+  routes: readonly (readonly [d: string, stroke: string, dash: string])[];
+  words: Readonly<Record<"Direct" | "DERP" | "Peer relay", readonly [x: number, y: number]>>;
+};
+const LAB = [["Controller + gateway", "API 26443 · Konnectivity 28132"], ["Worker A", "Pod bridge"], ["Worker B", "Pod bridge"], ["EC2 peer relay", "us-east-1 · UDP 40000"]] as const;
+// Routes bend at the sweep of the mark, 14 up for 11 across. The style sheet shows the drawing that fits the card.
+const PLANS: readonly Plan[] = [
+  { className: "plan across", box: "-20 0 780 156", size: 11,
+    nodes: [[82, 78, 190, ...LAB[0]], [365, 30, 170, ...LAB[1]], [365, 126, 170, ...LAB[2]], [660, 78, 170, ...LAB[3]]],
+    routes: [["M177 78 H195 L232.7 30 H280 M195 78 L232.7 126 H280", "var(--cyan)", "none"], ["M450 30 H500 L537.7 78 M450 126 H500 L537.7 78 H575", "var(--route)", "none"], ["M365 53 V70 M365 87 V103", "var(--dim)", "4 4"]],
+    words: { Direct: [158, 40], DERP: [365, 82], "Peer relay": [642, 40] } },
+  { className: "plan down", box: "0 0 340 312", size: 12,
+    nodes: [[170, 24, 220, ...LAB[0]], [82, 128, 148, ...LAB[1]], [258, 128, 148, ...LAB[2]], [170, 288, 180, ...LAB[3]]],
+    routes: [["M170 47 V77 M93 77 H247 L258 91 V105 M93 77 L82 91 V105", "var(--cyan)", "none"], ["M34 151 V223 L45 237 H295 L306 223 V151 M170 237 V265", "var(--route)", "none"], ["M110 151 V169 H230 V151", "var(--dim)", "4 4"]],
+    words: { Direct: [170, 95], DERP: [170, 187], "Peer relay": [170, 227] } },
+];
+
 /** The lab's plan. Each route carries the number of peer paths seen on it once the workers answered. */
 function network(): { card: HTMLElement; observe: (seen: ReadonlyMap<string, number>) => void } {
   const card = dashCard("k0s · Grok lab reference architecture");
   card.classList.add("wide");
-  const diagram = svg("svg", { viewBox: "-20 0 780 156", width: "100%", role: "img",
-    "aria-label": "Controller and Tailscale gateway connect directly to workers over UDP. Encrypted worker traffic uses the EC2 peer relay in us-east-1 on UDP 40000, with public DERP fallback." });
-  diagram.style.minWidth = "37rem";
-  diagram.style.maxHeight = "13rem";
-  // Text sizes are viewBox units, like the boxes: a size of the style sheet follows the browser's text size, and the
-  // words would outgrow their boxes.
-  function label(x: number, y: number, text: string, color: string, size = 11) {
-    const node = svg("text", { x, y, fill: color, "text-anchor": "middle", "font-size": size });
-    node.textContent = text;
-    diagram.append(node);
-    return node;
+  const texts: [tag: string, name: string, text: SVGElement][] = [];
+  for (const plan of PLANS) {
+    const diagram = svg("svg", { class: plan.className, viewBox: plan.box, role: "img",
+      "aria-label": "Controller and Tailscale gateway connect directly to workers over UDP. Encrypted worker traffic uses the EC2 peer relay in us-east-1 on UDP 40000, with public DERP fallback." });
+    // Text sizes are viewBox units, like the boxes: a size of the style sheet follows the browser's text size, and the
+    // words would outgrow their boxes.
+    function label(x: number, y: number, text: string, color: string, size = plan.size) {
+      const node = svg("text", { x, y, fill: color, "text-anchor": "middle", "font-size": size });
+      node.textContent = text;
+      diagram.append(node);
+      return node;
+    }
+    for (const [d, stroke, dash] of plan.routes) diagram.append(svg("path", { d, stroke, "stroke-width": 2, "stroke-dasharray": dash, fill: "none" }));
+    for (const [x, y, width, name, detail] of plan.nodes) {
+      diagram.append(svg("rect", { x: x - width / 2, y: y - 23, width, height: 46, fill: "var(--panel-raised)", stroke: "var(--hair)" }));
+      label(x, y - 3, name, "var(--text)", plan.size + 2);
+      label(x, y + 13, detail, "var(--dim)");
+    }
+    for (const [tag, name] of [["Direct", "Direct UDP"], ["DERP", "Public DERP fallback"], ["Peer relay", "Encrypted worker traffic"]] as const) texts.push([tag, name, label(...plan.words[tag], name, "var(--dim)")]);
+    card.append(diagram);
   }
-  function node(x: number, y: number, name: string, detail: string, color = "var(--text)", width = 170) {
-    diagram.append(svg("rect", { x: x - width / 2, y: y - 23, width, height: 46, fill: "var(--panel-raised)", stroke: "var(--hair)" }));
-    label(x, y - 3, name, color, 13);
-    label(x, y + 13, detail, "var(--dim)");
-  }
-  // Routes bend at the sweep of the mark, 14 up for 11 across.
-  for (const [d, stroke, dash] of [
-    ["M177 78 H195 L232.7 30 H280 M195 78 L232.7 126 H280", "var(--cyan)", "none"],
-    ["M450 30 H500 L537.7 78 M450 126 H500 L537.7 78 H575", "var(--route)", "none"],
-    ["M365 53 V103", "var(--dim)", "4 4"],
-  ] as const) diagram.append(svg("path", { d, stroke, "stroke-width": 2, "stroke-dasharray": dash, fill: "none" }));
-  node(82, 78, "Controller + gateway", "API 26443 · Konnectivity 28132", undefined, 190);
-  node(365, 30, "Worker A", "Pod bridge");
-  node(365, 126, "Worker B", "Pod bridge");
-  node(660, 78, "EC2 peer relay", "us-east-1 · UDP 40000");
-  // The fallback route runs behind its caption: a plate keeps the words readable.
-  diagram.append(svg("rect", { x: 275, y: 70, width: 180, height: 17, fill: "var(--panel)" }));
-  const routes: [string, string, SVGElement][] = [
-    ["Direct", "Direct UDP", label(170, 40, "Direct UDP", "var(--dim)")],
-    ["DERP", "Public DERP fallback", label(365, 82, "Public DERP fallback", "var(--dim)")],
-    ["Peer relay", "Encrypted worker traffic", label(642, 40, "Encrypted worker traffic", "var(--dim)")],
-  ];
-  const scroll = el("div", { tabIndex: 0, role: "region", "aria-label": "k0s network diagram" }, diagram);
-  scroll.dataset.focusKey = "k0s-diagram";
-  scroll.style.overflowX = "auto";
-  card.append(scroll);
   return { card, observe(seen) {
-    for (const [tag, name, text] of routes) {
+    for (const [tag, name, text] of texts) {
       const count = seen.get(tag) ?? 0;
       text.textContent = count ? `${name} · ${count} ${count === 1 ? "path" : "paths"}` : name;
       text.setAttribute("fill", count ? "var(--text)" : "var(--dim)");
