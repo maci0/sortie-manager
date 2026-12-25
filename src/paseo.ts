@@ -17,20 +17,13 @@ import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
  */
 export function paseoProbe(id: string, agents = false): string {
   requireSessionId(id);
-  // `readlink` is absent on some BusyBox/musl images and /proc/<pid>/exe may
-  // carry a " (deleted)" suffix for a replaced binary; fall back to the
-  // `ls -l` target and strip that suffix either way. Capability probe, not
-  // an OS check: either tool resolves the same link.
+  // Some BusyBox images have no `readlink`: the `ls -l` target serves there. /proc/<pid>/exe
+  // carries the suffix " (deleted)" once the binary has been replaced.
   return [
-    // Grouped so a missing pid file's redirection error is silenced (stderr
-    // redirect placed after `<` on a bare `read` still prints in dash/bash);
-    // a vanished pid file is an expected answer (exit 1), never diagnostics.
-    // `|| [ -n "$pid" ]`: POSIX `read` returns nonzero at EOF even when it
-    // assigned `pid` (a pid file written without a trailing newline), so the
-    // bare `|| exit 1` refused every such daemon; an empty assignment (empty
-    // file, or no file — the redirection fails before `read` runs) still exits.
-    // The trailing CR strip covers a CRLF pid file (Windows-edited profile),
-    // which otherwise leaves `4242\r` for the digit check below to refuse.
+    // Grouped, since a redirect of stderr after `<` on a bare `read` does not silence the error
+    // of a missing pid file, which is an expected answer (exit 1). `|| [ -n "$pid" ]`: POSIX
+    // `read` returns nonzero at EOF even when it has assigned `pid`, as for a file without a
+    // trailing newline. A CRLF pid file leaves a CR, which the digit check below would refuse.
     `cr=$(printf '\\r'); { IFS= read -r pid < "$HOME/.sortie/${id}/profile.pid" || [ -n "$pid" ]; } 2>/dev/null || exit 1; pid=\${pid%"$cr"}`,
     'case "$pid" in ""|*[!0-9]*) exit 1;; esac',
     'exe=$(readlink "/proc/$pid/exe" 2>/dev/null || ls -l "/proc/$pid/exe" 2>/dev/null | sed -n "s/.* -> //p") || exit 1',
@@ -47,8 +40,7 @@ export function paseoProbe(id: string, agents = false): string {
     ...(agents ? [
       'case "$build" in *[!0-9a-fbun.-]*) exit 1;; esac',
       `printf '%s\\n' "$build" | LC_ALL=C grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+-bun[.][0-9]+-[a-f0-9]{64}$' || exit 1`,
-      // `timeout` is GNU/coreutils (or BusyBox) only; where it is absent the
-      // bare command still runs and the server probe deadline bounds it.
+      // Without a `timeout` the server's probe deadline bounds the command.
       'if command -v timeout >/dev/null 2>&1; then timeout 5 "$exe" agent ls --host "127.0.0.1:$port" --global --background --json; else "$exe" agent ls --host "127.0.0.1:$port" --global --background --json; fi',
     ] : []),
   ].join("\n");
@@ -59,9 +51,7 @@ export function validPort(port: unknown): port is number {
 }
 
 export function parsePaseoProbe(out: string): { version: string; port: number } | null {
-  // Optional CR before LF: a CRLF-translating ssh/pty layer (or a `sortie`
-  // shim on a Windows-edited checkout) must not read as "no daemon" here —
-  // the same lone-CR-is-content / CRLF-pair rule `splitFrames` applies.
+  // Optional CR: an ssh or pty layer that turns LF into CRLF must not read as "no daemon".
   const m = /^([0-9]+\.[0-9]+\.[0-9]+-bun\.[0-9]+)-[a-f0-9]{64} ([0-9]{1,5})\r?\n$/.exec(out);
   const port = Number(m?.[2]);
   return m && validPort(port) ? { version: defined(m[1]), port } : null;
@@ -85,7 +75,7 @@ type Tunnel = {
   ready: boolean;
   readyPromise: Promise<boolean>;
   cancel: () => void;
-  /** Cancels the stderr pipe read: a grandchild that escaped the group kill (new session) can hold the pipe open past `stop()`, and a read left pending on it pins the stream, its lock, and this closure for that grandchild's life. */
+  /** Cancels the stderr read. A grandchild in a new session escapes the group kill and can hold the pipe open: a read left pending on it would keep the stream and this tunnel for that grandchild's life. */
   stopStderr?: () => void;
 };
 
@@ -98,15 +88,11 @@ export class PaseoTunnels {
   private readonly ts: () => number;
   private readonly timers: CollectTimers;
 
-  // `ts` stamps tunnel-failure log lines with the server's injected wall clock (ALS-bound
-  // per-request clock still wins inside a request via logLine); default is the real clock.
-  // `timers` is the readiness-deadline seam (`Config.timers` in production wiring): a seeded
-  // replay advances its queue to stop a tunnel that never readies, instead of waiting real ms.
+  // `timeout` is how long a forward may take to get ready. `ts` stamps failure log lines.
+  // `timers` is `Config.timers`, so a replay fires the readiness deadline on simulated time.
   constructor(sortie: string, timeout = 20_000, ts: () => number = () => Date.now(), timers: CollectTimers = REAL_TIMERS) {
-    // The readiness bound is this aggregate's own invariant: a NaN/negative timeout arms a
-    // 1 ms timer that stops every tunnel before it can ready, and an unsafe one names a
-    // deadline no caller chose. Refuse at construction like `bounded()` refuses its parallel.
-    // Past `MAX_TIMER_MS` the one readiness timer clamps to 1 ms and stops every tunnel at once.
+    // NaN, a negative timeout and one past `MAX_TIMER_MS` would fire after 1 ms and stop every
+    // tunnel before it is ready.
     if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > MAX_TIMER_MS) throw new Error("paseo tunnel timeout must be a positive integer");
     this.sortie = sortie;
     this.timeout = timeout;
@@ -126,9 +112,8 @@ export class PaseoTunnels {
 
   async start(id: string, local: number, remote: () => Promise<number | null>): Promise<boolean> {
     if (this.closed || !SESSION_ID.test(id) || !validPort(local)) return false;
-    // Idempotent start: a retry (lost response, double-click) for the same requested
-    // local port joins the live/pending forward instead of failing; a different port
-    // for a session that already has a forward is refused, never a second forward.
+    // A retry (lost response, double-click) for the same local port joins the forward that is
+    // live or starting. Another port is refused: a session has one forward.
     const existing = this.tunnels.get(id);
     if (existing) return existing.port === local ? existing.readyPromise : false;
     if (this.tunnels.size >= 16) return false;
@@ -136,7 +121,7 @@ export class PaseoTunnels {
     const ready = Promise.withResolvers<boolean>();
     const tunnel: Tunnel = { port: local, ready: false, readyPromise: ready.promise, cancel: () => ready.resolve(false) };
     this.tunnels.set(id, tunnel);
-    // Identity-checked: a stale timer from a replaced tunnel must not stop its successor.
+    // Identity-checked: the timer of a replaced tunnel must not stop its successor.
     const timer = this.timers.setTimeout(() => {
       if (this.tunnels.get(id) !== tunnel) return;
       if (!tunnel.ready) logLine("warn", "paseo tunnel not ready in time", { ...ridField(), id, localPort: local, timeoutMs: this.timeout }, undefined, this.ts);
@@ -147,8 +132,7 @@ export class PaseoTunnels {
         const port = await remote();
         if (this.tunnels.get(id) !== tunnel) return;
         if (!validPort(port)) {
-          // An unusable remote answer is named here: it otherwise reads only
-          // as the caller's bare 502.
+          // The caller's 502 does not say why.
           logLine("warn", "paseo tunnel remote port invalid", { ...ridField(), id, localPort: local, remotePort: typeof port === "number" && Number.isFinite(port) ? port : null }, undefined, this.ts);
           this.stop(id);
           return;
@@ -157,8 +141,8 @@ export class PaseoTunnels {
           stdin: "ignore", stdout: "ignore", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env),
         });
         tunnel.proc = proc;
-        // A rejected `exited` (a wait failure) must still stop the tunnel: the
-        // rejection arm stops it, so a dead forward cannot linger as ready.
+        // A rejected `exited` (a wait failure) stops the tunnel too, or a dead forward would stay
+        // listed as ready.
         void proc.exited.then((code) => {
           if (this.tunnels.get(id) !== tunnel) return;
           // Named here, or the session loses its forward with no trace. One that
@@ -173,17 +157,9 @@ export class PaseoTunnels {
         // Drain CLI diagnostics without buffering them after the startup line.
         const expected = `==> 127.0.0.1:${local} -> 127.0.0.1:${port} on ${id}`;
         let line = "";
-        const decoder = new TextDecoder("utf-8"); // CLI diagnostics are UTF-8; explicit like `spawn.ts`
-        // Read through an explicit reader so `stop()` can cancel it: `pipeTo` has no
-        // cancel handle, and a grandchild that escaped the group kill holding the
-        // stderr pipe would otherwise keep this read (stream + lock + closure)
-        // pending for its lifetime, one per stopped forward.
+        const decoder = new TextDecoder("utf-8");
+        // An explicit reader, so that `stop()` can cancel it; `pipeTo` has no handle for that.
         const stderrReader = proc.stderr.getReader();
-        // `cancelReader` frees the lock the reader holds once the cancel
-        // settles, however the read loop ends (cancel included): a bare
-        // cancel leaves the lock held and the stream pinned for the proc's
-        // life. A cancel rejection is the already-ended stream, not a
-        // failure; the loop's finally releases too (a repeat is a no-op).
         tunnel.stopStderr = () => { cancelReader(stderrReader); };
         await (async () => {
           try {
@@ -192,21 +168,14 @@ export class PaseoTunnels {
               if (done) break;
               if (tunnel.ready || this.tunnels.get(id) !== tunnel) continue;
               const end = value.indexOf(10);
-            // Streamed like every other decoder here: a chunk cut inside a multi-byte
-            // character must hold its bytes, not emit U+FFFD halves that no prefix
-            // match could ever reassemble. `line` stays bounded: past the expected
-            // text, the first chunk that differs ends the read.
+              // `line` stays bounded: the first chunk that differs from the expected text stops the tunnel.
               line += decoder.decode(end === -1 ? value : value.subarray(0, end), { stream: true });
-              // A CRLF startup line (pty/ssh translation) carries one CR before
-              // the LF: fold that pair out before the prefix/equality check,
-              // as `splitFrames` does, or every forward reads as a mismatch.
-              // Also hold a single trailing CR across a chunk boundary before
-              // the LF arrives so CRLF split between chunks does not fail early.
+              // An ssh or pty layer can turn LF into CRLF: drop the CR before the comparison, also
+              // one at the end of a chunk whose LF has yet to arrive.
               if (end !== -1 && line.endsWith("\r")) line = line.slice(0, -1);
               const prefix = end === -1 && line.endsWith("\r") ? line.slice(0, -1) : line;
               if (!expected.startsWith(prefix) || (end !== -1 && line !== expected)) {
-                // Name the mismatch: a silent stop here left a failed start with
-                // only the caller's 502. The line is a CLI error that can quote a URL.
+                // Redacted: the line is a CLI error that can quote a URL.
                 logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, localPort: local, remotePort: port, line: redactedHead(line, 256) }, undefined, this.ts);
                 this.stop(id);
               } else if (end !== -1) {
@@ -219,8 +188,6 @@ export class PaseoTunnels {
           }
         })();
       } catch (e) {
-        // A failed forward is the caller's 502 answer, but its cause must not vanish:
-        // name the session and the error so a refused probe or spawn failure pivots here.
         logLine("warn", "paseo tunnel failed", { ...ridField(), id, ...errFields(e) }, undefined, this.ts);
         if (this.tunnels.get(id) === tunnel) this.stop(id);
       }
@@ -237,9 +204,6 @@ export class PaseoTunnels {
     if (!tunnel) return;
     this.tunnels.delete(id);
     tunnel.cancel();
-    // Cancel the stderr read first: the group kill below may not close the pipe
-    // (a grandchild in a new session can hold it), and a read left pending on it
-    // pins the stream and the tunnel closure for that grandchild's life.
     tunnel.stopStderr?.();
     if (tunnel.proc && tunnel.proc.exitCode === null) killGroup(tunnel.proc);
   }

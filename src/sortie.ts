@@ -19,13 +19,11 @@ const WARNING_CHARS = 1000;
 /** Kept stdout per call. `ls`/`schema` answers are a few KB; a larger answer is not a document this server can use. */
 const STDOUT_KEEP_BYTES = 16 * 1024 * 1024;
 /**
- * Nesting ceiling for one `sortie -o json` document. `JSON.parse` itself accepts a
- * document nested 1M deep, but `JSON.stringify` (every `Response.json` here) goes
- * recursive past roughly 30k and throws `RangeError` on the request path, so a
- * hostile or broken backend could nest a valid answer past stringification and
- * fail every request that echoes it. Real answers nest a handful of levels; 1000
- * is far above them and far below the stringify ceiling. Refused as a protocol
- * error, like a non-JSON document: one dead backend must not poison the fleet.
+ * Nesting ceiling for one `sortie -o json` document. `JSON.parse` accepts a document
+ * nested 1M deep, but `JSON.stringify` (every `Response.json` here) throws `RangeError`
+ * past roughly 30k levels, so such an answer would fail every request that echoes it.
+ * Real answers nest a handful of levels. A deeper document is refused as a protocol
+ * error, like one that is not JSON.
  */
 export const MAX_JSON_DEPTH = 1000;
 
@@ -36,9 +34,7 @@ export function jsonDepth(v: unknown): number {
   while (stack.length > 0) {
     const [value, depth] = stack.pop() as [unknown, number];
     if (depth > deepest) deepest = depth;
-    // Early exit: this node already sits at the ceiling, so the true depth is
-    // at least MAX_JSON_DEPTH + 1 (its container chain plus this level) -- the
-    // only fact callers need. Exact depth below the ceiling is measured whole.
+    // Callers only need to know that the depth is past the ceiling, not by how much.
     if (depth >= MAX_JSON_DEPTH && value !== null && typeof value === "object") return MAX_JSON_DEPTH + 1;
     if (Array.isArray(value)) for (const item of value) stack.push([item, depth + 1]);
     else if (value !== null && typeof value === "object") for (const item of Object.values(value as Record<string, unknown>)) stack.push([item, depth + 1]);
@@ -51,7 +47,7 @@ type SortieOk = { ok: true; data: unknown; warnings?: string[] };
 type SortieErr = { ok: false; kind: string; message: string; exitCode: number; stdout?: string };
 export type SortieResult = SortieOk | SortieErr;
 
-/** The slice of `Config` (`config.ts`) `sortieJSON` reads — sortie path plus the injected clocks — named structurally so this low-level spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). `clock.ts` already takes the same structural `{now?}`. */
+/** The part of `Config` that `sortieJSON` reads: the sortie path and the injected clocks. A structural type, so this module does not load `config.ts` and with it `bun:sqlite` and `nomad.ts`. */
 export type SortieConfig = { sortie: string; now?: (() => number) | undefined; timers?: CollectTimers | undefined };
 
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
@@ -71,20 +67,10 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
       // Earlier progress line beginning with "{", before the JSON error.
     }
   }
-  // The tail is remote text too: a lone surrogate there is not valid Unicode scalar
-  // text and no UTF-8 encoder can emit it, so clean it like the structured arm above
-  // (and like the stdout document in `sortieJSON`).
+  // Remote text too: clean lone surrogates as in the structured answer above.
   const tail = replaceLoneSurrogates(redactedTail(stderr, STDERR_TAIL_CHARS)).trim();
   return { ok: false, kind: "error", message: tail || `sortie exited ${exitCode}`, exitCode };
 }
-
-/**
- * Failure log for one sortie -o json call: which command, its exit code and how long it took,
- * so a spike in 5xx has a line that names the dependency. Success logs nothing: ls runs every
- * poll and a success line per poll would drown real failures. usage is the caller's fault and
- * is already answered 400 to the page, so it stays unlogged; everything else is warned once here,
- * since the HTTP layer only logs the response, never why sortie failed.
- */
 
 /** Bounded metric kind for one `sortie -o json` call: the command is the first non-flag argv element, so the metric stays named instead of folding every flagged launch to `other`. */
 function metricKind(args: string[]): string {
@@ -92,9 +78,13 @@ function metricKind(args: string[]): string {
   return cmd ?? "";
 }
 
+/**
+ * One warning per failed `sortie -o json` call: the command, its exit code and how long it took.
+ * The HTTP layer logs only the response, never why sortie failed. Success logs nothing, since `ls`
+ * runs every poll. `usage` is the caller's fault and is already answered 400 to the page.
+ */
 function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now(), ts: () => number = () => Date.now()): void {
-  // `cancelled` is a shutdown abort, not a dependency failure: logging it at warn would
-  // fill the log with a drain storm that reads as an outage. The counter still moves.
+  // `cancelled` is a shutdown abort: a warning for each would read as an outage. The counter still moves.
   if (r.ok || r.kind === "usage" || r.kind === "cancelled") return;
   const fields: Record<string, LogField> = {
     ...ridField(),
@@ -112,10 +102,8 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
   const started = now();
-  // The serving server's registry, bound by `enterRequest` (requestctx.ts): every finished call counts
-  // here, on success and failure alike, so a `ls`/`rm` outage shows in the counters even when
-  // the HTTP layer only logs the 502 it answered. Null outside a server (startup, tests). The ALS
-  // rid likewise supplies failure-log correlation, so neither is threaded through opts.
+  // The serving server's registry (requestctx.ts), null outside a server (startup, tests). Every
+  // finished call counts here, failed or not, so an outage of `ls` or `rm` shows in the counters.
   const reg = currentRegistry();
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
   const observe = (r: SortieResult, outcome: string): SortieResult => {
@@ -144,10 +132,9 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
     .finally(() => opts?.signal?.removeEventListener("abort", abort));
   const done = (r: SortieResult): SortieResult => observe(r, r.ok ? "ok" : timedOut ? "timeout" : r.kind);
   if (timedOut) {
-    // A deadline kill, named for the counter: kind "error" would fold to the generic outcome
-    // and a timeout storm would read as ordinary failures.
-    // Command name only, never the joined argv: a launch argv carries operator-supplied
-    // values (message, env, paths) that this message rides to the page and the log tail.
+    // Counted as `timeout`: as `error`, a run of timeouts would read as ordinary failures.
+    // The message names the command only, never the joined argv: a launch argv carries
+    // operator-supplied values (message, env, paths), and this text reaches the page and the log.
     return observe({ ok: false, kind: "error", message: `sortie ${args[0] ?? ""} timed out after ${timeoutMs} ms`, exitCode: -1 }, "timeout");
   }
   if (exitCode !== 0) {
@@ -155,11 +142,10 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
     return stdout ? done({ ...err, stdout }) : done(err);
   }
   try {
-    // JSON text can carry a lone surrogate: it is not valid Unicode scalar text and no
-    // UTF-8 encoder can emit it, so it would become U+FFFD (or invalid bytes) on the wire.
-    // Clean at ingestion, the one boundary every sortie answer crosses. The raw-text scan
-    // (`mayHoldLoneEscape`) keeps the clean path at parse cost alone (~4x on a 512-item
-    // `ls` document); a hit still rebuilds the parsed tree.
+    // JSON text can carry a lone surrogate, which no UTF-8 encoder can emit: it would become
+    // U+FFFD or invalid bytes on the wire. Every sortie answer passes here, so clean it here.
+    // Cleaning rebuilds the parsed tree (~4x the parse cost on a 512-item `ls` document), so
+    // `mayHoldLoneEscape` scans the raw text first.
     const data = JSON.parse(stdout) as unknown;
     if (jsonDepth(data) > MAX_JSON_DEPTH) {
       return done({ ok: false, kind: "protocol", message: `sortie printed a document nested past ${MAX_JSON_DEPTH} levels`, exitCode });
@@ -167,10 +153,8 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
     const warnings = stderr.split(/\r?\n/).filter((l) => l.startsWith(WARNING_PREFIX)).map((l) => redactedHead(l.slice(WARNING_PREFIX.length), WARNING_CHARS));
     return done({ ok: true, data: mayHoldLoneEscape(stdout) ? cleanLoneSurrogates(data) : data, ...(warnings.length ? { warnings } : {}) });
   } catch (e) {
-    // Name the parse cause beside the preview: two different corruptions (truncated
-    // mid-string, trailing garbage) otherwise read identically from the preview
-    // alone, and `logSortieFailure` logs only this message — the SyntaxError's
-    // position/reason would be discarded exactly where the operator needs it.
+    // Name the parse error beside the preview: a document cut mid-string and one with trailing
+    // garbage look the same in the preview, and `logSortieFailure` logs only this message.
     return done({ ok: false, kind: "protocol", message: `sortie printed no JSON document (${e instanceof Error ? e.message : String(e)}): ${stdout ? redactedHead(stdout, PROTOCOL_PREVIEW_CHARS) : "(empty output)"}`, exitCode });
   }
 }
@@ -194,11 +178,9 @@ type SchemaDoc = { version?: unknown; commands?: SchemaCommand[] };
 
 /**
  * Whether raw JSON text may hold a lone-surrogate escape (`\ud800` without its low partner,
- * or a stray `\udc00`-`\udfff`). Lone halves can only enter parsed strings through such
- * escapes, so a text with none provably parses clean and skips the tree rebuild. The scan
- * may false-positive (an escaped backslash before `u`, for example, `\\ud800` in the text): the
- * caller then rebuilds and `replaceLoneSurrogates` leaves the clean strings untouched, so
- * the result is identical either way — only the walk is paid.
+ * or a stray `\udc00`-`\udfff`). Lone halves enter parsed strings only through such escapes,
+ * so a text without one needs no cleaning. An escaped backslash before `u` (`\\ud800` in the
+ * text) is a false hit: it costs a tree rebuild that changes nothing.
  */
 function mayHoldLoneEscape(text: string): boolean {
   let i = text.indexOf("\\u");
@@ -233,27 +215,19 @@ function hex4At(text: string, pos: number): number | null {
   return cp;
 }
 
-/**
- * Replace lone surrogates in every string in a parsed JSON value (keys and values,
- * recursively), via the iterative `mapJsonStrings` (`src/redact.ts`) so a byte-capped
- * but deeply nested answer cannot overflow the stack. `Object.fromEntries` underneath
- * defines each key as an own property: a `__proto__` key stays data instead of
- * mutating the result's prototype and vanishing from the wire. Keys take the
- * lone-surrogate clean only; the `redactDeep` composed around the doctor path in the
- * server redacts keys as well.
- */
+/** Replace lone surrogates in every key and string value of a parsed JSON value. `mapJsonStrings` (`src/redact.ts`) is iterative, so a deeply nested answer cannot overflow the stack, and it keeps a `__proto__` key as data. */
 export function cleanLoneSurrogates(v: unknown): unknown {
   return mapJsonStrings(v, replaceLoneSurrogates, replaceLoneSurrogates);
 }
 
-/** `cleanLoneSurrogates` plus credential redaction, for a `sortie doctor` report: its check messages are remote text like every other displayed tail, so a credential-shaped value there is masked the same way (the `r.ok` report included: both take this path). */
+/** `cleanLoneSurrogates` plus credential redaction of the values, for a `sortie doctor` report: its check messages are remote text. Keys get the surrogate clean only; the `redactDeep` around this call in the server redacts them. */
 export function cleanDoctorReport(v: unknown): unknown {
   return mapJsonStrings(v, (s) => redact(replaceLoneSurrogates(s)), replaceLoneSurrogates);
 }
 
 export function cleanLaunchResult(r: SortieResult): SortieResult {
   if (r.ok) return r;
-  // Spawn failures name the configured binary path (`cannot run <path>: …`): collapse to the bare form like `fromSortie` (`src/server.ts`) and the `launchCopy` catch (`src/copies.ts`), so `/api/launch` and provisioning views never carry the local install path.
+  // A spawn failure names the configured binary path (`cannot run <path>: …`). `/api/launch` and the provisioning views must not carry it, so shorten it as `fromSortie` (`src/server.ts`) and `launchCopy` (`src/copies.ts`) do.
   const message = r.kind === "spawn" && r.message.startsWith("cannot run ") ? "cannot run sortie" : r.message;
   return { ...r, message: redact(message) };
 }
@@ -284,19 +258,12 @@ function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
   // check below), never a TypeError from calling `.find` on a string/object.
   const found = doc.commands.find((c) => c?.name === command);
   const values = (Array.isArray(found?.args) ? found.args.find((a) => a?.name === name) : undefined)?.enum;
-  // An empty enum, or a blank member launch validation reads as absent, is no enum for launch:
-  // the form would offer no (or a silently defaulted) profile/backend. Whitespace-only counts
-  // as blank here: launch validation keeps `" "` as a present profile/backend, so a schema
-  // offering it would launch `--backend= ` / a `" "` positional instead of defaulting.
-  // The same launchability rule covers the rest of `text()` (`src/launch.ts`):
-  // a member carrying an invisible character or past its 4096-grapheme ceiling reads
-  // as a name no launch can ever submit, so the form would offer an option that
-  // always answers 400; and a space-padded member is a distinct identity from its
-  // trimmed twin, so the padded spelling and the plain one would both launch
-  // (`--backend= bench` beside `--backend=bench`) as if they were two backends.
-  // A member that collides with an earlier one after the NFC fold launch identity
-  // uses is the same profile/backend twice: the fold resolves every spelling to
-  // the first, so the second option could never name a different machine kind.
+  // Every member must be a name a launch can use, or the form would offer a broken option:
+  // - An empty member reads as absent in `text()` (`src/launch.ts`), so the launch would silently
+  //   take the default. `" "` reads as present there and would launch `--backend= `.
+  // - An invisible character, or more than the 4096 graphemes `text()` admits, always answers 400.
+  // - A space-padded member would launch as a second backend (`--backend= bench` beside `--backend=bench`).
+  // - Members equal after NFC are one name twice: a launch resolves every spelling to the first.
   if (!Array.isArray(values) || values.length === 0) {
     throw new Error(`sortie schema: ${command} has no ${name} enum`);
   }

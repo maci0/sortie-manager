@@ -18,29 +18,20 @@ const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const SCRAPE_TIMEOUT_S = 5;
 
 /**
- * Use the last OTEL_EXPORTER_PROMETHEUS_PORT in ~/.sortie/<id>/env (exported to gauntlet)
- * or the default. POSIX sh (the machines' login shell may be dash, on a musl
- * image bash may be absent): no pipefail, no pipe into `head` — curl's own exit
- * is the script's, and `--max-filesize` rejects an oversized transfer whole
- * instead of truncating it into a silently partial page. BusyBox/musl images
- * often ship wget without curl, so fall back to it (capability probe, not an
- * OS check): wget has no size cap, so its leg fetches once to a temp file and
- * fails closed past the cap (and on wget's own failure) instead of truncating
- * into a silently partial page. The temp file names a template first: BSD
- * `mktemp` requires one (bare `mktemp` is a GNUism) and BusyBox accepts the
- * same `XXXXXXXX` form, so the templated call serves both — and where a
- * BusyBox `mktemp` rejects the template outright, the bare call the
- * templated form just failed on is still that host's one spelling, landed
- * only after the templated refusal. The wget temp cleanup traps `0`, not `EXIT`:
- * POSIX names the exit trap `0` and dash/BusyBox-sh ignore `EXIT`, leaking
- * the temp file on every scrape there (verified under dash). A CRLF env
- * file (written on Windows or a CRLF checkout) leaves a trailing CR on
- * the port value: `[[:blank:]]` does not match CR in POSIX/BSD sed
- * character classes, so the value would fall to the default port —
- * strip a trailing CR explicitly before the blank strip. A proxy set for the
- * login is skipped: it cannot reach this loopback. On a server with several
- * sessions the first gauntlet holds the port and the others run without a
- * page: a page whose run belongs to another session fails the scrape. So does a
+ * Scrape the port that the last OTEL_EXPORTER_PROMETHEUS_PORT in ~/.sortie/<id>/env sets
+ * (exported to gauntlet), else the default. An env file with CRLF endings leaves a CR on the
+ * value, which `[[:blank:]]` does not match, so it is stripped on its own. A proxy set for the
+ * login is skipped: it cannot reach this loopback.
+ *
+ * A page is whole or the scrape fails, never cut short. curl's `--max-filesize` refuses an
+ * oversized transfer, and its exit status is the script's: no pipe into `head`, since POSIX sh
+ * has no pipefail. BusyBox images often ship wget without curl. wget has no size cap, so its
+ * leg writes to a temp file and checks the size. `mktemp` gets a template first, which BSD
+ * needs, and is called bare where that is refused. The cleanup traps `0`, which every POSIX
+ * sh takes.
+ *
+ * On a server with several sessions the first gauntlet holds the port and the others run
+ * without a page: a page whose run belongs to another session fails the scrape. So does a
  * port that only another user listens on; root may hold it for a container.
  */
 export function scrapeScript(id: string): string {
@@ -69,30 +60,24 @@ const VALUE = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/
 const inRange = (value: string): boolean => Number.isFinite(Number(value)) || value.endsWith("Inf") || value === "NaN";
 /** `s`: a line terminator inside the text would stop `.*` short of `$`, and the spaces before it would be tried at every split (REDoS). */
 const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/s;
-/** A NAME starting at `pos` when the line opens with one; see fastSeries. Same language as SAMPLE's name (`[a-zA-Z_:][a-zA-Z0-9_:]*`: a colon is valid inside a name). */
+/** SAMPLE's metric name at `pos`; see fastSeries. */
 const NAME_AT = /[a-zA-Z_:][a-zA-Z0-9_:]*/y;
 /** A label name at `pos`; see fastSeries. */
 const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
 /**
- * Label values needing the full parseSample path (unescape+escapeLabel), not the verbatim scan.
- * A credential-shaped value (`--api-key=x`) also needs it: verbatim would leak past redact.
- * `\r` and NUL need it too: escapeLabel renders CR as the text `\r` and folds a literal NUL to `\`
- * (the unescape placeholder), so copying them verbatim would emit raw control bytes the
- * slow path never emits. So does ESC: redact drops escape sequences, which can also split a
- * credential word. The `-u` hint subsumes the attached `-uuser:pass` spelling.
+ * Label values that fastSeries must not copy as they are but leave to parseSample and escapeLabel:
+ * escapes, text that NFC can change, and anything that may be a credential (`--api-key=x`), which
+ * would pass redact by. CR and NUL would go out as raw control bytes. ESC starts an escape sequence,
+ * which redact drops and which can split a credential word. `-u` also covers `-uuser:pass`.
  */
 // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
 const NEEDS_REESCAPE = /\\|\r|\x00|\x1b|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA/iu;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
 const VALUE_AT = new RegExp(`([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|[+-]?Inf|NaN)([ \\t]+-?\\d+)?${EXEMPLAR}$`, "y");
-/** Prometheus sample timestamps are epoch milliseconds. A modern seconds-range
- * value (2001-09-09 to 2100 in seconds) would read as 1970 and be dropped as
- * ancient; a negative or far-future stamp is a skewed remote clock that must
- * not masquerade as fresh. Normalize only the unambiguous seconds and
- * microseconds windows to ms (a seconds-range value's ms form is >= 1e12, so a
- * re-parse never multiplies twice; a µs reading of the same instant sits past
- * the 2100 ms ceiling and would be dropped as far-future); drop the rest. A
- * nanosecond reading exceeds the safe-integer guard and drops with it. */
+/** Prometheus sample timestamps are epoch milliseconds. A stamp in seconds (2001-09-09
+ * to 2100) would read as 1970, and one in microseconds as far in the future: both are
+ * converted to ms. A negative stamp, or any other in the far future (nanoseconds
+ * included), is dropped, and the sample goes without one. */
 const TS_MAX_MS = 4102444800000; // 2100-01-01 in epoch ms
 const TS_MAX_S = TS_MAX_MS / 1000; // the same ceiling in epoch seconds: the seconds window's bound
 const TS_MS_MIN = 1000000000000; // smallest ms form of a seconds-window instant (2001-09-09): below it a value cannot be told from seconds past 2100
@@ -100,9 +85,7 @@ function promTs(ts: string): string {
   if (!ts) return "";
   const n = Number(ts.trim());
   if (!Number.isSafeInteger(n) || n < 0) return "";
-  // The (TS_MAX_S, TS_MS_MIN) gap is the ambiguous window: seconds past 2100 and
-  // milliseconds before 2001-09-09 share it, so neither reading is provable and
-  // the stamp drops (kept, it rendered seconds-2101 as a 1970 ms instant).
+  // Seconds past 2100 and milliseconds before 2001-09-09 share this range: drop the stamp.
   if (n > TS_MAX_S && n < TS_MS_MIN) return "";
   const ms = n >= 1e9 && n <= TS_MAX_S ? n * 1000
     : n > TS_MAX_MS && n <= TS_MAX_MS * 1000 ? Math.round(n / 1000)
@@ -111,16 +94,11 @@ function promTs(ts: string): string {
 }
 
 /**
- * Fast path for the overwhelmingly common sample: plain-ASCII label values with no
- * escapes or combining marks, so unescapeLabel+escapeLabel is the identity on every
- * value and the series string can be built by scanning the line in place. Returns the
- * rendered series prefix (name and braces) plus value/timestamp, or null to fall back
- * to parseSample. The accepted language is SAMPLE's; a repeated label name or a
- * malformed tail returns null (the slow path decides).
- */
-/**
- * `extraPrefix` is the pre-joined injected-label prefix (`machine="…",` …) or "" — joined
- * once per `addPage` instead of re-spreading and re-joining per sample line.
+ * Fast path for nearly every sample: label values that unescapeLabel and escapeLabel would not
+ * change (see NEEDS_REESCAPE), so the series string is built by scanning the line in place.
+ * Returns the rendered series (name and braces) with value and timestamp, or null to leave the
+ * line to parseSample. It accepts what SAMPLE accepts, less a repeated label name.
+ * `extraPrefix` is the injected labels, joined (`machine="…",`), or "".
  */
 function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<string>): { series: string; value: string; ts: string } | null {
   NAME_AT.lastIndex = 0;
@@ -132,8 +110,6 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
   if (line[pos] === "{") {
     pos++;
     const seen = new Set<string>();
-    // Rendered names seen, for the rename-collision check below: `own.some(startsWith)`
-    // rescanned every rendered label per label (O(labels^2) string scans per sample).
     let renderedSeen: Set<string> | undefined;
     for (;;) {
       skipSep();
@@ -153,12 +129,10 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
       const val = line.slice(valStart, valEnd);
       if (seen.has(key) || key === "__name__" || NEEDS_REESCAPE.test(val) || isCredentialLabel(key)) return null;
       seen.add(key);
-      // A page carrying both `machine` and its rename target `exported_machine` would render
-      // the label twice, which Prometheus rejects (voiding the scrape): fall back so the slow
-      // path drops the sample, like a repeated label name. `seen` holds raw names, so test
-      // the rendered one (either order collides). Only a rename (`exported_` prefix) can
-      // collide with a later raw name or vice versa, so the rendered-name set is built
-      // lazily on the first rename; with no conflict no collision is possible.
+      // A sample with both `machine` and its rename target `exported_machine` would render the
+      // label twice, and Prometheus then refuses the page: leave it to the slow path, which drops
+      // it. `seen` holds raw names, so the rendered names have their own set. Only a rename can
+      // collide, so the set is built at the first one.
       if (conflict.has(key)) {
         renderedSeen ??= new Set(own.map((o) => o.slice(0, o.indexOf("="))));
         const rendered = `exported_${key}`;
@@ -184,8 +158,7 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
   VALUE_AT.lastIndex = pos;
   const [, value, ts = ""] = VALUE_AT.exec(line) ?? [];
   if (value === undefined || !inRange(value)) return null;
-  // The slow path always renders braces (`x{...}`), even with no labels at all.
-  // The prefix carries its own trailing comma, so it joins only when own labels follow.
+  // Braces even with no labels at all, as the slow path renders them.
   const series = `${name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraPrefix.replace(/,$/, "")}}`;
   return { series, value, ts: promTs(ts) };
 }
@@ -216,38 +189,25 @@ export type Page = Map<string, Family>;
 
 const escapeLabel = (v: string) => escLabel(replaceLoneSurrogates(redact(v).normalize("NFC")));
 
-// Label names that carry a credential value by definition (underscore-delimited parts, so a
-// benign enum label like gauntlet_token_type survives): the value alone shows redact() no
-// credential shape (`hunter2` reads as plain text), so a fleet page would ship it verbatim
-// unless the name+value pair is redacted together. The part list mirrors redact's own
-// credential words (plus authorization).
+// A label whose name has one of these as an underscore-delimited part holds a credential. Its value
+// alone (`hunter2`) shows redact() nothing. `api_key` counts only as the whole name: the split cuts it.
 const CREDENTIAL_LABEL_PART = /^(?:token|secret|password|passwd|credential|authorization|api[-_]?key)$/i;
-// gauntlet_token_type is a benign enum (output|thinking), not a credential carrier: a
-// *_type label classifies its value, so it is exempt even when a part matches above.
+// A `*_type` label classifies its value: gauntlet_token_type is `output` or `thinking`.
 const isCredentialLabel = (name: string): boolean =>
   !/type$/i.test(name) && (CREDENTIAL_LABEL_PART.test(name) || name.split("_").some((part) => CREDENTIAL_LABEL_PART.test(part)));
 
-// escapeLabel for one own-page label: a credential-named label's value is redacted as the
-// name="value" pair redact's JSON/colon shapes recognize, keeping name and quotes.
+// escapeLabel for a label of the page itself.
 const escapeOwnLabel = (name: string, rawValue: string): string => {
   const clean = replaceLoneSurrogates(unescapeLabel(rawValue)).normalize("NFC");
-  // A credential-named label carries its value as a credential by definition, whatever the
-  // value reads as: replace it whole. (Redacting the name+value pair would keep a quoted or
-  // spaced value's tail past redact's \S+ run; stripping to "[redacted]" loses nothing
-  // a credential label legitimately publishes.)
+  // Replaced whole: redacting `name="value"` as text would keep the part after a space or quote.
   const value = isCredentialLabel(name) ? "[redacted]" : clean;
   return escapeLabel(value);
 };
 
-/** Undo exposition escaping so a value can fold to NFC as text: normalizing the escaped form would
- * compose an escape letter with a following combining mark, changing the value. A NUL placeholder
- * stands in for an escaped backslash while the other escapes resolve; a literal NUL in the source
- * value is indistinguishable from it, so it reads back as a backslash (exposition cannot carry a
- * literal NUL in a label value anyway: parseSample's label pattern accepts it, but no writer emits one). */
+/** Undo exposition escaping before the NFC fold: normalizing the escaped form would compose an escape
+ * letter with a following combining mark and change the value. NUL stands in for an escaped backslash
+ * while the other escapes resolve, so a literal NUL reads back as a backslash; no writer emits one. */
 const unescapeLabel = (v: string): string => {
-  // Plain values (no escape, no literal NUL) are their own unescape: skip the
-  // five replaceAll scans. A literal NUL still takes the full path, where it
-  // reads back as a backslash like the placeholder does.
   if (!v.includes("\\") && !v.includes("\u0000")) return v;
   return v
     .replaceAll("\\\\", "\u0000")
@@ -263,14 +223,11 @@ const unescapeLabel = (v: string): string => {
  * handling so one machine cannot invalidate the page.
  */
 export function addPage(into: Page, text: string, labels: Record<string, string>, skipPrefix?: string): void {
-  // Name order, not caller key order: the same label set spelled in any order
-  // renders byte-identically, and the fast/slow paths share one ordering.
+  // Name order: the page must not depend on the caller's key order.
   const extra = Object.entries(labels).sort(([a], [b]) => codepoint(a, b)).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
-  // Pre-joined fast-path prefix (empty when no injected labels): `fastSeries` splices
-  // this in per sample instead of re-spreading `extra` and re-joining every line.
   const extraPrefix = extra.length ? `${extra.join(",")},` : "";
   const conflict = new Set(Object.keys(labels));
-  // A tail without "\n" is a torn last line and is dropped, as split+pop did.
+  // A tail without "\n" is a torn last line and is dropped.
   let current = "";
   const fam = (name: string) => {
     let f = into.get(name);
@@ -281,8 +238,6 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     return f;
   };
   for (let pos = 0, nl = text.indexOf("\n"); nl >= 0; pos = nl + 1, nl = text.indexOf("\n", pos)) {
-    // A CRLF page (a writer on Windows, or a proxy that rewrites endings) leaves "\r" at the
-    // line end: strip one trailing CR so the TYPE/sample grammars see the same line LF produced.
     const rawLine = text.slice(pos, nl);
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     if (line[0] === "#") {
@@ -294,13 +249,9 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
           continue;
         }
         const f = fam(name);
-        // HELP text folds to NFC like label values (escapeLabel): two machines spelling the
-        // same help NFD/NFC would otherwise render whichever spelling scraped first, making
-        // the merged page order-dependent for text that does not disagree.
-        // HELP/TYPE keep the lexicographically smallest spelling, never the first scraped:
-        // machines disagreeing on a family's help or type must still render one canonical
-        // page — scrape/`ls` completion order is scheduling, not data, so first-wins made
-        // one seed replay two different fleet pages for the same sample set.
+        // Machines can disagree on a family's HELP or TYPE. The smallest spelling wins, not the
+        // first scraped, so the page does not depend on the order the scrapes finished in. HELP
+        // folds to NFC first, as label values do.
         if (kind === "HELP") {
           const help = replaceLoneSurrogates(rest).normalize("NFC");
           if (f.help === undefined || help < f.help) f.help = help;
@@ -328,22 +279,16 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     if (!s || !inRange(s.value)) continue;
     const owner = current && (s.name === current || FAMILY_SUFFIXES.some((x) => s.name === current + x)) ? current : s.name;
     if (skipPrefix && (s.name.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
-    // Own label values fold to NFC like the injected ones (escapeLabel): gauntlet pages are
-    // UTF-8 text a writer may spell NFD, and Prometheus keys series by exact label bytes, so
-    // one agent name in two spellings would otherwise stay two series for one identity. The
-    // fold goes through unescape/escapeLabel: normalizing the still-escaped bytes would
-    // compose an escape letter with a following combining mark and change the value.
+    // Label values fold to NFC: Prometheus keys series by exact label bytes, so one agent name
+    // spelled NFC and NFD would be two series.
     const own = s.labels.map(([k, v]) => `${Object.hasOwn(labels, k) ? `exported_${k}` : k}="${escapeOwnLabel(k, v)}"`);
-    // Renaming a clashing label can collide with one the page already carries (`machine` next
-    // to `exported_machine`): the rendered label would repeat, which Prometheus rejects
-    // outright, so drop the sample like a repeated series instead of voiding the fleet page.
+    // A renamed label can collide with one the sample already carries (`machine` next to
+    // `exported_machine`). Prometheus refuses a page with a repeated label: drop the sample.
     const ownNames = new Set(s.labels.map(([k]) => (Object.hasOwn(labels, k) ? `exported_${k}` : k)));
     if (ownNames.size !== own.length) continue;
     const f = fam(owner);
-    // One sample per series: a repeated name+labelset in the merged page is a duplicate
-    // series, which Prometheus rejects outright — one broken page must not void the fleet
-    // page (the same reason above keeps the smallest HELP/TYPE spelling). The series identity is the
-    // rendered name and labelset, value and timestamp aside.
+    // One sample per series, that is per rendered name and labels: Prometheus refuses a page
+    // with a duplicate.
     const series = `${s.name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraPrefix.replace(/,$/, "")}}`;
     f.seen ??= new Set();
     if (f.seen.has(series)) continue;
@@ -423,11 +368,8 @@ function sampleOrder({ type = "", samples }: Family): string[] {
   return keyed.sort((a, b) => codepoint(a.rest, b.rest) || a.at - b.at || codepoint(a.s, b.s)).map((x) => x.s);
 }
 
-/** Renders a merged page in exposition format 0.0.4. Families and samples are sorted so the
- *  bytes are a pure function of the merged sample set: `addPage` insertion order follows the
- *  fleet's scrape/`ls` order, but HELP/TYPE keep the smallest spelling seen (see addPage), so
- *  a replay with the same inputs in a different order renders byte-identically even when
- *  machines disagree on HELP text or TYPE for one family. */
+/** Renders a merged page in exposition format 0.0.4. Families and samples are sorted, so the
+ *  same samples give the same bytes whatever order their pages were added in. */
 export function render(page: Page): string {
   const out: string[] = [];
   for (const [name, f] of families(page)) {
@@ -442,20 +384,12 @@ export function render(page: Page): string {
 }
 
 /** Sum of a counter's samples on one machine's page whose labels include every `where` pair; null when it has none.
- *  Page values compare unescaped and NFC-folded, like addPage's label fold: a writer spelling
- *  a value NFD (or escaping it) is the same identity as the NFC `where` spelling. Both sides
- *  also drop lone surrogates (`replaceLoneSurrogates`, addPage's fold): a page decoded from
- *  UTF-8 carries U+FFFD where invalid bytes stood, so an uncleaned lone-surrogate `where`
- *  value could never match the page it names. */
+ *  Both sides compare as addPage folds them: unescaped, in NFC, and with U+FFFD for a lone surrogate,
+ *  which is what a page decoded from UTF-8 has in its place. */
 export function counterSum(text: string, name: string, where: Record<string, string>): number | null {
   let sum: number | null = null;
-  // Fold the `where` values once: the per-candidate test below used to re-fold
-  // every `where` value for every matching label of every candidate line.
   const pairs = Object.entries(where).map((pair): [string, string] => [pair[0], replaceLoneSurrogates(pair[1]).normalize("NFC")]);
-  // One forward pass, line by line: a per-candidate needle search rescans the page from every
-  // candidate (two indexOf calls each), so a page dense in this counter costs O(candidates x page).
-  // parseSample on a line only starts when the line opens with the name followed by `{` or space,
-  // which also keeps a longer name ending in `name` from matching.
+  // One forward pass. Only a line that opens with the name and then `{` or a space is parsed.
   const n = name.length;
   for (let pos = 0; pos < text.length; ) {
     const nl = text.indexOf("\n", pos);
@@ -515,8 +449,7 @@ export function addReading(r: Reading[], at: number, tokens: number | null, keep
   if (tokens === null || !Number.isFinite(at) || !Number.isFinite(tokens) || tokens < 0) return [];
   if ((r.at(-1)?.at ?? -Infinity) > at) return r;
   if (!Number.isFinite(keepMs) || keepMs <= 0) return [{ at, tokens }];
-  // A scrape stamped at the last reading's instant replaces it: keeping both leaves
-  // two readings at one `at`, so `ratePerS` picks the later duplicate as its start
-  // and silently drops the tokens gained before it.
+  // A scrape stamped at the last reading's instant replaces it: with two readings at one `at`,
+  // `ratePerS` would start from the later one and lose the tokens gained before it.
   return [...r.filter((x) => Number.isFinite(x.at) && Number.isFinite(x.tokens) && at - x.at < keepMs && x.at !== at), { at, tokens }];
 }

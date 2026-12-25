@@ -14,7 +14,7 @@ export function releaseReader(reader: { releaseLock(): void }): void {
   try { reader.releaseLock(); } catch { /* already released */ }
 }
 
-/** Cancel `reader` and release its lock once the cancel settles, success or rejection alike, so a failed cancel cannot pin the stream locked for its life. A rejection is an already-ended stream (the normal teardown case): a still-current reader's genuine failure still surfaces through its read loop's catch, so this stays silent unless the caller passes `onError` to name it. */
+/** Cancel `reader` and release its lock once the cancel settles, so a failed cancel cannot keep the stream locked for its life. A rejection means the stream had already ended, the usual case in a teardown, and a current reader's real failure surfaces in its read loop: so it stays silent unless the caller passes `onError`. */
 export function cancelReader(reader: { cancel(): Promise<unknown>; releaseLock(): void }, onError?: (e: unknown) => void): void {
   try {
     void Promise.resolve(reader.cancel()).then(
@@ -25,8 +25,7 @@ export function cancelReader(reader: { cancel(): Promise<unknown>; releaseLock()
       },
     );
   } catch (e) {
-    // A synchronous throw (a locked-then-closed reader) is the same already-ended
-    // fact as a rejection: free the lock here instead of stranding it.
+    // A synchronous throw (a locked, then closed reader) means the same as a rejection.
     onError?.(e);
     releaseReader(reader);
   }
@@ -52,9 +51,8 @@ export function killGroup(proc: { pid: number; kill(signal?: "SIGKILL" | "SIGTER
   try {
     process.kill(-proc.pid, signal);
   } catch {
-    // The group is already gone (the common case once the child has exited):
-    // killing the lone child then is a no-op error Bun may still raise,
-    // and a timer firing after exit must not crash the server.
+    // The group is already gone, usually because the child has exited. Bun may still
+    // raise on killing the child, and a timer firing after exit must not crash the server.
     try {
       proc.kill(signal);
     } catch {
@@ -66,13 +64,10 @@ export function killGroup(proc: { pid: number; kill(signal?: "SIGKILL" | "SIGTER
 /** How long to wait for a pipe to close after its child exited, before the collect settles without it. */
 const PIPE_GRACE_MS = 1_000;
 
-/* Timer seam (`CollectTimers`/`REAL_TIMERS`/`MAX_TIMER_MS`/`everyMs`) lives in `src/timers.ts`, so non-spawn modules never import this Bun-subprocess module for a deadline type. */
 /**
- * Length of the prefix of `chunk[0..take)` that ends on a complete UTF-8 sequence, so the
- * cap never manufactures a U+FFFD: a sequence cut by the cap is dropped whole, like the
- * output past it. Only an incomplete tail is held back (at most 3 bytes); invalid bytes
- * decode to U+FFFD through the streaming decoder. Scans back over continuation
- * bytes to the lead byte and checks its expected length.
+ * Length of the prefix of `chunk[0..take)` that ends on a complete UTF-8 sequence. A sequence
+ * cut by the cap is dropped whole (at most 3 bytes), like the output past it, instead of
+ * decoding to a U+FFFD the child never wrote. Invalid bytes stay and decode to U+FFFD.
  */
 function completePrefixLen(chunk: Uint8Array, take: number): number {
   const end = take;
@@ -98,30 +93,26 @@ function completePrefixLen(chunk: Uint8Array, take: number): number {
  * Both streams are read concurrently and capped at `maxBytes` each: output past the
  * cap is dropped, never buffered, so a child cannot grow the server's memory.
  *
- * After child exit, a grandchild (ssh under `sortie ssh`) can hold pipes open until it
- * exits. Collect through a short grace period, then kill the detached child’s process group
- * to close pipes and settle with all bytes read. `timeoutMs` bounds the whole run. At
- * deadline kill the group and settle on child exit or the same grace limit. Check `timedOut`
- * to identify deadline kills regardless of exit code (`-1` or 137 from the kill).
+ * After the child exits, a grandchild (ssh under `sortie ssh`) can hold the pipes open.
+ * Reading goes on for a short grace period; then the child's process group is killed to
+ * close them, and the call settles with all bytes read. `timeoutMs` bounds the whole run:
+ * at the deadline the group is killed, and the call settles on the child's exit or the same
+ * grace limit. `timedOut` identifies a deadline kill, whose exit code may be `-1` or 137.
  */
 export async function collectOutput(
   proc: Pick<Subprocess<"ignore", "pipe", "pipe">, "pid" | "kill" | "stdout" | "stderr" | "exited" | "exitCode">,
   opts: { timeoutMs?: number; maxBytes: number; timers?: CollectTimers },
 ): Promise<{ out: string; err: string; code: number; timedOut: boolean }> {
   const timersImpl = opts.timers ?? REAL_TIMERS;
-  // Each reader owns its kept text, so a grace-expiry settle can return what was
-  // read instead of discarding it when a grandchild keeps a pipe open past the kill.
-  // Readers are tracked so a grace-settle can cancel them: a reader left pending
-  // on a pipe a detached grandchild still holds pins its stream (and the kept
-  // text) for the grandchild's lifetime.
+  // Each reader owns its kept text, so the call can return what was read when a detached
+  // grandchild keeps a pipe open past the kill. Such a reader is still pending then: it is
+  // cancelled at the end, or it would hold its stream and text for the grandchild's lifetime.
   const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
   const makeReader = (stream: ReadableStream<Uint8Array> | null, cap: number) => {
     const state = { text: "", kept: 0 };
     const decoder = new TextDecoder("utf-8"); // explicit: sortie/ssh output is UTF-8; invalid bytes become U+FFFD
-    // Kept bytes (at most `cap`) so the cap cut can later be judged on the whole
-    // kept prefix: the streaming decoder's held-back bytes span chunk boundaries,
-    // so judging only the chunk that reaches the cap manufactures U+FFFDs for a
-    // sequence split across chunks. The buffer is bounded by the same cap as the text.
+    // Raw bytes, at most `cap`, for the cut at the cap: a sequence can span chunks, and
+    // cutting only the chunk that reaches the cap would turn such a sequence into U+FFFD.
     const keptChunks: Uint8Array[] = [];
     const run = async (): Promise<void> => {
       if (!stream) return;
@@ -136,10 +127,8 @@ export async function collectOutput(
             const hitsCap = state.kept + take >= cap;
             keptChunks.push(value.subarray(0, take));
             if (hitsCap) {
-              // Decode only to the last complete UTF-8 sequence in the kept prefix so a
-              // cut sequence is dropped whole instead of flushing as a manufactured U+FFFD.
-              // Re-decode the buffered kept bytes from scratch: the live streaming decoder
-              // holds a split sequence's prefix and would flush it as one U+FFFD at the cap.
+              // Decode the kept bytes again from the start: the streaming decoder may hold
+              // the first bytes of a sequence the cap cuts, and would flush them as U+FFFD.
               const joined = new Uint8Array(Bun.concatArrayBuffers(keptChunks));
               const n = completePrefixLen(joined, joined.byteLength);
               state.text = new TextDecoder("utf-8").decode(joined.subarray(0, n));
@@ -178,13 +167,11 @@ export async function collectOutput(
 
   let timedOut = false;
   const timers: ReturnType<typeof setTimeout>[] = [];
-  // Arm in `MAX_TIMER_MS` chunks: one timer past signed 32-bit ms is clamped by the runtime
-  // to 1 ms, timing out a healthy child at once (a 3e9 ms deadline fired before `echo`).
+  // Arm in `MAX_TIMER_MS` chunks: the runtime clamps a longer timer to 1 ms, which times out
+  // a healthy child at once (a 3e9 ms deadline fired before `echo`).
   const later = (ms: number, fn: () => void): void => {
-    // A non-finite, negative or fractional wait names no deadline: NaN/negative arm
-    // a 1 ms timer that times out a healthy child at once (the runtime clamp this
-    // chunking exists to avoid). Floor a finite wait to whole ms, refuse the rest
-    // by never arming (the child then settles on exit/pipes, as a deadline-less call).
+    // A non-finite or negative wait gets the same 1 ms clamp. It names no deadline, so none
+    // is armed and the child settles on its exit and pipes.
     if (!Number.isFinite(ms) || ms < 0) return;
     const arm = (left: number) => timers.push(timersImpl.setTimeout(left > MAX_TIMER_MS ? () => arm(left - MAX_TIMER_MS) : fn, Math.min(Math.floor(left), MAX_TIMER_MS)));
     arm(ms);
@@ -212,11 +199,9 @@ export async function collectOutput(
       settleOnGrace();
     });
   }
-  // `exited` is a promise a child runtime can reject (a wait failure); treat its
-  // rejection like its resolution — the settle below reads `exitCode` (null → -1)
-  // — instead of letting it reject `collectOutput`, whose callers (`sortieJSON`,
-  // `sshProbe`) document a never-throw result contract and would lose the kept
-  // pipe output to an unhandled rejection.
+  // `exited` can reject (a wait failure). Treat that as an exit, with `exitCode` null read
+  // as -1 below: the callers (`sortieJSON`, `sshProbe`) promise never to throw, and a
+  // rejection would lose the output already read.
   const exitedSettled: Promise<null> = proc.exited.then(() => null, () => null);
   void exitedSettled.then(() => {
     exited = true;
@@ -244,9 +229,8 @@ const STDERR_RAW = STDERR_KEEP + REDACT_MARGIN + 1;
  * a caller given the cut text could not tell a value whose name the cut dropped. Until the stream
  * has ended, the word still being read is left out, as it may be the start of a value not yet
  * recognizable. `onError` fires only while the stream is still current (`isCurrent`), so a
- * teardown read failure stays silent. Cancelling matters: a plain `for await` would stay
- * pending on a grandchild holding the stderr pipe after the stream was stopped and its group
- * killed, pinning the closure.
+ * teardown read failure stays silent. Call `cancel()` when the stream stops: a grandchild that
+ * survives the group kill can hold the stderr pipe, and the pending read would keep this closure.
  */
 export function drainStderr(
   stream: ReadableStream<Uint8Array>,
@@ -257,7 +241,7 @@ export function drainStderr(
   let ended = false;
   let cancelled = false;
   const reader = stream.getReader();
-  const decoder = new TextDecoder("utf-8"); // explicit like collectOutput above: child stderr is UTF-8, invalid bytes become U+FFFD
+  const decoder = new TextDecoder("utf-8");
   void (async () => {
     try {
       for (;;) {
@@ -269,10 +253,8 @@ export function drainStderr(
     } catch (e) {
       if (isCurrent()) onError(e);
     } finally {
-      // Flush a sequence truncated by EOF (the child died mid-character) as U+FFFD, as
-      // `collectOutput` does: the streaming decode holds those bytes for a next chunk
-      // that never comes, so without this the tail silently misses its last character
-      // instead of naming the torn write.
+      // Flush a sequence cut by EOF (the child died mid-character) as U+FFFD, as
+      // `collectOutput` does: the decoder still holds those bytes for a next chunk.
       raw = (raw + decoder.decode()).slice(-STDERR_RAW);
       releaseReader(reader);
     }

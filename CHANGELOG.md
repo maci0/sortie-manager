@@ -184,6 +184,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The alarm in the header lists the failed machines of the whole fleet, which it counts. Under a profile view or a search it could list none.
 - [Fixed] **Open** in a notification moves the keyboard focus to the machine it opens. The progress bar of a bulk action goes when the action ends. Text selected under **Session and host** stays selected while the page refreshes. A machine that starts again has its profile read at once.
 - [Fixed] A machine that stops while the gauntlet stats are read is no longer counted among those that gave none. **Resources** says when a filter narrows what it samples, and no longer calls a machine that did not answer "not running".
+- [Internal] Comments say what the code cannot show, once and in plain sentences, and several that were wrong are corrected.
 
 ## [0.17.0] - 2026-12-24
 

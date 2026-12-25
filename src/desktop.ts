@@ -11,13 +11,11 @@ export const NOVNC_ROOT: string = IS_EMBEDDED ? "" : dirname(dirname(Bun.resolve
 export const NOVNC_MODULE: RegExp = /^\/novnc\/((?:core|vendor)(?:\/[\w-]+)+\.js)$/;
 
 /**
- * RFB client-to-server messages a view-only desktop may send. Every other type is input and is
- * dropped server-side, so a modified client cannot inject keys, pointer, clipboard, or desktop
- * control into a thumbnail. Message lengths follow the RFB spec: types 0, 2, 3 and 150 are
- * fixed or count-prefixed display requests; 4 (KeyEvent), 5 (PointerEvent), 6 (ClientCutText),
- * 250 (XVP) and 255 (QEMUExtendedKeyEvent) are input or control; 248 (ClientFence) is a barrier
- * with a payload rather than input to the desktop session, and 251 (SetDesktopSize) is allowed
- * only as a display resize request, never as pointer input.
+ * Lengths in bytes of the fixed-size RFB client-to-server messages, including those a view-only
+ * desktop may not send: a message must be framed to be dropped. `viewOnlyFilter` passes the display
+ * requests 0, 2 (SetEncodings), 3, 150 and 251 (SetDesktopSize) and the barrier 248 (ClientFence).
+ * It drops 4, 5 (PointerEvent), 6 (ClientCutText), 250 and 255, so a modified client cannot send
+ * keys, pointer, clipboard or desktop control through a thumbnail.
  */
 const VIEW_ONLY_FIXED: Readonly<Record<number, number>> = {
   0: 20, // SetPixelFormat
@@ -30,7 +28,7 @@ const VIEW_ONLY_FIXED: Readonly<Record<number, number>> = {
 
 /**
  * Length in bytes of the client message starting at `type` in `buf`, or 0 when more bytes are needed.
- * 251 (SetExtendedDesktopSize) is variable: 8-byte head (type, pad, width, height, number-of-screens at byte 6, pad), then 16 bytes per screen.
+ * 251 (SetDesktopSize) is variable: 8-byte head (type, pad, width, height, number-of-screens at byte 6, pad), then 16 bytes per screen.
  * Framing it as a fixed 24 would desync filter and VNC server by 16*(n-1) bytes, letting payload bytes of a later
  * allowed message land on a KeyEvent boundary at the server. Unknown types return 0 (held, never forwarded).
  */
@@ -61,9 +59,9 @@ export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
     return buf.length >= len ? len : 0;
   }
   if (type === 5) {
-    // Extended pointer events set the marker bit (0x80) in the button mask and carry one extra byte.
-    // Decide only once the longer form fits: on a 6-byte prefix with the marker set, returning 6
-    // frames the first byte of the 7th as a new type, so key/display bytes desync to the server.
+    // Extended pointer events set the marker bit (0x80) in the button mask and carry a 7th byte.
+    // Answering 6 for a 6-byte prefix with the marker set would frame that 7th byte as a new
+    // message type and desync the filter from the server.
     if (buf.length < 2) return 0;
     const len = (buf[1] ?? 0) & 0x80 ? 7 : 6;
     return buf.length >= len ? len : 0;
@@ -74,10 +72,9 @@ export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
 }
 
 /**
- * Largest RFB client message the filter frames whole. SetExtendedDesktopSize carries
- * 16 bytes per screen (at most 255 screens in its one-byte count), ClientCutText is the
- * only unbounded one, so its payload is capped here: a larger clipboard message is held
- * whole and never forwarded piecemeal, and the cap is what bounds the hold.
+ * Largest RFB client message the filter frames, and the most bytes it holds back. The largest
+ * SetDesktopSize fits: 16 bytes for each of at most 255 screens. A longer message (ClientCutText
+ * has no useful bound) never completes: the filter forwards nothing after it.
  */
 const VIEW_ONLY_MAX_MESSAGE_BYTES = 8 + 255 * 16 + 8;
 
@@ -126,11 +123,10 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
   while (off < buf.length) {
     const type = buf[off] ?? 0;
     const len = viewOnlyMessageLen(buf.subarray(off), type);
-    // Incomplete, unknown, or over the cap: hold the remainder. A peer that only ever
-    // sends an unknown type or an oversized clipboard message would otherwise grow
-    // `carry` (and this buffer, copied per chunk) without bound for the socket's life,
-    // so the hold is trimmed to the cap below: bytes past it can never complete a
-    // message this filter forwards, and keeping them only repeats the copying.
+    // Incomplete, unknown, or over the cap: hold the remainder, trimmed to the cap below.
+    // Untrimmed, an unknown type or an oversized clipboard message would grow `carry`, and
+    // this buffer with it, for the socket's life. Bytes past the cap can never complete a
+    // message this filter forwards.
     if (!len || len > VIEW_ONLY_MAX_MESSAGE_BYTES) break;
     const allowed = type === 0 || type === 2 || type === 3 || type === 248 || type === 150 || type === 251;
     if (allowed) {
@@ -163,12 +159,11 @@ const DEFAULT_RFB_PORT = 5901;
  * on 127.0.0.1 or every address, as `sortie screenshot` picks it. Both are discovered in the outer
  * (login) shell, which runs everywhere; one `grep -l`
  * picks the candidate cmdlines, since a `tr` fork per process cost ~2 s on 1,450. Words come
- * from `$(…)`, which every shell splits: zsh leaves a bare `$a` whole. Only the
- * connector is branch-local, chosen by capability probe: bash's /dev/tcp where bash is
- * present (these machines carry no nc or socat), else a python socket pump — a musl
- * image may ship python without bash (and only as `python`, no `python3` name), where
- * naming either unconditionally 127s the whole desktop. With neither, the python leg's
- * exec failure closes the stream, never a hang. The bash connector ends within a second of
- * either side closing; it polls because `wait -n` needs bash 4.3.
+ * from `$(…)`, which every shell splits: zsh leaves a bare `$a` whole. The connector is
+ * bash's /dev/tcp where bash is present (these machines carry no nc or socat), else a python
+ * socket pump: a musl image may ship python without bash, and only as `python`, with no
+ * `python3` name. With neither, the script says so and exits 127, which closes the stream.
+ * The bash connector ends within a second of either side closing; it polls because `wait -n`
+ * needs bash 4.3.
  */
 export const DESKTOP_SCRIPT: string = `port=; for f in $(grep -l -e -rfbport /proc/[0-9]*/cmdline 2>/dev/null); do a=$(tr "\\000" " " 2>/dev/null < $f); case "$a" in *vnc*-rfbport*) prev=; for w in $(printf "%s" "$a"); do [ "$prev" = -rfbport ] && [ "$w" -gt 0 ] 2>/dev/null && port=$w; prev=$w; done;; esac; done; [ -n "$port" ] || { p=$(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | LC_ALL=C awk '$4=="0A" {split($2,a,":"); if ((a[1]=="0100007F" || a[1]~/^0+$/) && a[2]~/^17[0-6][0-9A-F]$/ && a[2]>="170C" && (p=="" || a[2]<p)) p=a[2]} END {print p}' 2>/dev/null); port=${DEFAULT_RFB_PORT}; [ -z "$p" ] || port=$((0x$p)); }; if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 || { echo "no VNC server on port $1" >&2; exit 1; }; exec 4<&0; cat <&3 & r=$!; cat <&4 >&3 & w=$!; while kill -0 $r && kill -0 $w; do sleep 1; done 2>/dev/null; kill $r $w 2>/dev/null; exit 0' _ "$port"; else py=$(command -v python3 || command -v python || true); if [ -z "$py" ]; then echo "desktop: bash or python3/python required" >&2; exit 127; fi; exec $py -c 'import socket,sys,threading,os\ns=socket.create_connection(("127.0.0.1",int(sys.argv[1])))\ndef pump():\n while True:\n  try: d=os.read(0,65536)\n  except OSError: break\n  if not d: break\n  try: s.sendall(d)\n  except OSError: break\n try: s.shutdown(socket.SHUT_WR)\n except OSError: pass\nthreading.Thread(target=pump,daemon=True).start()\nwhile True:\n try: d=s.recv(65536)\n except OSError: break\n if not d: break\n try:\n  while d: d=d[os.write(1,d):]\n except OSError: break' "$port"; fi`;

@@ -1,18 +1,7 @@
 /**
- * Credential-shape redaction for remote/log text (`redact`). Extracted from `src/probes.ts`:
- * low-level sinks (`log.ts`, `metrics.ts`) must not import the probe domain to clean a string,
- * and `probes.ts` itself redacts displayed lines through this same function.
- *
- * `redactDeep` extends `redact` to every string in a parsed-JSON value (keys and values,
- * arrays and nested objects; non-string scalars pass through). It is the shared walk for
- * sortie-shaped reports (doctor, launch copies) whose string fields are displayed
- * remote/log text, so a credential printed by a failed check or a launch cannot ride to
- * the browser inside a JSON string. The walk (`mapJsonStrings` below, shared with the
- * lone-surrogate cleaners in `src/sortie.ts`) is iterative, so nesting depth from a
- * byte-capped parse (`sortieJSON` collect / doctor stdout) cannot overflow the call
- * stack; total size stays bounded by that byte cap, and `sortieJSON` also refuses
- * documents nested past `MAX_JSON_DEPTH` (`src/sortie.ts`), far below what its walk
- * now survives but above anything a real report contains.
+ * Redaction of credentials in remote and log text: `redact` for a string, `redactDeep` for every
+ * string of a parsed JSON value. In its own file so that low-level sinks (`log.ts`, `metrics.ts`)
+ * do not import `probes.ts`.
  */
 import { defined } from "../defined.ts";
 import { headChars, tailChars } from "./text.ts";
@@ -44,14 +33,30 @@ const NOT_INNER = String.raw`(?!(?<==)>|set [A-Z]|exit status \d|exec: \\*"|no G
 const SECRET_BLOCK = new RegExp(String.raw`^(([ \t]{0,64})(?:- )?["']?[\w.-]{0,64}(?:${NAME})[\w-]{0,64}["']?:[ \t]{0,8}[|>][-+\d]{0,2}[ \t]{0,8}\r?\n)(?:(?:\2[ \t]+\S[^\n]*|[ \t]*)\n)*\2[ \t]+\S[^\n]*`, "gim");
 
 /**
- * Credential shapes in a command text, identified by name: a secret-bearing flag
- * (`--auth-token X`, `--api-key=X`, `--token "a b"`), a bare `name=value` assignment
- * (`TOKEN=x cmd`), and an `Authorization: Bearer/Basic` header value. The flag
- * alternation names the secret words a CLI might use; generic `key` subsumes the
- * compound credential-key spellings (`apikey`, `private-key`, `access_key_id`).
+ * A flag with a credential's name, and its value (`--auth-token X`, `--api-key=X`, `--token "a b"`). `key` covers the compound
+ * names (`apikey`, `private-key`, `access_key_id`). `/:_authToken x` is npm's setting for one registry, a flag without a dash.
+ *
+ * Separator: a spaced `=` or `:` (`TOKEN = x`, `x-api-key : x`) is tried before bare whitespace, and `:=`, `=>`, `==` and `===`
+ * are read whole. A bare `\s+` would take the sign for the value and leave the secret (`api-key [redacted] hunter2`). A command
+ * wrapped after a flag has a `\` before the value. A flag in front of another such flag is a switch with no value
+ * (`--use_auth_token --hub_token x`).
+ *
+ * Time, for every pattern here: the `{0,64}` on the runs beside the credential word is no rule about names. Unbounded runs
+ * backtrack quadratically on a long word that repeats the credential word (`a-token-…=v` stalls the event loop for seconds). For
+ * the same reason the name and URL patterns start at the credential word or `://`: the run before it is kept text either way,
+ * and matching it from every word boundary scanned the line again. A flag looks behind for its dash.
+ *
+ * Value, here and in the patterns below: `\"` does not end a double-quoted value. A quote still open where the text ends holds a
+ * value that was cut: it goes whole. A `Bearer` in front of the value goes with it: taken as the value itself it would leave the
+ * credential behind (`token: Bearer x`). At the end of a line it is `SECRET_BEARER`'s, which reads on.
  */
-/** Separator: a spaced `=`/`:` (`TOKEN = x`, `x-api-key : x`) must be consumed as separator, never as the value — a bare `\s+` alternative would match the `=`/`:` token itself as the value and leave the secret (`api-key [redacted] hunter2`). The alternative with the sign therefore precedes bare whitespace, and `:=`, `=>`, `==` and `===` are read whole. The `{0,64}` bounds on the name runs beside the credential word are a timing bound, not a name-length policy: unbounded runs backtrack quadratically on a long word repeating the credential word (`a-token-…=v` stalls the event loop for seconds on remote text). For the same reason the name and URL patterns start at the credential word or `://`, not at the run before it: that run is kept text either way, and matching it from every word boundary rescanned the line. A flag looks behind for its dash. In a double-quoted value `\"` does not end the value. A quote still open where the text ends holds a value that was cut: it goes whole. A `Bearer` in front of the value goes with it: taken as the value itself it would leave the credential behind (`token: Bearer x`). At the end of a line it is `SECRET_BEARER`'s, which reads on. A flag in front of another such flag is a switch with no value (`--use_auth_token --hub_token x`). A command wrapped after a flag has a `\` before the value. A name before `=` may end in a quote and a bracket (`"password"=>"x"` as Ruby prints a hash, `environ["TOKEN"] = "x"` in a traceback). A bracket without a quote belongs to the name only as PHP and bash print an array (`[password] => x`, `[password]="x"`, and `cfg[password]=x` from `bash -x`): `d[key] = value` is an index in ordinary code. `/:_authToken x` is npm's setting for one registry, a flag without a dash. `Secret ID    = x` is how `nomad acl` prints a token. */
 const SECRET_FLAG = new RegExp(String.raw`(?<=-[\w-]{0,64}|/:_(?:auth)?)((?:${NAME})[\w-]{0,64}?)(\s*(?:={1,3}>?|:=?)\s*|\s+(?!--?[\w-]{0,64}?(?:${NAME})[\w-]{0,64}[\s=:])(?:\\\s+(?!-))?)(?!Bearer[ \t]*[\r\n])(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|${SHELL_QUOTED}|\\+"[^"\n]*(?:"|$)|${WORD})`, "gi");
+/**
+ * An assignment (`TOKEN=x cmd`). The name may end in a quote and a bracket (`"password"=>"x"` as Ruby prints a hash,
+ * `environ["TOKEN"] = "x"` in a traceback). A bracket without a quote belongs to the name only as PHP and bash print an array
+ * (`[password] => x`, `[password]="x"`, and `cfg[password]=x` from `bash -x`): `d[key] = value` is an index in ordinary code.
+ * `Secret ID    = x` is how `nomad acl` prints a token.
+ */
 const SECRET_ASSIGN = new RegExp(String.raw`((?:secret id|${NAME})[\w-]{0,64}?(?:\\*["']\]?|\](?=\s*=>|="|(?<=\[[\w-]{1,200}\])=[^\s=]))?\s*={1,3}>?\s*)(?!Bearer[ \t]*[\r\n])${NOT_INNER}(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|${SHELL_QUOTED}|\\+"[^"\n]*(?:"|$)|${WORD})`, "gi");
 /**
  * A flag and its value as two quoted words of an argument list: `['push', '--token', 'x y']` in a Python error, `["--api-key","x"]`
@@ -71,8 +76,14 @@ const SECRET_HEADER = new RegExp(String.raw`(?:\b|(?<=\\[nrt]))(Authorization(?:
  * quote that opened the name.
  */
 const SECRET_QUOTED_HEADER = /(Authorization(\\*["'])\]?\s*(?::|={1,3}>?)\s*(?:\[\s*)?\2)(?:(?!\2)(?:\\.|[^\n]))+/gi;
-/** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). The colon needs no following space (`password:x` is as much a header/JSON pair). The key's closing quote may be double (`"password":"x"`), single (a Python dict) or escaped (JSON inside a JSON string, whose value then ends at the next quote). `nomad job plan` prints `Env[TOKEN]: "x"`, and `"x" => "y"` for a change. JSON numbers, `true`, `false` and `null` are skipped: `SECRET_JSON_NUMBER` has already replaced the numbers that may be a credential. */
+/** `Authorization: <value>` with no scheme word. */
 const SECRET_BARE_HEADER = new RegExp(String.raw`(?:\b|(?<=\\[nrt]))(Authorization\s*:\s*)(?!\[?(?:Bearer|Basic|Token|ApiKey|Key|Bot|Negotiate)(?:\s+|%20|$))(\[redacted\]|"(?:[^"\\\n]|\\.)*(?:"|\\?$)|'[^'\n]*(?:'|$)|${WORD})`, "gi");
+/**
+ * `name: value` (`password: x`, `x-api-key: x`), also without the space (`password:x`). The name's closing quote may be double
+ * (`"password":"x"`), single (a Python dict) or escaped (JSON inside a JSON string, whose value then ends at the next quote).
+ * `nomad job plan` prints `Env[TOKEN]: "x"`, and `"x" => "y"` for a change. JSON numbers, `true`, `false` and `null` are skipped:
+ * `SECRET_JSON_NUMBER` has already replaced the numbers that may be a credential.
+ */
 const SECRET_COLON = new RegExp(String.raw`((?![\w-]{0,80}\\*["']\s*:\s*(?:-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null)(?=\s|[}\]](?!\w)|,(?:[\s"'\\]|$)|$))(?:${COLON_NAME})[\w-]{0,64}?(?:\\*["']|\](?=:\s+"))?\s*:=?\s*)(?!Bearer[ \t]*[\r\n])${NOT_INNER}(?:Bearer[ \t]+)?(\[redacted\]|"(?:[^"\\]|\\[^])*"(?: => "(?:[^"\\\n]|\\.)*"?)?|"(?:[^"\\\n]|\\.)*\\?$|${SHELL_QUOTED}|\\+"[^"\n]*(?:"|$)|${WORD})`, "gi");
 /**
  * A JSON number under a credential name (`{"password": 123456}`). Only the number goes: `SECRET_COLON`
@@ -93,10 +104,10 @@ const SECRET_CURL_USER = new RegExp(String.raw`(^|\s)((?:--(?:proxy-)?user(?:=|\
  * string value matches; numbers are `SECRET_JSON_NUMBER`'s, and booleans and null stay.
  */
 const SECRET_JSON = new RegExp(String.raw`("(?:[\w-]{0,64}?(?:${NAME}|authorization)[\w-]{0,64}?)"\s*:\s*")(?:(?:[^"\\]|\\.)*(")|(?:[^"\\\n]|\\.)*\\?$)`, "gi");
-/** A bare credential value with no name in front of it: a GitHub fine-grained/PAT, classic
- * PAT and server-to-server tokens, an OpenAI project key, a Slack token, an AWS access-key id, and the keys of xAI, Tailscale,
- * Google, GitLab, npm and Hugging Face. These print alone in logs and process args, so the name-based patterns
- * above never see them; each prefix is distinctive enough never to match ordinary text.
+/** A bare credential value with no name in front of it: GitHub's fine-grained, classic and
+ * server-to-server tokens, an OpenAI key, a Slack token, an AWS access-key id, and the keys of xAI, Tailscale,
+ * Google, GitLab, npm and Hugging Face. These print alone in logs and process args, where the patterns
+ * above, which go by name, do not see them. Each prefix is distinctive enough not to match ordinary text.
  * GitHub App installation tokens are `ghs_APPID_JWT`, about 520 characters with two dots:
  * the dotted parts belong to the token and no length caps it. A line break written out in a JSON
  * string (`\nghp_…`) puts a letter in front of the prefix. */
@@ -120,10 +131,9 @@ const KEY_BODY_LINE = /(?:^|[\s|:>"'])[A-Za-z0-9+/=]{40,}\s*$/;
 const KEY_LAST_BODY_LINE = /(?:^|[\s|:>"'])[A-Za-z0-9+/=]+\s*$/;
 
 /**
- * Prefilter: most remote lines carry no credential shape, so skip all scans on those.
- * Every alternative must subsume its pattern: SECRET_CURL_USER also matches the attached
- * `-uuser:pass` spelling, so the hint is `-u` after whitespace, a quote or the start, alone or behind other flags, not `-u` + space/end.
- * Bare credential prefixes (`ghp_`, `gho_`, …, `sk-`, …) carry no name word, so they are hinted too: every `SECRET_BARE` prefix must have a hint alternative or its line skips the scans and leaks whole.
+ * Prefilter: most remote lines hold no credential and skip all scans. Every pattern above needs an alternative here that matches
+ * whatever it matches, or its lines skip the scans and leak whole. That includes each `SECRET_BARE` prefix, and a `-u` that stands
+ * alone or behind other flags, whatever follows it: `-uuser:pass` is one word.
  */
 const REDACT_HINT = new RegExp(String.raw`token|secret|passw|passphrase|_pass|_pwd|key|credential|authoriz|bearer|://|--(?:proxy-)?user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|xai-|AIza|glpat-|npm_|hf_|(?<![^\s"'])-${CURL_FLAGS}u`, "i");
 
@@ -148,14 +158,12 @@ type JsonFrame =
   | { kind: "object"; entries: [string, unknown][]; out: [string, unknown][]; index: number };
 
 /**
- * Rebuild a parsed JSON value applying `clean` to every key and string, scalars passing
- * through — iteratively, on an explicit stack, so hostile nesting (a sortie answer nested
- * 100k deep inside the byte-capped collect) cannot overflow the call stack the way a
- * recursive walk did. `Object.fromEntries` defines each key as an own property, so a
- * `__proto__` key stays data instead of mutating the result's prototype. Keys take
- * `keyClean` when given, else `clean`. Cyclic or shared (DAG) in-process values are not
- * JSON documents and are outside this contract: they never arrive here, because every
- * caller parses fresh JSON text first.
+ * Rebuild a parsed JSON value with `clean` applied to every string and `keyClean`, or else
+ * `clean`, to every key; other scalars pass through. Iterative, on an explicit stack: an
+ * answer nested 100k deep fits in the byte cap and would overflow a recursive walk.
+ * `Object.fromEntries` defines each key as an own property, so a `__proto__` key stays data
+ * instead of changing the result's prototype. Only for freshly parsed JSON: on a cyclic
+ * value it would never end.
  */
 export function mapJsonStrings(v: unknown, clean: (s: string) => string, keyClean?: (s: string) => string): unknown {
   const cleanKey: (s: string) => string = keyClean ?? clean;
@@ -206,12 +214,10 @@ export function redact(text: string): string {
   // An unquoted value reads on to the next space, past a comma or quote and the name of a second
   // credential behind it. So the quoted shapes run first, and those written with a space before
   // the value (`password: x`) before those mostly written without (`TOKEN=x`).
-  // Idempotence hazard: redacted output is redacted again on the production path
-  // (`errFields` then `logLine`), and a quoted value leaves `[redacted]` glued to what
-  // followed (`--token "a b"rest` → `--token [redacted]rest`). Without a guard, the next
-  // pass's `\S+` value swallows the glue and everything shaped after it. Every pattern
-  // whose value is `\S+`-terminated therefore learns the literal `[redacted]` as a value
-  // that stands alone, ahead of the `\S+` alternative.
+  // Redacted text is redacted again (`errFields`, then `logLine`), and a quoted value leaves
+  // `[redacted]` glued to what followed (`--token "a b"rest` → `--token [redacted]rest`). So a
+  // pattern whose value reads on to the next space tries the literal `[redacted]` first, or the
+  // second pass would take the text after it along.
   return line
     .replace(SECRET_PRIVATE_KEY, "[redacted]") // first: `KEY=-----BEGIN …` is a named value of one word to the others
     .replace(SECRET_BLOCK, (_m, head: string, indent: string) => `${head}${indent}  [redacted]`)

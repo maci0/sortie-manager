@@ -19,12 +19,11 @@ export function replaceLoneSurrogates(s: string): string {
 }
 
 /**
- * Window starting `margin` before `at`, aligned to a code-point boundary (never
- * inside a surrogate pair). Segmenting only this window is the fast path: it
- * matches segmenting the whole string except when a cluster spans the cut or a
- * context-sensitive start (regional indicator, ZWJ) flips later pairings; the
- * callers escalate to a full re-segment in those cases. Ordinary text keeps the
- * scan at O(margin) instead of O(s.length) on an 8 MB probe tail.
+ * Start of the window `margin` before `at`, never inside a surrogate pair.
+ * Segmenting only this window keeps a cut at O(margin) on an 8 MB probe tail. It
+ * matches segmenting the whole string except when one cluster spans the window's
+ * start and the cut, or the start is context-sensitive (`contextSensitiveNear`);
+ * the callers then segment the whole string.
  */
 function windowStart(s: string, at: number, margin: number): number {
   const start = Math.max(0, at - margin);
@@ -35,13 +34,11 @@ function windowStart(s: string, at: number, margin: number): number {
 const WINDOW = 4096;
 
 /**
- * Whether a regional indicator or ZWJ sits within two code units of `at`. Those
- * are the only context-sensitive grapheme rules whose effect reaches past the
- * window's first segments: RI pairing (GB12/13) counts parity from the run
- * start, so a mid-run window start flips every later pairing in the window,
- * flag boundaries included; ZWJ joining (GB11) needs the cluster before it.
- * Near a window start both force a full re-segment (see headBound/tailBound);
- * ordinary text never carries them there and keeps the bounded scan.
+ * Whether a regional indicator or ZWJ sits within two code units of `at`, a window
+ * start. Only their grapheme rules reach past the window's first segments: RI
+ * pairing (GB12/13) counts parity from the start of the run, so a start inside the
+ * run flips every later flag boundary, and ZWJ joining (GB11) needs the cluster
+ * before it.
  */
 function contextSensitiveNear(s: string, at: number): boolean {
   for (let i = Math.max(0, at - 2); i < Math.min(s.length, at + 2); i++) {
@@ -60,13 +57,10 @@ function headBound(s: string, end: number): number {
     const c = s.charCodeAt(end - 1);
     return c >= 0xd800 && c <= 0xdbff ? end - 1 : end;
   }
-  // Window first (O(margin) on an 8 MB tail). If the cut lands in the window's
-  // first segment and that segment still overruns the cut, the real cluster may
-  // start before the window (a >WINDOW cluster), so re-segment from the start;
-  // the first segment's own boundary is only trusted when it starts the window.
+  // A cut in one of the window's first two segments may belong to a cluster that
+  // starts before the window (longer than WINDOW; a start inside a cluster can
+  // leave a ZWJ fragment as the first segment): segment the whole string then.
   const from = windowStart(s, end, WINDOW);
-  // Escalate when the cut's containing segment is one of the window's first two
-  // (a mid-cluster window start segments a ZWJ fragment first).
   let segN = 0;
   const riskyStart = from > 0 && contextSensitiveNear(s, from);
   for (const { index, segment } of graphemes.segment(s.slice(from, Math.min(s.length, end + WINDOW)))) {
@@ -109,8 +103,7 @@ function tailBound(s: string, start: number): number {
   for (const { index, segment } of graphemes.segment(s.slice(from))) {
     const idx = from + index;
     if (start < idx + segment.length) {
-      // Same >WINDOW-cluster escalation as headBound (first two segments: see there),
-      // plus the RI/ZWJ context-sensitive start: its flips reach the cut segment.
+      // Segment the whole string in the same cases as headBound.
       if ((segN <= 1 || riskyStart) && from > 0) {
         for (const seg of graphemes.segment(s)) {
           if (start < seg.index + seg.segment.length) return start <= seg.index ? seg.index : seg.index + seg.segment.length;
@@ -143,15 +136,12 @@ export function headChars(s: string, max: number): string {
 }
 
 /**
- * First `max` grapheme clusters of `s` — the unit the "characters" caps name
+ * First `max` grapheme clusters of `s`, the unit of the "characters" caps
  * (`src/launch.ts`, `web/presets.ts`): a flag pair, a ZWJ sequence, or a letter
- * with combining marks is one character, not 2-5 code points, so `headChars`
- * (UTF-16 units) would cap 128 combining-mark characters at 64. Whole clusters
- * only, like `headChars`. Without a segmenter (older runtime) falls back to code
- * points, which at least never split a pair (the `web/nomad.ts` fallback).
- * Fast path: short strings (`s.length <= max` units, hence at most `max`
- * graphemes) return untouched, so the common ASCII name never segments; the
- * scan stops at the (`max`+1)-th cluster, so an 8 MiB tail costs O(max), not O(s).
+ * with combining marks is one character. `headChars` counts UTF-16 units and would
+ * cap 128 combining-mark characters at 64. Without a segmenter (older runtime) it
+ * counts code points, which never split a pair. The scan stops at the
+ * (`max`+1)-th cluster, so an 8 MiB tail costs O(max).
  */
 export function headGraphemes(s: string, max: number): string {
   max = clampMax(max);
@@ -166,9 +156,7 @@ export function headGraphemes(s: string, max: number): string {
     }
     return s.slice(0, units);
   }
-  // The segmenter is lazy over the whole string, but breaking out of the loop
-  // stops it there: clusters past the cap are never produced.
-  let end = 0;
+  let end = 0; // the segmenter is lazy: leaving the loop stops the scan
   let count = 0;
   for (const { index, segment } of graphemes.segment(s)) {
     if (count >= max) return s.slice(0, end);
@@ -178,7 +166,7 @@ export function headGraphemes(s: string, max: number): string {
   return s;
 }
 
-/** Last `lines` lines of trimmed `s`, joined by "\n"; "" when none. Non-positive or non-finite `lines` is 0, never `slice(-0)` (all lines). Scans backwards so an 8 MB stderr tail costs O(tail), not O(split) over every line. */
+/** Last `lines` lines of trimmed `s`, joined by "\n"; "" when none, or when `lines` is not positive and finite. Scans backwards, so an 8 MB stderr tail costs only the lines kept. */
 export function lastLines(s: string, lines: number): string {
   const t = s.trim();
   const want = clampMax(lines);
@@ -196,10 +184,8 @@ export function lastLines(s: string, lines: number): string {
 /**
  * UTF-8 byte length of `s`, counted code point by code point (a lone surrogate counts as
  * the 3-byte U+FFFD a UTF-8 encoder emits for it) and stopping as soon as the count passes
- * `cap`: returns some value `> cap` exactly when the true length exceeds it. Scans at most
- * `cap` bytes' worth of code points (plus the first over-cap one), however long `s` is, and
- * allocates nothing — the encode-the-whole-string check it replaces copied `s` in full on
- * every call, including from the per-log-line ring in `src/log-search.ts`.
+ * `cap`: returns some value `> cap` exactly when the true length exceeds it. The work is
+ * bounded by `cap`, however long `s` is, and nothing is allocated.
  */
 export function utf8ByteLengthCapped(s: string, cap: number): number {
   let bytes = 0;
@@ -220,12 +206,9 @@ export function utf8ByteLengthCapped(s: string, cap: number): number {
 /** `s` cut to at most `maxBytes` of UTF-8, dropping an incomplete trailing sequence and any lone surrogates. */
 export function truncateUtf8(s: string, maxBytes: number): string {
   maxBytes = clampMax(maxBytes);
-  // Count code points until the byte budget runs out instead of encoding the whole string:
-  // the scan stops at the first code point past `maxBytes`, so the work is O(maxBytes) however
-  // long `s` is (a stray 8 MB tail no longer pays an 8 MB encode to keep 2048 bytes of it),
-  // and a fitting string (at most `maxBytes` UTF-16 units, since every unit costs >= 1 byte)
-  // allocates nothing. A lone surrogate costs the 3 bytes its U+FFFD replacement encodes to,
-  // and `clean` below keeps the same UTF-16 length, so the counted prefix length indexes it.
+  // Count code points until the byte budget runs out: keeping 2048 bytes of an 8 MB tail must
+  // not encode all of it. A lone surrogate costs the 3 bytes of its U+FFFD replacement, and
+  // `clean` below keeps the UTF-16 length, so `units` indexes both strings.
   let bytes = 0;
   let units = 0;
   let lone = false;
@@ -246,11 +229,8 @@ export function truncateUtf8(s: string, maxBytes: number): string {
     units += step;
   }
   if (units === s.length) return lone ? replaceLoneSurrogates(s) : s;
-  // A byte cut can still land inside a grapheme (ZWJ sequence, combining marks, flag pair):
-  // drop the partial trailing cluster whole instead of showing a mangled person or a bare
-  // base letter for a different character. The counted prefix is a prefix of the
-  // lone-surrogate-cleaned input (same UTF-16 length), so its length either is a grapheme
-  // boundary there or sits inside the trailing cluster headBound drops.
+  // The cut can still land inside a grapheme (ZWJ sequence, combining marks, flag pair): drop
+  // the partial last cluster, which would show as a different character.
   const clean = lone ? replaceLoneSurrogates(s) : s;
   const bound = headBound(clean, units);
   return bound === units ? clean.slice(0, units) : clean.slice(0, bound);

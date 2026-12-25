@@ -1,18 +1,12 @@
 import { SESSION_ID } from "./session.ts";
 import { componentsScript } from "./components.ts";
 
-/**
- * Terminal argv (`termArgv`): the browser supplies only kind/mode, the server builds
- * every argv element here, never accepting browser-supplied argv. Kept out of
- * `launch.ts` (the launch-form builder) so that module imports no remote-script
- * builder: `launchArgv` consumers (`copies.ts`, the launch routes) should not load
- * the components-update script through a terminal-only edge.
- */
+/** Kept out of `launch.ts` so that the callers of `launchArgv` do not load the remote-script builders. */
 
 /** Terminal `show` commit id: 7 to 40 lowercase hex digits, guarded before the remote shell splice in `termArgv`. */
 const COMMIT_ID = /^[0-9a-f]{7,40}$/;
 
-/** Terminal tabs supply only the kind. The server builds every argv. The session-id value object is enforced here, for every kind, not left to each caller: an unvalidated id becomes a sortie flag (`attach --help`) or an ssh target the builder never meant to admit. */
+/** The browser supplies only `kind` and `mode`; every argv element is built here, never taken from the browser. The session id is checked for every kind: an unvalidated one becomes a sortie flag (`attach --help`) or an unintended ssh target. */
 export function termArgv(kind: string, id: string, mode: string | null): string[] | null {
   if (!SESSION_ID.test(id)) return null;
   switch (kind) {
@@ -29,13 +23,10 @@ export function termArgv(kind: string, id: string, mode: string | null): string[
       // any other mode would silently run an update.
       return mode === "check" || mode === "update" ? ["ssh", id, "--", componentsScript(id, mode === "check")] : null;
     case "dmesg":
-      // `--follow` is util-linux dmesg only (BusyBox dmesg has no such flag and
-      // errors out); `-w` is the POSIX/util-linux spelling BusyBox also lacks,
-      // so try the long flag first, then the short one, then plain `dmesg`.
-      // Where neither follows, the last leg prints the buffer once and exits —
-      // a named, bounded answer instead of an instant usage error at connect
-      // time. Each failing leg's usage stderr is suppressed, so a BusyBox or
-      // BSD remote (plain `dmesg` only) shows the buffer, not two errors.
+      // `--follow` and its short form `-w` are util-linux options. BusyBox and BSD
+      // dmesg have neither: there the last leg prints the buffer once and exits.
+      // The first two legs drop their stderr, so such a machine shows the buffer
+      // without two usage errors before it.
       return ["ssh", id, "--", "dmesg --follow 2>/dev/null || dmesg -w 2>/dev/null || dmesg"];
     case "show":
       // mode is a commit id from the machine's own log; sortie ssh starts in the checkout for gauntlet.

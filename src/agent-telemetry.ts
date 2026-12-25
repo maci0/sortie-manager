@@ -4,20 +4,15 @@ import { SESSION_ID } from "./session.ts";
 
 const RETENTION_MS = 30 * 60 * 1000;
 const MAX_SPANS = 8192;
-/** Per-request ingest walk caps. The 512 KiB body cap bounds bytes, not structure: a body of
- * tiny spans or empty containers still walks unbounded arrays (and a flood of accepted spans
- * evicts legitimate ones FIFO). Past a cap the rest of that request is counted dropped, so the
- * refusal stays visible on `sortie_manager_otlp_spans_total{outcome="dropped"}` instead of
- * silently truncating. Legitimate exporters batch well under these. */
+/** Caps on what one request may make `ingest` walk: the 512 KiB body cap still admits long arrays of
+ * tiny spans or empty containers. The spans past a cap count as
+ * `sortie_manager_otlp_spans_total{outcome="dropped"}`. Real exporters batch well under these. */
 const MAX_REQUEST_RESOURCES = 64;
 const MAX_REQUEST_SCOPE_SPANS = 64;
 const MAX_REQUEST_SPANS = 1024;
-/** Per-minute ingest rate cap. The store holds 8,192 spans for 30 minutes; a fleet exporting
- *  review spans at human review rates lands far under this, but an uncapped bearer could
- *  refill the whole store in seconds (8 requests of 1,024) and FIFO-evict legitimate spans.
- *  One minute of accepted spans past the cap counts dropped instead of evicting: rebuilds
- *  stay possible (the cap resets each minute), a flood erases nothing it did not arrive
- *  before. Span-weighted, not request-weighted: tiny-span requests cannot buy headroom. */
+/** Accepted spans per minute. The store holds 8,192 spans for 30 minutes and evicts the oldest:
+ *  without a rate cap a holder of the bearer could replace them all in seconds (8 requests of
+ *  1,024). New spans past the cap count as dropped. Real fleets stay far under it. */
 const MAX_MINUTE_SCOPED_SPANS = 8192;
 const MINUTE_MS = 60_000;
 
@@ -45,9 +40,8 @@ function spanKey(session: string, trace: string, id: string): string {
 
 export class AgentTraces {
   private readonly spans = new Map<string, Span>();
-  // Cumulative ingest outcomes since construction (never sampled, never reset outside tests): an
-  // exporter whose spans all drop (wrong scope name, zeroed ids, missing session attribute) made
-  // the fleet read `null` with no operator-visible reason — `accepted` vs `dropped` is that reason.
+  // Ingest outcomes since construction. When every span of an exporter is dropped (wrong scope name,
+  // zeroed ids, missing session attribute) the fleet shows `null`, and `dropped` is what tells why.
   // `deduped` counts re-deliveries inside the retention window, which are expected on OTLP retry.
   // `ignored` counts the other spans of gauntlet and microagent (tool calls, model requests), which
   // every healthy export carries.
@@ -55,28 +49,19 @@ export class AgentTraces {
   dropped = 0;
   ignored = 0;
   deduped = 0;
-  // Accepted spans in the current minute window (MAX_MINUTE_SCOPED_SPANS cap, see ingest).
   private windowStart = Number.NaN;
   private windowAccepted = 0;
 
   ingest(payload: unknown, now: number): boolean {
     const resources = field(payload, "resourceSpans");
     if (!Array.isArray(resources)) return false;
-    // Rate cap (MAX_MINUTE_SCOPED_SPANS): roll the minute window before walking, so a window
-    // past the cap is a fresh minute. A non-finite or backwards stamp keeps the current
-    // window (a stepped-back clock must not reset the cap early); the walk below still
-    // stamps spans with `now` as given.
+    // The minute window of the rate cap. A clock that steps back must not start a new one early.
     if (!Number.isFinite(this.windowStart) || (Number.isFinite(now) && now - this.windowStart >= MINUTE_MS)) {
       this.windowStart = Number.isFinite(now) ? now : this.windowStart;
       this.windowAccepted = 0;
     }
-    // Expired-span sweep on ingest (the only mutating path; `summary` stays read-only
-    // so a stepped-back read still counts): without it the map pins at MAX_SPANS once
-    // filled, and FIFO eviction at the cap drops live spans ahead of expired ones a
-    // later span refreshed past them. `pastMs` reads a backwards step as inside
-    // retention, so no span a later read could still count is removed. Insertion order
-    // is arrival order, so expired entries cluster at the head: stop at the first live
-    // head instead of scanning the whole store per request.
+    // Drop expired spans, or the store stays full once it has filled. The map is in order of
+    // arrival, so the expired ones are at its head: stop at the first live one.
     if (Number.isFinite(now)) {
       for (const [key, span] of this.spans) {
         if (!pastMs(now, span.seenAt, RETENTION_MS)) break;
@@ -84,11 +69,8 @@ export class AgentTraces {
       }
     }
     let examined = 0;
-    // Spans in a resource or scope past its walk cap are never examined, but they are
-    // still dropped spans: count every span a skipped container carries, or an exporter
-    // flooding containers reads accepted-only on the outcome series. Counting walks only
-    // the container arrays (spans.length, no per-span field reads), so the cap's walk
-    // bound stands; a non-array spans field carries no spans to count.
+    // Spans in a skipped resource or scope count as dropped too. Only array lengths are read, so
+    // the walk stays short.
     const unexamined = (resource: unknown): number => {
       let n = 0;
       for (const scope of list(field(resource, "scopeSpans"))) n += list(field(scope, "spans")).length;
@@ -118,17 +100,12 @@ export class AgentTraces {
           const key = spanKey(session, trace, id);
           const incomingParent = hexId(field(span, "parentSpanId"), 16);
           const previous = this.spans.get(key);
-          // Rate cap: a new span arriving past the minute budget counts dropped instead of
-          // FIFO-evicting a stored one — the flood erases only spans it never arrives before.
-          // Re-deliveries below still dedup past the cap (they add nothing), and a refresh of
-          // an expired span is a new span, so it pays the cap like any other.
+          // Past the rate cap, re-deliveries still count as deduped below: they add nothing. A span
+          // that comes again after it expired is a new one.
           if (this.windowAccepted >= MAX_MINUTE_SCOPED_SPANS && !previous) { this.dropped++; continue; }
-          // `pastMs` reads a backwards step as inside retention (see src/clock.ts).
           if (previous && !pastMs(now, previous.seenAt, RETENTION_MS)) {
-            // A re-delivery is the same span (same kind and parent) under one id. A colliding
-            // id carrying a different kind/parent is a distinct (or hostile) span: never dedup
-            // it as a replay, and never overwrite the stored span — the first arrival wins and
-            // the collision counts dropped, so arrival order cannot flip which span is counted.
+            // A re-delivery has the same kind and parent. The same id with another kind or parent is
+            // a different or hostile span: it is dropped and never overwrites the stored one.
             if (previous.kind === kind && previous.parent === incomingParent) { this.deduped++; continue; }
             this.dropped++; continue;
           }
@@ -145,12 +122,10 @@ export class AgentTraces {
   }
 
   summary(ids: readonly string[], now: number): Record<string, AgentTelemetry> {
-    // Null prototype: an id spelled "__proto__" is data, not a prototype to mutate (same rule as gauntlet byAgent/log rows).
+    // Null prototype: an id spelled "__proto__" is data.
     const result: Record<string, AgentTelemetry> = Object.create(null) as Record<string, AgentTelemetry>;
     for (const id of ids) result[id] = { reviews: null, microagentRuns: null, linkedRuns: null };
-    // Read-only summary: expired spans are skipped here, never deleted, so a read at a
-    // later `now` cannot erase a span a read at an earlier (stepped-back) `now` still
-    // counts. Deletion stays with the ingest path (its expired-head sweep).
+    // Expired spans are skipped, not deleted: after the clock steps back a read counts them again.
     for (const span of this.spans.values()) {
       if (pastMs(now, span.seenAt, RETENTION_MS)) continue;
       const counts = result[span.session];

@@ -15,7 +15,7 @@ type Job = { ID: string; Namespace?: string | null; Region?: string | null; Stop
 export type Nomad = { port: number; managed?: boolean; token?: string; tls?: BunFetchRequestInitTLS; jobs: Job[] };
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-/** Byte cap shared by the catalog file and every credential file it names: past it the file is not a catalog/key this server can use. */
+/** Byte cap for the catalog file and for every credential file it names. */
 const MAX_NOMAD_FILE_BYTES = 1_048_576;
 /** Byte cap for `job/<id>/allocations`, matching `sortie` 0.29 (`64 MiB`, ~3 KiB per allocation so jobs with thousands of allocations stay readable). */
 const MAX_NOMAD_ALLOCS_BYTES = 64 * MAX_NOMAD_FILE_BYTES;
@@ -40,15 +40,9 @@ function localCredential(path: string, limit = MAX_NOMAD_FILE_BYTES, secret = fa
 
 export function readNomad(path: string): Nomad {
   if (!isAbsolute(path)) throw Error();
-  // Open once with O_NOFOLLOW and judge/read the fd, like `localCredential`:
-  // the previous `statSync`-then-`readFileSync` pair followed a symlink (so a
-  // catalog path restored as a link to a loose target read through the link's
-  // mode verdict is moot — the target's mode is what counts, and a link swaps
-  // it without touching the named path) and raced a same-instant rewrite
-  // between the size/mode check and the read. One fd means the file whose
-  // mode/size is judged is the file whose bytes are parsed, and a symlink
-  // catalog refuses as ELOOP under the operator's own path, like every
-  // credential file it names (`docs/recovery.md` backup unit).
+  // Check and read one fd, like `localCredential`: the file whose mode and size are checked is
+  // then the file whose bytes are parsed. A catalog that is a symlink is refused (ELOOP), like
+  // every credential file it names (`docs/recovery.md`).
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   let file: ReturnType<typeof fstatSync>;
   let bytes: Buffer | undefined;
@@ -67,69 +61,45 @@ export function readNomad(path: string): Nomad {
     closeSync(fd);
   }
   if (bytes === undefined) throw Error();
-  // Explicit encoding, fatal and BOM-tolerant: `readFileSync(path, "utf8")` silently replaced
-  // invalid bytes with U+FFFD and kept a BOM, so both a corrupt catalog and a valid BOM-led
-  // one failed as an opaque JSON error. The decoder strips one leading BOM (the WHATWG
-  // default) and throws on invalid UTF-8; either way `readNomad` still throws.
+  // The decoder strips a leading BOM, which JSON.parse refuses, and throws on invalid UTF-8.
   const cfg: Omit<Nomad, "tls"> & { tlsDir?: unknown; tokenFile?: unknown } =
     JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  // Unknown top-level keys fail like a misspelled SORTIE_MANAGER_* aborts startup: a
-  // `tlsdir` typo read as absent and silently downgraded a managed catalog the
-  // operator believes is HTTPS+pinning to plaintext HTTP on the same port, and a
-  // `managd` typo dropped managed mode while keeping the inline token. A catalog
-  // is hand-edited JSON (`docs/nomad.md` jq recipes), so the name is the config:
-  // anything outside the documented six keys is a typo, not an extension point.
+  // The catalog is edited by hand, so an unknown top-level key is a typo and is refused. Read as
+  // absent, `tlsdir` would silently take a managed catalog from pinned HTTPS to plaintext HTTP on
+  // the same port, and `managd` would drop managed mode and keep the inline token.
   const CATALOG_KEYS = new Set(["port", "managed", "token", "jobs", "tlsDir", "tokenFile"]);
   if (cfg === null || typeof cfg !== "object" || Array.isArray(cfg) ||
       Object.keys(cfg).some((k) => !CATALOG_KEYS.has(k))) throw Error();
-  // A lone surrogate anywhere in the catalog (`"\ud800"` in a job name/key, at any depth)
-  // parses fine but no UTF-8 encoder accepts it as-is: the run body reaching Nomad carries
-  // U+FFFD where the operator wrote a character, silently rewriting the job. Refuse the
-  // catalog at startup like the inline `token` check below, in keys and values alike;
-  // `mapJsonStrings` walks iteratively, so a deeply nested catalog cannot overflow the
-  // stack judging it (the rebuild it returns is discarded, the 1 MiB cap bounds it).
+  // A lone surrogate (`"\ud800"`) in any key or value would reach Nomad as U+FFFD and silently
+  // change the job. `mapJsonStrings` is iterative, so a deeply nested catalog cannot overflow the
+  // stack; the copy it returns is not used.
   let loneSurrogate = false;
   mapJsonStrings(cfg, (s) => { if (hasLoneSurrogate(s)) loneSurrogate = true; return s; });
   if (loneSurrogate) throw Error();
-  // An inline `token` is the one secret that lives in the catalog file itself
-  // (managed mode forces the 0600 `tokenFile` instead, below): readable by anyone
-  // on the host, the catalog hands the ACL token to every local user while the
-  // operator sees a working panel. Fail like `localCredential(..., secret)` and
-  // the history DB do — group/other bits on a file carrying a token is a
-  // misconfiguration to fix at startup, not at the first leak. Mode only, like
-  // the size check above: the stat precedes the read, so a same-instant rewrite
-  // is the operator's own edit, not an attacker swapping under a 0600 file.
+  // With an inline `token` the catalog is a secret: any group or other permission bit is refused,
+  // as for `tokenFile`, or every local user could read the ACL token while the panel works.
   if (cfg.token !== undefined && (file.mode & 0o077) !== 0) throw Error();
-  // Empty strings fail like absent ones here: `token: ""` would otherwise be stored and
-  // sent as an `X-Nomad-Token: ` header (an unauthenticated request wearing a token's
-  // shape), and `Namespace`/`Region: ""` slipped past `j.Namespace && !== "default"`
-  // while Nomad rejects a submission naming an empty namespace/region downstream.
-  // Loaded only via loadConfig's cause naming, so no catalog content rides the error.
+  // Empty strings are refused: `token: ""` would go out as an empty `X-Nomad-Token` header, and
+  // Nomad rejects a job that names an empty namespace or region. The errors thrown here have no
+  // message: no catalog content may reach the startup error.
   if (!Number.isInteger(cfg.port) || cfg.port < 1 || cfg.port > 65535 ||
       (cfg.managed !== undefined && typeof cfg.managed !== "boolean") ||
       (cfg.managed && (cfg.port !== 4646 || cfg.token !== undefined)) ||
-      // A header value, so it must be one a header can carry: no controls (a newline would
-      // throw TypeError at the first fetch, past startup) and no lone surrogate (JSON
-      // `"\ud800"` reaches here as an unpaired half no UTF-8 encoder accepts as-is).
+      // The token is a header value: a control character such as a newline would throw at the
+      // first fetch, long after startup.
       // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
       (cfg.token !== undefined && (typeof cfg.token !== "string" || cfg.token === "" || /[\u0000-\u001f\u007f]/.test(cfg.token) || hasLoneSurrogate(cfg.token))) ||
       !Array.isArray(cfg.jobs) || !cfg.jobs.length || cfg.jobs.some(j =>
         typeof j !== "object" || j === null || Array.isArray(j) ||
-        // Keys are case-folded for the dangerous ones: Nomad's JSON decoder is
-        // case-insensitive, so `stop: true`, `STOP: true`, `namespace: prod`
-        // and `region: eu` all reach Nomad as the guarded key while passing
-        // the exact-spelling checks below — a stopped or non-default job the
-        // operator believes refused. Any case variant is a typo, not a pass.
-        // `token` likewise: a job-level `Token`/`token` would ride to Nomad
-        // as job ACL material the catalog never declared, and a second `id` would replace
-        // the validated `ID`, so Nomad registers a job the catalog does not list.
+        // Nomad's JSON decoder ignores case: `STOP: true`, `namespace: prod` or `region: eu` would
+        // pass the exact-spelling checks below and still reach Nomad as `Stop`, `Namespace` and
+        // `Region`. A second `id` would replace the validated `ID`, so Nomad would register a job
+        // the catalog does not list. A job-level `token`, however spelled, is never allowed: it
+        // would reach Nomad as ACL material.
         Object.keys(j).some((k) => {
-          // Full case fold (upper+lower rounds + NFC, as `web/app.ts`/`src/log-search.ts`),
-          // not bare `toLowerCase()`: Go's decoder folds by `EqualFold`, where the long s
-          // (U+017F) matches `s`, so `ſtop`/`nameſpace` reach Nomad as `Stop`/`Namespace`
-          // while `toLowerCase()` kept them distinct and the guarded key slipped through.
-          // Twice so capital ẞ folds to ss too; final sigma folds to σ. The fold also
-          // covers the ordinary ASCII/Unicode case variants this check exists to refuse.
+          // Full case fold, not a bare `toLowerCase()`: Go's `EqualFold` matches the long s
+          // (U+017F) with `s`, so `ſtop` and `nameſpace` reach Nomad as `Stop` and `Namespace`.
+          // Two rounds, so capital ẞ folds to ss as well; final sigma folds to σ.
           const folded = k.toWellFormed().normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
           return folded === "token" || (folded === "id" && k !== "ID") || (folded === "stop" && k !== "Stop") ||
             ((folded === "namespace" && k !== "Namespace") || (folded === "region" && k !== "Region"));
@@ -155,10 +125,7 @@ export function readNomad(path: string): Nomad {
   result.tls = { ca, cert, key, rejectUnauthorized: true,
     checkServerIdentity: (_host, peer) => server.raw.equals(peer.raw) ? undefined : Error("unexpected managed Nomad server certificate") };
   if (tokenFile !== undefined) {
-    // Fatal UTF-8 like the catalog read above: a torn or latin-1 token file must
-    // fail the uuid check as unreadable bytes, not decode through U+FFFD
-    // replacements whose answer depends on where the damage fell. A leading BOM
-    // is stripped by the decoder (the WHATWG default), as `trim` did before.
+    // As for the catalog: strips a BOM and throws on invalid UTF-8.
     const token = new TextDecoder("utf-8", { fatal: true }).decode(localCredential(tokenFile, 128, true)).trim();
     if (!uuid.test(token)) throw Error();
     result.token = token;
@@ -200,15 +167,14 @@ type Status = {
 type Log = { allocation: string; task: string; stream: "stdout" | "stderr" };
 const taskName = /^[a-zA-Z0-9_.-]{1,128}$/;
 const finite = (x: unknown) => typeof x === "number" && Number.isFinite(x) ? x : null;
-/** Descending order key for a remote index/time: a non-finite or absent value (`1e999` parses to Infinity) sorts as oldest instead of making the comparator NaN, which sort reads as equal and leaves stale rows first. */
+/** Descending order key for a remote index or time. A missing or non-finite value (`1e999` parses to Infinity) sorts as oldest: a NaN from the comparator would read as equal and leave old rows first. */
 const indexOfDesc = (x: unknown): number => typeof x === "number" && Number.isFinite(x) ? x : Number.NEGATIVE_INFINITY;
 const byIndexDesc = (a: unknown, b: unknown): number => {
   const ka = indexOfDesc(a);
   const kb = indexOfDesc(b);
   return kb > ka ? 1 : kb < ka ? -1 : 0;
 };
-// Equal-index id order: the 32-allocation cap must cut the same rows on every
-// replay, so ties break on the codepoint-sorted id, never on the API's row order.
+// Ties break on the id, so the 32-allocation cap cuts the same rows whatever the API's row order.
 const byAllocDesc = (a: { CreateIndex: number; ID: string }, b: { CreateIndex: number; ID: string }): number =>
   byIndexDesc(a.CreateIndex, b.CreateIndex) || codepoint(a.ID, b.ID);
 /** The end of a log that is shown, and what is read of it. */
@@ -233,13 +199,8 @@ export function nomadLog(query: URLSearchParams): Log | null {
     ? { allocation, task, stream } : null;
 }
 
-/** `ts` stamps failure log lines with the server's injected wall clock (ALS-bound per-request clock still wins inside a request via logLine); default is the real clock. `timers` drives the per-read 8 s deadline: a simulated queue fires it off simulated time, so one seed replays a stalled-endpoint run (a bare `AbortSignal.timeout` would run on the real clock no replay can advance). */
+/** `ts` stamps failure log lines. `timers` drives the 8 s deadline of each read, so a replay can fire it on simulated time, which `AbortSignal.timeout` cannot. */
 export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "status" | Log, sessions: ReadonlySet<string> = new Set<string>(), ts: () => number = () => Date.now(), timers: CollectTimers = REAL_TIMERS): Promise<Status | { evaluation: string | null } | { text: string; truncated: boolean } | null> {
-  // Per-read deadline, not one signal shared by every fetch in this call: status
-  // runs its primary read and then three optionals sequentially (and a log read
-  // resolves an allocation first), so a single 8 s signal aborted later reads
-  // at 8 s from the first call even when each read is fast — slow-but-healthy
-  // tails read as a dead endpoint. Each `read` mints its own timeout signal.
   const origin = `${cfg.tls ? "https" : "http"}://127.0.0.1:${cfg.port}`;
   function clean(value: string): string {
     // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
@@ -247,9 +208,8 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     return redact(cfg.token ? text.replaceAll(cfg.token, "[redacted]") : text);
   }
   const description = (value: unknown) => typeof value === "string" ? truncateUtf8(clean(value), 512) : "";
-  // Optional status enrichment (evaluations, node session, per-allocation stats) degrades
-  // to null/undefined instead of failing the whole status answer — but a failure must not
-  // vanish: a dead Nomad endpoint otherwise reads as "no scheduling data" with no trace.
+  // Evaluations, node sessions and allocation stats are optional: a failure leaves them out of the
+  // status answer and is logged, or a dead endpoint would read as "no scheduling data".
   function optional<T>(what: string, run: () => Promise<T>): Promise<T | undefined> {
     return run().catch((e: unknown) => {
       logLine("warn", "nomad optional read failed", { ...ridField(), job: job.ID, what, ...errFields(e) }, undefined, ts);
@@ -257,14 +217,10 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     });
   }
   async function read(path: string, limit: number, method = "GET", body?: string) {
-    // Fresh controller + injected-timer deadline per read (see the `nomad` doc):
-    // the timer is cleared in `finally` below once this read settles, so a fast
-    // read leaves no stray abort armed on a simulated queue. The deadline stays
-    // armed through the body read, not only until headers: a stalled body (peer
-    // sends headers, then nothing) otherwise pins the reader's socket forever,
-    // one per status poll, with no exit path. It is an idle deadline, re-armed
-    // on every chunk, so a slow-but-progressing large reply is not cut at 8 s
-    // total; only 8 s without a byte aborts.
+    // Each read has its own deadline: reads follow one another, so one shared deadline would cut
+    // the later ones at 8 s from the first. It stays armed through the body, since a peer that
+    // sends headers and then nothing would hold a socket forever, one per status poll. Every
+    // chunk arms it again: only 8 s without a byte aborts, not a large slow reply.
     const ctl = new AbortController();
     let deadline = timers.setTimeout(() => ctl.abort(), 8000);
     const rearm = () => {
@@ -282,11 +238,10 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
         await res.body?.cancel();
         throw Error(`Nomad ${method} ${path} failed: HTTP ${res.status}`);
       }
-      const decoder = new TextDecoder("utf-8"); // Nomad API text is UTF-8 by contract; explicit like `spawn.ts`
+      const decoder = new TextDecoder("utf-8");
       let data = "", size = 0;
-      // Reader (not for-await) so the oversized-reply bail can cancel the unread
-      // tail: abandoning an async iterator alone leaves the stream locked and
-      // its connection pinned until the fetch timeout, one socket per reply.
+      // A reader, so that an oversized reply can be cancelled: leaving a for-await loop keeps the
+      // stream locked and its connection open until the deadline.
       const reader = res.body.getReader();
       try {
         for (;;) {
@@ -302,9 +257,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
           data += decoder.decode(value, { stream: true });
         }
       } catch (e) {
-        // A read error or the 8 s idle abort must not leave the body stream
-        // locked with its socket pinned until GC: cancel the unread tail, then
-        // rethrow the original cause (a cancel failure is secondary).
+        // Cancel the rest after a read error or the abort, or the socket stays open until GC.
         await reader.cancel().catch((cancelErr: unknown) => {
           logLine("warn", "nomad read cancel failed", { ...ridField(), job: job.ID, what: `${method} ${path}`, ...errFields(cancelErr), cause: errFields(e).error }, undefined, ts);
         });
@@ -367,9 +320,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
       node && sessions.size ? sessionFor(node) : null,
     ]);
     const usage = stats?.ResourceUsage;
-    // Name order, not JSON key order: Nomad may spell TaskStates in any order, so a replay
-    // of the same status must list tasks byte-for-byte regardless of key order (like
-    // `byAgent` in gauntlet.ts and the sorted Registry/metrics pages).
+    // Name order: Nomad may give TaskStates in any order.
     const tasks = Object.keys(a.TaskStates ?? {}).filter(task => taskName.test(task)).sort(codepoint);
     const event = tasks.flatMap(task => a.TaskStates?.[task]?.Events ?? [])
       .filter(e => typeof e.DisplayMessage === "string" && e.DisplayMessage)
@@ -386,9 +337,8 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   const latest = sorted[0];
   const placement = latest?.FailedTGAllocs ?? (latest?.Status === "blocked"
     ? sorted.find(e => e.Status !== "blocked")?.FailedTGAllocs : undefined);
-  // Name order before the caps, not JSON key order: which groups/reasons survive the
-  // 32/8 cuts (and their wire order) must not depend on Nomad key spelling. Sorting the
-  // raw keys keeps the cut deterministic; descriptions are derived after.
+  // Name order before the caps: which 32 groups and 8 reasons stay must not depend on the order
+  // Nomad gives them in.
   const byKey = <T>(entries: [string, T][]): [string, T][] => entries.sort(([a], [b]) => codepoint(a, b));
   const failures = placement && byKey(Object.entries(placement)).slice(0, 32).map(([group, metrics]) => ({
     group: description(group),

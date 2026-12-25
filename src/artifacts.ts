@@ -15,12 +15,9 @@ type ArtifactResult =
 type Probe = (script: string, input: string) => Promise<{ out: string; code: number }>;
 
 function validPath(path: unknown): path is string {
-  // A lone surrogate (a `\udcXX` JSON escape for a non-UTF-8 filename byte) is not U+FFFD, so
-  // the regex alone would pass it to the wire, where `encodeURIComponent` throws and
-  // `URLSearchParams` silently mangles it to U+FFFD: reject unpaired halves explicitly.
-  // A literal U+FFFD stays admissible: it is a genuine filename character (bytes EF BF BD,
-  // which the python reader lists and `os.fsdecode` round-trips), distinct from the
-  // surrogateescape halves rejected above, and dropping it would silently hide a legal file.
+  // A lone surrogate stands for a filename byte that is not UTF-8 (`\udcXX` in the JSON). It is
+  // refused: `encodeURIComponent` throws on it, and `URLSearchParams` turns it into U+FFFD, another
+  // name. A literal U+FFFD is a legal filename character (bytes EF BF BD) and stays.
   // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
   return typeof path === "string" && utf8ByteLengthCapped(path, 512) <= 512 && !hasLoneSurrogate(path) && !/[\u0000-\u001f\u007f]/.test(path) &&
     path.split("/").every(part => part && part !== "." && part !== "..");
@@ -161,21 +158,17 @@ except OSError:
     emit(error="missing")
 `;
 
-/** `ts` stamps failure log lines with the server's injected wall clock (ALS-bound per-request clock still wins inside a request via logLine); default is the real clock. */
+/** `ts` stamps failure log lines. */
 export async function readArtifacts(id: string, query: URLSearchParams, probe: Probe, ts: () => number = () => Date.now()): Promise<ArtifactResult> {
   const mode = query.get("mode") ?? "list";
   const path = query.get("path");
   if (!SESSION_ID.test(id) || !(mode === "list" ? path === null : (mode === "preview" || mode === "download") && validPath(path))) {
     return { error: "Invalid artifact selection", status: 400 };
   }
-  // Some images ship only `python` (no `python3` name); probe both names
-  // rather than failing the whole browse with 127. The `-I` flag needs
-  // Python 3.4+; an older `python` without it fails closed (502).
+  // Some images have only the name `python`. `-I` needs Python 3.4; an older one fails with 502.
   const script = `py=python3; command -v python3 >/dev/null 2>&1 || py=python; "$py" -I -c '${reader.replaceAll("'", "'\\''")}' ${id}`;
   const { out, code } = await probe(script, `${JSON.stringify([mode, path])}\n`);
   if (code !== 0) {
-    // `probe` is sshProbe here (stdout only); the nonzero exit alone named no cause, so
-    // a missing python3/python or a wedged ssh read identically as "check SSH".
     logLine("warn", "artifact probe failed", { ...ridField(), id, mode, exitCode: code, ...errFields(new Error(`artifact probe exited ${code}`)) }, undefined, ts);
     return { error: "Could not read session artifacts. Check SSH and remote Python 3.", status: 502 };
   }
@@ -206,18 +199,16 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
     let text = "";
     try {
       const decoder = new TextDecoder("utf-8", { fatal: true });
-      // Back off to the last newline so a truncated preview never shows half a line.
-      // A chunk with no newline at all (one long line past the cap) has nothing to back
-      // off to: `lastIndexOf` is -1 there and `end` 0 previewed the file as empty, so
-      // show the whole chunk instead, trimming only a trailing sequence the cap split.
+      // A truncated preview ends at its last newline. One long line without any is shown whole,
+      // less a character that the cap split.
       let end = payload.truncated === true ? bytes.lastIndexOf(10) + 1 : bytes.length;
       if (payload.truncated === true && end === 0) end = bytes.length;
       let decoded: string | null = null;
       try {
         decoded = decoder.decode(bytes.subarray(0, end));
       } catch (e) {
-        // Only the cap-split tail may be trimmed (up to 3 bytes of a 4-byte sequence);
-        // a decode fault deeper in the chunk is not UTF-8 text and still refuses below.
+        // Trim at most the 3 bytes a split character can leave. A fault further in means the file
+        // is not UTF-8 text, and it is refused below.
         if (payload.truncated !== true || end <= 0) throw e;
         for (let trim = 1; trim <= 3 && decoded === null; trim++) {
           try { decoded = decoder.decode(bytes.subarray(0, end - trim)); } catch { if (trim === 3) throw e; }
@@ -234,8 +225,6 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
     const preview = truncateUtf8(clean, PREVIEW_MAX_BYTES);
     return { text: preview, truncated: payload.truncated === true || preview !== clean };
   } catch (e) {
-    // The 502 stands, but which shape broke (unparseable stdout, bad entries, bad
-    // base64, oversize data) must reach the operator log, not only "invalid".
     logLine("warn", "artifact response invalid", { ...ridField(), id, mode, exitCode: code, stdoutTail: redactedTail(lastLines(out, 1), 500) || null, ...errFields(e) }, undefined, ts);
     return { error: "Invalid artifact response", status: 502 };
   }

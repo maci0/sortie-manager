@@ -35,32 +35,25 @@ const RESULT_LINE_BYTES = 1_000_000;
 const NOMAD_SELF_BYTES = 200_000;
 /**
  * Process listing as `pid etimes args` rows, for every probe card that reads processes.
- * `etimes` is procps-only (BSD ps has `etime`, BusyBox ps has neither, and BusyBox is what
- * a musl/Alpine machine ships): where it is missing, fall back to pid+args with elapsed 0.
- * BusyBox `ps` also rejects `-o` outright on common builds, so a third leg falls back
- * to bare `ps`, with `0` elapsed substituted: otherwise every process panel is empty
- * forever on such a machine. Its columns differ by build (`PID USER TIME COMMAND`, or
- * `PID USER VSZ STAT COMMAND` where `-o` is compiled out), so the command starts at the
- * header's COMMAND column, or at the fourth field where the header has none. Each leg's
- * output is captured and tested non-empty rather than trusting its exit status — an empty
- * listing still exits 0 through the awk pipe in POSIX sh (no pipefail). Header rows drop out on the numeric-pid test either way.
+ * BSD and BusyBox ps have no `etimes`: the second leg lists pid and args, with `-` for the
+ * elapsed time. Some BusyBox builds have no `-o` either, so the third leg is bare `ps`. Its
+ * columns differ by build (`PID USER TIME COMMAND`, or `PID USER VSZ STAT COMMAND` where `-o`
+ * is compiled out), so the command starts at the header's COMMAND column, or at the fourth
+ * field where the header has none. A leg counts only when it printed a row, whatever its exit
+ * status: the awk pipe exits 0 for an empty listing too (POSIX sh has no pipefail). The
+ * numeric-pid test drops header rows.
  */
 const PSLIST =
-  // `LC_ALL=C` on every awk leg (the Tailscale socket grep's pin below): the
-  // `/^[0-9]+$/` header test is a collation range under a UTF-8 login locale,
-  // and `substr` counts characters under a multibyte gawk but bytes under
-  // mawk/BusyBox, so the args column start (and the byte cap the server
-  // re-cuts by grapheme) would otherwise depend on the remote awk+locale.
+  // `LC_ALL=C`: in a UTF-8 locale `[0-9]` is a collation range, and `substr` counts
+  // characters in gawk but bytes in mawk and BusyBox awk.
   "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, \"-\", substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, \"-\", substr($0, c ? c : index($0,$4)); next} !c {c=index($0,\"COMMAND\")}'; }; ";
 /** Minimal images have no `ps`: an empty list then says nothing. */
 const NO_PS = "command -v ps >/dev/null 2>&1 || echo @@nops;";
 /**
- * Loopback HTTP fetch for the kubelet/nomad cards, by capability probe: curl where present,
- * else wget (BusyBox/musl images ship wget without curl; without the fallback the card would
- * show the login shell's `curl: not found` 127 in place of the API's own answer). With
- * neither, one plain line names the missing tool where the answer would have been. The kubelet
- * and Nomad end their answers without a newline, so one is added: a section header or the
- * frame end must start its own line. A proxy set for the login is skipped: it cannot reach this loopback.
+ * Loopback HTTP fetch for the kubelet and Nomad cards: curl where present, else wget (BusyBox
+ * images ship wget without curl), else a line that names the missing tools. The kubelet and
+ * Nomad end their answers without a newline, so one is added: a section header or the frame
+ * end must start its own line. A proxy set for the login is skipped: it cannot reach this loopback.
  */
 const fetchCmd = (url: string): string =>
   `(if command -v curl >/dev/null 2>&1; then curl -fsS --noproxy '*' --max-time 3 ${url}; echo; elif command -v wget >/dev/null 2>&1; then http_proxy= wget -q -O - -T 3 ${url}; echo; else echo 'curl or wget required'; fi) 2>&1`;
@@ -78,29 +71,20 @@ const nomadFetch = (id: string, path: string): string =>
  */
 const TAILSCALE_STATUS = [
   "echo @@tailscale;",
-  // `ps -eo args` is procps/BSD; BusyBox ps has no `-o` on common builds (it
-  // prints usage, the grep finds nothing, the card stays empty forever), so
-  // fall back to bare `ps` (same dialect split as PSLIST below, one tier less:
-  // no etimes column is needed here, only the args line). `grep -v '@@'` drops the login shell
+  // Bare `ps` where there is no `-o`, as in PSLIST above. `grep -v '@@'` drops the login shell
   // running this very script, whose text names tailscaled.
   "tsd=$(ps -eo args 2>/dev/null | grep '[t]ailscaled' | grep -v '@@' | head -n 1); [ -n \"$tsd\" ] || tsd=$(ps 2>/dev/null | grep '[t]ailscaled' | grep -v '@@' | head -n 1);",
   'if [ -n "$tsd" ]; then',
-  // `ps` output is remote and untrusted: any local process can carry a tailscaled-looking args line, so the
-  // beside-daemon client is trusted only when ps names an absolute daemon path and that client file is owned
-  // by this user or root (a plant owned by another uid never runs; a same-uid plant gains nothing the probe
-  // user could not already do); otherwise PATH lookup decides. The socket must be a plain absolute path.
-  // POSIX awk word scan, not `grep -o`: `-o` is a GNU/BSD extension absent
-  // from stripped BusyBox grep builds (common on musl remotes), where the
-  // pick would silently go empty and the beside-daemon client never run.
-  // `LC_ALL=C` on the daemon-pick awk (the socket grep pin below): field
-  // splitting and the `/tailscaled/` word test must not ride the login
-  // locale's collation/character rules on a UTF-8 remote.
+  // Any process on the machine can carry an args line that looks like tailscaled. So the client beside the
+  // daemon runs only when ps names an absolute daemon path and that client file is owned by this user or
+  // root; otherwise PATH lookup decides. A file planted by another uid never runs, and one of this uid gains
+  // nothing the user could not already do. awk, not `grep -o`, which some BusyBox builds lack: the pick
+  // would silently be empty.
   `daemon=$(printf '%s' "$tsd" | LC_ALL=C awk '{for(i=1;i<=NF;i++) if($i ~ /tailscaled/) {print $i; exit}}'); ts=tailscale; case "$daemon" in /*) cand="$(dirname "$daemon")/tailscale"; me=$(id -u); if [ -x "$cand" ]; then cown=$(stat -L -c %u "$cand" 2>/dev/null || stat -L -f %u "$cand" 2>/dev/null); if [ "$cown" = "$me" ] || [ "$cown" = "0" ]; then ts="$cand"; fi; fi;; esac;`,
-  // `LC_ALL=C` on the socket-shape grep (the Paseo build grep's pin, paseo.ts): under a
-  // UTF-8 collation `[A-Za-z]` is a collation range, not the ASCII letters, so a remote
-  // login locale could admit a byte outside the named set (or refuse a name inside it).
+  // The socket must be a plain absolute path. `LC_ALL=C`: in a UTF-8 locale `[A-Za-z]` is a
+  // collation range, which can admit other characters and refuse some of these.
   `sock=$(printf '%s' "$tsd" | sed -n 's/.*--socket[= ]\\([^ ]*\\).*/\\1/p'); printf '%s' "$sock" | LC_ALL=C grep -Eq '^/[A-Za-z0-9_./-]+$' || sock="";`,
-  // Cut by `cut`, not `head -c N` (a GNU/BSD extension absent from POSIX head) or `dd bs=1` (seconds at this size).
+  // Cut by `cut`: not every head has `-c`, and `dd bs=1` takes seconds at this size.
   // `echo` ends the line: only GNU `cut` adds the newline that the input lacks, and on macOS the next header would join it.
   `{ "$ts" \${sock:+--socket="$sock"} status --json 2>&1 | tr -d '\\n'; echo; } | LC_ALL=C cut -c1-${TAILSCALE_JSON_BYTES};`,
   "fi;",
@@ -139,11 +123,8 @@ export function probeScript(profile: string, id: string): string | null {
         `echo @@commits; git log --oneline -n ${GIT_LOG_LINES} 2>/dev/null;`,
         // Without optional locks: a plain status takes index.lock, and an agent's commit in that moment fails.
         `echo @@worktree; { GIT_OPTIONAL_LOCKS=0 git status --porcelain 2>/dev/null || echo @@noworktree; } | head -n ${GIT_STATUS_LINES};`,
-        // Match command names. Searching args also matched paths containing "gauntlet".
-        // No `ps -C` (procps-only; BSD/BusyBox ps have no -C and would print usage
-        // or nothing): list all, keep rows whose command word is exactly the agent.
-        // `LC_ALL=C` on the process-match awk (the pslist/socket pins): the
-        // field-3 basename test must not ride a UTF-8 login locale's rules.
+        // Match the command's name: a search in the args also finds paths that contain "gauntlet".
+        // No `ps -C`: BSD and BusyBox ps do not select by name with it.
         `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | ${notOtherSessions(id)} | cut -c1-${PS_ARGS_BYTES} | head -n 20; ${NO_PS}`,
       ].join(" ");
       break;
@@ -160,8 +141,7 @@ export function probeScript(profile: string, id: string): string | null {
     case "nomad":
       body = [
         `echo @@health; ${nomadFetch(id, "/v1/agent/health?type=client")};`,
-        // `dd bs=1 count=N` byte cap, not `head -c N` (a GNU/BSD extension
-        // absent from POSIX head).
+        // `dd bs=1 count=N`, since not every head has `-c`.
         `echo @@agent; ${nomadFetch(id, "/v1/agent/self")} | dd bs=1 count=${NOMAD_SELF_BYTES} 2>/dev/null; echo;`,
         scriptRunLog(id),
       ].join(" ");
@@ -190,7 +170,7 @@ type NomadSelf = {
   stats?: { client?: Record<string, unknown> };
 };
 
-/** A parsed JSON value as a record, or `null` when it is anything else: a cast alone would let `null`/`"x"` through as an object. */
+/** A parsed JSON value as a record, or `null` when it is anything else. */
 const record = (v: unknown): Record<string, unknown> | null =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 
@@ -208,12 +188,8 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
     if (!parsed) throw new Error("agent JSON is not an object");
     const a = parsed as NomadSelf;
     const c = (typeof a.stats?.client === "object" && a.stats.client !== null ? a.stats.client : {}) as Record<string, unknown>;
-    // Remote JSON fields are untrusted types; only strings render, the rest say n/a.
-    // A field can carry a lone surrogate via "\ud800" inside the JSON text, which the
-    // line-level clean in parseProbe cannot see (the escape is six ASCII chars there):
-    // clean the parsed string too, or the unpaired half reaches the wire.
-    // Redacted after parse, like resultCard: a `\uXXXX` escape in the JSON text hides the
-    // credential shape from the line-level redact in parseProbe, and parse restores it.
+    // Only strings render; any other type says n/a. Cleaned and redacted after the parse: in the
+    // JSON text a `\uXXXX` escape hides a lone surrogate or the shape of a credential.
     const s = (v: unknown): string => (typeof v === "string" && v ? redact(replaceLoneSurrogates(v)) : "n/a");
     cards.push({
       kind: "kv",
@@ -263,11 +239,8 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
       return { kind: "lines", title: "Tailscale paths", lines: [`not connected: ${rawText(doc.BackendState)}`] };
     }
     // A null or non-object peer is one bad entry, not a reason to drop the card.
-    // HostName is parsed JSON text: a "\ud800" escape inside it is a lone surrogate the
-    // line-level clean cannot see, so clean the parsed value (see nomadCards).
     const peerMap = typeof doc.Peer === "object" && doc.Peer !== null ? (doc.Peer as Record<string, unknown>) : {};
     const peers = Object.values(peerMap).filter((p): p is TailscalePeer => typeof p === "object" && p !== null && !Array.isArray(p));
-    // Codepoint order, not localeCompare: this card is server-rendered, so its row order must not vary with the host locale/ICU.
     if (!peers.length) return { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
     const entries = peers.map(p => ({
       name: typeof p.HostName === "string" && p.HostName ? redact(replaceLoneSurrogates(p.HostName)) : "n/a",
@@ -301,9 +274,8 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
   }
   const total = last - first + 1;
   if (!Number.isSafeInteger(total) || total <= 0) return null;
-  // `Fra:N` is logged when frame N starts rendering, so reaching frame `last` is not
-  // finished and reaching `first` has one frame of progress, not zero: frames are
-  // first..last inclusive, hence the +1 clamped to total.
+  // `Fra:N` is logged when frame N starts rendering, and the frame counts from then on:
+  // `first` is one frame of progress and `last` is all of them.
   const done = current === null ? 0 : Math.min(total, Math.max(0, current - first + 1));
   return { kind: "progress", title: "Render", done, total, label: current === null ? "waiting for the first frame" : `frame ${current} of ${first} to ${last}` };
 }
@@ -331,10 +303,7 @@ function resultCard(line: string | undefined): Card | null {
   try {
     const r = record(JSON.parse(line, exactInteger));
     if (!r) return null;
-    // Parsed keys/values can carry a lone surrogate from a "\ud800" escape in the JSON text,
-    // which the line-level clean in parseProbe cannot see (six ASCII chars there): clean here too.
-    // Redacted after parse as well: a JSON `\uXXXX` escape hides the credential shape in the
-    // text, and JSON.parse restores it (`token\u003d…`).
+    // After the parse, as in nomadCards: `token\u003d…` shows its shape only then.
     const clean = (text: string): string => redact(replaceLoneSurrogates(text));
     const row = (k: string, v: unknown, unit?: unknown): [string, string][] =>
       v === null || ["string", "number", "bigint", "boolean"].includes(typeof v)
@@ -345,14 +314,13 @@ function resultCard(line: string | undefined): Card | null {
     const measured = (Array.isArray(r.metrics) ? r.metrics : []).map(record).flatMap((m) => (typeof m?.name === "string" ? row(m.name, m.value, m.unit) : []));
     const geekbench = record(r.geekbench);
     if (geekbench) measured.push(...["single_core_score", "multi_core_score", "result_url"].flatMap((k) => row(k, geekbench[k])));
-    // Name order, not JSON key order: the same result object spelled in any key
-    // order replays byte-for-byte (a replay cannot fix the writer's key order).
+    // Name order: the card must not depend on the writer's key order.
     const rows = measured.concat(
       Object.entries(r).flatMap(([k, v]) => row(k, v)).sort((a, b) => codepoint(a[0], b[0]) || codepoint(a[1], b[1])),
     );
     return rows.length ? { kind: "kv", title: "Result", rows } : null;
   } catch {
-    // A non-JSON result line is remote output, not a probe failure; the run log card shows it verbatim.
+    // Not JSON, so no result: the run log card shows the line.
     return null;
   }
 }
@@ -367,19 +335,15 @@ function processCard(title: string, lines: string[], noPs: boolean): Card {
   return { kind: "lines", title, lines: table.map(([p = "", a = "", command = ""]) => `${p.padStart(pid)}  ${a.padStart(age)}  ${command}`) };
 }
 
-/** Cards for one profile's probe output (`probeScript`): remote text is surrogate-cleaned and credential-redacted before any line reaches a card. No complete `@@` frame reads as one "the probe printed no complete answer" card, never as empty data. */
+/** Cards for one profile's probe output (`probeScript`), with lone surrogates cleaned and credentials redacted. Output without a complete `@@` frame gives one card that says so, never empty data. */
 export function parseProbe(profile: string, output: string): Card[] {
   const s = splitFrames(output).frames[0];
   if (!s) return [{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }];
-  // Cut by grapheme, so no displayed line ends mid-character.
   const psLimit = profile === "blender" ? BLENDER_PS_ARGS_CHARS : PS_ARGS_CHARS;
-  // Credential-flag values are redacted from every displayed remote line (processes, run log,
-  // result, commits/worktree): a workload can print a flag-shaped secret anywhere it controls
-  // output, not only in `ps` args. Redaction runs before the grapheme cut so a cut cannot
-  // split a flag from its value and show the value alone. JSON sections (result, tailscale,
-  // agent) go to their cards as received and are cleaned and redacted there, field by field.
-  // Memoized per section: `worktree`/`runlog` are read twice below (length check then card,
-  // blender progress then card), and each re-read re-ran 8 regex redactions per line.
+  // Every displayed line is redacted, since a workload can print a secret anywhere, and before the
+  // cut, which could take a flag from its value and show the value alone. JSON sections (result,
+  // tailscale, agent) go to their cards as received and are redacted there, field by field.
+  // Memoized, since redaction is costly and `worktree` and `runlog` are read twice below.
   const memo = new Map<string, string[]>();
   const get = (k: string): string[] => {
     let hit = memo.get(k);
