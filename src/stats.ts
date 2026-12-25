@@ -118,8 +118,8 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
   ].join(" ");
   const tick = `echo @@end; sleep ${intervalS};`;
   const inputs = (files: string[]) => `set --; for f in ${files.join(" ")}; do [ -r $f ] && set -- "$@" $f; done;`;
-  // Snapshots need only aggregate rates, RAM and capacity. Defer host inventory until detail.
-  const brief = perFile('BEGIN{s=fn;sub("^/proc/(net/)?","",s);sub("^dev$","netdev",s);print "@@" s} s=="stat"&&$1!="cpu"{next} s=="meminfo"&&!/^Mem(Total|Available):/{next} {print}');
+  // Snapshots need only aggregate rates, memory with its pressure, and capacity. Defer host inventory until detail.
+  const brief = perFile('BEGIN{s=fn;sub("^/proc/(net/)?","",s);sub("^dev$","netdev",s);sub("^pressure/","psi_",s);print "@@" s} s=="stat"&&$1!="cpu"{next} s=="meminfo"&&!/^Mem(Total|Available):/{next} {print}');
   return [
     `read_gpu() { ${gpu} };`,
     // Run once to test it: the `timeout` of a BusyBox before 1.30 takes its seconds as `-t 2`.
@@ -134,7 +134,7 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
     `for _a in -kPTl -kPl; do [ "$_local" -eq 1 ] || break; _dfr "$_a" "$@"; if [ "$_late" -eq 1 ]; then _stuck=$_pid; _local=0; elif _rows; then return 0; fi; done; _dfr -kP /; };`,
     'gpu=0; if [ "$_to" -eq 1 ] && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
     ...(mode === "summary" || mode === "watch" ? [
-      inputs(["/proc/uptime", "/proc/loadavg", "/proc/stat", "/proc/meminfo", "/proc/net/dev", "/proc/diskstats"]),
+      inputs(["/proc/uptime", "/proc/loadavg", "/proc/stat", "/proc/meminfo", "/proc/net/dev", "/proc/diskstats", "/proc/pressure/memory"]),
       `brief() { ${brief} };`,
       ...(mode === "watch" ? ["while :; do"] : []),
       'brief "$@";', tick, 'brief "$@";', df("/"), "read_gpu;",

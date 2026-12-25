@@ -808,6 +808,14 @@ test("the history dialog names machines and draws percentages against 100", asyn
   await reading(40);
   expect(h.all(".picks label").map((row) => row.textContent)).toEqual([` ledger ${id}`, ` ${old}`]);
   expect(h.status()).toEndWith("CPU busy, scale 0 to 100%");
+  // Until the answer for another metric is here, the lanes hold the old one and are read as that.
+  h.metric().value = "diskRead";
+  h.metric().fire("change");
+  h.one(".playhead").fire("keydown", { key: "ArrowLeft", preventDefault() {} });
+  h.one(".playhead").fire("keydown", { key: "End", preventDefault() {} });
+  h.one(".playhead").fire("keydown", { key: "ArrowLeft", preventDefault() {} });
+  expect(h.lanes()[0]).toContain("40%");
+  expect(h.lanes()[0]).not.toContain("B/s");
   expect(h.lanes()).toEqual([expect.stringMatching(new RegExp(`^ledger ${id}.*average 40% · peak 40%$`)), expect.stringMatching(new RegExp(`^${old}.*no readings$`))]);
   expect(h.one(".events").textContent).toMatch(new RegExp(` ledger ${id} out of memory$`));
   h.metric().value = "gpuTemperature";

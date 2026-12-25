@@ -205,7 +205,8 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
   let revision = 0;
   let paint: (() => void) | undefined;
   let rows: Row[] = [];
-  let shown: Pick<Result, "start" | "step" | "buckets"> = { start: 0, step: 1, buckets: 1 };
+  /** The answer on screen. Its metric is not that of the list while the next one loads. */
+  let shown: Pick<Result, "start" | "step" | "buckets"> & { of: string } = { start: 0, step: 1, buckets: 1, of: "" };
   /** Where the reader left the playhead, in epoch ms. `null` follows the newest reading. */
   let kept: number | null = null;
   let newest = 0;
@@ -224,7 +225,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
     const spoken: string[] = [];
     for (const row of rows) {
       const value = row.values.get(step);
-      const text = value === undefined ? "n/a" : reading(metric.value, value);
+      const text = value === undefined ? "n/a" : reading(shown.of, value);
       row.cursor.style.left = place;
       const dot = row.cursor.firstElementChild;
       if (dot instanceof HTMLElement) {
@@ -347,7 +348,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
         max = Math.max(max, top);
         newest = Math.max(newest, point.bucket);
       }
-      shown = result;
+      shown = { ...result, of: metric.value };
       if (kept !== null && (kept < result.start || kept > result.start + last() * result.step)) kept = null;
       status.textContent = points.length
         ? `${time(result.start)} to ${time(result.start + last() * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0 to ${reading(metric.value, max)}`

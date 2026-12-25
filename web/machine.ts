@@ -246,7 +246,7 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
       const trend = known?.trend.slice(Math.min(Math.max(0, known.trend.findIndex((v) => v !== null)), TREND_SPANS - 6)) ?? [];
       const peak = Math.max(0, ...trend.map((v) => v ?? 0));
       box.replaceChildren(...(expected ? [
-        figure("Token rate", say((k) => `${formatCount(k.live ?? k.tokPerS)} tok/s`), note((k) => [k.live === null ? "10 min average" : "live", ...(peak > 0 ? [`, peak ${formatCount(peak)}`] : [])]), "lead"),
+        figure("Token rate", say((k) => `${formatCount(k.live ?? k.tokPerS)} tok/s`), note((k) => [k.live === null ? "10 min average" : "live", ...(peak > 0 ? [`, ${k.live === null ? "" : "10 min "}peak ${formatCount(peak)}`] : [])]), "lead"),
         figure("Per agent", say((k) => (k.tokPerAgentS === null ? na : `${formatCount(k.tokPerAgentS)} tok/s`)), note((k) => (k.tokPerAgentS === null ? [] : ["of working time"]))),
         figure("Tokens", say((k) => formatCount(k.tokens)), note((k) => [`${formatCount(k.thinking)} thinking`])),
         figure("Reviews done", say((k) => k.reviews.toLocaleString()), note(outcomes), "reviews"),

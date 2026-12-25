@@ -133,6 +133,26 @@ function attention(items: Item[], ctx: Context): HTMLElement {
   return card;
 }
 
+/** Where the pointer rests on a chart, by the chart's name, and what stops the wait for it to leave. */
+const pointer = new Map<string, { at: number; wait: AbortController }>();
+/** Shows on `plot` what the pointer is over, and shows it again when a poll has built the chart anew under a pointer that rests. */
+function follow(chart: string, plot: Element, under: (e: PointerEvent) => number, show: (at: number) => void, leave: () => void): void {
+  const off = () => { pointer.get(chart)?.wait.abort(); pointer.delete(chart); leave(); };
+  const over = (at: number): AbortSignal => {
+    pointer.get(chart)?.wait.abort();
+    const wait = new AbortController();
+    pointer.set(chart, { at, wait });
+    show(at);
+    return wait.signal;
+  };
+  plot.addEventListener("pointermove", (e) => { over(under(e as PointerEvent)); });
+  plot.addEventListener("pointerleave", off);
+  const rests = pointer.get(chart);
+  if (!rests) return;
+  // A pointer that the browser never reported over the new chart does not leave it either.
+  document.addEventListener("pointermove", (e) => { if (!plot.contains(e.target as Node)) off(); }, { signal: over(rests.at) });
+}
+
 /** Spans the rate chart can show: an hour, two, three or six. A young fleet fills its chart, as a young stream fills the machine page's. */
 const WINDOWS = [6, 12, 18, TREND_SPANS];
 /** The span the keyboard reads on the rate chart, counted back from the newest. Kept across the rebuild each poll makes. */
@@ -174,7 +194,7 @@ function rateChart(trend: readonly (number | null)[] | null, ran: number, { read
     // A label at the left edge would hang over it.
     timeAxis(ticks.filter((t) => at(t.at) > 0.09), at));
 
-  const spoken = (n: number) => { const v = values[n]; return `${typeof v === "number" ? `${tok(v)} tok/s` : `n/a, ${n >= values.length - ran ? "a long journal is not read that far back" : "no run had started"}`}, ${span(n)}`; };
+  const spoken = (n: number) => { const v = values[n]; return `${typeof v === "number" ? `${tok(v)} tok/s` : `n/a, ${n >= values.length - ran ? "a long journal is not read that far back" : "none of these runs had started"}`}, ${span(n)}`; };
   const rest = () => {
     cursor.hidden = true;
     says.replaceChildren(...(peak > 0 ? ["Peak ", el("b", {}, tok(peak)), ` tok/s, ${span(values.indexOf(peak))}`] : ["No tokens from a finished review yet"]));
@@ -201,9 +221,8 @@ function rateChart(trend: readonly (number | null)[] | null, ran: number, { read
     const box = plot.getBoundingClientRect();
     return inside(Math.floor(values.length * (e.clientX - box.left) / box.width));
   };
-  plot.addEventListener("pointermove", (e) => show(under(e)));
   plot.addEventListener("pointerdown", (e) => keep(under(e)));
-  plot.addEventListener("pointerleave", () => { if (rateAt === null) rest(); else show(on); });
+  follow("rate", plot, under, (n) => show(inside(n)), () => { if (rateAt === null) rest(); else show(on); });
   plot.tabIndex = 0;
   plot.dataset.focusKey = "chart:rate";
   for (const [name, value] of Object.entries({ role: "slider", "aria-label": `Rate in ten-minute steps, ${range}, peak ${tok(peak)} tok/s`, "aria-valuemin": "0", "aria-valuemax": String(newest) })) plot.setAttribute(name, value);
@@ -226,7 +245,7 @@ function throughput(items: Item[], ctx: Context): HTMLElement[] {
   const { fleet, runs, tokRate, tok, sorters, shortName, since, select } = ctx;
   const byRate = (a: Item, b: Item) => sorters.rate(a, b) || codepoint(a.id, b.id);
   const rated = items.filter((i) => tokRate(i.id) !== null).sort(byRate);
-  const unread = items.filter((i) => i.profile === "gauntlet" && isUp(i.machine) && tokRate(i.id) === null);
+  const unread = items.filter((i) => i.profile === "gauntlet" && i.machine === "running" && tokRate(i.id) === null);
   const all = rated.length + unread.length;
   if (!all) return [];
   const rates = rated.map((i) => tokRate(i.id) ?? 0);
@@ -293,7 +312,7 @@ function readings(f: NonNullable<Context["fleet"]> | null, { tok, outcomes, line
   return el("div", { className: "tally" },
     el("dl", {},
       reading("Tokens", tok(f.tokens), f.tokens > 0 ? `${Math.min(100, Math.round(100 * f.thinking / f.tokens))}% thinking` : ""),
-      reading("Reviews done", String(f.reviews), outcomes(f)),
+      reading("Reviews done", f.reviews.toLocaleString(), outcomes(f)),
       reading("Lines changed", linesChanged(f))),
     list(rows.length ? folding("Tokens by agent", "", rows, 5, (rest) => `and ${rest} more`, "Fold to 5 agents") : el("p", { className: "hint" }, "None yet")));
 }
@@ -382,7 +401,7 @@ function sessions(items: Item[], ctx: Context): HTMLElement {
   const label = (age: number) => when(now - age * 1000, now);
   const middle = duration(median(ages) ?? 0);
   const detail = el("p", { className: "hint" }, `Median age ${middle} · ${count} ${count === 1 ? "start" : "starts"}${count === items.length ? "" : ` · ${items.length - count} undated`}`);
-  const ticks = timeTicks(now - oldest * 1000, now, 4);
+  const ticks = timeTicks(now - oldest * 1000, now, order.length <= NAMED ? 3 : 4);
   const axis = timeAxis(ticks, (at) => place((now - at) / 1000));
   card.append(detail);
   if (order.length <= NAMED) {
@@ -439,11 +458,10 @@ function sessions(items: Item[], ctx: Context): HTMLElement {
     detail.textContent = `${label(age)} · ${created} of ${count} already started${newest ? `, last ${ctx.shortName(newest)}` : ""}`;
   };
   const leave = () => { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); };
-  plot.onpointermove = (e) => {
+  follow("starts", plot, (e) => {
     const rect = plot.getBoundingClientRect();
-    showAt((e.clientX - rect.left) / rect.width);
-  };
-  plot.onpointerleave = leave;
+    return (e.clientX - rect.left) / rect.width;
+  }, showAt, () => { if (cursorAt === null) leave(); else showAt(cursorAt); });
   // The keyboard moves the same cursor as the pointer (WCAG 2.1.1). The detail line is a live
   // region only while the chart holds focus, so pointer sweeps do not flood a screen reader.
   const chart = el("div", { className: "plot", role: "img" }, counts, plot);

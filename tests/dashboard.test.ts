@@ -130,6 +130,9 @@ type FakeNode = { tag: string; className?: string; attrs: Record<string, string>
 /** What `document.querySelectorAll` finds: the dashboard now on the page, reduced to its scroll regions. */
 let page: FakeNode[] = [];
 let frames: (() => void)[] = [];
+/** The listeners on the document that still wait. */
+let waiting: { fn: (e: unknown) => void; signal: AbortSignal }[] = [];
+const elsewhere = () => withRecordingDom(() => { for (const w of waiting.splice(0)) if (!w.signal.aborted) w.fn({ target: null }); });
 /** Runs `body` with a document whose elements only record what the dashboard puts on them. */
 function withRecordingDom<T>(body: () => T): T {
   type Made = ReturnType<typeof make>;
@@ -138,7 +141,7 @@ function withRecordingDom<T>(body: () => T): T {
       tag, attrs: {} as Record<string, string>, children: [] as unknown[], up: undefined as { children: unknown[] } | undefined,
       style: { setProperty() {} }, dataset: {}, on: {} as Record<string, unknown>, classList: { add() {}, toggle() {} },
       setAttribute(k: string, v: string) { node.attrs[k] = v; }, getAttribute: (k: string) => node.attrs[k] ?? null, removeAttribute(k: string) { delete node.attrs[k]; },
-      addEventListener(k: string, f: unknown) { node.on[k] = f; }, querySelector: () => null,
+      addEventListener(k: string, f: unknown) { node.on[k] = f; }, querySelector: () => null, contains: () => false,
       append(...kids: unknown[]) { node.replaceChildren(...node.children, ...kids); }, prepend(...kids: unknown[]) { node.replaceChildren(...kids, ...node.children); },
       replaceChildren(...kids: unknown[]) { node.children = kids; for (const k of kids) if (typeof k === "object") (k as Made).up = node; },
       after(...kids: unknown[]) { place(1, ...kids); }, before(...kids: unknown[]) { place(0, ...kids); }, remove() {},
@@ -147,7 +150,7 @@ function withRecordingDom<T>(body: () => T): T {
     const place = (offset: number, ...kids: unknown[]) => { node.up?.children.splice(node.up.children.indexOf(node) + offset, 0, ...kids); for (const kid of kids) (kid as Made).up = node.up; };
     return node;
   }
-  const fakes = { requestAnimationFrame: (f: () => void) => frames.push(f), document: { querySelectorAll: () => page, createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, HTMLElement: class {}, Option: function Option(_: string, value: string) { return Object.assign(make("option"), { value }); } };
+  const fakes = { requestAnimationFrame: (f: () => void) => frames.push(f), document: { addEventListener: (_: string, fn: (e: unknown) => void, { signal }: { signal: AbortSignal }) => { waiting.push({ fn, signal }); }, querySelectorAll: () => page, createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, HTMLElement: class {}, Option: function Option(_: string, value: string) { return Object.assign(make("option"), { value }); } };
   const had = Object.entries(fakes).map(([name, value]) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true });
@@ -266,7 +269,7 @@ test("the fleet's rate over six hours is one chart: a figure, a peak in words, a
   expect(first.plot.attrs["aria-valuetext"]).toBe(`128 tok/s, ${span("2026-12-11T23:40:00Z")}`);
   // A span without a value says so and why. It never reads 0.
   first.press("Home");
-  expect(first.says()).toBe(`n/a, no run had started, ${span("2026-12-11T19:00:00Z")}`);
+  expect(first.says()).toBe(`n/a, none of these runs had started, ${span("2026-12-11T19:00:00Z")}`);
   first.press("ArrowRight");
   // The rebuild a poll makes keeps the playhead, also when the blur of the removed chart comes late.
   const second = draw();
@@ -281,6 +284,13 @@ test("the fleet's rate over six hours is one chart: a figure, a peak in words, a
   expect(second.says()).toStartWith("900 tok/s, ");
   second.fire("pointerleave");
   expect(second.says()).toBe(peak);
+  // A poll does not take the reading from under a pointer that rests. It goes with the next move elsewhere, also without a word from the browser that the pointer left.
+  second.fire("pointermove", { clientX: 100 + 205 });
+  const third = draw();
+  expect(third.says()).toStartWith("900 tok/s, ");
+  elsewhere();
+  expect(third.says()).toBe(peak);
+  expect(draw().says()).toBe(peak);
 });
 
 test("a young fleet fills its chart, and spans nobody can speak for are gaps with their reason", () => {
@@ -294,7 +304,7 @@ test("a young fleet fills its chart, and spans nobody can speak for are gaps wit
     return { max: plot.attrs["aria-valuemax"], text };
   };
   const known = (n: number) => Array.from({ length: 36 }, (_, i) => i < 36 - n ? null : 50);
-  expect(chart({ trend: known(1) }, "hour")).toEqual({ max: "5", text: expect.stringContaining("n/a, no run had started") });
+  expect(chart({ trend: known(1) }, "hour")).toEqual({ max: "5", text: expect.stringContaining("n/a, none of these runs had started") });
   expect(chart({ trend: known(6) }, "hour")).toEqual({ max: "5", text: expect.stringContaining("50 tok/s") });
   expect(chart({ trend: known(7) }, "2 hours").max).toBe("11");
   expect(chart({ trend: known(17) }, "3 hours").max).toBe("17");
@@ -328,6 +338,9 @@ test("a missing rate is n/a, never zero, and idle machines keep a way to them", 
   const none = rates(2, { tokRate: () => null });
   expect(classed(none, "rate-chart")).toEqual([]);
   expect(none.map(words)).toContain("Throughput n/aNo gauntlet rates yet from 2 machines");
+  // Only running machines are asked, so one that has finished is not waited for.
+  const mixed = dashboard("", ["running", "finished"].map((machine) => ({ machine, profile: "gauntlet" })), { tokRate: () => null });
+  expect(mixed.map(words)).toContain("Throughput n/aNo gauntlet rates yet from 1 machine");
 });
 
 test("the totals keep their place while the first answer is on its way", () => {
@@ -436,7 +449,8 @@ test("the session chart's keyboard cursor survives the rebuild a poll makes, and
     const nodes = dashboard("", Array.from({ length: 10 }, () => ({ machine: "running", profile: "shell" })));
     const chart = defined(nodes.find((n) => n.dataset["focusKey"] === "chart:starts"));
     const line = defined(walk(chart).find((n) => n.tag === "line" && "visibility" in n.attrs));
-    return { fire: (type: string, key = "") => defined(chart.on[type])({ key, preventDefault() {} }), at: () => line.attrs["visibility"] === "visible" ? line.attrs["x1"] : null };
+    const plot = Object.assign(defined(walk(chart).find((n) => n.tag === "svg")), { getBoundingClientRect: () => ({ left: 0, width: 600 }) });
+    return { point: (clientX: number) => defined(plot.on["pointermove"])({ clientX }), fire: (type: string, key = "") => defined(chart.on[type])({ key, preventDefault() {} }), at: () => line.attrs["visibility"] === "visible" ? line.attrs["x1"] : null };
   };
   const first = draw();
   first.fire("focus");
@@ -455,6 +469,15 @@ test("the session chart's keyboard cursor survives the rebuild a poll makes, and
   const third = draw();
   third.fire("focus");
   expect(third.at()).toBeNull();
+  // The pointer's place survives too, and gives way to the keyboard's when it leaves.
+  third.point(150);
+  const fourth = draw();
+  expect(fourth.at()).toBe("150");
+  fourth.fire("focus");
+  fourth.fire("keydown", "End");
+  elsewhere();
+  expect(fourth.at()).toBe("600");
+  fourth.fire("blur");
 });
 
 test("Home on the session chart counts the oldest machine", () => {

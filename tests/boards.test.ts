@@ -102,6 +102,16 @@ test("what a workload measured gets columns of its own, the rest is counted, and
   expect(b.lead()).toEqual(["Still running", "1 / 2", "1 exited 0"]);
 });
 
+test("a column holds figures only where every machine measured one, in whatever order they answer", async () => {
+  const [figure, words] = ["1200 MiB/s", "timed out"].map((said) => [exit("0"), kv("Result", [["cpu_sha256", said]])]);
+  for (const answers of [[figure, words], [words, figure]]) {
+    const b = await board("bench", answers.map((a) => defined(a)));
+    const head = defined(b.table.querySelectorAll("th").find((h) => h.textContent === "cpu sha256"));
+    expect([head.classList.contains("num"), ...[0, 1].map((n) => b.cell(n, "cpu sha256").classList.contains("num"))]).toEqual([false, false, false]);
+    b.panel.remove();
+  }
+});
+
 test("a machine that does not run is marked, so a narrow board can leave its missing readings out", async () => {
   const b = await board("devcontainer", [[]], { machine: "stopped" });
   expect(b.rows[0]?.className).toBe("off");

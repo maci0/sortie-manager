@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Sample, type StatsMode } from "../src/stats.ts";
@@ -255,6 +255,26 @@ test("the awks of the collector never read the ssh stdin when no input file is r
   if (!exited) proc.kill("SIGKILL");
   expect(exited).toBe(true);
   expect(await proc.exited).toBe(0);
+});
+
+test("the short reading of a board or of Resources has the memory pressure", async () => {
+  // Without it no machine there ever turned amber, unless its page was open too.
+  const script = collectorScript(1, "watch");
+  const at = script.indexOf("set --; for f in /proc/uptime");
+  const leg = script.slice(at, script.indexOf("while :; do", at));
+  const dir = mkdtempSync(join(tmpdir(), "psi-"));
+  try {
+    mkdirSync(join(dir, "pressure"));
+    writeFileSync(join(dir, "pressure/memory"), "some avg10=31.50 avg60=9.00 avg300=2.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+    const stand = leg.replace(/for f in [^;]*;/, `for f in ${dir}/pressure/memory;`).replaceAll("^/proc/", `^${dir}/`);
+    const proc = Bun.spawn(["sh", "-c", `${stand} brief "$@"; echo @@end`], { stdout: "pipe", stderr: "pipe" });
+    const { frames } = splitFrames(await new Response(proc.stdout).text());
+    expect(defined(frames[0]).get("psi_memory")).toHaveLength(2);
+    expect(leg).toContain(" /proc/pressure/memory;");
+    expect(defined(parseSample(new Map([...defined(splitFrames(first).frames[0]), ["psi_memory", defined(defined(frames[0]).get("psi_memory"))]]), null, 4)).psi.memory).toBe(31.5);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("new readings: disk busy, packet loss and OOM kills", () => {

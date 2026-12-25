@@ -483,8 +483,9 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     function paint(reading: Reading) {
       answers.set(i.id, reading);
       const found = focus.results ? [...new Set(items.flatMap((x) => resultsOf(answers.get(x.id) ?? {}, profile).map(([key]) => key)))].slice(0, focus.results) : [];
+      const before = [keys, ...numeric].join("\0");
       numeric = new Set(found.filter((key) => items.every((x) => resultsOf(answers.get(x.id) ?? {}, profile).every(([name, value]) => name !== key || MEASURED.test(value)))));
-      if (found.join("\0") === keys.join("\0")) return fill(keys);
+      if ([found, ...numeric].join("\0") === before) return fill(keys);
       keys = found;
       for (const head of keyHeads) head.remove();
       keyHeads = keys.map((key) => th(spaced(key), numeric.has(key)));

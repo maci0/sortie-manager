@@ -30,7 +30,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] The mark is redrawn: every slanted edge has the same slope, and its level edges fall on whole pixels at 16 and 32 px. The header, the tab icon, the sign-in page, the share image and the README use the same drawing, and the tab icon has a darker blue on light browser themes, where it was hard to see.
 - [Fixed] The version under the product name says that it is sortie's. It read like the version of this page.
 - [Fixed] A color no longer stands for a profile or a session, where red looked like a failure. Names stand beside the bars and lines.
-- [Fixed] The start page no longer moves when the gauntlet totals arrive.
+- [Fixed] The start page no longer moves when the gauntlet totals arrive, and a chart keeps the reading under a pointer that rests when the page refreshes.
 - [Fixed] A gauntlet machine that stops loses its token rate at once, on the map, under **Throughput** and on its page, where the other figures of the run go too. It kept them for up to a minute, or for good when it was the last one running. It is also no longer counted among the machines that gave no stats.
 - [Fixed] The review counts of a gauntlet machine add up in its table: skipped and other reviews are listed.
 - [Fixed] A double click on a machine opens it. The second click closed it again.
@@ -196,7 +196,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In a demo fleet of more than 20 machines the later ones show processor, memory and disk readings. Their made-up loads passed 100%.
 - [Internal] The launch form (`web/launch.ts`) and its preset row (`web/launch-presets.ts`) load when the form is first opened. The first load of the page is about 11 kB smaller.
 - [Internal] Every rule of a stylesheet that loads on demand names the area it belongs to, and a test keeps it so. The sheets stay on the page, and short names such as `.rate` reached into other areas.
-- [Internal] The demo fleet writes journals of two to seven hours with rates that rise and fall, the same for the same clock and seed.
+- [Internal] The demo fleet writes journals of two to eight hours with rates that rise and fall, the same for the same clock and seed.
 - [Internal] Comments and test names say what the code cannot show, once and in plain sentences, and those that were wrong are corrected.
 
 ## [0.17.0] - 2026-12-24

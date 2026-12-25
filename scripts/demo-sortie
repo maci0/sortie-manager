@@ -191,7 +191,8 @@ if ((size != 6)); then
 fi
 
 # Seconds since the start of machine $1: the first is two hours old and the last over six, so the fleet's rate grows as they join.
-age_of() { age=$((7200 + $1 * 19800 / size)); }
+# They count from the last full hour, or each reading of the list would show a fleet that has just started.
+age_of() { age=$((7200 + $1 * 19800 / size + now % 3600)); }
 
 index_of() {
   local i
