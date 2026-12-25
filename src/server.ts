@@ -2642,16 +2642,21 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 }
 
 
-/** Whether this process was started with SIGHUP ignored. Linux reads `/proc/self/status` with zero spawns; other platforms probe via POSIX `/bin/sh` because Apple's `ps(1)` has no `sigignore` field. Unreadable or failed probes count as ignored. */
+/** Whether this process was started with SIGHUP ignored. Linux reads `/proc/self/status` with zero spawns; non-Linux reads `sigaction(SIGHUP)` in-process via `bun:ffi` because `posix_spawn` resets `SIGHUP` in spawned child probes on macOS. Unreadable or failed checks count as ignored. */
 async function hangupIgnored(): Promise<boolean> {
   try {
     if (process.platform === "linux") {
       const mask = /^SigIgn:\s*([0-9a-f]+)$/m.exec(await Bun.file("/proc/self/status").text())?.[1];
       return mask === undefined || (Number.parseInt(mask.slice(-2), 16) & 1) === 1;
     }
-    return Bun.spawnSync(["/bin/sh", "-c", 'trap "exit 1" HUP; kill -HUP $$; exit 0'], {
-      ...GROUP_SPAWN, stdin: "ignore", stdout: "ignore", stderr: "ignore", env: childEnv(process.env), timeout: 2000,
-    }).exitCode !== 1;
+    const { dlopen, ptr } = await import("bun:ffi");
+    const lib = dlopen("libSystem.B.dylib", { sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" } });
+    try {
+      const act = new BigUint64Array(4);
+      return lib.symbols.sigaction(1, null, ptr(act)) !== 0 || act[0] === 1n;
+    } finally {
+      lib.close();
+    }
   } catch { return true; }
 }
 

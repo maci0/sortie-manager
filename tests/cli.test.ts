@@ -204,12 +204,20 @@ test("closing the terminal window stops the server like Ctrl-C, unless nohup ask
   }
 }, 60_000);
 
-test("the portable /bin/sh SIGHUP probe distinguishes default from ignored SIGHUP", () => {
-  const probe = 'trap "exit 1" HUP; kill -HUP $$; exit 0';
-  const plain = Bun.spawnSync(["/bin/sh", "-c", probe], { ...GROUP_SPAWN, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 2000 });
-  const ignored = Bun.spawnSync(["/bin/sh", "-c", `trap "" HUP; exec /bin/sh -c '${probe}'`], { ...GROUP_SPAWN, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 2000 });
-  expect(plain.exitCode).toBe(1);
-  expect(ignored.exitCode).toBe(0);
+test("in-process sigaction reads default vs ignored SIGHUP disposition", async () => {
+  const libName = process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6";
+  const words = process.platform === "darwin" ? 4 : 20;
+  const code = `import { dlopen, ptr } from "bun:ffi"; const lib = dlopen("${libName}", { sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" } }); try { const act = new BigUint64Array(${words}); const rc = lib.symbols.sigaction(1, null, ptr(act)); console.log(rc + ":" + act[0]); } finally { lib.close(); }`;
+  const runProbe = async (before: string) => {
+    const proc = Bun.spawn(["sh", "-c", `${before} exec "$0" -e "$1"`, bun, code], {
+      ...GROUP_SPAWN, stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: root,
+    });
+    const out = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    return out.trim();
+  };
+  expect(await runProbe("")).toBe("0:0");
+  expect(await runProbe('trap "" HUP;')).toBe("0:1");
 });
 
 test("a port this user may not listen on is a bind failure too", async () => {
