@@ -693,7 +693,7 @@ test("a keyed terminal components update replays on a lost-socket retry: no seco
   expect(redo.code).toBe(0);
   expect(updates()).toBe(1);
   // Same key, different machine: conflicts, never runs.
-  expect(await refusal("/ws/term?id=20261211-130000&kind=components&mode=update&idem=comp-term-1")).toBe("component update already in progress for this machine");
+  expect(await refusal("/ws/term?id=20261211-130000&kind=components&mode=update&idem=comp-term-1")).toBe("a different component update already used this idempotency-key");
   expect(updates()).toBe(1);
   // A keyed HTTP retry of the terminal run replays the same outcome: both transports share the ledger.
   const httpRedo = await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-term-1" }, body: JSON.stringify({ mode: "update" }) });
@@ -772,8 +772,11 @@ test("component updates coalesce: concurrent duplicates run once, a later update
     expect(updates()).toBe(3);
     const during = await post("update");
     expect(during.status).toBe(409);
+    // With a key of its own too: the key is new, the update runs.
+    const keyed = await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-during-1" }, body: JSON.stringify({ mode: "update" }) });
+    expect((await keyed.json() as { error: { message: string } }).error.message).toBe("a component update is already running on this machine");
     expect(updates()).toBe(3); // refused, not run: a second remote update would race the renames
-    expect(await refusal("/ws/term?id=20261211-122115&kind=components&mode=update")).toBe("component update already in progress for this machine");
+    expect(await refusal("/ws/term?id=20261211-122115&kind=components&mode=update")).toBe("a component update is already running on this machine");
   } finally {
     rmSync(gateFile, { force: true });
     // Until the update has ended: a later test writes the gate again and would hold this one, and its claim, with it.
@@ -887,7 +890,7 @@ test("a terminal components update during a keyed HTTP update is refused: the ke
     const httpP = fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-cross-2" }, body: JSON.stringify({ mode: "update" }) });
     await until(() => updates() >= 1);
     expect(updates()).toBe(1);
-    expect(await refusal("/ws/term?id=20261211-122115&kind=components&mode=update")).toBe("component update already in progress for this machine");
+    expect(await refusal("/ws/term?id=20261211-122115&kind=components&mode=update")).toBe("a component update is already running on this machine");
     expect(updates()).toBe(1);
     rmSync(gateFile, { force: true });
     expect((await httpP).status).toBe(200);
@@ -916,7 +919,7 @@ test("a replayed components retry that never upgrades leaves a running update's 
     expect(updates()).toBe(2);
     // The settled key's retry reaches the route as a plain GET: nothing to upgrade, nothing claimed.
     expect((await fetch(`${idemBase}${url}&idem=comp-replay-1`, { headers: idemAuthed })).status).toBe(400);
-    expect(await refusal(url), "a second update while the first still runs").toBe("component update already in progress for this machine");
+    expect(await refusal(url), "a second update while the first still runs").toBe("a component update is already running on this machine");
     const replay = await openWs("&idem=comp-replay-1");
     await new Promise((r) => { replay.ws.onclose = r; });
     expect(updates(), "the settled key still replays").toBe(2);

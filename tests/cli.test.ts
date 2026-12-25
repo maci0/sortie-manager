@@ -144,9 +144,11 @@ test("readyFields logs every optional explicitly and never a secret value", () =
   expect(JSON.stringify({ off, on })).not.toContain(secretShape);
 });
 
+const freePort = () => new Promise<number>((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address() as { port: number }; s.close(() => resolve(port)); }); });
+
 test("`sortie manager` finds the login link on stdout, and its repeated interrupts let the cleanup finish", async () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-as-sortie-"));
-  const port = await new Promise<number>((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address() as { port: number }; s.close(() => resolve(port)); }); });
+  const port = await freePort();
   const proc = Bun.spawn([bun, "src/server.ts"], {
     stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: root, ...GROUP_SPAWN,
     env: { ...process.env, SORTIE_MANAGER_PROFILES_DIR: join(dir, "profiles"), SORTIE_MANAGER_SORTIE: join(root, "tests", "fixtures", "fake-sortie"), SORTIE_MANAGER_PORT: String(port) },
@@ -170,6 +172,49 @@ test("`sortie manager` finds the login link on stdout, and its repeated interrup
     expect(await err).not.toContain(defined(link?.[1]));
   } finally { proc.kill("SIGKILL"); rmSync(dir, { recursive: true, force: true }); }
 }, 60_000);
+
+/** A server started by `sh -c <before>; exec …`, up to its ready line. */
+async function upServer(dir: string, before: string) {
+  const proc = Bun.spawn(["sh", "-c", `${before} exec "$0" src/server.ts`, bun], {
+    stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: root, ...GROUP_SPAWN,
+    env: { ...process.env, SORTIE_MANAGER_PROFILES_DIR: join(dir, "profiles"), SORTIE_MANAGER_SORTIE: join(root, "tests", "fixtures", "fake-sortie"), SORTIE_MANAGER_PORT: String(await freePort()) },
+  });
+  const err = new Response(proc.stderr).text();
+  await proc.stdout.getReader().read();
+  return { proc, err };
+}
+
+test("closing the terminal window stops the server like Ctrl-C, unless nohup asked to go on", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-hangup-"));
+  const [plain, kept] = await Promise.all([upServer(dir, ""), upServer(dir, 'trap "" HUP;')]);
+  try {
+    for (const { proc } of [plain, kept]) proc.kill("SIGHUP");
+    expect({ code: await plain.proc.exited, signal: plain.proc.signalCode }).toEqual({ code: 0, signal: null });
+    expect(await plain.err).toContain('"signal":"SIGHUP"');
+    kept.proc.kill("SIGTERM");
+    expect(await kept.proc.exited).toBe(0);
+    expect(await kept.err).toContain('"signal":"SIGTERM"');
+    expect(await kept.err).not.toContain('"signal":"SIGHUP"');
+  } finally {
+    for (const { proc } of [plain, kept]) proc.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("a port this user may not listen on is a bind failure too", async () => {
+  if (process.platform !== "linux" || process.getuid?.() === 0 || Number(readFileSync("/proc/sys/net/ipv4/ip_unprivileged_port_start", "utf8")) <= 80) return;
+  const dir = mkdtempSync(join(tmpdir(), "manager-bind-denied-"));
+  try {
+    const r = await run([bun, serverTs], {
+      SORTIE_MANAGER_HISTORY: join(dir, "metrics.db"),
+      SORTIE_MANAGER_PROFILES_DIR: join(dir, "profiles"),
+      SORTIE_MANAGER_SORTIE: join(root, "tests", "fixtures", "fake-sortie"),
+      SORTIE_MANAGER_PORT: "80",
+    });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('"msg":"cannot bind"');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test("a corrupt history database at startup is named as a history open failure, not a bind failure", async () => {
   // `MetricHistory` opens after `Bun.serve` inside `startServer`, so its throw used

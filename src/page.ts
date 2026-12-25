@@ -9,7 +9,7 @@ import { basename, join } from "node:path";
 import { IS_EMBEDDED, loadEmbeddedAssets } from "./embedded.ts";
 
 /**
- * The built document and its chunks by file name. Built once at startup so the first request pays nothing.
+ * The built document and its chunks by file name. Built on the first request for the page and kept.
  *
  * Bun's chunk hash is not a content hash: the same source built from a different
  * directory gets different chunk names (verified by building from two paths and

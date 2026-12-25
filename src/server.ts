@@ -11,7 +11,7 @@ import { timingSafeEqual } from "node:crypto";
 import { existsSync, statSync, writeSync } from "node:fs";
 import http from "node:http";
 import { isAbsolute, join } from "node:path";
-import { assetResponse as assetResponseBase, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
+import { assetResponse as assetResponseBase, FONT_CC, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
 import { IS_EMBEDDED, loadEmbeddedAssets } from "./embedded.ts";
 import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
@@ -19,7 +19,7 @@ import { childEnv, scrubOtlpEnv, sessionEnv } from "./childenv.ts";
 import { ageOf, durationMsOf, monoClock, pastMs, wallClock } from "./clock.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { TERM_STALL_MS, clearTermStall, termStall, wsDesktopSend } from "./desktopws.ts";
-import { LOGIN_PAGE } from "./loginpage.ts";
+import { LOGIN_PAGE, refusedPage } from "./loginpage.ts";
 import { launchArgv, PROVIDER_NAME, validateHost } from "./launch.ts";
 import { termArgv } from "./termargv.ts";
 import { cookieOf, dim, MAX_BODY_BYTES, parseBody as body } from "./httpbody.ts";
@@ -157,6 +157,12 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
     "content-security-policy":
       "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
   };
+}
+
+/** The names a browser on this computer reaches the server by. It leaves out port 80. */
+export function loopbackHosts(port: number): Set<string> {
+  const names = [BIND_HOST, "localhost", "[::1]"];
+  return new Set([...names.map((h) => `${h}:${port}`), ...(port === 80 ? names : [])]);
 }
 
 type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean; ended?: boolean; heard?: boolean; end?: () => void; refused?: { message: string; status: number } };
@@ -1087,7 +1093,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return build;
   }
 
-  let allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`, `[::1]:${cfg.port}`]);
+  let allowedHosts = loopbackHosts(cfg.port);
   let allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
   // Host names and origin hosts are ASCII case-insensitive (RFC 9110 §4.2, RFC 6454
   // §7.1): a client that preserves typed case (`LOCALHOST:7777`, `LocalHost:7777`)
@@ -1136,8 +1142,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (acts && (origin === null || !originAllowed(origin))) return deny(bad("cross-origin request refused", 403), "bad origin");
     if (!acts && origin !== null && !originAllowed(origin)) return deny(bad("cross-origin request refused", 403), "bad origin");
     if (crossSiteFetch(req)) return deny(bad("cross-origin request refused", 403), "bad origin");
-    if (!hasSession(req)) return deny(json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401), "no session");
+    if (!hasSession(req)) return deny(json({ error: { kind: "auth", message: sessionExpired() ? "sign-ins end after 7 days: restart sortie-manager and open the new link it prints" : "open the link sortie-manager printed at startup" } }, 401), "no session");
     return null;
+  }
+
+  /** `denied` for a page opened in a tab: the same status, in words instead of JSON. */
+  function refusedVisit(req: Request, no: Response): Response {
+    if (req.method !== "GET" || req.headers.get("sec-fetch-mode") !== "navigate" || (no.status !== 401 && no.status !== 403)) return no;
+    const words = no.status === 403
+      ? 'A link on another site led here. <a href="/">Open sortie manager</a>'
+      : sessionExpired()
+        ? "Sign-ins end after 7 days. Restart sortie-manager and open the new link it prints."
+        : "To sign in, open the link that sortie-manager printed at startup.";
+    return new Response(refusedPage(words), { status: no.status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...loginHeaders(serverPort) } });
   }
 
   function statsCollector(id: string): Collector | null {
@@ -1477,7 +1494,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const key = mode === "update" ? idempotencyKey(req.headers) : null;
       const hash = `components:${id}:${mode}`;
       const done = await componentUpdates.guarded(key, hash, hash, run);
-      if (done.kind === "mismatch") return bad(key ? "a different component update already used this idempotency-key" : "conflicting component request already in flight", 409);
+      // A terminal that runs it has no answer to share.
+      if (done.kind === "mismatch") return bad(componentUpdates.peek(hash, hash) || !key ? `a component ${mode} is already running on this machine` : "a different component update already used this idempotency-key", 409);
       if (key && mode === "update") {
         const ok = (JSON.parse(done.value) as { ok?: unknown }).ok === true;
         if (!ok) componentUpdates.forget(key, done.value);
@@ -1883,7 +1901,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       if (url.pathname === "/" && (req.method === "GET" || req.method === "HEAD")) {
         const no = denied(req, false);
-        if (no) return finish(no);
+        if (no) return finish(refusedVisit(req, no));
         try {
           await pageHtml();
         } catch (e) {
@@ -1920,8 +1938,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return finish(bad("not found", 404));
-        // Content-hashed chunk names and canonical font names never change bytes within a checkout (font bytes are pinned to the checked-in woff2 files in tests/release.test.ts), so both ride immutable; a font bump lands as a new checkout, not new bytes under a live name.
-        const cc = IMMUTABLE_CC;
+        const cc = name.endsWith(".woff2") ? FONT_CC : IMMUTABLE_CC;
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
         return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name, ts), "page_build"));
       }
@@ -1937,7 +1954,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return finish(bad("not found", 404));
-        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", IMMUTABLE_CC, 9, `/fonts/${file}`, ts), "font_file"));
+        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", FONT_CC, 9, `/fonts/${file}`, ts), "font_file"));
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);
@@ -2024,13 +2041,33 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // Claim the hash synchronously before the reserveLaunch await, so a concurrent HTTP provisioning submit cannot slip past the in-flight job check during it (the HTTP peer claims the same hash the same way). Held until exit via provisionSlot below.
           const hashClaim = provisioning.claimHash(hash);
           if (!hashClaim) return refuse("launch already in progress", 409);
+          // One logical launch, guarded for every caller (keyed, unkeyed, or a second tab's
+          // different key): the first provisions, a concurrent duplicate of the same spec is
+          // refused before it can provision a second machine: the hash scope `Provisioning`
+          // gives POST /launch. A keyed caller's key stays claimed for the dedup window after
+          // exit 0 or a signal (re-stamped in the exited path), so its lost-socket retry under that key is
+          // refused too; the hash guard frees at exit, so a later deliberate relaunch runs again.
+          // Claimed ahead of the budget and the slot: refused by those, such a retry is told that
+          // nothing ran, drops its key, and the next one starts a second machine.
+          const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
+          const c = wsLaunches.claimScoped(wsKey, launchScopeKey, hash);
+          if (c.verdict !== "claimed") {
+            hashClaim();
+            return refuse(c.verdict === "mismatch" ? "a different launch already used this idempotency-key" : "launch already in progress or completed under this idempotency-key", 409);
+          }
+          const unclaim = () => {
+            wsLaunches.release(launchScopeKey, c.token);
+            if (wsKey) wsLaunches.release(wsKey, c.token);
+            hashClaim();
+          };
           let admission: Awaited<ReturnType<typeof reserveLaunch>>;
-          try { admission = await reserveLaunch(1); } catch (e) { hashClaim(); throw e; }
-          if (!("release" in admission)) { hashClaim(); return refuse(admission.message, admission.status); }
+          srv.timeout(req, 0); // `sortie info` may take longer than the idle timeout
+          try { admission = await reserveLaunch(1); } catch (e) { unclaim(); throw e; }
+          if (!("release" in admission)) { unclaim(); return refuse(admission.message, admission.status); }
           const slot = provisioning.terminalSlot();
           if (!slot) {
             admission.release();
-            hashClaim();
+            unclaim();
             logLine("warn", "provisioning refused", { rid, route, reason: "terminal slot full" }, undefined, ts);
             return refuse("Provisioning is at capacity. Submit a detached launch to the queue.", 429);
           }
@@ -2045,19 +2082,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             slot();
             hashClaim();
           };
-          // One logical launch, guarded for every caller (keyed, unkeyed, or a second tab's
-          // different key): the first provisions, a concurrent duplicate of the same spec is
-          // refused before it can provision a second machine — the hash scope `Provisioning`
-          // gives POST /launch. A keyed caller's key stays claimed for the dedup window after
-          // exit 0 or a signal (re-stamped in the exited path), so its lost-socket retry under that key is
-          // refused too; the hash guard frees at exit, so a later deliberate relaunch runs again.
-          const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
-          // Cross-transport guard: hashClaim (taken synchronously before reserveLaunch) already refused a concurrent HTTP job for this hash; re-checking the in-flight job needs no second claim.
-          const c = wsLaunches.claimScoped(wsKey, launchScopeKey, hash);
-          if (c.verdict !== "claimed") {
-            provisionSlot();
-            return refuse(c.verdict === "mismatch" ? "a different launch already used this idempotency-key" : "launch already in progress or completed under this idempotency-key", 409);
-          }
           data = { kind: "term", argv, cwd: spec.cwd, cols, rows, provisionSlot, keepOnClose: true, ...(wsKey ? { idempotencyKey: wsKey } : {}), launchScopeKey, claimToken: c.token };
         } else if (url.pathname === "/ws/term") {
           if (!SESSION_ID.test(id)) return refuse("invalid session id");
@@ -2067,17 +2091,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // A components update installs binaries; an overlapping one (double-click, HTTP +
           // terminal, two tabs) would race the same renames. Claim it until the terminal
           // exits: a duplicate is refused, a later deliberate update runs again.
-          const coalesceKey = kind === "components" ? `components:${id}:${url.searchParams.get("mode") === "check" ? "check" : "update"}` : undefined;
+          const mode = url.searchParams.get("mode") === "check" ? "check" : "update";
+          const coalesceKey = kind === "components" ? `components:${id}:${mode}` : undefined;
           // An update's client key (the page's `idem`, like a launch's) makes a lost-socket
           // retry replay the settled outcome instead of installing twice; the outcome is
           // seeded into the same ledger, so a keyed HTTP retry replays a terminal run too.
-          const componentsKey = kind === "components" && url.searchParams.get("mode") !== "check" ? validIdempotencyKey(url.searchParams.get("idem")) : null;
+          const componentsKey = kind === "components" && mode === "update" ? validIdempotencyKey(url.searchParams.get("idem")) : null;
           const cc = coalesceKey ? componentUpdates.claimScoped(componentsKey, coalesceKey, coalesceKey) : undefined;
-          if (cc?.verdict === "hit" || cc?.verdict === "mismatch") return refuse("component update already in progress for this machine", 409);
+          if (cc?.verdict === "mismatch") return refuse("a different component update already used this idempotency-key", 409);
+          if (cc?.verdict === "hit") return refuse(`a component ${mode} is already running on this machine`, 409);
           // A replay claims nothing, so it names no keys: a release without a token is
           // unconditional and would free a running update's claim and this key's own replay.
           const claim = cc?.verdict === "claimed" ? { coalesceKey, coalesceToken: cc.token, ...(componentsKey ? { componentsKey } : {}) } : {};
-          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", ...claim, ...(cc?.verdict === "replay" ? { componentsValue: cc.value } : {}), id };
+          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && mode === "update", ...claim, ...(cc?.verdict === "replay" ? { componentsValue: cc.value } : {}), id };
         } else {
           return finish(bad("no such endpoint", 404));
         }
@@ -2725,7 +2751,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const serverPort: number = server.port ?? cfg.port;
   if (serverPort !== cfg.port) {
     secHeaders = securityHeaders(serverPort);
-    allowedHosts = new Set([`${BIND_HOST}:${serverPort}`, `localhost:${serverPort}`, `[::1]:${serverPort}`]);
+    allowedHosts = loopbackHosts(serverPort);
     allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
   }
   if (cfg.history) {
@@ -2791,6 +2817,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   return managerServer;
 }
 
+
+/** Whether this process was started with SIGHUP ignored, by its bit in the mask of ignored signals. Unreadable counts as ignored. */
+async function hangupIgnored(): Promise<boolean> {
+  try {
+    const mask = process.platform === "linux"
+      ? /^SigIgn:\s*([0-9a-f]+)$/m.exec(await Bun.file("/proc/self/status").text())?.[1]
+      : /^\s*([0-9a-f]+)\s*$/i.exec(Bun.spawnSync(["ps", "-o", "sigignore=", "-p", String(process.pid)], { ...GROUP_SPAWN, env: childEnv(process.env), timeout: 2000 }).stdout.toString())?.[1];
+    return mask === undefined || (Number.parseInt(mask.slice(-2), 16) & 1) === 1;
+  } catch { return true; }
+}
 
 async function main() {
   // Help/version/usage are handled before loadConfig and before any sortie
@@ -2919,12 +2955,10 @@ async function main() {
     // reporting it as `cannot bind` with the port sent the operator to free a port that was
     // never taken, and reporting a taken port as `cannot open history database` (when
     // history is merely configured) sends them to inspect a healthy DB while the port
-    // stays taken. Discriminate on the error itself: Bun's bind failure carries
-    // EADDRINUSE (and its message asks whether the port is in use), a history open
-    // failure never does — so the two causes read apart in the log either way.
-    if (errnoCode(e) === "EADDRINUSE" || errMessage(e).includes("Is port")) {
-      logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) }, undefined, ts);
-    } else if (cfg.history) {
+    // stays taken. Discriminate on the error itself: Bun's bind failure names the
+    // `listen` call (a taken port, one below 1024 without the right to it), a history
+    // open failure never does.
+    if (cfg.history && !(e instanceof Error && "syscall" in e && e.syscall === "listen")) {
       logLine("error", "cannot open history database", { history: cfg.history.file, ...errFields(e) }, undefined, ts);
     } else {
       logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) }, undefined, ts);
@@ -2953,6 +2987,8 @@ async function main() {
   };
   process.on("SIGTERM", () => onSignal("SIGTERM"));
   process.on("SIGINT", () => onSignal("SIGINT"));
+  // The terminal window was closed. A listener would undo `nohup`, which has the signal ignored.
+  if (!await hangupIgnored()) process.on("SIGHUP", () => onSignal("SIGHUP"));
   // The ready line carries the full effective config (tokens excluded) so a misconfigured
   // start (wrong sortie, unexpected profiles dir, a budget/history/Nomad setting the
   // operator believes is on but a stray .env left off) is visible in the log, not

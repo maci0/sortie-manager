@@ -130,7 +130,7 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
 // must-revalidate dormant while fresh, serving stale bytes for up to a year
 // after an upgrade changes the file under the same URL (webperf §4). The
 // canonical font names are the exception: their bytes are pinned to the
-// checked-in woff2 files, so they share the immutable policy with hashed chunks.
+// checked-in woff2 files, so a day in the cache is safe.
 // RFC 9110 §12.5.3: `*` matches any coding not explicitly listed, so a bare
 // `Accept-Encoding: *` must compress instead of serving identity;
 // an explicit `q=0` still refuses its coding under the wildcard, and `*;q=0`
@@ -164,7 +164,7 @@ test("a wildcard Accept-Encoding offers the unlisted codings; an explicit refusa
   await dupFirst.arrayBuffer();
 });
 
-test("unhashed-URL cache policy revalidates every use; hashed chunks and pinned fonts stay immutable", () => {
+test("unhashed-URL cache policy revalidates every use; hashed chunks stay immutable, fonts refresh behind the page", () => {
   expect(REVALIDATE_CC).toBe("public, max-age=0, must-revalidate");
   expect(IMMUTABLE_CC).toContain("immutable");
 });

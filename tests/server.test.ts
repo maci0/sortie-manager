@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServer } from "../src/server.ts";
+import { loopbackHosts, startServer } from "../src/server.ts";
 import { REDACT_MARGIN } from "../src/redact.ts";
 import { Registry } from "../src/registry.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
@@ -1385,6 +1385,38 @@ test("a terminal launch carries the longest message the form accepts, whatever i
   }
 }, 60_000);
 
+test("on port 80 the names a browser sends without the port are the server's own", () => {
+  expect([...loopbackHosts(80)]).toEqual(["127.0.0.1:80", "localhost:80", "[::1]:80", "127.0.0.1", "localhost", "[::1]"]);
+  expect([...loopbackHosts(7777)]).toEqual(["127.0.0.1:7777", "localhost:7777", "[::1]:7777"]);
+});
+
+test("a visit to the start page that is refused is answered in words, with the status scripts get", async () => {
+  let clock = 1_800_000_000_000;
+  const srv = startServer({ ...cfg, port: 0, now: () => clock }, parseSchema(schemaDoc.data), token, new Registry());
+  const at = `http://127.0.0.1:${srv.port}/`;
+  const visit = async (headers: Record<string, string>) => {
+    const r = await fetch(at, { headers: { "sec-fetch-mode": "navigate", ...headers } });
+    return { status: r.status, type: r.headers.get("content-type"), csp: r.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"), text: await r.text() };
+  };
+  try {
+    const signedOut = await visit({});
+    expect(signedOut).toMatchObject({ status: 401, type: "text/html; charset=utf-8", csp: true });
+    expect(signedOut.text).toContain("To sign in, open the link that sortie-manager printed at startup.");
+    expect(signedOut.text).not.toContain("<script");
+    const linked = await visit({ ...authed, "sec-fetch-site": "cross-site" });
+    expect(linked.status).toBe(403);
+    expect(linked.text).toContain('<a href="/">Open sortie manager</a>');
+    expect((await visit(authed)).status).toBe(200);
+    // Scripts keep the JSON.
+    expect((await (await fetch(at)).json() as { error: { kind: string } }).error.kind).toBe("auth");
+    clock += 7 * 86_400_000;
+    expect((await visit(authed)).text).toContain("Restart sortie-manager and open the new link it prints.");
+    const api = await fetch(`${at}api/meta`, { headers: authed });
+    expect(api.status).toBe(401);
+    expect((await api.json() as { error: { message: string } }).error.message).toBe("sign-ins end after 7 days: restart sortie-manager and open the new link it prints");
+  } finally { srv.stopAll(); }
+});
+
 test("page assets negotiate encoding, carry a strong ETag with Vary, and revalidate to 304", async () => {
   const doc = await fetch(`${base}/`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(doc.status).toBe(200);
@@ -1554,8 +1586,8 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     expect(f).toMatch(/^\/fonts\/b612-(?:mono-)?latin-(?:400|700)-normal\.woff2$/);
     const fr = await fetch(`${base}${f}`, { headers: authed });
     expect(fr.status).toBe(200);
-    // Canonical font names never change bytes within a checkout (release tests pin the woff2 files byte-exact), so they ride immutable like hashed chunks instead of a revalidation round trip per visit.
-    expect(fr.headers.get("cache-control")).toContain("immutable");
+    // An upgrade can change a font under its name: the browser asks again after a day, while the page paints with what it has.
+    expect(fr.headers.get("cache-control")).toBe("public, max-age=86400, stale-while-revalidate=31536000");
     // Byte-exact against the vendored face, not merely non-empty: a route serving an
     // empty or wrong-face body under a preloaded name passes >0 only if non-empty, and
     // the byte-exact href/src sweep below covers only refs it can see in this document.

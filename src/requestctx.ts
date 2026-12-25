@@ -1,6 +1,6 @@
 /**
- * `src/server.ts` binds one store per `/api` or `/metrics` request via `runInRequest` /
- * `enterRequest`. Deep calls (`sshProbe`, `sortieJSON`) can log failures with the response’s
+ * `src/server.ts` binds one store per request via `enterRequest`; `runInRequest` binds one
+ * for a callback only, for tests. Deep calls (`sshProbe`, `sortieJSON`) can log failures with the response’s
  * `x-request-id` and count completed local calls in the serving registry without passing
  * either through helpers. Never share log context: a request store carries its rid and
  * clock, so two requests' lines never merge. Around that, one process-level default

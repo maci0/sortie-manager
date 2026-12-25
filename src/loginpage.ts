@@ -9,7 +9,7 @@
  * `script-src 'unsafe-inline'`, retaining `default-src 'none'` and bans on framing and
  * objects.
  */
-export const LOGIN_PAGE = `<!doctype html>
+const TOP = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -28,6 +28,7 @@ h1 { display: flex; align-items: center; gap: 0.3rem; margin: 0 0 1.25rem; font-
 h1 svg { flex: none; color: #9eabff; margin-right: 0.25rem; }
 h1 span { color: #a6b0c6; font-weight: 400; }
 #signin-status { margin: 0; color: #a6b0c6; font-size: 0.9375rem; }
+a { color: #9eabff; }
 /* Retry is the first focus stop on a failed sign-in: always ≥24px, labeled, keyboard-reachable (WCAG 2.1.1, 2.5.8, 2.4.7). */
 #signin-retry { border-radius: 0.5rem; margin-top: 0.75rem; min-height: 1.5rem; min-width: 1.5rem; padding: 0.3125rem 0.75rem; font: inherit; color: #f2f5ff; background: #1d2331; border: 1px solid #929db5; cursor: pointer; }
 ::selection { background: #24294a; color: #f2f5ff; }
@@ -43,7 +44,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offs
 <body>
 <main>
 <h1><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M1 17 12 3h17L18 17h-7l7-9h-3l-7 9zM1 27l6-7h10l-6 7z"/></svg>sortie <span>manager</span></h1>
-<p id="signin-status" role="status" aria-live="polite">Signing in…</p>
+`;
+
+export const LOGIN_PAGE: string = `${TOP}<p id="signin-status" role="status" aria-live="polite">Signing in…</p>
 <button type="button" id="signin-retry" hidden>Try again</button>
 </main>
 <script>
@@ -87,6 +90,13 @@ a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offs
   });
 })();
 </script>
+</body>
+</html>
+`;
+
+/** What a browser shows for a refused visit to `/`, in place of the JSON that scripts get. `html` is ours, never request text. */
+export const refusedPage = (html: string): string => `${TOP}<p id="signin-status">${html}</p>
+</main>
 </body>
 </html>
 `;

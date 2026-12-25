@@ -178,6 +178,33 @@ test("the same launch sent twice while the machines are counted joins one job", 
   } finally { end(); }
 });
 
+test("a terminal launch sent again after its machine started is told so, also when the budget is spent", async () => {
+  const { dir, server, end } = budgetServer(1);
+  const base = `127.0.0.1:${server.port}`;
+  const open = (key: string) => {
+    const query = new URLSearchParams({ spec: JSON.stringify({ ...spec, dir }), idem: key });
+    const ws = new WebSocket(`ws://${base}/ws/launch?${query}`, { headers: { cookie: "sortie_manager=test-token", origin: `http://${base}` } } as unknown as string[]);
+    const frames: string[] = [];
+    ws.onmessage = (e) => { if (typeof e.data === "string") frames.push(e.data); };
+    return new Promise<{ code: number; reason: string; frames: string[] }>((resolve) => { ws.onclose = (e) => resolve({ code: e.code, reason: e.reason, frames }); });
+  };
+  try {
+    writeFileSync(join(dir, "one"), "");
+    expect((await open("launch-1")).frames).toEqual([JSON.stringify({ t: "exit", code: 0 })]);
+    // An exit frame would tell the page that nothing ran: it would drop the key and start a second machine.
+    const again = { code: 1008, reason: "launch already in progress or completed under this idempotency-key", frames: [] };
+    expect(await open("launch-1")).toEqual(again);
+    writeFileSync(join(dir, "sessions"), "");
+    expect(await open("launch-1")).toEqual(again);
+    // Another launch that the budget refuses keeps no claim.
+    writeFileSync(join(dir, "sessions"), "x\n");
+    expect((await open("launch-2")).frames).toEqual([JSON.stringify({ t: "exit", code: 2 })]);
+    writeFileSync(join(dir, "sessions"), "");
+    writeFileSync(join(dir, "one"), "");
+    expect((await open("launch-2")).frames).toEqual([JSON.stringify({ t: "exit", code: 0 })]);
+  } finally { end(); }
+});
+
 test("stopping the server ends a sortie call that only reads", async () => {
   const { dir, launch, server, end } = budgetServer(5, `echo $$ > "$d/pid"; exec sleep 60`);
   const { restore } = captureStderr();

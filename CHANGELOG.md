@@ -10,6 +10,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] An SSH launch or preflight without a host uses sortie's own default (`SORTIE_HOST` or the context in `config.yaml`), as `sortie run --backend=ssh` does. The form insisted on a host.
 - [Fixed] Instructions with an emoji such as ❤️ or 1️⃣ are accepted, and so are preset names. They were refused for "invisible characters".
 - [Fixed] Instructions longer than sortie takes (4000 bytes) are refused in the form, with their length. The launch failed after it was queued.
+- [Fixed] A terminal launch whose connection was lost no longer starts a second machine when the machine budget is spent. The repeated launch was refused by the budget, the page took that as "nothing ran", and the next press launched again.
+- [Fixed] Closing the terminal window in which the manager runs stops it like Ctrl-C does. Its open terminals, telemetry streams and desktops stayed behind. Started with `nohup`, it goes on as before.
+- [Fixed] With `SORTIE_MANAGER_PORT=80` the page works: browsers leave that port out of the address, and every request was refused.
+- [Fixed] Opening the page while signed out, or from a link on another site, shows a short page with what to do. It showed raw JSON. After 7 days it says that the manager must be restarted for a new link; signing in with the old one cannot work.
+- [Fixed] A port that may not be used (below 1024) is reported as such. With metric history on, the log said "cannot open history database".
+- [Fixed] A component update that is refused because one is already running on that machine says so, and so does a check. The message was about an "idempotency-key", or about an update when it was a check.
+- [Fixed] Fonts that an upgrade changes are loaded again within a day. Browsers kept the old ones for a year.
 - [Fixed] The machine budget (`SORTIE_MANAGER_MAX_MACHINES`) counts a started copy once. Until the whole launch had finished, a copy counted as a saved session and as a pending launch, and further launches were refused although there was room. Cancelled copies give their place back at once.
 - [Fixed] The same launch sent twice within the moment in which the budget is checked joins the first one. The second was refused with "launch already in progress".
 - [Fixed] Stopping the manager also ends the `sortie` commands that only read (`ls`, `status`, `info`, `history`, `doctor`). One that hung stayed behind.

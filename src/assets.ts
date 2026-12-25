@@ -8,6 +8,8 @@ import { errFields, logLine } from "./log.ts";
 
 /** Cached assets and the document compress at level 9 (gzip 9, zstd 19 — built once, served forever). The document's bytes are fixed per server, so its variants join the same cached path: zstd 19 on the ~19 KB document costs ~5 ms once and saves ~250 B on every first navigation. */
 export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
+/** Fonts: their names stay when an upgrade changes their bytes. After a day the browser asks again, behind the page it already paints. */
+export const FONT_CC = "public, max-age=86400, stale-while-revalidate=31536000";
 /** Unhashed URLs (xterm.css, noVNC modules): revalidate on every use (`max-age=0` + `must-revalidate`), answered 304 by ETag when bytes are unchanged, so changed bytes under the same URL are never served stale after an upgrade. `immutable` is only for content-hashed chunk names and the canonical font names, whose bytes are pinned by `tests/release.test.ts` to the checked-in woff2 files and never change under a name within a checkout. */
 export const REVALIDATE_CC = "public, max-age=0, must-revalidate";
 
@@ -178,9 +180,7 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
   const compressible = bytes.byteLength >= COMPRESS_MIN_BYTES && !isFont;
   const headers = new Headers({ "content-type": contentType, "cache-control": cacheControl });
   if (compressible) headers.set("vary", "Accept-Encoding");
-  // HEAD answers carry GET's headers (including the negotiated Content-Length) and no
-  // body: Bun does not strip a Response body for HEAD, so the server strips it here
-  // instead of sending real bytes a HEAD client discards.
+  // HEAD answers carry GET's headers (including the negotiated Content-Length) and no body.
   const head = req.method === "HEAD";
   const reply = (body: Uint8Array): Response => new Response(head ? null : (body as BodyInit), { headers });
   if (compressible) {
@@ -208,7 +208,7 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
     return reply(bytes);
   }
   // Fonts and tiny bodies skip encoding but still carry a strong ETag: a revalidation
-  // answers 304 instead of re-sending immutable bytes the browser has not kept.
+  // answers 304 instead of re-sending bytes the browser has kept.
   const etag = etagOf(bytes);
   headers.set("etag", etag);
   if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });

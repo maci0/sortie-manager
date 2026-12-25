@@ -147,16 +147,6 @@ export class DedupLedger<T> {
     return { kind: "ran", value: await promise };
   }
 
-  /**
-   * Runs `run` once per logical operation named by `opKey`, shared by a keyed replay
-   * (`clientKey`, retained for the window) and unkeyed or other-keyed duplicates: the
-   * first caller claims `opKey` (hash-keyed) before `run` starts, so a concurrent
-   * duplicate joins that run instead of registering under its own separate key and
-   * executing a second copy of the side effect. A joiner bearing its own `clientKey`
-   * replays the joined outcome under it once settled, so its later retries replay
-   * rather than re-run. The claim frees when the run settles (failure included);
-   * `forget` on `clientKey` still frees the retained replay entry.
-   */
   /** Live claim for `key` under `hash`, without claiming: the cross-transport
    * launch guard peeks the other transport's ledger before starting a duplicate
    * machine. Only a standing (unsettled, unexpired) claim counts; a settled claim
@@ -169,6 +159,16 @@ export class DedupLedger<T> {
     return e !== undefined && e.hash === hash && e.claim === true && !e.settled && !pastMs(t, e.at, this.ttlMs);
   }
 
+  /**
+   * Runs `run` once per logical operation named by `opKey`, shared by a keyed replay
+   * (`clientKey`, retained for the window) and unkeyed or other-keyed duplicates: the
+   * first caller claims `opKey` (hash-keyed) before `run` starts, so a concurrent
+   * duplicate joins that run instead of registering under its own separate key and
+   * executing a second copy of the side effect. A joiner bearing its own `clientKey`
+   * replays the joined outcome under it once settled, so its later retries replay
+   * rather than re-run. The claim frees when the run settles (failure included);
+   * `forget` on `clientKey` still frees the retained replay entry.
+   */
   async guarded(clientKey: string | null, opKey: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
     const t = this.now();
     this.prune(t);
