@@ -71,13 +71,13 @@ export function meter(fraction: number): HTMLElement {
 /**
  * Hands focus back to `before` after a rebuild detached it (WCAG 2.4.3): to the element itself when it
  * was put back, else to the control in `container` with its focus key. Never scrolls: the user may have
- * scrolled away from it.
+ * scrolled away from it. `gone` takes the focus when no control has that key any more.
  */
-export function refocus(before: HTMLElement | null, container: ParentNode): void {
+export function refocus(before: HTMLElement | null, container: ParentNode, gone?: HTMLElement): void {
   if (!before || before === document.activeElement) return;
   const key = before.isConnected ? null : before.getAttribute("data-focus-key");
-  const to = key ? container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`) : before;
-  if ((to as HTMLButtonElement | null)?.disabled) parked = to as HTMLElement; // takes no focus yet: `keepFocus` gives it once it is enabled
+  const to = key ? container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`) ?? gone : before;
+  if ((to as HTMLButtonElement | null | undefined)?.disabled) parked = to as HTMLElement; // takes no focus yet: `keepFocus` gives it once it is enabled
   to?.focus({ preventScroll: true });
 }
 

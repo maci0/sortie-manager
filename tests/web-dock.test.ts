@@ -394,6 +394,24 @@ test("a terminal the server refuses says why, and only an update it started is s
   expect(ending({ kind: "shell" }, true, 1, { code: 1000, reason: "process exited" })).toEqual(["exited 1", " See the output above; close this tab when done"]);
 });
 
+test("a launch the server refuses as a repeat ends as refused, a lost one without a code", async () => {
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  spyOn(Terminal.prototype, "write").mockImplementation(() => {});
+  const k = dock();
+  const ended = (close: { code: number; reason: string }, exit?: number) => {
+    const code = k.d.open("tab", "/ws/launch", { idem: "k" });
+    const ws = Socket.all.at(-1);
+    ws?.fire("open");
+    if (exit !== undefined) ws?.fire("message", { data: JSON.stringify({ t: "exit", code: exit }) });
+    ws?.fire("close", close);
+    return code;
+  };
+  expect(await ended({ code: 1008, reason: "launch already in progress or completed under this idempotency-key" })).toBe("refused");
+  expect(await ended({ code: 1008, reason: "Local machine budget is 1" }, 2)).toBe(2); // refused before anything ran
+  expect(await ended({ code: 1006, reason: "" })).toBeNull();
+});
+
 async function desktop(thumbnail = false) {
   const timers = fakeTimers();
   const pane = dom.document.createElement("div");

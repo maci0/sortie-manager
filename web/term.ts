@@ -165,6 +165,8 @@ function drawnSize(size: number): number {
 }
 
 /** `shown` runs when the tab comes to the front; `dispose` ends its connection. */
+/** "refused": the server has taken this launch already, so this request ran nothing. */
+type ExitCode = number | "refused" | null;
 type Tab = { tab: HTMLElement; pane: HTMLElement; shown: (focus?: boolean) => void; dispose: () => void };
 
 export class Dock {
@@ -275,8 +277,8 @@ export class Dock {
     this.activate(n);
   }
 
-  /** Opens a terminal on a server WebSocket path; resolves with the process exit code. */
-  open(title: string, path: string, params: Record<string, string>): Promise<number | null> {
+  /** Opens a terminal on a server WebSocket path; resolves with the process exit code, null when the connection ended without one. */
+  open(title: string, path: string, params: Record<string, string>): Promise<ExitCode> {
     let dispose = () => {};
     const { n, pane, entry } = this.addTab(title, () => dispose());
     try {
@@ -292,7 +294,7 @@ export class Dock {
     }
   }
 
-  private openTerm(title: string, n: number, pane: HTMLElement, entry: Tab, path: string, params: Record<string, string>, setDispose: (d: () => void) => void): Promise<number | null> {
+  private openTerm(title: string, n: number, pane: HTMLElement, entry: Tab, path: string, params: Record<string, string>, setDispose: (d: () => void) => void): Promise<ExitCode> {
     // A failed stylesheet leaves the terminal usable but unstyled (xterm layout helpers gone): say so at the top of the pane instead of letting it read as a broken terminal. The hint survives term.open (xterm appends its own nodes, it does not clear the pane).
     if (xtermCssFailed) pane.append(el("p", { className: "hint" }, "Terminal styles failed to load, so this terminal is unstyled. Reload the page to retry."));
     // 13px terminal face is --step--1 (0.8125rem) in the pinned mono, like potato labels; xterm takes a number, so quote the step's px.
@@ -444,7 +446,8 @@ export class Dock {
         const hint = lost && params.kind === "components" && params.mode !== "check" ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : lost && path === "/ws/launch" ? " The launch may still be running. Look for the machine in the fleet before you launch it again." : cut ? " Close this tab and try again." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
         put(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
-        resolve(code);
+        // The server closes with 1008 and no exit frame for a launch it has already taken.
+        resolve(code ?? (e.code === 1008 ? "refused" : null));
       });
     });
   }

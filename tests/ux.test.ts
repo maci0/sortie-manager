@@ -276,7 +276,7 @@ test("boot failure and refused attach launches name the recovery instead of read
   expect(app).toContain("let fleetFailed = false");
   expect(app).toContain('fleetFailed = bootFailed || !fleetLoaded');
   expect(app).toContain('"Could not read the fleet because startup failed. Press Retry in the header or reload the page."');
-  expect(app).toContain('"Launch outcome unknown: the terminal closed without reporting.');
+  expect(app).toContain('`Launch outcome unknown: the terminal closed without reporting.');
   expect(app).toContain('`Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.');
   // Declining the process-kill confirm names what did not happen, like Prune and Nomad.
   expect(app).toContain('`End cancelled. ${comm} (pid ${pid}) keeps running on ${shortName(i)}');
@@ -1009,7 +1009,7 @@ test("totals without one answering machine stay hidden instead of reading zero",
 test("a list rebuild keeps focus on every control in it", () => {
   const render = fnBody("function renderFleet(");
   for (const key of ["group:${name}", '"launch"']) expect(render, key).toContain(key);
-  expect(render).toContain('refocus(listFocus, $("fleet"))');
+  expect(render).toContain('refocus(listFocus, $("fleet"), $("machine-title"))');
   expect(fnBody("function fleetRow(")).toContain("box.dataset.focusKey = `check:${i.id}`;");
 });
 
@@ -1035,7 +1035,7 @@ test("a dashboard rebuild restores focus after the wall card is back, and no reb
   // Restoring first missed the wall's own button, and focusing on the shorter page scrolled it at every poll.
   const paint = fnBody("async function paintDashboard(");
   expect(paint.match(/refocus\(/g)).toHaveLength(1);
-  expect(paint.indexOf("if (document.activeElement === document.body) refocus(dashFocus, box);")).toBeGreaterThan(paint.indexOf("box.append(wall);"));
+  expect(paint.indexOf('if (document.activeElement === document.body) refocus(dashFocus, box, $("machine-title"));')).toBeGreaterThan(paint.indexOf("box.append(wall);"));
   // The wall loader answers with a card on failure too, so focus comes back without the chunk.
   expect(fnBody("async function wallCardDeps(")).toContain("return card;");
   expect(readFileSync("web/dom.ts", "utf8")).not.toMatch(/\.focus\(\)/);

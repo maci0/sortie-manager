@@ -977,6 +977,46 @@ def races(page: Page, base: str) -> None:
     expect(page.locator("#launch-status")).to_have_text("Preset cloud: rendezvous carrier no longer offered")
     page.keyboard.press("Escape")
 
+    # A held Enter opens the form and presses nothing in it.
+    page.locator("#open-launch").focus()
+    for _ in range(3):
+        page.keyboard.down("Enter")
+        page.wait_for_timeout(100)
+    expect(page.locator("#launch")).to_be_visible()
+    page.keyboard.up("Enter")
+    page.keyboard.press("Escape")
+    assert not launches, "a held Enter launched a machine"
+
+    # A lost launch names the machine that came since. The server refuses the same launch again: that outcome is known.
+    outcome = page.locator("#fleet-action-status")
+    for tries, (code, told) in enumerate(((1001, "Launch outcome unknown: the terminal closed without reporting. New in the fleet since: lost (20261103-090007)."),
+                                          (1008, "Nothing new was launched: the same launch is still running or has just finished.")), 1):
+        page.locator("#open-launch").click()
+        checkout.fill("/tmp/worker")
+        page.locator("#launch-go").click()
+        arrived(launches, tries)
+        if code == 1001:
+            fleet.append(dict(fleet[0], id="20261103-090007", name="lost"))
+        launches[-1].close(code=code)
+        expect(outcome).to_contain_text(told)
+    assert len({re.search(r"idem=([^&]+)", ws.url)[1] for ws in launches}) == 1, "a lost launch changed its key"
+    launches.clear()
+    fleet.pop()
+    page.locator("#refresh-fleet").click()
+    expect(pick.filter(has_text="lost")).to_have_count(0)
+
+    # A double click on a row opens the machine. When a focused row leaves, the heading takes the focus.
+    fleet.append(dict(fleet[0], id="20261103-090006", name="delta"))
+    page.locator("#refresh-fleet").click()
+    pick.filter(has_text="delta").dblclick()
+    expect(title).to_contain_text("delta")
+    page.locator("#back-to-summary").click()
+    pick.filter(has_text="delta").focus()
+    fleet.pop()
+    wake()
+    expect(pick.filter(has_text="delta")).to_have_count(0)
+    expect(title).to_be_focused()
+
     # A refused launch retries under a new key; a launched machine picked early stays picked.
     for tries, code in enumerate((1, 130, 0), 1):
         page.locator("#open-launch").click()

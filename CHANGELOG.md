@@ -70,7 +70,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine whose agent has finished, and one that sortie could not ask, can be opened, read and updated as long as it answers. Only running machines could; `stopped`, `failed` and `refused` ones still say why an action is not possible.
 - [Fixed] A launch that ends while you look at another machine leaves that machine open and says what was launched. A form filled in meanwhile is kept.
 - [Fixed] **Refresh** reads the run state of the open machine again. It stayed as it was when the machine was opened.
-- [Fixed] A notice that comes up while the tab is hidden waits until you are back, and every fleet change sends a desktop notification. Later ones replaced the first without a sound.
+- [Fixed] A notice that comes up while the tab is hidden waits until you are back, and every change that needs attention sends a desktop notification of its own. Later ones replaced the first without a sound.
 - [Fixed] The **Paseo** buttons wait for the state of the forward, which showed **Start** for one that was running. A failed start or stop stays on screen until the next one.
 - [Fixed] Enter that ends the input of a Chinese, Japanese or Korean word no longer launches, saves or runs the dialog.
 - [Fixed] **Clone** of a machine of a provider plugin says that the provider's name is missing.
@@ -113,6 +113,14 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] When too many machines are read at once, each one says "too many SSH reads at once, try again". The page said "cannot run sortie".
 - [Fixed] A failed `sortie ls` is logged once. After a pause the log had it twice, the second time as a cached answer.
 - [Fixed] The help text of `sortie_manager_page_failures_total` on `/metrics` names what it counts: refused sign-ins and failed websocket upgrades too.
+- [Fixed] Holding Enter on **Launch machine** or **Clone** opens the form and stops there. The repeated key pressed Launch in the form that had just opened. Questions such as **Prune old sessions** and **Update** are no longer answered that way either.
+- [Fixed] Launching the same form again after its terminal lost the connection says that the launch is still running or has just finished, and how to add another machine. It said "outcome unknown" each time. The first message names the machines that joined meanwhile.
+- [Fixed] A gauntlet machine that stops loses its tok/s at once in the map and under **Top throughput**. It kept its last rate for up to a minute, or for good when it was the last one running.
+- [Fixed] A double click on a machine opens it. The second click closed it again.
+- [Fixed] Keyboard focus goes to the heading when the focused machine leaves the list, or when a press on a profile in **Profile mix** opens its view. It fell back to the top of the page.
+- [Fixed] While a pull or release runs, messages about other actions keep naming it, since it is the reason why **Pull work** and **Release** are off.
+- [Fixed] Results of **Check updates** and **Update** for several machines give the session id with each name: two machines of one repository looked the same.
+- [Fixed] Opening **Profiles** right after **Launch machine** opens only the profiles. Both dialogs opened, and the launch form said that a saved script was no longer offered.
 - [Changed] `--verify-history` refuses a snapshot that its owner cannot write: a restore needs mode `0600`.
 - [Internal] The preset row of the launch form loads with that form (`web/launch-presets.ts`). The first load of the page is 1.8 kB smaller.
 - [Internal] Two comments in the map code say what it draws today.

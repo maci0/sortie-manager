@@ -4,7 +4,7 @@ import { isGone } from "../machinestate.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dd, el, errMessage, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, dd, dropPeriod, el, errMessage, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER, nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -632,6 +632,7 @@ function changeView(profile: string) {
   hideWall();
   if (selected) deselect();
   $("machine").scrollTop = 0;
+  if ($("dashboard").contains(document.activeElement)) $("machine-title").focus(); // names the view this press opened
   $("dashboard").replaceChildren();
   setFilter("");
 }
@@ -764,6 +765,7 @@ async function refreshFleet(withStats = false) {
     fleetShown = gen;
     was = current(); // read as the answer lands: the pick may have moved since the request
     items = fresh;
+    dropStoppedRuns();
     // Such as a session file `sortie ls` cannot read: that machine has no row to say so.
     const skipped = (body.warnings ?? []).join("; ");
     if ($("fleet-warnings").textContent !== skipped) $("fleet-warnings").textContent = skipped;
@@ -874,7 +876,7 @@ function fleetRow(i: Item): HTMLLIElement {
     profileSpan,
     el("span", { className: "age" }, since(i.created)),
   );
-  b.addEventListener("click", (e) => select(i.id, e.detail === 0));
+  b.addEventListener("click", (e) => { if (e.detail < 2) select(i.id, e.detail === 0); }); // a double click opens, not opens and closes
   return el("li", { className: "row" }, box, b);
 }
 
@@ -934,7 +936,7 @@ function renderFleet() {
   $("fleet-scope").hidden = !(fleetQuery || view.value || stateFilter);
   $("filter-count").textContent = `${shown.length} of ${items.length} machines${stateFilter ? ` · ${LAMP_NAME[stateFilter]}` : ""}`;
   $("fleet").replaceChildren(...(rows.length ? rows : [emptyNote]));
-  refocus(listFocus, $("fleet"));
+  refocus(listFocus, $("fleet"), $("machine-title"));
   syncBulk();
   // Announce only when the count changed (polls rebuild every 2 s; re-setting identical text
   // would re-announce the same count forever) and only while the filter holds focus.
@@ -1069,19 +1071,22 @@ async function paintDashboard({ overview }: typeof import("./insights.ts")) {
     }
     box.append(wall);
     // Only now: the wall holds focusable controls too, and without it the page is shorter, so focusing sooner scrolled it.
-    if (document.activeElement === document.body) refocus(dashFocus, box);
+    if (document.activeElement === document.body) refocus(dashFocus, box, $("machine-title"));
   });
 }
 
 type BulkVerb = "pull" | "release" | "check" | "update";
 /** True while a bulk action runs: a second click (or a second verb during the first) must not re-run updates/releases on the same fleet. */
 let bulking = false;
-/** True while a single-machine pull/release runs: a second click must not stack a second pull or release (bulk already guards). */
-let acting = false;
-function setActing(on: boolean) {
-  acting = on;
-  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]')) setBusy(b, on);
+/** What the single-machine pull or release in progress says, "" without one: a second click must not stack a second pull or release (bulk already guards). */
+let acting = "";
+function setActing(text: string) {
+  acting = text;
+  if (text) setStatus("action-status", text);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]')) setBusy(b, text !== "");
 }
+/** Status of another action: the one in progress stays named, since it is why Pull and Release are disabled. */
+const tell = (text: string, tone: "" | "good" | "bad" = "") => setStatus("action-status", acting ? `${dropPeriod(text)}. ${acting}` : text, tone);
 function setBusy(b: HTMLButtonElement, on: boolean) {
   b.disabled = on;
   b.setAttribute("aria-busy", String(on));
@@ -1232,7 +1237,7 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
         if (verb === "update" && r.ok) clearSubmitKey(updateSubmits, i.id);
         if (!r.ok) throw new Error(r.output.split("\n").at(-1) || "update command failed");
         // Both tools print "New release: <tag> (running <version>)" when they are behind.
-        if (r.output.includes("New release:")) { behind++; behindNames.push(shortName(i)); } else if (verb === "check") currentNames.push(shortName(i));
+        if (r.output.includes("New release:")) { behind++; behindNames.push(nameAndId(i)); } else if (verb === "check") currentNames.push(nameAndId(i));
       } else if (verb === "release") {
         const relPayload = "{}";
         await api(`sessions/${encodeURIComponent(i.id)}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
@@ -1243,7 +1248,7 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
         clearSubmitKey(pullSubmits, i.id);
       }
       done++;
-      if (verb === "update") doneNames.push(shortName(i));
+      if (verb === "update") doneNames.push(nameAndId(i));
       if (verb === "release") checked.delete(i.id);
     } catch (e) {
       // A lost response keeps its submit key (see releaseSubmitKey): the bulk
@@ -1270,6 +1275,11 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
 function tokRate(id: string): number | null {
   const r = runs[id];
   return r && !("error" in r) ? (r.live ?? r.tokPerS) : null;
+}
+
+/** A machine that stopped has no rate, whatever its last journal said. */
+function dropStoppedRuns() {
+  for (const i of items) if (i.machine !== "running") delete runs[i.id];
 }
 
 /** Token counts/rates: the shared compact formatter in `bytes.ts` (`formatCount`). */
@@ -1309,6 +1319,7 @@ async function refreshGauntlet() {
   await released(browserTimers);
   if (gen !== gauntletGen) return;
   runs = r.machines;
+  dropStoppedRuns();
   agentTraces = r.traces;
   const f = r.fleet;
   box.hidden = !f.machines; // no machine answered: the note says so, and zeros would read as measured
@@ -1693,7 +1704,7 @@ async function endProcess(pid: number, started: number, comm: string) {
     // Name the control by its accessible name, not its × glyph: AT announces
     // "End <comm>, pid <pid>", so "its × button" sends a screen-reader user
     // hunting for a control that never says × (WCAG 2.4.6, 4.1.2).
-    if (i && selected === i.id) setStatus("action-status", `End cancelled. ${comm} (pid ${pid}) keeps running on ${shortName(i)}. Press End ${comm}, pid ${pid} to end it.`);
+    if (i && selected === i.id) tell(`End cancelled. ${comm} (pid ${pid}) keeps running on ${shortName(i)}. Press End ${comm}, pid ${pid} to end it.`);
     return;
   }
   const killId = `${i.id}:${pid}:${started}`;
@@ -1712,10 +1723,10 @@ async function endProcess(pid: number, started: number, comm: string) {
     const killPayload = JSON.stringify({ pid, started });
     await api(`sessions/${encodeURIComponent(i.id)}/kill`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, `kill:${i.id}`, killPayload) }, body: killPayload });
     clearSubmitKey(pullSubmits, `kill:${i.id}`);
-    setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid}) on ${shortName(i)}`, "good");
+    tell(`Sent SIGTERM to ${comm} (pid ${pid}) on ${shortName(i)}`, "good");
   } catch (e) {
     releaseSubmitKey(pullSubmits, `kill:${i.id}`, e);
-    setStatus("action-status", `Could not end ${comm} (pid ${pid}) on ${shortName(i)}: ${errMessage(e)}. Press End ${comm}, pid ${pid} to try again.`, "bad");
+    tell(`Could not end ${comm} (pid ${pid}) on ${shortName(i)}: ${errMessage(e)}. Press End ${comm}, pid ${pid} to try again.`, "bad");
   } finally {
     killing.delete(killId);
     syncBtn(false);
@@ -1993,7 +2004,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
   // check/update run the components terminal over ssh too, so they need a live machine
   // as well: hiding their buttons is not a gate once the machine stops after selection.
   if (LIVE_ACTIONS.has(what) && isGone(i.machine)) {
-    setStatus("action-status", stoppedReason(i), "bad");
+    tell(stoppedReason(i), "bad");
     return;
   }
   switch (what) {
@@ -2053,14 +2064,13 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       void term("components", { mode: "check" });
       return;
     case "update":
-      if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { if (selected === i.id) setStatus("action-status", `Update cancelled. Nothing sent to ${shortName(i)}. Press Update to install the latest gauntlet and microagent.`); return; }
+      if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { if (selected === i.id) tell(`Update cancelled. Nothing sent to ${shortName(i)}. Press Update to install the latest gauntlet and microagent.`); return; }
       // One key per clicked update, held across a lost-socket reopen (like the HTTP
       // twin): a retried socket replays the settled outcome instead of installing twice.
       void term("components", { mode: "update", idem: submitKey(updateSubmits, i.id, JSON.stringify({ mode: "update" })) }, i).then((code) => { if (code === 0) clearSubmitKey(updateSubmits, i.id); refreshFleet(); });
       return;
     case "pull": {
-      setActing(true);
-      setStatus("action-status", `Pulling work from ${shortName(i)}…`);
+      setActing(`Pulling work from ${shortName(i)}…`);
       try {
         const pullPayload = "{}";
         const r = await api<{ refs: { ref: string; subject: string }[] }>(`sessions/${encodeURIComponent(i.id)}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
@@ -2070,14 +2080,13 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
         releaseSubmitKey(pullSubmits, i.id, e);
         setStatus("action-status", `Could not pull work from ${shortName(i)}: ${errMessage(e)}. Press Pull work to try again.`, "bad");
       } finally {
-        setActing(false);
+        setActing("");
       }
       return;
     }
     case "release": {
       if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost.`, "Release", true))) { if (selected === i.id) setStatus("action-status", `Release cancelled. ${shortName(i)} is kept. Press Release to release it.`); return; }
-      setActing(true);
-      setStatus("action-status", `Releasing ${shortName(i)}…`);
+      setActing(`Releasing ${shortName(i)}…`);
       const release = async (relPayload: string) => {
         try {
           await api(`sessions/${encodeURIComponent(i.id)}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
@@ -2103,7 +2112,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
         setStatus("action-status", answerLost(e) ? `No answer about releasing ${shortName(i)}: ${errMessage(e)}. If it is still listed, press Release to ask again.` : `Could not release ${shortName(i)}: ${errMessage(e)}. Press Release to try again.`, "bad");
         return;
       } finally {
-        setActing(false);
+        setActing("");
       }
       checked.delete(i.id);
       if (selected === i.id) {
@@ -2252,14 +2261,14 @@ function notOffered(wanted: Partial<Record<"backend" | "profile" | "rendezvous",
   }).map(([k, value]) => `${k} ${value?.replace(/^custom:/, "")}`).join(", ");
 }
 
-const LAUNCH_RUNNING = "A launch is still running in the terminal. The next one can start when it has ended.";
+const LAUNCH_RUNNING = "The last launch is still being submitted or runs in the terminal. The next one can start when it has ended.";
 let launchOpens = 0;
 async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   const open = ++launchOpens;
   customs = [];
   unread = "";
   try {
-    await readCustoms();
+    if (!(await readCustoms())) return false; // Profiles, or this form again, was opened meanwhile
   } catch (e) {
     if (open !== launchOpens) return false;
     console.warn("sortie-manager: custom profiles unavailable", e);
@@ -2436,7 +2445,7 @@ async function launchOnce(f: HTMLFormElement) {
   // One key per submit, held across retries (see `submitKey`): a reconnected or
   // retried socket for this submit is refused server-side instead of provisioning twice.
   const payload = JSON.stringify(spec);
-  let code: number | null;
+  let code: Awaited<ReturnType<Dock["open"]>>;
   try {
     code = await termDock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: payload, idem: submitKey(launchSubmit, "launch", payload) });
   } catch (e) {
@@ -2451,6 +2460,11 @@ async function launchOnce(f: HTMLFormElement) {
   await refreshFleet();
   const added = items.filter((i) => !before.has(i.id));
   if (code !== 0) {
+    // The server has this launch already: the key stays, and nothing new ran.
+    if (code === "refused") {
+      setStatus("fleet-action-status", "Nothing new was launched: the same launch is still running or has just finished. Look for its machine in the fleet. To add another one like it, give it a session name, or launch again in 10 minutes.", "bad");
+      return;
+    }
     // No exit frame (null: the socket closed mid-launch) or a client killed by signal (128 and
     // up: the server's provisioning cap) may still have launched: keep the key so a resubmit
     // cannot provision twice. Any other exit, 130 after Ctrl-C too, is sortie's own answer: the server frees the key as well.
@@ -2459,7 +2473,7 @@ async function launchOnce(f: HTMLFormElement) {
     if (!lost) clearSubmitKey(launchSubmit, "launch");
     // The terminal tab already shows the launch output; name it here too, or a refused
     // launch reads as nothing happened once the dialog closes.
-    setStatus("fleet-action-status", lost ? "Launch outcome unknown: the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch machine and submit the form unchanged, which cannot start it twice." : `${cancelled ? "Launch cancelled." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`}${added.length ? ` New in the fleet since: ${added.map(nameAndId).join(", ")}. If the terminal says that the cleanup is not complete, release it.` : ""}`, "bad");
+    setStatus("fleet-action-status", lost ? `Launch outcome unknown: the terminal closed without reporting. ${added.length ? `New in the fleet since: ${added.map(nameAndId).join(", ")}. If that is not it` : "If no new machine is listed"}, press Launch machine and submit the form unchanged, which cannot start it twice.` : `${cancelled ? "Launch cancelled." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`}${added.length ? ` New in the fleet since: ${added.map(nameAndId).join(", ")}. If the terminal says that the cleanup is not complete, release it.` : ""}`, "bad");
     return;
   }
   clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
@@ -2749,6 +2763,10 @@ async function boot() {
     $("topo-tip").hidden = true;
   });
   // "/" jumps to the filter, Escape clears it, and the arrow keys walk the list from there.
+  // A held Enter would press what the first press opened: the launch form, a question.
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.repeat && (e.target as Element).closest("button, input")) e.preventDefault();
+  }, true);
   document.addEventListener("keydown", (e) => {
     // Single-character shortcut (WCAG 2.1.4): never hijack a modified keystroke (Ctrl+/ etc.).
     if (e.altKey || e.ctrlKey || e.metaKey) return;
