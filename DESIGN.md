@@ -1,12 +1,14 @@
 ---
 name: Fleet cockpit
-description: Dark navy workspace for monitoring sortie machines alongside terminals
+description: Dark navy workspace for watching sortie machines beside their terminals
 colors:
   night: "#0b0e16"
   panel: "#121621"
   panel-raised: "#1d2331"
   selection: "#24294a"
   seam: "#282e3e"
+  track: "#282e3e"
+  faint: "#6b758b"
   hair: "#7c879f"
   grid: "#808ba4"
   rule: "#929db5"
@@ -19,151 +21,142 @@ colors:
   amber: "#f8c46a"
   red: "#ff8896"
   idle: "#9ca8c2"
-  indigo: "#5655d9"
-  indigo-hover: "#605fe2"
-  indigo-border: "#7676f8"
   gridline: "#343a48"
   ruleFaint: "#5c6475"
-  track: "#282e3e"
   trace3: "#b1e1ff"
+  mark-on-light: "#5655d9"
 typography:
   step-2: { fontFamily: '"B612", system-ui, sans-serif', fontSize: "1.75rem", fontWeight: 700, lineHeight: 1.2, letterSpacing: "-0.03em" }
+  title: { fontFamily: '"B612", system-ui, sans-serif', fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.3, letterSpacing: "-0.02em" }
+  figure: { fontFamily: '"B612", system-ui, sans-serif', fontSize: "1.375rem", fontWeight: 700, lineHeight: 1.2 }
   step-1: { fontFamily: '"B612", system-ui, sans-serif', fontSize: "1.125rem", fontWeight: 700, letterSpacing: "-0.02em" }
   step-0: { fontFamily: '"B612", system-ui, sans-serif', fontSize: "0.9375rem", fontWeight: 400, lineHeight: 1.45 }
   step--1: { fontFamily: '"B612", system-ui, sans-serif', fontSize: "0.8125rem", fontWeight: 400 }
   step--2: { fontFamily: '"B612", system-ui, sans-serif', fontSize: "0.75rem", fontWeight: 400 }
   mono: { fontFamily: '"B612 Mono", ui-monospace, monospace', fontSize: "0.8125rem", fontWeight: 400 }
 rounded:
-  radius: "0.5rem"
   label: "0.25rem"
+  radius: "0.5rem"
   card: "0.75rem"
-  panel: "0.875rem"
+  pane: "0.875rem"
   dialog: "1rem"
-  lamp: "50%"
 spacing:
   gap: "1rem"
+  row: "3.25rem"
 components:
   button: { backgroundColor: "{colors.panel-raised}", textColor: "{colors.text}", typography: "{typography.step--1}", rounded: "{rounded.radius}", padding: "0.3125rem 0.75rem" }
-  button-primary: { backgroundColor: "{colors.indigo}", textColor: "{colors.text}", rounded: "{rounded.radius}", padding: "0.3125rem 0.75rem" }
-  button-primary-hover: { backgroundColor: "{colors.indigo-hover}", textColor: "{colors.text}" }
+  button-primary: { backgroundColor: "{colors.route}", textColor: "{colors.night}", rounded: "{rounded.radius}", padding: "0.3125rem 0.75rem" }
+  button-primary-hover: { backgroundColor: "{colors.route-hover}", textColor: "{colors.night}" }
   button-danger: { backgroundColor: "transparent", textColor: "{colors.red}", rounded: "{rounded.radius}", padding: "0.3125rem 0.75rem" }
   button-danger-hover: { backgroundColor: "{colors.red}", textColor: "{colors.night}" }
   button-disabled: { backgroundColor: "{colors.night}", textColor: "{colors.dim}" }
+  alarm: { backgroundColor: "{colors.red}", textColor: "{colors.night}", rounded: "{rounded.radius}" }
   input: { backgroundColor: "{colors.night}", textColor: "{colors.text}", rounded: "{rounded.radius}", padding: "0.5rem 0.625rem" }
-  select-main: { backgroundColor: "{colors.panel-raised}", textColor: "{colors.text}", rounded: "{rounded.radius}", padding: "0.375rem 0.625rem" }
-  chip: { backgroundColor: "transparent", textColor: "{colors.dim}", rounded: "{rounded.radius}", padding: "0.3125rem 0.5rem" }
-  chip-pressed: { backgroundColor: "{colors.selection}", textColor: "{colors.text}" }
   machine-row-hover: { backgroundColor: "{colors.panel-raised}" }
   machine-row-selected: { backgroundColor: "{colors.selection}" }
-  lamp: { size: "0.5rem", rounded: "{rounded.lamp}" }
-  card: { backgroundColor: "{colors.panel}", rounded: "{rounded.card}", padding: "1rem 1.25rem" }
-  dialog: { backgroundColor: "{colors.panel}", textColor: "{colors.text}", rounded: "{rounded.dialog}", padding: "1.5rem", width: "min(44rem, 94vw)" }
-  tab-close: { backgroundColor: "transparent", textColor: "{colors.dim}", rounded: "{rounded.radius}", padding: "0 0.375rem" }
-  toast: { backgroundColor: "{colors.panel-raised}", textColor: "{colors.text}", rounded: "{rounded.radius}", padding: "0.5rem 0.75rem" }
-  topology-card: { backgroundColor: "{colors.panel}", textColor: "{colors.text}", typography: "{typography.step-0}", rounded: "0.625rem", padding: "0.5rem 0.25rem" }
-  topology-card-selected: { backgroundColor: "{colors.selection}" }
+  lamp: { size: "0.5rem" }
+  card: { backgroundColor: "{colors.panel}", rounded: "{rounded.card}", padding: "0.875rem 1.25rem 1.125rem" }
+  dialog: { backgroundColor: "{colors.panel}", textColor: "{colors.text}", rounded: "{rounded.dialog}", padding: "1.25rem 1.5rem", width: "min(44rem, 94vw)" }
+  toast: { backgroundColor: "{colors.panel-raised}", textColor: "{colors.text}", rounded: "{rounded.card}" }
 ---
 
 # Fleet cockpit
 
 ## Overview
 
-Use a dark navy workspace for low-light monitoring alongside terminals. There is one dark theme and no light one.
+One dark navy workspace for long watches in low light, beside terminals. There is no light theme; print has its own ink colors.
 
-Token names above follow the custom properties in `web/style.css`, or the keys in `web/viz/model.ts` for `gridline`, `ruleFaint` and `trace3`. The indigo values are literals in the primary button rules. Only `radius` and `gap` are properties among the radii and spacing; the other radii are repeated values named here by where they appear.
+Three ideas carry the look:
+
+1. **The sweep.** Every slanted edge rises 14 for 11 across, the angle of the mark (`--sweep`, `skewX(-38.157deg)`): the seam that runs from the list through the header, the plate behind the current page and the open terminal tab, the joints between the parts of a bar.
+2. **Quiet until something is wrong.** A machine that runs is normal and stays calm. A failed one is the only filled red on the page.
+3. **One color, one meaning.** Cyan is a measured value, periwinkle is the way to act or the thing selected, the four state colors are states. No color stands for a profile, a session, an agent or a machine: names do.
+
+Token names follow the custom properties in `web/style.css`, or the keys in `web/viz/model.ts` for `gridline`, `ruleFaint` and `trace3`.
+
+## The mark
+
+Two wings on one sweep, drawn on a 32-unit grid with level edges at 4, 8, 18, 20 and 28. Show it at 16, 32 or 64 pixels, where those edges fall on whole pixels. It is `route` on dark ground and `mark-on-light` on light ground (5.68:1 on white), which the app itself meets only in the tab icon. The path is `MARK` in `src/loginpage.ts`; `web/index.html`, the tab icons and `docs/assets/brand/` repeat it, and `tests/viz.test.ts` compares them.
+
+The sign-in page is one drawing: a route that runs to the mark, waits at a stop, or breaks off, over a sentence that says which. It uses the palette below and loads no font.
 
 ## Colors
 
-Keep the palette in `web/style.css` and `web/viz/model.ts` synchronized across renderers, terminal and sign-in. Both graphics renderers, `web/viz/gpu.ts` (Full) and `web/viz/potato.ts` (Plain), draw from `COLORS` in the model file, as does the terminal theme in `web/term.ts`. Sign-in (`src/loginpage.ts`) repeats the hex values because it loads no stylesheet. `tests/viz.test.ts` fails when the shared CSS and model values differ.
+`web/style.css`, `web/viz/model.ts` (`COLORS`, for both graphics renderers and the terminal theme) and `src/loginpage.ts` (hex values, as it loads no stylesheet) hold one palette. `tests/viz.test.ts` fails when they differ.
 
-- **Selection:** use periwinkle (`route`) for the flight mark and selection. The CSS also uses it for hover and input focus borders, heading icons, progress fills and commit ids, which are buttons that open a diff. `selection` is the fill behind a selected item and selected text.
-- **Primary actions:** use indigo, with `indigo-border` around it.
-- **Measurements:** use `cyan`. Cyan marks a reading; missing readings, ids and names stay in the text greys (`text` and `dim`).
-- **States:** pair mint (`green`), amber, coral (`red`) and slate (`idle`) with named states: running, finished or unknown, failed, stopped. Red also marks danger buttons and invalid fields.
-- **Focus:** `amber` is the focus outline on every control.
-- **Surfaces:** `night` is the page, inputs and chart background. `panel` is the header, machine list, cards and dialogs. `panel-raised` is buttons and row hover.
-- **Lines:** `seam` separates panes, rows and cards. `hair` borders inputs and dialogs. `rule` borders checkboxes, close buttons, table headings and unselected connectors.
-- **Charts:** telemetry series use `cyan`, then `text`. Dashboard and history series (`web/series.ts`) use `cyan`, `trace3` (midway between `cyan` and `text`), `text`, then the state colors and `dim`. `gridline` and `ruleFaint` are premixed over `night` for chart gridlines and packed-grid connectors. The history chart draws its gridlines with `grid` at 0.35 opacity.
+- **Act and select:** `route` fills the primary button (text in `night`, 8.93:1), and draws the mark, the selected machine, the current page, heading icons, links and hover borders. `selection` is the fill behind what is selected.
+- **Measure:** `cyan`. A missing reading is `n/a` in `dim`, never a zero and never cyan. Ids and names stay in `text` and `dim`.
+- **States:** `green` running, `amber` finished or unknown, `red` failed, `idle` stopped. Red also marks what cannot be undone and an invalid field.
+- **Focus:** `amber`, on every control.
+- **Surfaces:** `night` is the page, fields and chart ground; `panel` the header plate, the list, cards and dialogs; `panel-raised` buttons and row hover.
+- **Lines:** `seam` separates (1.33:1 on `panel`, decoration only). `hair` borders fields and dialogs. `rule` underlines headings of tables and links. `faint` is for scrollbars and handles, at least 3:1 everywhere.
+- **Series:** `cyan`, then `text`. Parts of one whole step through `cyan`, `trace3`, `text`, `idle`, `dim`, always with their names beside them.
+- **Tints:** `--wash` (32% cyan over `panel`) fills measured bars, which end in a 3px cyan edge. `--calm` (55% green over `panel`) fills the running part of a state bar. A failed row has 12% red.
 
-`tests/a11y.test.ts` ("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)") holds `text`, `dim`, `cyan`, `route`, `green`, `amber` and `red` to 4.5:1 on `night`, `panel`, `panel-raised` and `selection`. Its "a11y round 14" test holds `hair` and `grid` to 3:1 on the same four. Computed from the hex values, `text` is 5.22:1 on `indigo` and 4.56:1 on `indigo-hover`. `seam` is 1.33:1 on `panel`; under `prefers-contrast: more` it takes the `hair` value, and `hair` and `grid` take the `rule` value.
+`tests/a11y.test.ts` holds text colors to 4.5:1 and lines that carry meaning to 3:1 on `night`, `panel`, `panel-raised` and `selection`. Under `prefers-contrast: more` the lines step up. Forced colors keep every shape and give the colors to the system.
 
 ## Typography
 
-Use B612 for interface text and measurements (its digits share one width) and B612 Mono for code, commit ids, logs and terminals. B612 ships in 400 and 700, B612 Mono in 400.
+B612, drawn for cockpit displays, for text and figures (its digits share one width). B612 Mono for code, commit ids, logs and terminals, which use 13px. B612 ships in 400 and 700, the mono in 400.
 
-- **`step-2`:** the figures in the fleet totals.
-- **`step-1`:** section and dialog headings, and the product name. The machine title is 1.25rem.
-- **`step-0`:** body text, machine names, header navigation and dashboard card headings (the last at 700).
-- **`step--1`:** buttons, dialog labels, hints and tables.
-- **`step--2`:** rates, ages and profile names. Small headings and table headings use it in uppercase `dim` with 0.045em letter spacing.
-- **`mono`:** also used for textareas and custom profile names. Terminals use 13px, the same size.
+- **Hero figure:** `min(3.5rem, 20cqi)`, 700, `cyan`. One per page.
+- **`step-2`:** the lead figure of a machine, and the start page's line for an empty fleet.
+- **`title`:** the machine's name. **`figure`:** other totals.
+- **`step-1`:** section and dialog headings, the product name.
+- **`step-0`:** body text, machine names, navigation, card headings (700).
+- **`step--1`:** buttons, labels, hints, tables. **`step--2`:** second lines of rows, axis labels.
+
+Small headings are sentence case, regular weight and `dim`: no uppercase, no letter spacing. A unit stands beside its figure, smaller and `dim`.
 
 ## Layout
 
-Keep the machine list against the left edge, with resizable topology and detail panes to its right. Stack them on narrow screens. Keep filter scope and hidden selections visible beside the list. Switch to compact rows when space runs out.
+The list stands on the left edge at `clamp(20rem, 25vw, 25rem)`; the map and the detail pane share the rest. Dividers move both. The list's right seam goes on through the header, turned at the sweep, so the brand stands on the list's column.
 
-The list column defaults to `clamp(20rem, 25vw, 25rem)`. `gap` separates panes and cards, and drops to 0.75rem when stacked. Panes stack and the page scrolls at 60rem wide or less, or 42rem tall or less. At 30rem or less, the machine actions form three columns.
+Panes stack and the page scrolls at 60rem wide or 42rem tall and below. On a phone the open machine comes before the map, navigation icons stand over their labels, and dialogs fill the screen. Cards answer to their container, not the window: start page at 54, 40 and 18rem, machine page at 82, 40, 30 and 22rem.
 
-There is no spacing scale. The gaps that repeat are 0.25rem, 0.375rem, 0.5rem, 0.75rem and 1rem. Buttons are at least 1.5rem in both directions. Many controls grow to 2.75rem tall on touch pointers or when panes stack.
+Repeated gaps are 0.25, 0.375, 0.5, 0.75 and 1rem. Controls are at least 1.5rem in both directions, 2.75rem on touch and in stacked panes.
 
-## Elevation & Depth
+What all rows of a list share is said once above it; a row says only what differs.
 
-Surfaces are flat. Depth comes from `night`, `panel` and `panel-raised`, with 1px borders. No drop shadows are used; the few `box-shadow` rules draw the selected row outline, the current navigation underline, the invalid field edge and a `night` mask around chart cells. Dialogs sit over `rgba(11, 14, 22, 0.78)`, which is `night` at 78%.
+## Depth and shape
 
-## Shapes
+Flat. Depth is `night`, `panel`, `panel-raised` and 1px lines, no shadows. Dialogs lie over `night` at 78%.
 
-Separate panes with subtle seams and visible resize handles. Round controls and status lights while keeping chart marks precise: chart samples and connection markers are square, and traces have mitred joins.
+Containers are round (`radius` controls, `card` cards and toasts, `pane` the map and the stacked list, `dialog` dialogs), measurements are square: bars, chart samples and traces have no round ends. Bars are 0.375rem, on machine pages 0.5rem, with parts cut at the sweep 2px apart.
 
-`radius` is for controls, toasts, chart cells and log blocks. `label` is for label chips, the shortcut key and the machine list tick boxes. `card` is for cards, the fact list and the totals strip. `panel` is for the topology pane, and the machine list when stacked. `dialog` is for dialogs and the sign-in panel. Resize handles are 4px by 3rem, in `hair`, turning `route` on hover and focus.
+Icons are 1.125rem outlines (1.25rem in headings) at a 1.75 stroke with round ends.
 
-Use outline icons beside actions and on named pane toggles. Icons are 1.125rem with a 1.75 stroke in the current text color, round caps and joins, and no fill.
+## States
+
+Shape before color, at 0.5rem: a filled disc runs, an open ring is finished or unknown, a diamond failed, a flat bar is stopped. The same four appear in rows, bars, tabs, the queue, the map and the history's alert marks. A queued copy is a `hair` ring, a starting one a `route` ring. No lamp blinks.
+
+A failed machine is said in the header (`#alarm`, filled red, filters the list on press), in its row (tint, diamond, the word), and in **Needs attention** on the start page.
 
 ## Components
 
-Focus is the same everywhere unless noted: a 2px `amber` outline offset by 1px. It moves inside the edge where a scrolling container would clip it. Forced colors replace it with the system `Highlight` color. Borders are 1px solid.
+- **Buttons.** `panel-raised` with a `seam` border that turns `route` on hover, over 140ms. One primary per view, 700. Danger is red on nothing and fills on hover. Quiet buttons beside a louder one have no frame. Buttons of one purpose join edge to edge; **Release** stands apart. A button that cannot act now stays reachable, loses its fill, and says why.
+- **Fields.** `night` with a `hair` border. Filters over the list have no border at rest. One arrow for all selects. The check mark is a 1rem box in a 1.5rem target.
+- **Machine rows.** `row` tall. Name 700 and rate `cyan` on the first line, origin and age `dim` on the second. A state other than running takes the place of the rate. With a mouse, the tick box takes the lamp's place on hover.
+- **Cards.** `panel`, `seam`, a 700 heading that folds the card, and one chevron.
+- **Dialogs.** A head with the icon of the button that opened it and a cross, a body that scrolls, a foot with the answer at the left and the actions at the right, always in view. The top edge stands at `max(1rem, 6dvh)` and does not move when the content grows. Widths: 30rem to confirm, 44 by default, 47 to launch, 66 for profiles, 82 for resources. They open in 180ms.
+- **Launch form.** A checklist: each step has its mark, its question and its field. Parts seldom used are folded and name what they hold. The foot says in words what **Launch** will do.
+- **Terminal tabs.** Lamp, name and cross in one plate. The open tab is `night`, cut at the sweep, under a 2px `route` line.
+- **Toasts.** Lamp, subject in 700, what happened, **Open**, cross. The same line again replaces the old one. They wait while hovered or focused.
+- **Instruments.** A chart on `night` with its live values over it and its readings under it on `panel`. A gauge has a mark at each quarter. Cores are columns side by side, more than 32 are small ones. Cache is a paler part of the memory bar.
+- **History.** One lane per session on one time axis and one scale. A playhead carries its time over the lanes and reads all of them at once. Shade is the highest reading, gray is no reading.
 
-### Buttons
-- **Plain:** `seam` border. Hover turns the border `route`. Border, fill and text color change over 140ms, except in Plain graphics mode and under reduced motion.
-- **Primary:** `indigo-border` border, 700 weight. Hover uses `indigo-hover` with a `route-hover` border. The header Launch button is at least 2.375rem tall.
-- **Danger:** `red` border and text on no fill. Hover fills with `red` and switches the text to `night`.
-- **Icon:** pane toggles have no fill or border and `dim` icons; an open pane gives `panel-raised` and `text`. Refresh is the same at rest and takes those colors on hover, then `route` while disabled during a refresh.
-- **Header navigation:** no fill, border or radius, in `dim`. Hover gives `panel-raised` and `text`. The current item is `route` with a 2px underline inside its edge. Its focus outline is offset by -3px.
-- **Disabled:** all variants take the `night` fill, `dim` text and `seam` border at full opacity. Bulk actions use `aria-disabled` with no fill and a `hair` border.
+## Motion
 
-### Inputs and selects
-Fields have a `hair` border that turns `route` on focus, along with the amber outline. Selects in the main view use the `panel-raised` fill and a `seam` border, which turns `hair` on hover. Placeholders are `dim`. Invalid fields get a `red` border with a second 1px line inside it. Disabled dialog fields use `dim` text. Checkboxes draw a 0.875rem mark in a 1.5rem target: `route` when checked, `amber` when mixed.
+Color changes take 140ms, dialogs 180ms. A pulse runs along the selected machine's route in Full graphics. Nothing else moves by itself. Plain graphics and `prefers-reduced-motion` have none of it.
 
-### Filter chips
-State chips pair a lamp, a bold count and a state name. The border is transparent at rest. Hover gives `panel-raised`, `text` and a `route` border. A pressed chip has the `selection` fill and a `route` border.
+## Full and Plain
 
-### Machine rows
-Rows are at least 4.375rem tall with 1.125rem side padding, no radius and a `seam` line below. The selected row adds a 1px `route` line inside its edge and keeps its fill on hover. The name is 700 weight, the profile and age are `dim`. A live rate is `cyan`; failed and caution text take their state color.
+`web/viz/gpu.ts` (three.js) and `web/viz/potato.ts` (Canvas 2D) draw from the same views in `web/viz/model.ts`. Every change lands in both, and Plain shows everything Full shows.
 
-Lamps use the state colors above. The caution lamp blinks every 3.2s, pauses while its row has keyboard focus, and stays still under reduced motion, forced colors and Plain graphics mode.
+## Print
 
-### Panels, cards and foldable headings
-The topology pane and cards use `panel` with a `seam` border. Cards inside dialogs have no fill and tighter padding (0.5rem 0.75rem, or 0.75rem in the queue). Foldable headings are at least 1.5rem tall with a small `dim` chevron that points down when open and turns `route` on hover. Machine group headings use the same chevron.
+`web/shell.css` turns the tokens to dark ink on white. Controls, dividers and filters go; charts turn over in lightness and keep their hue.
 
-### Dialogs
-Dialogs have a `hair` border and scroll within `calc(100dvh - 2rem)`. A `seam` line separates the heading and the action row, which is aligned right. The confirm dialog is `min(30rem, 94vw)` wide and has no heading line. Its confirm button is primary or danger to match the action.
+## Stylesheets
 
-### Dock tabs
-A tab is a plain button; the selected one has a `route` border. Its close button is separate, with a `rule` border that turns `route` on hover. The dock and terminal use `night`. The amber outline surrounds the whole terminal pane when focus is inside it.
-
-### Toasts
-Toasts are buttons that dismiss on click. The border is `red` for failed, `amber` for caution and `rule` otherwise, and turns `route` on hover. At most three show, at the top right, or at the bottom when panes stack. Each lasts 20s, paused by hover or focus; under reduced motion they stay until dismissed.
-
-### Topology
-Draw small groups as stacks on a dot grid. Trace the branch to a machine on hover or keyboard focus. Compare reported rates against the fastest visible machine, with the value and unit beside the bar.
-
-- **Cards:** used for one or two groups of up to five machines, seven in total, when the pane is large enough. The first group's color is `route`, the second's `cyan`. The border is 28% of that color over `night`. Hover, focus and selection use the `selection` fill and the full group color as border. The selected card's connection dot also has a 2px `text` outline. Cards are at least 3.75rem tall. A hovered or focused branch is 3px wide instead of 1.75px and draws in over 380ms.
-- **Rows:** larger fleets list each group as a row with a state bar and small plain buttons for machines (0.25rem 0.5rem padding). A selected machine has the `selection` fill and a `route` border. Rows are separated by `seam`.
-- **Connections view:** each machine is a square in its state color joined to a `cyan` outlined backend square. The selected label, link and marker outline are `route`; the keyboard cursor is an `amber` outline. Both renderers follow these rules, and a visual change must land in both.
-
-## Do's and Don'ts
-
-- **Do** take new colors from the palette and change both palette files together.
-- **Do** show a missing reading as `n/a` in `dim`, never as zero.
-- **Don't** paint chart series with `route` or unselected links in the connections view with `cyan`; `tests/viz.test.ts` checks both.
-- **Don't** fade disabled labels; `tests/a11y.test.ts` rejects the old 0.55 opacity because it dropped text below 4.5:1.
-- **Don't** round chart marks or add a glow to traces; `tests/viz.test.ts` checks both renderers.
+`web/style.css` is the first load and stays under the limit in `tests/assets.test.ts`. The others load with their area and stay on the page, so each rule names its area, by `:where(root)` where it would otherwise gain weight.
