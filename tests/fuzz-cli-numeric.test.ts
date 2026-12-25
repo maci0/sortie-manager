@@ -379,7 +379,7 @@ test("fuzz: ageOf and pastMs read a clock that stepped back, or is not finite, a
     // The server uses both for one question. After a step back the age is 0 and
     // the time is not past.
     if (Number.isFinite(now) && Number.isFinite(since) && Number.isFinite(spanMs) && spanMs >= 0) {
-      expect(past, `${where} pairing`).toBe(age >= spanMs && Number.isFinite(span) && span >= 0 ? age >= spanMs : past);
+      expect(past, `${where} pairing`).toBe(span >= 0 && age >= spanMs);
       if (span < 0) expect([age, past], `${where} stepped back`).toEqual([0, false]);
     }
   }

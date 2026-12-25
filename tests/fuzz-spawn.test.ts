@@ -51,6 +51,14 @@ function fuzzBytes(rand: () => number): Uint8Array {
 	return Uint8Array.from(bytes);
 }
 
+/** Longer than drainStderr keeps, so that its cut falls somewhere in the bytes of `fuzzBytes`. */
+function longBytes(rand: () => number): Uint8Array {
+	const tail = fuzzBytes(rand);
+	const fill = new TextEncoder().encode("é 😀 ok\n".repeat(Math.ceil(STDERR_KEEP / 8) + Math.floor(rand() * 40)));
+	const after = new TextEncoder().encode("😀 ".repeat(Math.floor((rand() * STDERR_KEEP) / 3)));
+	return Uint8Array.from([...fill, ...tail, ...after]);
+}
+
 function chunkings(bytes: Uint8Array, rand: () => number): { whole: Uint8Array[]; split: Uint8Array[] } {
 	const split: Uint8Array[] = [];
 	let off = 0;
@@ -114,11 +122,11 @@ test("fuzz: collectOutput below the cap decodes like one call of TextDecoder", a
 	}
 });
 
-test("fuzz: drainStderr keeps short output whole and decodes a sequence cut by the end of the stream", async () => {
+test("fuzz: drainStderr keeps the last characters of the output and decodes a sequence cut by the end of the stream", async () => {
 	const rand = rng(SEED ^ 0xd12a);
 	for (let i = 0; i < ITERS; i++) {
 		const where = `iter ${i} seed ${SEED}`;
-		const bytes = fuzzBytes(rand);
+		const bytes = i % 8 === 0 ? longBytes(rand) : fuzzBytes(rand);
 		const { split } = chunkings(bytes, rand);
 		const stream = new ReadableStream<Uint8Array>({
 			start(c) {
@@ -136,7 +144,7 @@ test("fuzz: drainStderr keeps short output whole and decodes a sequence cut by t
 			if (n === 199) expect(drained.text(), `${where} tail`).toBe(want);
 		}
 		expect(errors, `${where} errors`).toBe(0);
-		expect(new TextEncoder().encode(drained.text()).byteLength, `${where} keep bound`).toBeLessThanOrEqual(STDERR_KEEP + 3);
+		expect(drained.text().length, `${where} keep bound`).toBeLessThanOrEqual(STDERR_KEEP);
 		expect(hasLoneSurrogate(drained.text()), `${where} wire-clean`).toBe(false);
 		drained.cancel();
 	}
@@ -184,7 +192,7 @@ function tailModel(bytes: Uint8Array, keep: number): string {
 	// drainStderr shows the last STDERR_KEEP UTF-16 units of the redacted text.
 	let units = full;
 	if (units.length > keep) {
-		// Not reached here: fuzzBytes gives less than `keep`. The cut must not split a surrogate pair.
+		// The cut must not split a surrogate pair.
 		let start = units.length - keep;
 		const c = units.charCodeAt(start);
 		if (c >= 0xdc00 && c <= 0xdfff) start++;

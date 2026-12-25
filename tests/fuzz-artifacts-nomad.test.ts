@@ -106,27 +106,19 @@ test("fuzz: the artifact list keeps valid entries only, up to its cap", async ()
 				probed = true;
 				return { out: JSON.stringify({ entries, truncated }), code: 0 };
 			};
-			const result = await readArtifacts(
-				pick(rand, [ID, "bad-id", "20261212-120000;rm"] as const),
-				query,
-				probe,
-			);
+			const id = pick(rand, [ID, "bad-id", "20261212-120000;rm"] as const);
+			const result = await readArtifacts(id, query, probe);
 			// URLSearchParams turns a lone surrogate into U+FFFD, so the path is judged as
 			// readArtifacts gets it.
-			const selectorOk =
-				(mode === "list" && queryPath === undefined) ||
-				(mode !== "list" && pathOk(query.get("path")));
-			const idOk = /^\d{8}-\d{6}$/.test(ID); // the valid one of the three ids above
-			// Whether the probe ran tells which id was picked.
+			const selectionOk = id === ID && (mode === "list" || pathOk(query.get("path")));
+			expect(probed, `${where} probes a valid selection only`).toBe(selectionOk);
 			if (!probed) {
 				expect(result, `${where} selector refused`).toEqual({
 					error: "Invalid artifact selection",
 					status: 400,
 				});
-				expect(idOk, `${where} id model`).toBe(true);
 				continue;
 			}
-			expect(selectorOk || mode === "list", `${where} probed implies selector`).toBe(true);
 
 			if ("error" in result) {
 				// A preview or a download that gets a list must fail. A list may come out

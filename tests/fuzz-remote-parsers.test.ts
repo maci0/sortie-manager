@@ -458,22 +458,25 @@ test("fuzz: text cuts keep within the limit and never split a cluster or a surro
 
 test("fuzz: parseInstantMs accepts only stamps whose date and time read back the same", () => {
   const rand = rng(SEED ^ 0x71e5);
+  let accepted = 0;
   for (let i = 0; i < ITERS; i++) {
     const stamp =
       rand() < 0.1
         ? pick(rand, [42, null, {}, []] as unknown[])
-        : `${pick(rand, ["2026", "2024", "0001", "9999", "abcd", "202", ""] as const)}-${pick(rand, ["01", "02", "12", "13", "00", "1", ""] as const)}-${pick(rand, ["01", "29", "30", "31", "32", "00", ""] as const)}${pick(rand, ["T", "t", " ", ""] as const)}${pick(rand, ["00", "13", "24", "25", "99", "0"] as const)}:${pick(rand, ["00", "59", "60", "99"] as const)}:${pick(rand, ["00", "59", "60", "99", "5"] as const)}${pick(rand, ["", ".1", ".123456", ".", ".abc"] as const)}${pick(rand, ["Z", "z", "+01:00", "+0100", "-05:00", "+24:00", "+01:60", "+99:99", ""] as const)}`;
+        : `${pick(rand, ["2026", "2024", "0001", "9999", "abcd", "202", ""] as const)}-${pick(rand, ["01", "02", "12", "13", "00", "1", ""] as const)}-${pick(rand, ["01", "29", "30", "31", "32", "00", ""] as const)}${pick(rand, ["T", "t", " ", ""] as const)}${pick(rand, ["00", "13", "24", "25", "99", "0"] as const)}:${pick(rand, ["00", "59", "60", "99"] as const)}:${pick(rand, ["00", "59", "60", "99", "5"] as const)}${pick(rand, ["", ".1", ".123", ".999999999999", ".", ".abc"] as const)}${pick(rand, ["Z", "z", "+01:00", "+0100", "-05:00", "+24:00", "+01:60", "+99:99", "+23:59", "-23:59", ""] as const)}`;
     const ms = parseInstantMs(stamp);
     if (ms === null) continue;
+    accepted++;
     const where = `iter ${i} seed ${SEED} stamp ${JSON.stringify(stamp)}`;
-    expect(Number.isFinite(ms), `${where} finite`).toBe(true);
     // Read back in the offset of the stamp, the instant must give the same date and time:
     // Date.parse turns Feb 30 into Mar 2.
-    const m = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})/.exec(String(stamp).trim());
+    // A stamp without a zone names no instant, so an accepted one has it.
+    const m = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?([Zz]|[+-]\d{2}:?\d{2})$/.exec(String(stamp).trim());
     expect(m, `${where} accepted stamp shape`).not.toBeNull();
-    const zone = /([Zz]|[+-]\d{2}:?\d{2})$/.exec(String(stamp).trim())?.[1];
-    const off = zone === undefined || zone === "Z" || zone === "z" ? 0 : (zone.startsWith("-") ? -1 : 1) * (Number(zone.slice(1, 3)) * 3600000 + Number(zone.slice(-2)) * 60000);
+    const zone = defined(defined(m)[7]);
+    const off = zone === "Z" || zone === "z" ? 0 : (zone.startsWith("-") ? -1 : 1) * (Number(zone.slice(1, 3)) * 3600000 + Number(zone.slice(-2)) * 60000);
     const wall = new Date(ms + off);
     expect([wall.getUTCFullYear(), wall.getUTCMonth() + 1, wall.getUTCDate(), wall.getUTCHours(), wall.getUTCMinutes(), wall.getUTCSeconds()], `${where} round-trip`).toEqual([Number(defined(m)[1]), Number(defined(m)[2]), Number(defined(m)[3]), Number(defined(m)[4]), Number(defined(m)[5]), Number(defined(m)[6])]);
   }
+  expect(accepted, "valid stamps exercised").toBeGreaterThan(0);
 });

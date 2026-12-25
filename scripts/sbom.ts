@@ -234,6 +234,10 @@ const pwLicenses: Record<string, string> = {
   greenlet: "MIT AND PSF-2.0",
   "typing-extensions": "PSF-2.0",
 };
+if (!pwPins.length) {
+  cliWrite(2, "sbom: tests/browser/run.py has no pinned packages in its inline metadata, refusing to emit a partial inventory\n");
+  process.exit(1);
+}
 for (const pin of pwPins) {
   const lic = pwLicenses[pin.name] ?? "NOASSERTION";
   components.push({

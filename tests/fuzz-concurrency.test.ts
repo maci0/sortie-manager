@@ -36,6 +36,7 @@ test("fuzz: bounded keeps its cap and the order, and throws the first failure", 
     let inFlight = 0;
     let maxInFlight = 0;
     const started: number[] = [];
+    let startedAtFailure = -1;
     const run = async (idx: number): Promise<number> => {
       started.push(idx);
       inFlight++;
@@ -45,6 +46,7 @@ test("fuzz: bounded keeps its cap and the order, and throws the first failure", 
         await new Promise((r) => setTimeout(r, Math.floor(rand() * 4)));
         if (idx === failAt) {
           await new Promise((r) => setTimeout(r, failDelay));
+          startedAtFailure = started.length;
           throw new Error(`boom-${idx}`);
         }
         return idx * 10;
@@ -75,9 +77,8 @@ test("fuzz: bounded keeps its cap and the order, and throws the first failure", 
     expect(new Set(started).size, `${where} each index once`).toBe(started.length);
     if (failAt >= 0) {
       expect((error as Error)?.message, `${where} first failure throws`).toBe(`boom-${failAt}`);
-      // How many others had started depends on the order in which they end.
-      expect(started.includes(failAt), `${where} failing index ran`).toBe(true);
-      expect(started.length, `${where} bounded starts`).toBeLessThanOrEqual(count);
+      expect(started.length, `${where} nothing starts after the failure`).toBe(startedAtFailure);
+      expect(inFlight, `${where} waits for what was running`).toBe(0);
     } else {
       expect(error, `${where} no failure`).toBeUndefined();
       expect(result, `${where} index order`).toEqual(Array.from({ length: count }, (_, idx) => idx * 10));

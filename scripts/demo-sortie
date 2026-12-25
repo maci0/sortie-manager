@@ -196,7 +196,7 @@ fi
 index_of() {
   local i
   for i in "${!ids[@]}"; do [[ ${ids[i]} == "$1" ]] && { echo "$i"; return; }; done
-  cli_err '{"error":{"kind":"not_found","message":"demo-sortie: no session %s"}}\n' "$1"
+  cli_err '{"error":{"kind":"not_found","message":"demo-sortie: no session %s"}}\n' "$(json_text "$1")"
   exit 1
 }
 

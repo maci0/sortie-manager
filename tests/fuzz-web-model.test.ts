@@ -324,9 +324,7 @@ test("fuzz: parseHttpDateMs reads the three HTTP date forms and never rolls a da
     expect(got, where).toBe(modelHttpDate(s));
     if (got !== null) {
       nonNull++;
-      expect(Number.isFinite(got), `${where} finite`).toBe(true);
-      const d = new Date(got);
-      expect(d.toISOString().endsWith("Z"), `${where} iso`).toBe(true);
+      expect(new Date(got).toUTCString().slice(17, 25), `${where} time of day`).toBe(/\d\d:\d\d:\d\d/.exec(String(s))?.[0] ?? "");
     }
     if (i % 100 === 0) {
       const long = rand() < 0.5 ? "x".repeat(20000) : `${"Mon, 01 Jan 2024 00:00:00 GMT"}${" ".repeat(20000)}`;
@@ -344,7 +342,7 @@ test("fuzz: parseHttpDateMs reads the three HTTP date forms and never rolls a da
       expect(d, `${where} dateOf ${String(ms)} null`).toBeNull();
     }
   }
-  expect(nonNull, "valid HTTP-dates exercised").toBeGreaterThan(10);
+  expect(nonNull, "valid HTTP-dates exercised").toBeGreaterThan(ITERS / 60);
 });
 
 function fuzzTelemetry(rand: () => number): TelemetrySample {
