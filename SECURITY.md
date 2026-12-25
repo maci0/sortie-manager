@@ -59,7 +59,8 @@ moving to a current release. There is no backport promise.
   compared in constant time (hashed both sides, so length does not
   short-circuit), set as `HttpOnly; SameSite=Strict; Max-Age=604800` and
   refused server-side a week after start (`SESSION_MAX_MS`), judged on the
-  server's own clock from its birth stamp, never from a cookie attribute.
+  server's own clock from its birth stamp, time asleep included
+  (`bootClock`), never from a cookie attribute.
   Refused sign-ins are
   throttled (10 per 60 s sliding window, claimed before the body is read) and
   the OTLP ingest bearer likewise (10 failures per 60 s, `OTLP_MAX_FAILURES`/
@@ -97,7 +98,7 @@ moving to a current release. There is no backport promise.
   (`bindProcessContext`/`clearProcessContext`, `src/requestctx.ts`,
   `src/server.ts`, `src/log-search.ts`; an explicit request store still
   suppresses it, so `/api/logs` never self-matches, and a `ts: null` line is
-  kept whole), a `stopAll` throw on SIGTERM/SIGINT logs `shutdown cleanup failed` and exits 1 instead of a swallowed clean exit 0, and every teardown step still runs after a predecessor throws -- each failure logs `shutdown cleanup step failed` (`0ec5383`, `src/server.ts` `main`); refusal lines for
+  kept whole), a `stopAll` throw on SIGTERM/SIGINT/SIGHUP logs `shutdown cleanup failed` and exits 1 instead of a swallowed clean exit 0, and every teardown step still runs after a predecessor throws -- each failure logs `shutdown cleanup step failed` (`0ec5383`, `src/server.ts` `main`); refusal lines for
   fall-through/asset/WebSocket/login/`/metrics`/`/healthz` denials and the
   OTLP route's bad-Host/bad-origin/bad-bearer refusals (`request denied`,
   reasons `bad host`/`bad origin`/`bad OTLP bearer`, beside the tracked
@@ -163,7 +164,7 @@ moving to a current release. There is no backport promise.
   net/disk/filesystem counters, TCP retransmits), torn netdev lines, torn
   pid rows (a process-walk line cut mid-fields is dropped, never shown with
   its own numbers as its `comm`) and pids outside 2..`PID_MAX` (4194304,
-  `src/pid.ts`, the kill endpoint's shared bound), normalizes remote epoch readings by unit window (journal `now` in s/ms/µs/ns and fleet-page stamps in s/µs, windows ending at 2100, nanoseconds past the safe-integer guard dropped, and the ambiguous fleet-page window — seconds past 2100 vs milliseconds before 2001-09-09, `TS_MS_MIN` — dropped instead of rendering as a 1970 instant, so a `%s%6N` remote cannot age every stamp out or pin it fresh, `src/gauntlet.ts` `epochSeconds`, `src/metrics.ts` `promTs`), and psi `avg10` over 100, negative, or not a whole strict decimal (`1e308`, `0x32`, `50abc` — captured whole and held to the `numField` rule, so a partial prefix cannot fabricate a stall share, `src/stats.ts` `psiAvg10`) as missing, and counters that
+  `src/pid.ts`, the kill endpoint's shared bound), normalizes fleet-page stamps by unit window (s/µs, windows ending at 2100, nanoseconds dropped, and the ambiguous window — seconds past 2100 vs milliseconds before 2001-09-09, `TS_MS_MIN` — dropped instead of rendering as a 1970 instant, so a skewed stamp cannot pass as fresh, `src/metrics.ts` `promTs`), and psi `avg10` over 100, negative, or not a whole strict decimal (`1e308`, `0x32`, `50abc` — captured whole and held to the `numField` rule, so a partial prefix cannot fabricate a stall share, `src/stats.ts` `psiAvg10`) as missing, and counters that
   overflow on sum or scaling and over-range meminfo/TCP counts likewise read
   as missing with percentages saturating (`src/stats.ts`; the browser
   `/ws/stats` consumer `sampleMachine` likewise requires both VRAM

@@ -37,7 +37,7 @@ body { margin: 0; background: #0b0e16; color: #f2f5ff; font: 1.0625rem/1.55 "B61
 main { --u: min(1.39vw, 2.3vh, 1.75rem); display: grid; grid-template-rows: minmax(calc(17 * var(--u)), 1fr) 0 minmax(55vh, max-content); box-sizing: border-box; min-height: 100svh; padding: 0 8vw; overflow: hidden; }
 .route { grid-row: 2; position: relative; }
 .route svg { position: absolute; left: 0; top: calc(-19 * var(--u)); width: calc(60 * var(--u)); height: calc(32 * var(--u)); overflow: visible; }
-.route .stop { left: -0.5rem; top: -1.125rem; width: 2.25rem; height: 2.25rem; background: #0b0e16; }
+.route .stop { --s: min(2.25rem, 5 * var(--u)); left: calc(var(--s) / -4.5); top: calc(var(--s) / -2); width: var(--s); height: var(--s); background: #0b0e16; }
 .route g path { fill: none; stroke: #7c879f; stroke-width: 1.5; vector-effect: non-scaling-stroke; transition: stroke 200ms, stroke-width 200ms; }
 .route .wing { fill: #24294a; stroke: none; }
 .route .out { stroke: #343a48; }
@@ -63,8 +63,13 @@ button:hover, .say a:hover { background: #bbc5ff; }
 /* Larger text in the same window: below the wing, not across it. */
 @media (max-width: 62rem) { .say { padding-top: calc(9 * var(--u) + 2rem); } }
 @media (max-width: 48rem) {
-  main { --u: 1.9vw; padding: 0 1.25rem; grid-template-rows: calc(17 * var(--u) + 2.5rem) 0 1fr; }
+  main { --u: min(1.9vw, 2.3vh); padding: 0 1.25rem; grid-template-rows: calc(17 * var(--u) + 2.5rem) 0 1fr; }
   .say { max-width: none; padding-top: calc(9 * var(--u) + 2rem); }
+}
+/* A phone on its side, or large text in a low window: a smaller drawing, so that the headline shows without scrolling. */
+@media (max-height: 26rem) {
+  main { --u: min(1.39vw, 1vh); grid-template-rows: calc(17 * var(--u) + 1.25rem) 0 1fr; }
+  .say { padding-top: calc(9 * var(--u) + 1rem); }
 }
 @media (pointer: coarse) { button, .say a { min-height: 2.75rem; padding: 0.625rem 1.25rem; } }
 @media (prefers-reduced-motion: reduce) { .route .pulse { display: none; } .route g path { transition: none; } }
@@ -107,6 +112,7 @@ export const LOGIN_PAGE: string = `${page("wait", `<div role="status" aria-live=
 <h1 id="signin-title">Signing in…</h1>
 <p id="signin-status"></p>
 </div>
+<noscript><style>[role="status"] { display: none; }</style><h1>Signing in needs JavaScript</h1><p>Allow it for this address, then reload this page.</p></noscript>
 <button type="button" id="signin-retry" hidden>Try again</button>
 ${HELP}`)}<script>
 (function () {
@@ -150,7 +156,7 @@ ${HELP}`)}<script>
       body: JSON.stringify({ t: t }),
       signal: ctl ? ctl.signal : undefined
     }).then(function (r) {
-      if (r.redirected || r.ok) { location.href = "/"; return; }
+      if (r.redirected || r.ok) { location.replace("/"); return; }
       // The same 401 while the server refuses all sign-ins after too many wrong ones.
       fail("This link was refused", "This sign-in link has expired or was mistyped. Open the link printed at startup, or restart sortie-manager and open its new one.\\n\\nAfter ten failed attempts the right link is refused as well: wait a minute, then press Try again.");
     }).catch(function () {

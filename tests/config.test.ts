@@ -1,10 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, uptime } from "node:os";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import { childEnv, foldedKey, foldedManagerKey, scrubOtlpEnv, sessionEnv } from "../src/childenv.ts";
-import { ageOf, durationMsOf, monoClock, pastMs, wallClock } from "../src/clock.ts";
+import { ageOf, bootClock, durationMsOf, monoClock, pastMs, wallClock } from "../src/clock.ts";
 
 // Under the ignored `.scratch`: an interrupted run skips `afterAll` and leaves the directory behind.
 const scratch = join(import.meta.dir, "..", ".scratch");
@@ -367,6 +367,13 @@ test("loadConfig rejects a flag-like sortie name instead of failing obscurely at
     expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: bad })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
   }
   expect(loadConfig({ SORTIE_MANAGER_SORTIE: "my-sortie" }).sortie).toBe("my-sortie");
+});
+
+test("bootClock counts the time a computer sleeps, which the default of monoClock does not", () => {
+  expect(bootClock({ now: () => 7 })()).toBe(7);
+  // The seconds since the computer started, not since this process did.
+  expect(Math.abs(bootClock({})() - uptime() * 1000)).toBeLessThan(5000);
+  expect(readFileSync("src/server.ts", "utf8")).toContain("ageOf(sinceBoot(), startedAt) >= SESSION_MAX_MS");
 });
 
 test("wallClock and monoClock return the injected clock verbatim, else wall and monotonic defaults", () => {

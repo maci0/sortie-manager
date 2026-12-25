@@ -100,6 +100,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine whose telemetry never started says "No telemetry" and why. It said that the stream was lost, with a notice.
 - [Fixed] **Show desktops** says when none of the ticked machines is running. It said that there is no running machine in the list.
 - [Fixed] A machine row no longer tells screen readers "currently selected" after another machine was picked.
+- [Security] A session ends 7 days after the start of the manager also where the computer slept in between. On Linux the time asleep was not counted, so a printed link stayed good for longer.
+- [Fixed] The sign-in page says so where JavaScript is off, it showed "Signing in…" for good. In a low window, and with text at 200%, its headline shows without scrolling. **Back** after signing in no longer leads to "This address has no token".
 - [Fixed] **Try again** on the sign-in page sends the link's token again. It loaded the page without it. The page also says that after ten failed attempts the right link has to wait a minute.
 - [Fixed] A profile name that Windows reserves (`con`, `aux`, `com1`) is refused with that reason.
 - [Fixed] Saving a profile that is a symbolic link writes the file behind it. The link was replaced by a file.

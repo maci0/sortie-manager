@@ -559,7 +559,7 @@ test("Try again on the sign-in page sends the token again, which the address bar
   const title = { textContent: "" };
   const page = { className: "wait" };
   const retry = { hidden: true, focus() {}, press: () => {}, addEventListener(_type: string, fn: () => void) { this.press = fn; } };
-  const location = { hash: "#tok", pathname: "/login", href: "", reload() { throw new Error("a reload has no token"); } };
+  const location = { hash: "#tok", pathname: "/login", href: "", replace(to: string) { this.href = to; }, reload() { throw new Error("a reload has no token"); } };
   const scope = {
     location, history: { replaceState() {} }, addEventListener() {}, setTimeout: () => 0,
     document: { getElementById: (id: string) => ({ signin: page, "signin-title": title, "signin-status": status, "signin-retry": retry })[id] },
@@ -577,7 +577,7 @@ test("Try again on the sign-in page sends the token again, which the address bar
   retry.press();
   await Bun.sleep(0);
   expect(posts).toEqual(Array<string>(3).fill(JSON.stringify({ t: "tok" })));
-  expect(location.href).toBe("/");
+  expect(location.href).toBe("/"); // in place of the emptied address, which Back would open
   // Without a token there is nothing to try again.
   retry.hidden = true;
   runInNewContext(script, { ...scope, location: { ...location, hash: "" } });

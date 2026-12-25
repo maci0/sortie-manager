@@ -5,6 +5,8 @@
  * — and its `bun:sqlite`/`nomad.ts` load chain — just to read a clock.
  */
 
+import { uptime } from "node:os";
+
 /** The injected clock's instant source, else the real wall clock. `monoClock` must never stamp a log line: its default counts ms since process start, not an instant `Date` can stamp. */
 export function wallClock(cfg: { now?: (() => number) | undefined }): () => number {
   return cfg.now ?? (() => Date.now());
@@ -13,6 +15,11 @@ export function wallClock(cfg: { now?: (() => number) | undefined }): () => numb
 /** The injected clock, else monotonic: the elapsed-time read behind durations and `Registry` uptime. */
 export function monoClock(cfg: { now?: (() => number) | undefined }): () => number {
   return cfg.now ?? (() => performance.now());
+}
+
+/** The injected clock, else ms since the computer started with its sleep counted in: `monoClock` stands still while a laptop sleeps. */
+export function bootClock(cfg: { now?: (() => number) | undefined }): () => number {
+  return cfg.now ?? (() => uptime() * 1000);
 }
 
 /**

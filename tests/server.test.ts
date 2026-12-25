@@ -1157,7 +1157,11 @@ test("a missing sortie binary answers spawn errors instead of crashing the serve
 test("doctor refuses an unknown backend/profile and a non-directory dir, and passes a valid one through", async () => {
   expect((await fetch(`${base}/api/doctor?backend=nope`, { headers: authed })).status).toBe(400);
   expect((await fetch(`${base}/api/doctor?profile=nope`, { headers: authed })).status).toBe(400);
-  expect((await fetch(`${base}/api/doctor?dir=relative`, { headers: authed })).status).toBe(400);
+  // In the words of the launch form, which has the same field.
+  for (const [given, says] of [["relative", "Checkout must be an absolute path"], ["/no/such/dir", "Checkout does not exist: /no/such/dir"]]) {
+    const refused = await fetch(`${base}/api/doctor?dir=${given}`, { headers: authed });
+    expect([refused.status, await refused.json()]).toEqual([400, { error: { kind: "usage", message: says } }]);
+  }
   expect((await fetch(`${base}/api/doctor?dir=${join(import.meta.dir, "fixtures", "fake-sortie")}`, { headers: authed })).status).toBe(400); // a file, not a directory
   expect((await fetch(`${base}/api/doctor?dir=%00`, { headers: authed })).status).toBe(400); // NUL makes statSync throw; still a bad dir, not a 500
   const dir = join(import.meta.dir, "..", ".scratch", "doctor-home");

@@ -62,7 +62,8 @@ function messageText(v: unknown): string | undefined {
   return lf;
 }
 
-function existing(name: string, path: string | undefined, kind: "dir" | "file"): string | undefined {
+/** The path in the spelling that exists on disk, or a refusal that names the field. */
+export function existing(name: string, path: string | undefined, kind: "dir" | "file"): string | undefined {
   if (path === undefined) return undefined;
   if (!isAbsolute(path)) throw new LaunchError(`${name} must be an absolute path`);
   // Linux lookups are byte-exact, so an NFD input for an NFC-on-disk dir (or the reverse) only

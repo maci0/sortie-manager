@@ -11,18 +11,18 @@ import type { Server, ServerWebSocket, Subprocess } from "bun";
 import { timingSafeEqual } from "node:crypto";
 import { existsSync, statSync, writeSync } from "node:fs";
 import http from "node:http";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { isatty } from "node:tty";
 import { assetResponse as assetResponseBase, FONT_CC, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
 import { IS_EMBEDDED, loadEmbeddedAssets } from "./embedded.ts";
 import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
 import { childEnv, scrubOtlpEnv, sessionEnv } from "./childenv.ts";
-import { ageOf, durationMsOf, monoClock, pastMs, wallClock } from "./clock.ts";
+import { ageOf, bootClock, durationMsOf, monoClock, pastMs, wallClock } from "./clock.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { TERM_STALL_MS, clearTermStall, termStall, wsDesktopSend } from "./desktopws.ts";
 import { LOGIN_PAGE, refusedPage } from "./loginpage.ts";
-import { launchArgv, PROVIDER_NAME, validateHost } from "./launch.ts";
+import { existing, launchArgv, PROVIDER_NAME, validateHost } from "./launch.ts";
 import { termArgv } from "./termargv.ts";
 import { cookieOf, dim, MAX_BODY_BYTES, parseBody as body } from "./httpbody.ts";
 import { LaunchError } from "./launcherror.ts";
@@ -254,11 +254,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
-  // Session birth on the same clock (monotonic by default, injected in tests):
-  // the cookie bound above is judged against this stamp, and `ageOf` floors a
-  // stepped-back reading at 0 so a backward step never extends the session and
-  // never voids it early.
-  const startedAt = now();
+  // Session birth, on a clock that also runs while the computer sleeps: the bound above
+  // is judged against this stamp, and `ageOf` floors a stepped-back reading at 0.
+  const sinceBoot = bootClock(cfg);
+  const startedAt = sinceBoot();
   // Every server-scope deadline below (WS stall teardown, orphan grace, idle park,
   // claim heartbeat, provision kill, Paseo readiness) fires off this one queue, so a
   // seeded replay advances simulated time once and settles them all; production omits
@@ -896,7 +895,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
    * stepped-back clock at 0, so a backward step keeps a fresh session and a forward step
    * past the bound expires it. */
   function sessionExpired(): boolean {
-    return ageOf(now(), startedAt) >= SESSION_MAX_MS;
+    return ageOf(sinceBoot(), startedAt) >= SESSION_MAX_MS;
   }
 
   /** True only for a valid, unexpired session cookie (Host/Origin checked separately by the caller). */
@@ -1608,28 +1607,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         args.push(`--profile=${profile}`);
       }
       // Doctor checks the checkout it runs in; without one it checks the server's cwd.
-      // A NUL in the query value (?dir=%00) makes statSync throw ERR_INVALID_ARG_VALUE instead
-      // of answering "no entry": that is a bad dir like any other, not a 500.
-      const dirIn = url.searchParams.get("dir") || undefined;
-      // As in launch.ts existing(): try the value as given, then NFC and NFD, and run in the
-      // form that exists, so an NFC spelling of an NFD-on-disk dir opens on byte-exact filesystems.
-      let dir: string | undefined;
-      if (dirIn !== undefined && isAbsolute(dirIn)) {
-        for (const candidate of [dirIn, dirIn.normalize("NFC"), dirIn.normalize("NFD")]) {
-          try {
-            const st = statSync(candidate, { throwIfNoEntry: false });
-            if (st) {
-              if (st.isDirectory()) dir = candidate;
-              break;
-            }
-          } catch {
-            // NUL and friends: a bad dir like any other, not a 500. Try the next spelling.
-          }
-        }
-      }
-      if (dirIn !== undefined && dir === undefined) {
-        return bad("dir must be an existing absolute directory");
-      }
+      const dir = existing("Checkout", url.searchParams.get("dir") || undefined, "dir");
       const r = await readSortie(args, dir === undefined ? {} : { cwd: dir });
       // Doctor exits 1 for a failed check and still prints its report; only a report-less failure is an error.
       // The report is redacted like every other displayed remote line (probes, journal, scrape,
