@@ -87,7 +87,7 @@ test("profile views cover the launch catalog and arbitrary script names", () => 
 });
 
 test("render farm sums reported worker ranges and rejects invalid counts", () => {
-  const frame = { kind: "progress", title: "Render", label: "frame 14 of 10..19", done: 5, total: 10 } as const;
+  const frame = { kind: "progress", title: "Render", label: "frame 14 of 10 to 19", done: 5, total: 10 } as const;
   expect(renderTotals([])).toBeNull();
   expect(renderTotals([frame, { ...frame, done: 0 }])).toEqual({ started: 5, total: 20 });
   expect(renderTotals([{ ...frame, done: 11 }])).toBeNull();

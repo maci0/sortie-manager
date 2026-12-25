@@ -4,4 +4,4 @@ Search recent structured requests in **Manager logs** by case-insensitive text, 
 
 Select a machine and open **Job timeline** for its latest lifecycle events, oldest first. **Refresh** rereads records. The manager runs `sortie -o json history ID` locally and shows up to 100 events with time, action and any recorded exit code. After sessions leave the fleet, query their history by numeric ID via the CLI. Use `sortie -o json events ID` for the live JSON Lines stream.
 
-Both reads require a manager browser session. The corresponding API routes are `GET /api/logs?q=TEXT&rid=REQUEST_ID&level=LEVEL` and `GET /api/sessions/ID/timeline`. Each returns an `items` array.
+Both reads require a manager browser session. The corresponding API routes are `GET /api/logs?q=TEXT&rid=REQUEST_ID&level=LEVEL` and `GET /api/sessions/ID/timeline`. Each returns an `items` array; the log search also returns `more`, `true` when older matches were left out.

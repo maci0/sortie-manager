@@ -68,7 +68,7 @@ test("a script still running shows no exit status", () => {
 test("blender progress comes from the frame range and the last Fra: line", () => {
   const out = '@@processes\n 812 600 blender --background --disable-autoexec /s.blend -o /out/frame-###### -F PNG -x 1 -f 10..19\n@@exit\n@@result\n@@runlog\nFra:12 Mem:1.2G\nFra:14 Mem:1.3G\n@@end\n';
   const p = parseProbe("blender", out).find((c) => c.kind === "progress");
-  expect(p).toEqual({ kind: "progress", title: "Render", done: 5, total: 10, label: "frame 14 of 10..19" });
+  expect(p).toEqual({ kind: "progress", title: "Render", done: 5, total: 10, label: "frame 14 of 10 to 19" });
 });
 
 test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
@@ -925,7 +925,7 @@ test("blender progress takes the frame range of this session's own render", asyn
   const line = (pid: number, range: string) => `echo "  ${pid} 60 blender --background /s.blend -F PNG -x 1 -f ${range}"`;
   const others = [101, 102, 103, 104, 105].map((pid) => line(pid, "1..100"));
   const progress = async (ps: string[], files: Record<string, string>) => cardOf(await runProbe("blender", { bin: { ps: ps.join("\n") }, files: { "run.log": "Fra: 550 | Mem: 9M\n", ...files } }), "Render");
-  const own = { kind: "progress", title: "Render", done: 50, total: 100, label: "frame 550 of 501..600" };
+  const own = { kind: "progress", title: "Render", done: 50, total: 100, label: "frame 550 of 501 to 600" };
   expect(await progress([...others, line(777, "501..600")], { "profile.pid": "777\n" })).toEqual(own as never);
   // Once it ended, the other render's range says nothing about this log.
   expect(await progress(others, { "profile.pid": "777\n", "exit-code": "0\n" })).toBeUndefined();
@@ -942,7 +942,7 @@ test("blender progress reads the log lines of Blender 5", () => {
     "00:00.610  render           | Time: 00:00.00 (Saving: 00:00.00)",
   ].join("\n");
   const cards = parseProbe("blender", `@@processes\n 812 600 blender --background --disable-autoexec /s.blend -o /out/frame-###### -F PNG -x 1 -f 10..12\n@@runlog\n${log(10)}\n${log(11)}\n@@end\n`);
-  expect(cards.find((c) => c.kind === "progress")).toEqual({ kind: "progress", title: "Render", done: 2, total: 3, label: "frame 11 of 10..12" });
+  expect(cards.find((c) => c.kind === "progress")).toEqual({ kind: "progress", title: "Render", done: 2, total: 3, label: "frame 11 of 10 to 12" });
 });
 
 test("a run log line of many megabytes does not take the panel with it", async () => {

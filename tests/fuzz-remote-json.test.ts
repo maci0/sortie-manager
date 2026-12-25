@@ -534,7 +534,7 @@ test("fuzz: history/log/nomad query parsers accept only their documented shapes"
 					msg: "a NEEDLE here",
 					rid: rid || "r1",
 				});
-				const hits = search.search(lq);
+				const hits = search.search(lq).items;
 				expect(hits.length, `${where} log hits`).toBeLessThanOrEqual(1);
 				expect(
 					hits.every((h) => h.msg.includes("NEEDLE") || !lq.q),

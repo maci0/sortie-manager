@@ -58,9 +58,9 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     searchBtn.textContent = "Searching…";
     searchBtn.setAttribute("aria-busy", "true");
     try {
-      const { items } = await api<{ items: LogEntry[] }>(`logs?${params}`);
+      const { items, more } = await api<{ items: LogEntry[]; more: boolean }>(`logs?${params}`);
       if (version !== searchVersion) return;
-      logStatus.textContent = items.length ? `${items.length} matching log ${items.length === 1 ? "entry" : "entries"}` : "No matching log entries. Adjust the filters and search again.";
+      logStatus.textContent = more ? `The newest ${items.length} matching log entries. Narrow the search for older ones.` : items.length ? `${items.length} matching log ${items.length === 1 ? "entry" : "entries"}` : "No matching log entries. Adjust the filters and search again.";
       logResults.replaceChildren(...items.map(({ ts, level, msg, ...fields }) => {
         const li = document.createElement("li");
         const title = el("strong", {}, `${localTime(ts ?? "")} · ${level} · ${msg}`);

@@ -32,11 +32,11 @@ test("TTL requires schema support and a detached runnable profile with safe clea
   expect(launchArgv(spec, schema, { ttlLimit: 120 }).argv).toEqual(["run", "--ttl=120s", "bench"]);
   expect(launchArgv({ ...spec, ttlSeconds: 30 }, schema, { ttlLimit: 120 }).argv).toEqual(["run", "--ttl=30s", "bench"]);
   expect(() => launchArgv({ ...spec, ttlSeconds: 121 }, schema, { ttlLimit: 120 })).toThrow("1 to 120");
-  expect(() => launchArgv({ ...spec, ttlSeconds: null }, schema, { ttlLimit: 120 })).toThrow("integer");
+  expect(() => launchArgv({ ...spec, ttlSeconds: null }, schema, { ttlLimit: 120 })).toThrow("whole number");
   expect(() => launchArgv({ ...spec, keep: true }, schema, { ttlLimit: 120 })).toThrow("keeping");
   expect(() => launchArgv({ ...spec, profile: "shell" }, schema, { ttlLimit: 120 })).toThrow("shell");
   expect(() => launchArgv(spec, { ...schema, workloadTTL: false }, { ttlLimit: 120 })).toThrow("run --ttl");
-  expect(() => launchArgv(spec, schema, { ttlLimit: 120, terminal: true })).toThrow("detached");
+  expect(() => launchArgv(spec, schema, { ttlLimit: 120, terminal: true })).toThrow("through the queue");
 });
 
 test("launch budget failure stamps the injected wall clock, so a seeded run replays it byte-for-byte", async () => {

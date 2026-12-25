@@ -130,7 +130,7 @@ test("fuzz: LogSearch rings newest-first, caps fields, drops stack, and folds se
 		if (q.trim().length > 0 && new TextEncoder().encode(q.trim()).byteLength > 256 * 4) { continue; }
 		if (level && !["debug", "info", "warn", "error"].includes(level)) { expect(parsed, `${where} bad level refused`).toBeNull(); continue; }
 		if (!parsed) continue;
-		const hits = search.search(parsed);
+		const hits = search.search(parsed).items;
 		expect(hits.length, `${where} cap`).toBeLessThanOrEqual(100);
 		for (const h of hits) {
 			expect("stack" in h, `${where} stack dropped`).toBe(false);

@@ -305,7 +305,7 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
   // finished and reaching `first` has one frame of progress, not zero: frames are
   // first..last inclusive, hence the +1 clamped to total.
   const done = current === null ? 0 : Math.min(total, Math.max(0, current - first + 1));
-  return { kind: "progress", title: "Render", done, total, label: current === null ? "waiting for the first frame" : `frame ${current} of ${first}..${last}` };
+  return { kind: "progress", title: "Render", done, total, label: current === null ? "waiting for the first frame" : `frame ${current} of ${first} to ${last}` };
 }
 
 /** Keeps an integer past 2^53 (a time in nanoseconds, a 64-bit seed) exact: a number would change its last digits. */

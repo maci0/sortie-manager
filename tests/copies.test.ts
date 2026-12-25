@@ -56,7 +56,7 @@ test("copyCount takes only integers from 1 to 20", () => {
   expect(copyCount(1)).toBe(1);
   expect(copyCount(20)).toBe(20);
   for (const bad of [0, 21, -1, 1.5, Number.NaN, "3", undefined, null]) {
-    expect(() => copyCount(bad)).toThrow("count must be an integer from 1 to 20");
+    expect(() => copyCount(bad)).toThrow("Machines must be a whole number from 1 to 20");
   }
 });
 

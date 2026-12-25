@@ -81,16 +81,18 @@ export class LogSearch {
     this.next = (this.next + 1) % CAPACITY;
   };
 
-  search(query: LogQuery): LogEntry[] {
+  /** The newest matches; `more` says that older ones were left out. */
+  search(query: LogQuery): { items: LogEntry[]; more: boolean } {
     const items: LogEntry[] = [];
-    for (let offset = 1; offset <= this.rows.length && items.length < RESULT_LIMIT; offset++) {
+    for (let offset = 1; offset <= this.rows.length; offset++) {
       const slot = (this.next + CAPACITY - offset) % CAPACITY;
       const row = defined(this.rows[slot]);
       if (query.level && row.level !== query.level) continue;
       if (query.rid && row.rid !== query.rid) continue;
       if (query.q && !defined(this.folded[slot]).includes(query.q)) continue;
+      if (items.length === RESULT_LIMIT) return { items, more: true };
       items.push(row);
     }
-    return items;
+    return { items, more: false };
   }
 }

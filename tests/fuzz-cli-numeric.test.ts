@@ -234,13 +234,13 @@ test("fuzz: collectorScript splices exactly the safe interval, stallMsFor stays 
       let err: unknown = null;
       try { copyCount(c); } catch (e) { err = e; }
       expect(err, `${whereC} refused as LaunchError`).toBeInstanceOf(LaunchError);
-      expect((err as Error).message, `${whereC} names range`).toBe("count must be an integer from 1 to 20");
+      expect((err as Error).message, `${whereC} names range`).toBe("Machines must be a whole number from 1 to 20");
     }
     // Non-number counts (JSON bodies carry strings/objects/null): refused,
     // never coerced.
     if (rand() < 0.2) {
       const bogus = pick(rand, ["3", null, undefined, {}, [], true] as unknown[]);
-      expect(() => copyCount(bogus), `${where} bogus count ${String(bogus)}`).toThrow("count must be an integer from 1 to 20");
+      expect(() => copyCount(bogus), `${where} bogus count ${String(bogus)}`).toThrow("Machines must be a whole number from 1 to 20");
     }
   }
   expect(spliced, "spliced intervals exercised").toBeGreaterThan(ITERS / 10);

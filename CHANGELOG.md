@@ -129,6 +129,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] `--verify-history` refuses a snapshot that its owner cannot write: a restore needs mode `0600`.
 - [Internal] The preset row of the launch form loads with that form (`web/launch-presets.ts`). The first load of the page is 1.8 kB smaller.
 - [Internal] Two comments in the map code say what it draws today.
+- [Fixed] A refused launch or preflight names the field as the form does ("Checkout does not exist", "Label 2 must be KEY=VALUE"). It used the names of the API (`dir`, `labels[1]`).
+- [Fixed] A log search with more than 100 matches says that it shows the newest 100. It reported 100 as the total. `GET /api/logs` returns `more`.
+- [Fixed] Render progress reads "frame 97 of 1 to 250".
 
 ## [0.17.0] - 2026-12-24
 

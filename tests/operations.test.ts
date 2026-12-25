@@ -11,11 +11,17 @@ const id = "20261211-122115";
 test("structured log search caps storage and results and combines case-insensitive text with exact fields", () => {
   const search = new LogSearch();
   for (let i = 0; i < 1025; i++) search.append({ ts: "", level: "warn", msg: "Review failed", rid: String(i) });
-  expect(search.search(defined(logQuery(new URLSearchParams("q=REVIEW&level=warn&rid=0"))))).toEqual([]);
-  expect(search.search(defined(logQuery(new URLSearchParams("q=REVIEW&level=warn&rid=1"))))).toMatchObject([{ rid: "1" }]);
+  expect(search.search(defined(logQuery(new URLSearchParams("q=REVIEW&level=warn&rid=0")))).items).toEqual([]);
+  expect(search.search(defined(logQuery(new URLSearchParams("q=REVIEW&level=warn&rid=1")))).items).toMatchObject([{ rid: "1" }]);
   const latest = search.search(defined(logQuery(new URLSearchParams())));
-  expect(latest).toHaveLength(100);
-  expect(latest[0]?.rid).toBe("1024");
+  expect(latest.items).toHaveLength(100);
+  expect(latest.items[0]?.rid).toBe("1024");
+  expect(latest.more).toBe(true);
+  // Exactly the limit is everything: only a match that was left out counts as more.
+  const full = new LogSearch();
+  for (let i = 0; i < 100; i++) full.append({ ts: "", level: "warn", msg: "Review failed", rid: String(i) });
+  full.append({ ts: "", level: "info", msg: "other" });
+  expect(full.search(defined(logQuery(new URLSearchParams("level=warn"))))).toMatchObject({ items: { length: 100 }, more: false });
   expect(logQuery(new URLSearchParams("level=WRONG"))).toBeNull();
   // rid is an exact-match filter over request ids (requestId admits [A-Za-z0-9._-]{1,64}):
   // a malformed rid must reject the whole query (400), never silently match nothing/then all rows.
@@ -35,13 +41,13 @@ test("log search folds each entry once at append: a later search matches its pre
   const search = new LogSearch();
   for (let i = 0; i < 1025; i++) search.append({ ts: "", level: "info", msg: i === 0 ? "needle-first" : "hay", rid: String(i) });
   // Row 0 was overwritten by row 1024 at slot 0: its needle is gone with it.
-  expect(search.search(defined(logQuery(new URLSearchParams("q=needle-first"))))).toEqual([]);
-  expect(search.search(defined(logQuery(new URLSearchParams("q=hay&rid=1024"))))).toMatchObject([{ rid: "1024" }]);
+  expect(search.search(defined(logQuery(new URLSearchParams("q=needle-first")))).items).toEqual([]);
+  expect(search.search(defined(logQuery(new URLSearchParams("q=hay&rid=1024")))).items).toMatchObject([{ rid: "1024" }]);
   // A query spanning two fields must not match: folds stay per field.
   const span = new LogSearch();
   span.append({ ts: "", level: "info", msg: "alpha", route: "beta" });
-  expect(span.search(defined(logQuery(new URLSearchParams({ q: "alpha\nbeta" }))))).toEqual([]);
-  expect(span.search(defined(logQuery(new URLSearchParams("q=alpha"))))).toHaveLength(1);
+  expect(span.search(defined(logQuery(new URLSearchParams({ q: "alpha\nbeta" })))).items).toEqual([]);
+  expect(span.search(defined(logQuery(new URLSearchParams("q=alpha")))).items).toHaveLength(1);
 });
 
 test("log search folds a lone-surrogate query to the U+FFFD its stored row carries", () => {
@@ -49,8 +55,8 @@ test("log search folds a lone-surrogate query to the U+FFFD its stored row carri
   // first too, so the two spellings of the same broken byte pair instead of stranding.
   const search = new LogSearch();
   search.append({ ts: "", level: "info", msg: "bad \ud800 byte" });
-  expect(search.search(defined(logQuery(new URLSearchParams({ q: "\ud800" }))))).toHaveLength(1);
-  expect(search.search(defined(logQuery(new URLSearchParams({ q: "�" }))))).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "\ud800" })))).items).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "�" })))).items).toHaveLength(1);
   expect(defined(logQuery(new URLSearchParams({ q: "a\ud800b" }))).q).toBe("a�b");
 });
 
@@ -61,22 +67,22 @@ test("log search drops invisible format characters on both sides: a pasted query
   // zero-width space: a ZWJ joining two letters folds to the plain pair too.
   const search = new LogSearch();
   search.append({ ts: "", level: "info", msg: "hello world" });
-  expect(search.search(defined(logQuery(new URLSearchParams({ q: "\u200bhello\u200b" }))))).toHaveLength(1);
-  expect(search.search(defined(logQuery(new URLSearchParams({ q: "hel\u200blo" }))))).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "\u200bhello\u200b" })))).items).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "hel\u200blo" })))).items).toHaveLength(1);
   expect(defined(logQuery(new URLSearchParams({ q: "\u200bhello" }))).q).toBe("hello");
   for (const ch of ["\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\ufe0f"]) {
-    expect(search.search(defined(logQuery(new URLSearchParams({ q: `hel${ch}lo` }))))).toHaveLength(1);
+    expect(search.search(defined(logQuery(new URLSearchParams({ q: `hel${ch}lo` })))).items).toHaveLength(1);
     expect(defined(logQuery(new URLSearchParams({ q: `hel${ch}lo` }))).q).toBe("hello");
   }
   const joined = new LogSearch();
   joined.append({ ts: "", level: "info", msg: "hel\u200dlo" });
-  expect(joined.search(defined(logQuery(new URLSearchParams({ q: "hello" }))))).toHaveLength(1);
+  expect(joined.search(defined(logQuery(new URLSearchParams({ q: "hello" })))).items).toHaveLength(1);
 });
 
 test("the log ring never serves a stack field to the page", () => {
   const search = new LogSearch();
   search.append({ ts: "", level: "error", msg: "x", error: "boom", stack: "at f (/home/op/.sortie/internal.ts:1:1)" });
-  const [row] = search.search(defined(logQuery(new URLSearchParams())));
+  const [row] = search.search(defined(logQuery(new URLSearchParams()))).items;
   expect(row?.error).toBe("boom");
   expect(row && "stack" in row).toBe(false);
 });
@@ -85,7 +91,7 @@ test("the log ring stores a __proto__ field as data on a null-prototype row, nev
   const search = new LogSearch();
   // A parsed-JSON-shaped entry: `__proto__` as an own data key, like the fuzz feeds `logLine`.
   search.append(JSON.parse('{"ts":"","level":"info","msg":"x","__proto__":{"polluted":1},"constructor":"c"}') as never);
-  const [row] = search.search(defined(logQuery(new URLSearchParams())));
+  const [row] = search.search(defined(logQuery(new URLSearchParams()))).items;
   expect(row && Object.getPrototypeOf(row)).toBeNull();
 expect(row && Object.hasOwn(row, "__proto__")).toBe(true);
   // eslint-disable-next-line no-proto -- reading the stored data key back, not the prototype accessor
@@ -97,16 +103,16 @@ test("log search folds NFC, full case folding and sigma: NFD, ß and final-sigma
   const search = new LogSearch();
   search.append({ ts: "", level: "info", msg: "Café Straße ΟΣ" });
   // NFD query (e + combining acute) against the NFC row, ß against ss, medial σ against final ς.
-  expect(search.search(defined(logQuery(new URLSearchParams({ q: "Cafe\u0301" }))))).toHaveLength(1);
-  expect(search.search(defined(logQuery(new URLSearchParams({ q: "STRASSE" }))))).toHaveLength(1);
-  expect(search.search(defined(logQuery(new URLSearchParams({ q: "οσ" }))))).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "Cafe\u0301" })))).items).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "STRASSE" })))).items).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "οσ" })))).items).toHaveLength(1);
   // Capital ẞ (U+1E9E) lowers to ß first; only a second upper+lower round expands it to ss,
   // so every spelling of the sharp s finds the same row.
-  for (const q of ["\u1e9e", "SS", "ß"]) expect(search.search(defined(logQuery(new URLSearchParams({ q }))))).toHaveLength(1);
+  for (const q of ["\u1e9e", "SS", "ß"]) expect(search.search(defined(logQuery(new URLSearchParams({ q })))).items).toHaveLength(1);
   const sharp = new LogSearch();
   sharp.append({ ts: "", level: "info", msg: "x \u1e9e y" });
-  expect(sharp.search(defined(logQuery(new URLSearchParams({ q: "SS" }))))).toHaveLength(1);
-  expect(sharp.search(defined(logQuery(new URLSearchParams({ q: "ß" }))))).toHaveLength(1);
+  expect(sharp.search(defined(logQuery(new URLSearchParams({ q: "SS" })))).items).toHaveLength(1);
+  expect(sharp.search(defined(logQuery(new URLSearchParams({ q: "ß" })))).items).toHaveLength(1);
   // The 256 limit counts the folded form in UTF-8 bytes: 129 ß fold to 258 bytes of "ss".
   expect(logQuery(new URLSearchParams({ q: "ß".repeat(129) }))).toBeNull();
   expect(logQuery(new URLSearchParams({ q: "ß".repeat(128) }))).not.toBeNull();

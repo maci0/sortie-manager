@@ -15,7 +15,7 @@ const MAX_COPIES = 20;
 
 /** Launch `count` as an integer from 1 to `MAX_COPIES` (20), or a `LaunchError` naming the range. */
 export function copyCount(v: unknown): number {
-  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > MAX_COPIES) throw new LaunchError(`count must be an integer from 1 to ${MAX_COPIES}`);
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > MAX_COPIES) throw new LaunchError(`Machines must be a whole number from 1 to ${MAX_COPIES}`);
   return v;
 }
 

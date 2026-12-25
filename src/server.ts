@@ -1220,7 +1220,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (p[0] === "sessions" && p.length >= 2 && !SESSION_ID.test(id)) return bad("invalid session id");
     if (m === "GET" && route === "logs") {
       const query = logQuery(url.searchParams);
-      return query ? json({ items: logSearch.search(query) }, 200, req) : bad("invalid log search filters");
+      return query ? json(logSearch.search(query), 200, req) : bad("invalid log search filters");
     }
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "timeline") {
       const result = await readSortie(["history", "--", id]);
@@ -1589,13 +1589,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       const hostIn = url.searchParams.get("host");
       if (hostIn) {
-        if (backend !== "ssh") return bad("host applies to the ssh backend only");
+        if (backend !== "ssh") return bad("SSH host applies to the ssh backend only");
         args.push(`--host=${validateHost(hostIn)}`);
       }
       const providerIn = url.searchParams.get("provider");
       if (providerIn) {
-        if (backend !== "provider") return bad("provider applies to the provider backend only");
-        if (!PROVIDER_NAME.test(providerIn)) return bad("provider must be lowercase letters, digits and hyphens");
+        if (backend !== "provider") return bad("Provider applies to the provider backend only");
+        if (!PROVIDER_NAME.test(providerIn)) return bad("Provider must be lowercase letters, digits and hyphens");
         args.push(`--provider=${providerIn}`);
       }
       const profileIn = url.searchParams.get("profile");

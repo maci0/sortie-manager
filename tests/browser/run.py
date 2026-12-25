@@ -525,7 +525,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     launch.locator("#launch-profile").select_option("shell")
     launch.get_by_role("button", name="Launch", exact=True).click()
     expect(page.locator("#fleet-action-status")).to_contain_text("Launch failed (exit 2)", timeout=ANSWER_MS)
-    expect(page.locator(".xterm-accessibility-tree")).to_contain_text("dir does not exist")
+    expect(page.locator(".xterm-accessibility-tree")).to_contain_text("Checkout does not exist")
     page.get_by_role("button", name="Close launch missing").click()
 
     page.locator("#open-launch").click()
@@ -543,7 +543,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     for n, item in enumerate(sessions["items"], 1):
         item.update(profile="blender", name=f"render-{n:02}", machine="running")
         started, total = [(0, 25), (8, 10), (12, 25), (16, 25), (24, 40), (0, 0)][n - 1]
-        label = f"frame {started} of 1..{total}" if started else "waiting for the first frame"
+        label = f"frame {started} of 1 to {total}" if started else "waiting for the first frame"
         cards = [] if not total else [dict(kind="progress", title="Render", done=started,
                                           total=total, label=label)]
         page.route(f"**/sessions/{item['id']}/probe?profile=blender",
@@ -694,7 +694,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         elif name in ("bench", "geekbench", "custom"):
             sections.append(dict(kind="kv", title="Result", rows=[["Score", "4350"]]))
         elif name == "blender":
-            sections.append(dict(kind="progress", title="Render", done=4, total=10, label="frame 4 of 1..10"))
+            sections.append(dict(kind="progress", title="Render", done=4, total=10, label="frame 4 of 1 to 10"))
         elif name == "k0s":
             sections.append(worker)
         page.route(f"**/probe?profile={name}",

@@ -425,6 +425,7 @@ test("profile panel stamps its Checked time on the server-anchored clock, not th
 test("empty results, a busy single-machine action, and the Nomad submit name the next step", () => {
   const lanes = readFileSync("web/lanes.ts", "utf8");
   expect(ops).toContain("No matching log entries. Adjust the filters and search again.");
+  expect(ops).toContain("matching log entries. Narrow the search for older ones.");
   expect(lanes).toContain('emptyFleet || "Clear filters to see the full topology."');
   expect(app).toContain('"Could not read the fleet. Retrying automatically…"');
   expect(prov).toContain("Press Retry loading jobs to try again.");

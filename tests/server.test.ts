@@ -644,11 +644,11 @@ test("launch copies run the validated spec detached N times and report each resu
   for (const count of [0, 21, 1.5, "3", undefined]) {
     const r = await post({ spec: { dir }, count });
     expect(r.status).toBe(400);
-    expect(((await r.json()) as { error: { message: string } }).error.message).toBe("count must be an integer from 1 to 20");
+    expect(((await r.json()) as { error: { message: string } }).error.message).toBe("Machines must be a whole number from 1 to 20");
   }
   const invalid = await post({ spec: { dir, profile: "nope" }, count: 2 });
   expect(invalid.status).toBe(400);
-  expect(((await invalid.json()) as { error: { message: string } }).error.message).toStartWith("profile must be one of");
+  expect(((await invalid.json()) as { error: { message: string } }).error.message).toStartWith("Profile must be one of");
   expect((await post({ spec: { dir: "relative" }, count: 2 })).status).toBe(400);
 
   const ok = await post({ spec: { dir, profile: "shell" }, count: 3 });
@@ -1323,8 +1323,8 @@ test("a launch websocket carries the validated spec with --detach second, and re
       return { said, code, reason };
     };
     const exit = JSON.stringify({ t: "exit", code: 2 });
-    const missing = `dir does not exist: /${"é".repeat(80)}`; // over the 123 bytes a close reason holds
-    expect(await refused(wsOf({ dir: missing.slice(20), profile: "shell" }))).toEqual({ said: [missing, exit], code: 1008, reason: `dir does not exist: /${"é".repeat(51)}` });
+    const missing = `Checkout does not exist: /${"é".repeat(80)}`; // over the 123 bytes a close reason holds
+    expect(await refused(wsOf({ dir: missing.slice(25), profile: "shell" }))).toEqual({ said: [missing, exit], code: 1008, reason: `Checkout does not exist: /${"é".repeat(48)}` });
     expect(await refused(new WebSocket(`ws://127.0.0.1:${lauPort}/ws/term?kind=rm&id=20261211-122115`, { headers: { ...authed, origin: lauBase } } as unknown as string[]))).toEqual({ said: ["unknown terminal kind", exit], code: 1008, reason: "unknown terminal kind" });
     // Only a signed-in page is told: any other socket stays refused.
     expect((await refused(new WebSocket(`ws://127.0.0.1:${lauPort}/ws/launch?spec=null`, { headers: { origin: lauBase } } as unknown as string[]))).said).toEqual([]);

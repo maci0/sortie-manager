@@ -25,14 +25,14 @@ const SESSION_NAME = /^[a-zA-Z][a-zA-Z0-9_.-]{0,62}$/;
 
 /** Validates an SSH host field (`--host`) for both launch and doctor. */
 export function validateHost(host: string): string {
-  const checked = text("host", host);
-  if (checked === undefined) throw new LaunchError("host is required");
-  if (/\s/.test(checked)) throw new LaunchError("host must not contain spaces");
+  const checked = text("SSH host", host);
+  if (checked === undefined) throw new LaunchError("SSH host is required");
+  if (/\s/.test(checked)) throw new LaunchError("SSH host must not contain spaces");
   // ZWJ/ZWNJ are allowed inside a value (scripts that need them), but at a host's edge they
   // join nothing and render as nothing: a leading one shows as no host at all while sortie
   // receives a different host string. Interior ones stay.
   if (checked.startsWith("\u200C") || checked.startsWith("\u200D") || checked.endsWith("\u200C") || checked.endsWith("\u200D")) {
-    throw new LaunchError("host must not start or end with a zero-width joiner");
+    throw new LaunchError("SSH host must not start or end with a zero-width joiner");
   }
   return checked;
 }
@@ -47,18 +47,18 @@ function text(name: string, v: unknown, allowEmpty = false): string | undefined 
   // `headGraphemes(v, MAX_FIELD)` falls short of `v` exactly when `v` holds more
   // than MAX_FIELD graphemes (its code-point fallback on segmenter-less runtimes
   // is stricter still), so this is the same gate `src/text.ts` counts with.
-  if (v.length > MAX_FIELD && headGraphemes(v, MAX_FIELD).length !== v.length) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
-  if (hasInvisible(v)) throw new LaunchError(`${name} contains control or invisible characters`);
+  if (v.length > MAX_FIELD && headGraphemes(v, MAX_FIELD).length !== v.length) throw new LaunchError(`${name}: longer than ${MAX_FIELD} characters`);
+  if (hasInvisible(v)) throw new LaunchError(`${name}: control or invisible characters are not allowed`);
   return v;
 }
 
 /** The cloud agent message is prose: line feeds and tabs stay, as `sortie run --message` takes them, and a CRLF break becomes LF. Every other control is refused like in any field. */
 function messageText(v: unknown): string | undefined {
-  if (typeof v !== "string") return text("message", v);
+  if (typeof v !== "string") return text("Instructions", v);
   const lf = v.replaceAll("\r\n", "\n");
-  if (text("message", lf.replace(/[\n\t]/g, " ")) === undefined) return undefined;
+  if (text("Instructions", lf.replace(/[\n\t]/g, " ")) === undefined) return undefined;
   const bytes = Buffer.byteLength(lf, "utf8");
-  if (bytes > MAX_MESSAGE_BYTES) throw new LaunchError(`message is ${bytes} bytes, over the ${MAX_MESSAGE_BYTES}-byte limit`);
+  if (bytes > MAX_MESSAGE_BYTES) throw new LaunchError(`Instructions: ${bytes} bytes, over the ${MAX_MESSAGE_BYTES}-byte limit`);
   return lf;
 }
 
@@ -91,16 +91,16 @@ function existing(name: string, path: string | undefined, kind: "dir" | "file"):
   throw new LaunchError(`${name} does not exist: ${path}`);
 }
 
-function list(name: string, v: unknown, re?: RegExp): string[] {
+function list(name: string, item: string, v: unknown, re?: RegExp): string[] {
   if (v === undefined) return [];
   if (!Array.isArray(v) || v.length > MAX_ARGS) throw new LaunchError(`${name} must be a list of at most ${MAX_ARGS} items`);
   return v.map((x, i) => {
     // A null/number/object item is no argument: `text` with allowEmpty folds null to ""
     // (its absent-value spelling for scalar fields), which would forward an empty-string
     // argv element the caller never named (sortie reads it as an empty profile argument).
-    if (typeof x !== "string") throw new LaunchError(`${name}[${i}] must be text`);
-    const s = text(`${name}[${i}]`, x, true) ?? "";
-    if (re && !re.test(s)) throw new LaunchError(`${name}[${i}] is malformed`);
+    if (typeof x !== "string") throw new LaunchError(`${item} ${i + 1} must be text`);
+    const s = text(`${item} ${i + 1}`, x, true) ?? "";
+    if (re && !re.test(s)) throw new LaunchError(`${item} ${i + 1} must be KEY=VALUE`);
     return s;
   });
 }
@@ -124,12 +124,12 @@ function workloadTTL(spec: Record<string, unknown>, schema: Schema, limit: numbe
   // global ceiling still defaults to the ceiling, not beyond it.
   const effective = requested === undefined ? maximum : seconds;
   if (typeof effective !== "number" || !Number.isSafeInteger(effective) || effective < 1 || effective > maximum) {
-    throw new LaunchError(`ttlSeconds must be an integer from 1 to ${maximum}`);
+    throw new LaunchError(`Workload lifetime must be a whole number of seconds from 1 to ${maximum}`);
   }
-  if (terminal) throw new LaunchError("Workload TTL requires a detached submission through the provisioning queue");
-  if (!schema.workloadTTL) throw new LaunchError("Workload TTL requires a sortie build advertising run --ttl");
-  if (spec.profile === "shell") throw new LaunchError("Workload TTL requires a runnable profile; shell has no workload");
-  if (flag("keep", spec.keep)) throw new LaunchError("Workload TTL cannot be combined with keeping the machine");
+  if (terminal) throw new LaunchError("A workload lifetime needs a launch through the queue: turn off Attach when it starts");
+  if (!schema.workloadTTL) throw new LaunchError("A workload lifetime needs a sortie that has run --ttl");
+  if (spec.profile === "shell") throw new LaunchError("The shell profile has no workload that could end, so it takes no lifetime");
+  if (flag("keep", spec.keep)) throw new LaunchError("A workload lifetime and keeping the VM exclude each other");
   return effective;
 }
 
@@ -138,104 +138,104 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new LaunchError("launch request must be a JSON object");
   const r = raw as Record<string, unknown>; // narrowed object above; the cast only adds the index signature
   const ttlSeconds = workloadTTL(r, schema, opts?.ttlLimit, opts?.terminal === true);
-  const cwd = existing("dir", text("dir", r.dir), "dir");
-  if (!cwd) throw new LaunchError("dir is required: the local checkout to launch from");
+  const cwd = existing("Checkout", text("Checkout", r.dir), "dir");
+  if (!cwd) throw new LaunchError("Checkout is required: the folder on this computer to launch from");
   const argv: string[] = [];
-  const backendIn = text("backend", r.backend);
+  const backendIn = text("Backend", r.backend);
   const backend = backendIn !== undefined ? schema.backends.find((b) => b.normalize("NFC") === backendIn.normalize("NFC")) : undefined;
-  if (backendIn !== undefined && backend === undefined) throw new LaunchError(`backend must be one of ${schema.backends.join(", ")}`);
+  if (backendIn !== undefined && backend === undefined) throw new LaunchError(`Backend must be one of ${schema.backends.join(", ")}`);
   if (backend !== undefined) {
     argv.push(`--backend=${backend}`);
   }
-  const host = text("host", r.host);
+  const host = text("SSH host", r.host);
   if (host !== undefined) {
-    if (backend !== "ssh") throw new LaunchError("host applies to the ssh backend only");
+    if (backend !== "ssh") throw new LaunchError("SSH host applies to the ssh backend only");
     argv.push(`--host=${validateHost(host)}`);
   }
-  const provider = text("provider", r.provider);
+  const provider = text("Provider", r.provider);
   if (provider !== undefined) {
-    if (backend !== "provider") throw new LaunchError("provider applies to the provider backend only");
-    if (!PROVIDER_NAME.test(provider)) throw new LaunchError("provider must be lowercase letters, digits and hyphens");
+    if (backend !== "provider") throw new LaunchError("Provider applies to the provider backend only");
+    if (!PROVIDER_NAME.test(provider)) throw new LaunchError("Provider must be lowercase letters, digits and hyphens");
     argv.push(`--provider=${provider}`);
   }
-  const providerOpts = list("providerOpts", r.providerOpts, PROVIDER_OPT);
-  if (providerOpts.length && backend !== "provider") throw new LaunchError("providerOpts apply to the provider backend only");
+  const providerOpts = list("Provider options", "Provider option", r.providerOpts, PROVIDER_OPT);
+  if (providerOpts.length && backend !== "provider") throw new LaunchError("Provider options apply to the provider backend only");
   for (const o of providerOpts) argv.push(`--provider-opt=${o}`);
-  const profileIn = text("profile", r.profile);
+  const profileIn = text("Profile", r.profile);
   // Enum identity folds to NFC like every other identity here (`existing` paths, preset/profile
   // names): an NFD spelling of a schema profile (macOS-typed) matches, and argv carries the
   // schema's own spelling, never the caller's variant sortie would refuse.
   const profile = profileIn !== undefined ? schema.profiles.find((p) => p.normalize("NFC") === profileIn.normalize("NFC")) : undefined;
-  const profilePath = existing("profileFile", text("profileFile", r.profileFile), "file");
+  const profilePath = existing("Profile file", text("Profile file", r.profileFile), "file");
   // `listProfiles` offers a symlink to a script, but sortie opens the script without following
   // links and refuses it: pass the target. `envFile` holds secrets, so sortie's refusal stands there.
   const profileFile = profilePath !== undefined && lstatSync(profilePath).isSymbolicLink() ? realpathSync(profilePath) : profilePath;
-  if (profileIn !== undefined && profileFile !== undefined) throw new LaunchError("choose a profile or a profile file, not both");
-  if (profileIn !== undefined && profile === undefined) throw new LaunchError(`profile must be one of ${schema.profiles.join(", ")}`);
+  if (profileIn !== undefined && profileFile !== undefined) throw new LaunchError("Choose a profile or a profile file, not both");
+  if (profileIn !== undefined && profile === undefined) throw new LaunchError(`Profile must be one of ${schema.profiles.join(", ")}`);
   // Sortie rejects --image for gauntlet, shell and docker, and --env-file for shell.
   // Refuse them here with the reason instead of forwarding a launch sortie will refuse.
   const scriptProfile = profileFile !== undefined || (profile !== undefined && profile !== "gauntlet" && profile !== "shell");
-  const envFile = existing("envFile", text("envFile", r.envFile), "file");
+  const envFile = existing("Env file", text("Env file", r.envFile), "file");
   if (envFile !== undefined) {
-    if (profile === "shell") throw new LaunchError("envFile applies to gauntlet and script profiles only, not shell");
+    if (profile === "shell") throw new LaunchError("Env file applies to gauntlet and script profiles only, not shell");
     argv.push(`--env-file=${envFile}`);
   }
-  const image = text("image", r.image);
+  const image = text("Container image", r.image);
   if (image !== undefined) {
-    if (!scriptProfile || profile === "docker") throw new LaunchError("image applies to script profiles only, not gauntlet, shell or docker");
+    if (!scriptProfile || profile === "docker") throw new LaunchError("Container image applies to script profiles only, not gauntlet, shell or docker");
     argv.push(`--image=${image}`);
   }
   const message = messageText(r.message);
   if (message !== undefined) {
     if (backend === "ssh" || backend === "provider") {
-      throw new LaunchError(`message applies to cloud backends only, not ${backend}`);
+      throw new LaunchError(`Instructions apply to cloud backends only, not ${backend}`);
     }
     argv.push(`--message=${message}`);
   }
-  const sessionName = text("name", r.name);
+  const sessionName = text("Session name", r.name);
   if (sessionName !== undefined) {
-    if (!schema.sessionName) throw new LaunchError("session name requires a sortie build advertising run --name");
+    if (!schema.sessionName) throw new LaunchError("A session name needs a sortie that has run --name");
     if (!SESSION_NAME.test(sessionName) || sessionName.startsWith("bc-")) {
-      throw new LaunchError("name must be 1-63 letters, digits, dots, underscores or hyphens, starting with a letter and excluding bc-");
+      throw new LaunchError("Session name must be 1 to 63 letters, digits, dots, underscores or hyphens, starting with a letter but not with bc-");
     }
-    if ((opts?.count ?? 1) > 1) throw new LaunchError("session name requires a single machine (copies = 1)");
+    if ((opts?.count ?? 1) > 1) throw new LaunchError("A session name is for a single machine: set Machines to 1");
     argv.push(`--name=${sessionName}`);
   }
-  const labels = list("labels", r.labels);
+  const labels = list("Labels", "Label", r.labels);
   if (labels.length) {
-    if (!schema.labels) throw new LaunchError("labels require a sortie build advertising run --label");
+    if (!schema.labels) throw new LaunchError("Labels need a sortie that has run --label");
     for (let i = 0; i < labels.length; i++) {
       const pair = labels[i] ?? "";
       const eq = pair.indexOf("=");
       const k = eq > 0 ? pair.slice(0, eq) : "";
       const v = eq > 0 ? pair.slice(eq + 1) : "";
       if (eq <= 0 || !SESSION_NAME.test(k) || !v || Buffer.byteLength(v, "utf8") > MAX_LABEL_VALUE_BYTES) {
-        throw new LaunchError(`labels[${i}] must be KEY=VALUE (valid key, non-empty value up to ${MAX_LABEL_VALUE_BYTES} bytes)`);
+        throw new LaunchError(`Label ${i + 1} must be KEY=VALUE, with a key like a session name and a value of 1 to ${MAX_LABEL_VALUE_BYTES} bytes`);
       }
       argv.push(`--label=${pair}`);
     }
   }
-  const rendezvousIn = text("rendezvous", r.rendezvous);
+  const rendezvousIn = text("Rendezvous", r.rendezvous);
   if (rendezvousIn !== undefined) {
     const allowed = schema.rendezvous;
-    if (!allowed?.length) throw new LaunchError("rendezvous requires a sortie build advertising run --rendezvous");
+    if (!allowed?.length) throw new LaunchError("Rendezvous needs a sortie that has run --rendezvous");
     const rendezvous = allowed.find((v) => v.normalize("NFC") === rendezvousIn.normalize("NFC"));
-    if (rendezvous === undefined) throw new LaunchError(`rendezvous must be one of ${allowed.join(", ")}`);
-    if (backend === "ssh" || backend === "provider") throw new LaunchError(`rendezvous applies to cloud backends only, not ${backend}`);
-    if ((rendezvous === "tailnet" || rendezvous === "boot") && backend === "agy") throw new LaunchError(`rendezvous=${rendezvous} requires the grok backend`);
+    if (rendezvous === undefined) throw new LaunchError(`Rendezvous must be one of ${allowed.join(", ")}`);
+    if (backend === "ssh" || backend === "provider") throw new LaunchError(`Rendezvous applies to cloud backends only, not ${backend}`);
+    if ((rendezvous === "tailnet" || rendezvous === "boot") && backend === "agy") throw new LaunchError(`Rendezvous ${rendezvous} needs the grok backend`);
     argv.push(`--rendezvous=${rendezvous}`);
   }
   if (flag("keep", r.keep)) argv.push("--keep");
   if (ttlSeconds !== undefined) argv.push(`--ttl=${ttlSeconds}s`);
   // No detach here: every caller launches detached already (`/ws/launch` and the copies runner
   // insert --detach after the command), so a spec flag would only duplicate it.
-  const args = list("args", r.args);
+  const args = list("Profile arguments", "Profile argument", r.args);
   if (args.length && profile !== undefined && NO_ARGS_PROFILES.has(profile)) {
-    throw new LaunchError(`the ${profile} profile takes no arguments`);
+    throw new LaunchError(`The ${profile} profile takes no arguments`);
   }
   // run: options, then PROFILE, then the profile's arguments verbatim. sortie takes a PROFILE
   // containing / as a script; profileFile is absolute, so it always has one.
   const positional = profile ?? profileFile;
-  if (positional === undefined) throw new LaunchError("choose a profile or a profile file");
+  if (positional === undefined) throw new LaunchError("Choose a profile or a profile file");
   return { argv: ["run", ...argv, positional, ...args], cwd };
 }
