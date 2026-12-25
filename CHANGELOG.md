@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-25
+
 ### Changed
 
 - [Changed] `src/stats.ts` replaces `procs.byPid` (`Map<number, Proc>`) with a flat typed-array `ProcsTable` and open-addressing index, deferring `comm` slicing and redaction to the surviving top 8 rows in `busiest()`, and shares `nonNegDiff()` across `memUsedKiB` and `swapUsedKiB`.
