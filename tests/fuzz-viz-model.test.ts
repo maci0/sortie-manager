@@ -1,24 +1,20 @@
 /**
- * Seeded fuzzing for the geometry both renderers draw (`web/viz/flow.ts`,
- * `web/viz/trace.ts`, `web/viz/model.ts`) and the fleet-diff/alert model
- * (`web/alerts.ts`): placement (`layout`/`pickMachine`/`stepMachine`/`stepRow`),
- * the scale of the map (`ceiling`), its picture (`picture`), chart traces
- * (`runs`/`trace`), axis scaling (`autoscale`/`chartScale`), phase advance
- * (`advancePhase`), route names (`linkOf` in `web/lanes.ts`: backend names are
- * remote text), lamp mapping (`lampOf`: machine states are remote text), and
- * fleet change events (`diffFleet`/`troubles`/`needsAttention`/`describe`).
- * Inputs are the values every render consumes (`MachineNode`s built from a fleet
- * poll, chart `Series` from `TelemetryHistory.charts()`, `FleetEntry`s from
- * successive polls), mutated with hostile numbers (non-finite, negative, past
- * the double limit), hostile strings (empty, astral, combining,
- * prototype-shaped, huge), hostile sizes (0, negative, huge, non-finite), and
- * duplicate ids (last write wins, by design). Invariants restate the
- * documented geometry independently: finite scenes at finite sizes place
- * finite marks inside the canvas, picks and steps only ever name placed ids,
- * every polygon is finite and inside the map, a chart point lies in its plot
- * and a missing sample draws nothing, a series maximum is finite-positive,
- * route names never name an inherited prototype member, and fleet events only
- * name real changes. Set FUZZ_SEED / FUZZ_ITERS to replay.
+ * Seeded fuzzing for the geometry that both renderers draw (`web/viz/flow.ts`,
+ * `web/viz/trace.ts`, `web/viz/model.ts`), for route names (`linkOf`,
+ * `web/lanes.ts`) and for fleet events and alerts (`web/alerts.ts`).
+ *
+ * The inputs are what a render gets: the `MachineNode`s of a poll, the `Series`
+ * of a chart, the `FleetEntry`s of two polls. They hold hostile numbers (not
+ * finite, negative, near the limit of a double), hostile strings (empty, astral,
+ * combining, long, named like a member of Object.prototype), hostile sizes, and
+ * some ids twice, where the last one wins.
+ *
+ * A finite scene at a finite size must put its marks inside the canvas. Picks
+ * and steps name placed ids only, every polygon is finite and inside the map, a
+ * chart point lies in its plot, a missing sample draws nothing, the maximum of a
+ * chart is finite and positive, and an event names a real change. Backend names
+ * and machine states are text from a machine, so none may reach a member of
+ * Object.prototype. Set FUZZ_SEED / FUZZ_ITERS to replay or extend.
  */
 import { expect, test } from "bun:test";
 import { linkOf } from "../web/lanes.ts";
@@ -63,7 +59,7 @@ function fuzzScene(rand: () => number): MachineNode[] {
 }
 const finitePt = (p: { x: number; y: number }): boolean => Number.isFinite(p.x) && Number.isFinite(p.y);
 
-test("fuzz: layout of a finite scene at a finite size places finite marks, picks/steps only name placed ids", () => {
+test("fuzz: layout puts every machine on the map, and picks and steps name placed ids only", () => {
   const rand = rng(SEED ^ 0x1a07);
   for (let i = 0; i < ITERS; i++) {
     const items = fuzzScene(rand);
@@ -86,7 +82,7 @@ test("fuzz: layout of a finite scene at a finite size places finite marks, picks
       expect(finitePt(pt), `${where} finite mark ${JSON.stringify(id)} ${JSON.stringify(pt)}`).toBe(true);
       expect(pt.x > 0 && pt.x < w && pt.y > 0 && pt.y < h, `${where} inside ${JSON.stringify(id)} ${JSON.stringify(pt)}`).toBe(true);
     }
-    // The stations are the groups it was given, in order, holding the graph's own nodes.
+    // The stations are the given groups in order, with the same nodes.
     expect(L.stations.map((s) => s.name), `${where} stations`).toEqual(groups.map((g) => g.name));
     for (const [k, s] of L.stations.entries()) {
       expect(finitePt(s), `${where} finite station`).toBe(true);
@@ -95,7 +91,7 @@ test("fuzz: layout of a finite scene at a finite size places finite marks, picks
     }
     for (const v of [L.pitch, L.climb, L.block, L.mark, L.fin, L.hub]) expect(Number.isFinite(v) && v > 0, `${where} sizes ${JSON.stringify({ ...L, stations: 0, machines: 0 })}`).toBe(true);
     expect(Number.isFinite(L.reach) && L.reach >= 0 && L.reach <= L.climb, `${where} reach ${L.reach}`).toBe(true);
-    // Picks only name placed ids; the centre of a mark hits its own machine.
+    // A pick names a placed id, and the centre of a mark its own machine.
     for (const qx of [0, w / 2, w, fuzzNum(rand), NaN, Infinity]) {
       for (const qy of [0, h / 2, fuzzNum(rand), NaN]) {
         const hit = pickMachine(L, qx, qy);
@@ -105,7 +101,8 @@ test("fuzz: layout of a finite scene at a finite size places finite marks, picks
     for (const [id, pt] of L.machines) {
       expect(pickMachine(L, pt.x, pt.y), `${where} center hits ${JSON.stringify(id)}`).toBe(id);
     }
-    // Steps: only null or a placed id; +1 cycles through the map order and back.
+    // A step gives a placed id or null. Steps of +1 or -1 go round the whole map and back to the
+    // start.
     const ids = [...L.machines.keys()];
     for (const anchor of [null, "", "missing", ...ids, ...TEXTPOOL] as const satisfies readonly (string | null)[]) {
       for (const dir of [1, -1, 0, 2, -7, NaN, Infinity, -Infinity, 1.9, Number.MAX_SAFE_INTEGER + 1] as const) {
@@ -130,7 +127,7 @@ test("fuzz: layout of a finite scene at a finite size places finite marks, picks
       for (let k = 0; k < ids.length; k++) back = stepMachine(L, back, -1);
       expect(back, `${where} -1 cycle returns`).toBe(ids[0] ?? null);
     }
-    // Hostile sizes must not throw (a throw here would take the frame down).
+    // A hostile size must not throw: that would take the whole frame down.
     const hw = fuzzNum(rand), hh = fuzzNum(rand);
     let hostile: ReturnType<typeof layout>;
     try {
@@ -143,7 +140,7 @@ test("fuzz: layout of a finite scene at a finite size places finite marks, picks
   }
 });
 
-test("fuzz: the picture of any fleet is finite polygons, its scale holds every rate, and its climbs stay on the map", () => {
+test("fuzz: the picture of any fleet has finite polygons, a scale that holds every rate and climbs inside the map", () => {
   const rand = rng(SEED ^ 0x11c);
   for (let i = 0; i < ITERS; i++) {
     const items = fuzzScene(rand);
@@ -159,7 +156,7 @@ test("fuzz: the picture of any fleet is finite polygons, its scale holds every r
       throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
     expect(finiteShapes([...p.under, ...p.climbs, ...p.tops, ...p.over]), `${where} finite`).toBe(true);
-    // Independent restatement: a rate counts when it is finite and not negative.
+    // A rate counts when it is finite and not negative.
     const rates = items.flatMap((m) => (typeof m.rate === "number" && Number.isFinite(m.rate) && m.rate >= 0 ? [m.rate] : []));
     const top = Math.max(0, ...rates);
     const full = ceiling(L);
@@ -203,7 +200,7 @@ test("fuzz: a trace stays in its plot, keeps gaps, and spaces samples evenly up 
   }
 });
 
-test("fuzz: autoscale/chartScale name finite positives, phase stays in the unit", () => {
+test("fuzz: autoscale gives a finite positive maximum, chartScale refuses any other, and a phase stays in [0, 1)", () => {
   const rand = rng(SEED ^ 0xa070);
   const VALUES = [null, 0, -1, 1, 0.5, 1e308, -1e308, NaN, Infinity, -Infinity, 1e-300] as const;
   for (let i = 0; i < ITERS; i++) {
@@ -219,17 +216,16 @@ test("fuzz: autoscale/chartScale name finite positives, phase stays in the unit"
     const where = `iter ${i} seed ${SEED} floor ${String(floor)} series ${JSON.stringify(series).slice(0, 300)}`;
     const max = autoscale(series, floor);
     expect(Number.isFinite(max) && max > 0, `${where} autoscale ${String(max)}`).toBe(true);
-    // Independent restatement: the first power of two at or above the floored peak of the finite positive values.
+    // The first power of two at or above the largest of the floor and the values, or that largest value when the
+    // power overflows. Without any finite positive value it is 1.
     let peak = Number.isFinite(floor) && floor > 0 ? floor : 0;
     for (const s of series) for (const v of s.values) if (v !== null && Number.isFinite(v) && v > peak) peak = v;
     let round = 1;
     while (round < peak) round *= 2;
     while (peak > 0 && Number.isFinite(round) && round / 2 >= peak) round /= 2;
     expect(max, `${where} autoscale restated`).toBe(peak > 0 ? (Number.isFinite(round) ? round : peak) : 1);
-    // chartScale: finite positive passes through, everything else 0.
     const csIn = fuzzNum(rand);
     expect(chartScale(csIn), `${where} chartScale ${String(csIn)}`).toBe(Number.isFinite(csIn) && csIn > 0 ? csIn : 0);
-    // Phase: always in [0,1), hostile factors hold rather than poison.
     const phase = fuzzNum(rand), dt = fuzzNum(rand), rate = fuzzNum(rand), span = fuzzNum(rand);
     const next = advancePhase(phase, dt, rate, span);
     expect(Number.isFinite(next) && next >= 0 && next < 1, `iter ${i} seed ${SEED} phase(${String(phase)}, ${String(dt)}, ${String(rate)}, ${String(span)}) = ${String(next)}`).toBe(true);
@@ -238,7 +234,7 @@ test("fuzz: autoscale/chartScale name finite positives, phase stays in the unit"
   }
 });
 
-test("fuzz: route names never name prototype members, lampOf never reads calm for strangers", () => {
+test("fuzz: linkOf reaches no prototype member, and lampOf shows an unknown state as caution", () => {
   const rand = rng(SEED ^ 0xca91);
   const LINK_OF_KNOWN: Record<string, string> = { grok: "tailcat relay", agy: "tailcat relay", ssh: "SSH", provider: "SSH" };
   for (let i = 0; i < ITERS; i++) {
@@ -246,13 +242,13 @@ test("fuzz: route names never name prototype members, lampOf never reads calm fo
     const where = `iter ${i} seed ${SEED} backend ${JSON.stringify(backend)}`;
     const head = backend.split(" ")[0] ?? backend;
     expect(linkOf(backend), where).toBe(Object.hasOwn(LINK_OF_KNOWN, head) ? LINK_OF_KNOWN[head] as string : "link");
-    // lampOf: known states map exactly; anything else is caution, never idle.
+    // An unknown state is caution, never idle.
     const expected: Record<string, string> = { running: "running", finished: "caution", unknown: "caution", failed: "failed", refused: "failed", stopped: "idle" };
     for (const [state, lamp] of Object.entries(expected)) expect(lampOf(state), `${where} lamp ${state}`).toBe(lamp as never);
     const stranger = fuzzPick(rand, TEXTPOOL);
     if (!(stranger in expected)) expect(lampOf(stranger), `${where} stranger ${JSON.stringify(stranger)}`).toBe("caution");
   }
-  // The prototype defect, pinned: backend `constructor` reads as a plain link.
+  // A backend named like a member of Object.prototype must read as a plain link.
   for (const name of ["constructor", "__proto__", "toString"]) expect(linkOf(name)).toBe("link");
 });
 
@@ -260,7 +256,7 @@ function fuzzEntry(rand: () => number, id: string): FleetEntry {
   return { id, name: fuzzPick(rand, TEXTPOOL), machine: fuzzPick(rand, ["running", "failed", "stopped", "finished", "unknown", "bogus", ""] as const) };
 }
 
-test("fuzz: diffFleet names only real changes, NFC-folded ids count once, no event names a phantom", () => {
+test("fuzz: diffFleet reports real changes only and counts two spellings of an id as one", () => {
   const rand = rng(SEED ^ 0xd1ff);
   const IDS = ["a", "b", "café", "cafe\u0301", "", "x\u{1F600}", "constructor"] as const;
   for (let i = 0; i < ITERS; i++) {
@@ -277,10 +273,10 @@ test("fuzz: diffFleet names only real changes, NFC-folded ids count once, no eve
       expect(events.length, `${where} first poll silent`).toBe(0);
       continue;
     }
-    // Independent restatement of the consume-as-you-go walk: each cur entry
-    // consumes its prev match (duplicate cur ids therefore see the first as
-    // present, later ones as appeared), and a change is a lamp change only —
-    // a rename with the same lamp is not an event.
+    // The same walk written a second time. Every entry of the new poll uses up
+    // its match in the old one, so the second of two equal ids counts as
+    // appeared. Only another lamp is a change: a new name with the same lamp is
+    // no event.
     const prevById = new Map<string, FleetEntry>();
     for (const m of prev) prevById.set(m.id.normalize("NFC"), m);
     const curById = new Map<string, FleetEntry>();
@@ -288,7 +284,7 @@ test("fuzz: diffFleet names only real changes, NFC-folded ids count once, no eve
     const curFirst = new Map<string, FleetEntry>();
     for (const m of cur) if (!curFirst.has(m.id.normalize("NFC"))) curFirst.set(m.id.normalize("NFC"), m);
     const remaining = new Map<string, FleetEntry>();
-    for (const m of prev) remaining.set(m.id.normalize("NFC"), m); // last prev write wins
+    for (const m of prev) remaining.set(m.id.normalize("NFC"), m); // the last entry of an id wins
     let wantChanged = 0, wantAppeared = 0;
     const seenCur = new Set<string>();
     for (const m of cur) {
@@ -314,8 +310,8 @@ test("fuzz: diffFleet names only real changes, NFC-folded ids count once, no eve
         expect(e.from, `${where} changed from`).toBe(was?.machine ?? "");
         expect(e.to, `${where} changed to`).toBe(now?.machine ?? "");
       } else if (e.kind === "appeared") {
-        // Appeared: in cur, and not unconsumed in prev at its turn — with
-        // duplicate cur ids a later duplicate appears while the id is in prev.
+        // The id may be in the old poll as well: the second of two equal ids
+        // counts as appeared.
         expect(curById.has(folded), `${where} appeared names a cur id`).toBe(true);
       } else {
         expect(prevById.has(folded) && !curById.has(folded), `${where} disappeared only in prev`).toBe(true);
@@ -324,12 +320,10 @@ test("fuzz: diffFleet names only real changes, NFC-folded ids count once, no eve
       expect(text.includes("undefined"), `${where} describe no undefined: ${text}`).toBe(false);
       expect(typeof needsAttention(e), `${where} attention flag`).toBe("boolean");
     }
-    // describe/needsAttention only ever read the event's own fields.
-
   }
 });
 
-test("fuzz: troubles survives hostile health readings and only fires on real thresholds", () => {
+test("fuzz: troubles never throws and reports a full disk or a memory kill only when the readings show one", () => {
   const rand = rng(SEED ^ 0x7b1e);
   const numOrNull = (): number | null => (rand() < 0.25 ? null : fuzzNum(rand));
   for (let i = 0; i < ITERS; i++) {
@@ -351,19 +345,16 @@ test("fuzz: troubles survives hostile health readings and only fires on real thr
     for (const [key, msg] of out) {
       expect(typeof key === "string" && key.length > 0, `${where} key`).toBe(true);
       expect(msg.includes("undefined"), `${where} msg no undefined: ${msg}`).toBe(false);
-      // (A mount literally named "NaN" legitimately prints NaN; the percent
-      // checks below pin the numeric part instead.)
+      // A mount may itself be named "NaN" or "Infinity".
       if (!key.includes("NaN")) expect(msg.includes("NaN"), `${where} msg no NaN: ${msg}`).toBe(false);
       if (!key.includes("Infinity")) expect(msg.includes("Infinity"), `${where} msg no Infinity: ${msg}`).toBe(false);
-      // A disk-full key names a real mount past its threshold.
       if (key.startsWith("disk:")) {
         const mount = key.slice("disk:".length);
-        // Key folds NFC: match on the folded mount; any entry past threshold fires it.
+        // The key holds the mount in NFC. A mount listed twice counts when one entry is full.
         const entry = fs.find((f) => f.mount.normalize("NFC") === mount && Number.isFinite(f.sizeKiB) && Number.isFinite(f.usedKiB) && f.sizeKiB > 0 && f.usedKiB / f.sizeKiB >= 0.9);
         expect(entry, `${where} disk key ${key} names a finite mount past threshold`).toBeTruthy();
       }
     }
-    // OOM fires only on a real increase over a finite previous count.
     const oomFired = [...out.keys()].some((k) => k.includes("oom"));
     if (oomFired) {
       expect(typeof oom === "number" && typeof prevOom === "number" && Number.isFinite(oom) && Number.isFinite(prevOom) && oom > prevOom, `${where} oom is a real increase`).toBe(true);

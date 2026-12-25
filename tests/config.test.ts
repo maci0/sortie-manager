@@ -29,8 +29,9 @@ test("sessionEnv strips the manager's own settings and never carries the session
 
 test("sessionEnv strips the whole SORTIE_MANAGER_ prefix, not a name list, and keeps XDG_CONFIG_HOME", () => {
   const env = sessionEnv({ SORTIE_MANAGER_FUTURE_KEY: "x", SORTIE_MANAGER_SESSION_TOKEN: "stale", XDG_CONFIG_HOME: "/cfg", PATH: "/bin", HOME: "/home/u" });
-  // sortie reads `$XDG_CONFIG_HOME/sortie/config.yaml`: without the variable a manager launch
-  // ignored the backend defaults and contexts the same command uses from the operator's shell.
+  // sortie reads `$XDG_CONFIG_HOME/sortie/config.yaml`. Without the variable, a launch from
+  // the manager would ignore the backend defaults and contexts that the same command uses in
+  // the operator's shell.
   expect(env).toEqual({ PATH: "/bin", HOME: "/home/u", XDG_CONFIG_HOME: "/cfg", TERM: "xterm-256color" });
   expect("SORTIE_MANAGER_SESSION_TOKEN" in env).toBe(false);
 });
@@ -131,10 +132,10 @@ test("loadConfig rejects an unknown SORTIE_MANAGER_* key instead of silently ign
   expect(loadConfig({ SORTIE_MANAGER_UNKNOWN: undefined }).port).toBe(7777);
 });
 
-test("loadConfig rejects a case-variant of a known key instead of silently ignoring it", () => {
-  // Env names are case-sensitive: `sortie_manager_port=9999` in a hand-written
-  // .env matches no known key and used to leave the port at the 7777 default
-  // while the operator believed they overrode it.
+test("loadConfig rejects a case variant of a known key", () => {
+  // Environment names are case-sensitive: `sortie_manager_port=9999` in a
+  // hand-written .env left the port at 7777 while the operator believed it was
+  // set.
   for (const k of ["sortie_manager_port", "Sortie_Manager_Port", "SORTIE_MANAGER_port"]) {
     expect(() => loadConfig({ [k]: "9999" })).toThrow("is not a known configuration variable");
     expect(() => loadConfig({ [k]: "9999" })).toThrow(k);
@@ -144,17 +145,16 @@ test("loadConfig rejects a case-variant of a known key instead of silently ignor
   expect(loadConfig({ sortie_manager_port: undefined }).port).toBe(7777);
 });
 
-test("loadConfig rejects a Turkish-İ case-variant of a known key instead of silently ignoring it", () => {
-  // `toUpperCase()` maps ı to I but leaves İ (U+0130) as itself, so a key spelled with
-  // Turkish dotted capitals (`SORTİE_MANAGER_PORT=9999`, precomposed or I + U+0307)
-  // matched neither the exact prefix nor the uppercase fold and ran on defaults.
+test("loadConfig rejects a known key spelled with a Turkish İ", () => {
+  // `toUpperCase()` maps ı to I but leaves İ (U+0130), so `SORTİE_MANAGER_PORT=9999`
+  // (precomposed or I with U+0307) needs the fold.
   for (const k of ["SORT\u0130E_MANAGER_PORT", "SORTI\u0307E_MANAGER_PORT", "sort\u0131e_manager_port"]) {
     expect(() => loadConfig({ [k]: "9999" })).toThrow("is not a known configuration variable");
   }
   expect(loadConfig({ "SORT\u0130E_MANAGER_PORT": "  " }).port).toBe(7777);
 });
 
-test("loadConfig refuses a present-but-empty HISTORY_WATCH without HISTORY, like ALERT_ROUTES", () => {
+test("loadConfig refuses an empty HISTORY_WATCH without HISTORY, like ALERT_ROUTES", () => {
   for (const v of ["", "   ", ","]) {
     expect(() => loadConfig({ SORTIE_MANAGER_HISTORY_WATCH: v }), JSON.stringify(v)).toThrow("SORTIE_MANAGER_HISTORY must be set to configure history collection or alert routes");
   }
@@ -173,11 +173,11 @@ test("loadConfig validates HOME only when the default profiles dir falls back to
   expect(loadConfig({ HOME: "/abs/home" }).profilesDir).toBe(join("/abs/home", ".config", "sortie-manager", "profiles"));
 });
 
-test("loadConfig rejects inexact XDG_CONFIG_HOME and HOME spellings instead of silently ignoring them", () => {
-  // Both relocate only the default profiles dir, but a case/padded/invisible variant with a
-  // value used to be silently ignored (profiles stayed at the homedir default the operator
-  // believed relocated), unlike every SORTIE_MANAGER_* variant. Exact spellings still take
-  // effect and skip value validation when an explicit profiles dir makes them unused.
+test("loadConfig rejects inexact spellings of XDG_CONFIG_HOME and HOME", () => {
+  // Both only move the default profiles folder. An inexact spelling with a value would
+  // leave the profiles where the operator believes they no longer are. Exact spellings take
+  // effect, and their value is not checked when an explicit profiles folder makes them
+  // unused.
   for (const k of ["xdg_config_home", " XDG_CONFIG_HOME", "XDG_CONFIG_HOME ", "XDG\u200b_CONFIG_HOME", "xdg_conf\u0131g_home", "home", " HOME", "HOM\u200bE"]) {
     expect(() => loadConfig({ [k]: "/somewhere" }), k).toThrow("is not a known configuration variable");
   }
@@ -190,8 +190,8 @@ test("loadConfig rejects relative directories and a sortie that is neither PATH 
   expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "rel/profiles" })).toThrow("SORTIE_MANAGER_PROFILES_DIR must be an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "bin/sortie" })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "./sortie" })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
-  // The non-host separator is still a separator: `bin\sortie` is a relative
-  // path on Windows, so it must not pass as a PATH name on a POSIX host either.
+  // `bin\sortie` is a relative path on Windows, so it must not pass as a PATH
+  // name on a POSIX host either.
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "bin\\sortie" })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "my sortie" })).toThrow("SORTIE_MANAGER_SORTIE");
   expect(loadConfig({ SORTIE_MANAGER_SORTIE: "/opt/my-sortie/bin/sortie" }).sortie).toBe("/opt/my-sortie/bin/sortie");
@@ -200,11 +200,10 @@ test("loadConfig rejects relative directories and a sortie that is neither PATH 
 });
 
 test("loadConfig rejects separator-variant known keys and strips them from children", () => {
-  // A doubled underscore, hyphen, or dot separator (`SORTIE__MANAGER_PORT`,
+  // A doubled underscore, a hyphen or a dot (`SORTIE__MANAGER_PORT`,
   // `SORTIE-MANAGER-PORT`) folds onto the canonical key only through the
-  // manager fold: the exact spelling matches no key, so it used to leave the
-  // port at 7777 while the operator believed they set 9999 — and the same
-  // spelling rode into spawn children. foldedKey itself stays separator-exact.
+  // manager fold; foldedKey keeps separators as they are. Otherwise the port
+  // would stay at 7777 and the variable would reach spawned children.
   for (const k of ["SORTIE__MANAGER_PORT", "SORTIE-MANAGER-PORT", "SORTIE.MANAGER.PORT", "SORTIE__MANAGER__PORT"]) {
     expect(() => loadConfig({ [k]: "9999", SORTIE_MANAGER_PROFILES_DIR: profilesDir }), k).toThrow("is not a known configuration variable");
     expect(foldedManagerKey(k), k).toBe("SORTIE_MANAGER_PORT");
@@ -222,10 +221,8 @@ test("loadConfig rejects separator-variant known keys and strips them from child
   expect(scrubbed).toEqual({ PATH: "/bin" });
 });
 
-test("loadConfig rejects a padded known key instead of silently ignoring it, and sessionEnv strips it", () => {
-  // A hand-written .env can carry a space before the name (` SORTIE_MANAGER_PORT=9999`):
-  // the exact spelling matches no key, so it used to leave the port at 7777 while the
-  // operator believed they set 9999 — and the same spelling rode into terminal children.
+test("loadConfig rejects a known key with a space before it, and sessionEnv strips it", () => {
+  // A hand-written .env can have a space before the name (` SORTIE_MANAGER_PORT=9999`).
   expect(() => loadConfig({ " SORTIE_MANAGER_PORT": "9999" })).toThrow("is not a known configuration variable");
   expect(loadConfig({ " SORTIE_MANAGER_PORT": "  " }).port).toBe(7777);
   const env = sessionEnv({ " SORTIE_MANAGER_PORT": "9999", PATH: "/bin" });
@@ -243,36 +240,36 @@ test("sessionEnv strips case and Turkish-İ variants, not only the exact prefix"
 });
 
 test("loadConfig rejects a profiles dir naming an existing file, naming the variable at startup", () => {
-  // A regular file where the profiles dir belongs: saves used to fail downstream with
-  // EEXIST and lists returned empty weeks later. Startup must name it instead.
+  // With a file in the folder's place, saves failed later with EEXIST and lists came
+  // back empty. Startup names it.
   const d = mkdtempSync(join(resolve(tmpdir()), "sortie-config-test-"));
   try {
     const file = join(d, "profiles");
     writeFileSync(file, "not a directory\n");
     expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: file })).toThrow("SORTIE_MANAGER_PROFILES_DIR is not a directory");
-    // A path that does not exist yet is created on first save — still accepted.
+    // A path that does not exist yet is made by the first save and is accepted.
     expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: join(d, "not-yet/profiles") }).profilesDir).toBe(join(d, "not-yet/profiles"));
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
 });
 
-test("loadConfig finds the profiles dir under its other normalization spelling", () => {
-  // Linux lookups are byte-exact: an NFD env spelling of an NFC-on-disk dir used to load as a
-  // second, byte-distinct directory (lists empty, saves twin), unlike launch/doctor dirs which
-  // try as-given, NFC, then NFD. Both directions resolve to the on-disk spelling.
+test("loadConfig finds a profiles dir whose name is stored in the other normalization form", () => {
+  // Linux compares bytes: an NFD spelling of a folder that is NFC on disk would open a second
+  // folder, with empty lists and saves in the wrong place. Launch and doctor folders are tried
+  // as given, in NFC and in NFD; both directions must find the one on disk here too.
   const d = mkdtempSync(join(resolve(tmpdir()), "sortie-config-test-"));
   try {
     const nfcDir = join(d, "Café-profiles");
     const nfdDir = join(d, "Café2-profiles").normalize("NFD");
     mkdirSync(nfcDir, { mode: 0o700 });
     mkdirSync(nfdDir, { mode: 0o700 });
-    // A normalization-insensitive filesystem (APFS) opens the given spelling as is, so no twin
-    // can form there and the given spelling stands, as in launch.test.ts.
+    // A filesystem that ignores normalization (APFS) opens the spelling as given, so there is
+    // no second folder and the spelling stands, as in launch.test.ts.
     const insensitive = existsSync(nfcDir.normalize("NFD"));
     expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: nfcDir.normalize("NFD") }).profilesDir).toBe(insensitive ? nfcDir.normalize("NFD") : nfcDir);
     expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: nfdDir.normalize("NFC") }).profilesDir).toBe(insensitive ? nfdDir.normalize("NFC") : nfdDir);
-    // Neither spelling on disk keeps the given spelling for first-save creation.
+    // With neither spelling on disk, the given one stands for the first save.
     const missing = join(d, "Café-missing").normalize("NFD");
     expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: missing }).profilesDir).toBe(missing);
   } finally {
@@ -281,10 +278,9 @@ test("loadConfig finds the profiles dir under its other normalization spelling",
 });
 
 test("loadConfig rejects a group/other-traversable profiles dir, naming the variable at startup", () => {
-  // A 0644 profile (hand-made or restored) inside a 0755 dir is readable by every
-  // local user, and a group-writable dir lets them replace scripts: a loose
-  // dir must refuse like the inline Nomad token and
-  // history privacy gates instead of serving readable secret-bearing scripts.
+  // In a 0755 folder every local user can read a 0644 profile (hand-made or
+  // restored), and in a group-writable one they can replace scripts. Such a
+  // folder is refused, like a Nomad token or a history file that others can read.
   const d = mkdtempSync(join(resolve(tmpdir()), "sortie-config-test-"));
   try {
     const loose = join(d, "profiles");
@@ -305,39 +301,38 @@ test("loadConfig rejects sortie '.' and '..' and NUL-bearing paths", () => {
   expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "/tmp/\u0000x" })).toThrow("SORTIE_MANAGER_PROFILES_DIR");
 });
 
-test("loadConfig rejects an invisible-infested key instead of silently ignoring it, and strips it from children", () => {
-  // A hand-written .env copied through a rich-text editor can carry U+200B, U+00AD or a
-  // BOM inside the variable name: the spelling folded to nothing known, so startup ran
-  // on defaults the operator believed overridden and the same spelling rode into spawn
-  // children. The fold drops invisibles, so these now fail naming the key like every
-  // other misspelling, and childEnv/sessionEnv strip them by the same fold.
+test("loadConfig rejects a key with invisible characters in its name, and children do not get it", () => {
+  // A .env that went through a rich-text editor can hold U+200B, U+00AD or a BOM inside
+  // a variable name. The fold drops them, so the key is refused by name like every
+  // other misspelling, and childEnv and sessionEnv strip it.
   for (const k of ["SORTIE\u200b_MANAGER_PORT", "\ufeffSORTIE_MANAGER_PORT", "SORTIE_MANAGER_PORT\u200b", "SORTIE\u00ad_MANAGER_PORT", "SORTIE\u00a0_MANAGER_PORT", "SORTIE_MANAGER_\tPORT"]) {
     expect(() => loadConfig({ [k]: "9999", SORTIE_MANAGER_PROFILES_DIR: profilesDir })).toThrow("is not a known configuration variable");
     expect(childEnv({ [k]: "9999", PATH: "/bin" })).toEqual({ PATH: "/bin" });
   }
-  // XDG_CONFIG_HOME/HOME are config keys too (the default profiles dir's sources),
-  // so their inexact spellings fail naming the key like every SORTIE_MANAGER_* variant,
-  // even with an explicit profiles dir; an empty/whitespace value still counts as unset.
+  // XDG_CONFIG_HOME and HOME are config keys too, as sources of the default profiles
+  // folder: their inexact spellings are refused even with an explicit folder. An empty
+  // or whitespace value counts as unset.
   expect(() => loadConfig({ "XDG\u200b_CONFIG_HOME": "/cfg", SORTIE_MANAGER_PROFILES_DIR: profilesDir })).toThrow("is not a known configuration variable");
   expect(loadConfig({ "XDG\u200b_CONFIG_HOME": "  ", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).profilesDir).toBe(profilesDir);
   for (const k of ["SORTIE\u200b_MANAGER_PORT", "\ufeffsortie_manager_otlp_token"]) {
     expect(sessionEnv({ [k]: "x", PATH: "/bin" })).toEqual({ PATH: "/bin", TERM: "xterm-256color" });
   }
-  // Empty invisible-infested keys count as unset, like every other variable.
+  // Such keys with an empty value count as unset, like every other variable.
   expect(loadConfig({ "SORTIE\u200b_MANAGER_PORT": "  ", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).port).toBe(7777);
-  // Whitespace-joined non-keys stay inert near-misses (fold drops the space, no prefix match).
+  // A name with whitespace in place of the underscore is a near miss and does nothing: the fold
+  // drops the space, and no prefix matches.
   expect(loadConfig({ "SORTIE MANAGER PORT": "9999", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).port).toBe(7777);
-  // ZWJ/ZWNJ are kept (hasInvisible keeps them): those spellings stay near-misses that
-  // neither take effect nor are stripped, like any other operator variable.
+  // ZWJ and ZWNJ are kept (see hasInvisible): these names are the operator's own
+  // variables, neither used nor stripped.
   expect(loadConfig({ "SORTIE\u200d_MANAGER_PORT": "9999", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).port).toBe(7777);
   expect(childEnv({ "SORTIE\u200d_MANAGER_PORT": "9999", PATH: "/bin" })).toEqual({ "SORTIE\u200d_MANAGER_PORT": "9999", PATH: "/bin" });
 });
 
-test("loadConfig rejects an invisible character in a free-text value instead of silently relocating it", () => {
-  // A path carrying U+200B is a distinct directory/binary from the same spelling
-  // without it: it used to pass the absolute-path check and silently split profiles,
-  // history or the sortie executable from the documented location while every dump
-  // looked right. Integer and OTLP-token values already failed their grammars.
+test("loadConfig rejects an invisible character in a path value", () => {
+  // A path with U+200B in it is another folder or binary than the one it looks like,
+  // and passes the absolute-path check: profiles, history or the sortie executable
+  // would be somewhere else while every dump looks right. Integers and the OTLP
+  // token fail their own grammar.
   const zwsp = "\u200b";
   for (const [name, e4] of [
     ["SORTIE_MANAGER_PROFILES_DIR", { SORTIE_MANAGER_PROFILES_DIR: `/tmp/x${zwsp}` }],
@@ -359,10 +354,9 @@ test("loadConfig rejects an invisible character in a free-text value instead of 
   expect(loadConfig({ SORTIE_MANAGER_SORTIE: "sortie\u200dz" }).sortie).toBe("sortie\u200dz");
 });
 
-test("loadConfig rejects a flag-like sortie name instead of failing obscurely at first spawn", () => {
-  // `-rf`/`--help` are option spellings, not a PATH name or absolute path:
-  // they passed every shape check and then named a missing binary at the
-  // first spawn, days after the typo. An absolute path never starts with `-`.
+test("loadConfig rejects a sortie name that looks like a flag", () => {
+  // `-rf` or `--help` passes as a bare name and would fail only at the first
+  // spawn, days after the typo. An absolute path never starts with `-`.
   for (const bad of ["-", "-rf", "--help", "-o"]) {
     expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: bad })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
   }
@@ -394,10 +388,11 @@ test("wallClock and monoClock return the injected clock verbatim, else wall and 
   expect(wallClock(base)).not.toBe(monoClock(base));
 });
 
-test("ageOf and pastMs read a stepped-back clock as no age, never a negative duration", () => {
-  // Production runs monotonic, but an injected wall clock (replay/test) can step
-  // back: -90 s must not void a TTL (pastMs true early) nor read as fresh forever
-  // in a `age < ttl` hit test (ageOf floors at 0, so both agree: not expired).
+test("ageOf and pastMs read a clock that stepped back as no age, never as a negative one", () => {
+  // Production runs on a monotonic clock, but an injected wall clock can step
+  // back. An age of -90 s must neither expire a TTL early (pastMs) nor count as
+  // fresh for ever in an `age < ttl` test: ageOf stops at 0, and both say "not
+  // expired".
   expect(ageOf(10_000, 100_000)).toBe(0);
   expect(ageOf(160_001, 100_000)).toBe(60_001);
   expect(ageOf(Number.NaN, 0)).toBe(0);
@@ -405,7 +400,7 @@ test("ageOf and pastMs read a stepped-back clock as no age, never a negative dur
   expect(pastMs(159_999, 100_000, 60_000)).toBe(false);
   expect(pastMs(160_000, 100_000, 60_000)).toBe(true);
   expect(pastMs(Number.NaN, 0, 60_000)).toBe(false);
-  // The duration spelling (`durationMsOf`) reads the same hostile clock as 0 ms, never NaN/negative.
+  // `durationMsOf` reads the same clock as 0 ms, never as NaN or a negative number.
   expect(durationMsOf(10_000, 100_000)).toBe(0);
   expect(durationMsOf(Number.NaN, 0)).toBe(0);
   expect(durationMsOf(160_000, 100_000)).toBe(60_000);
@@ -426,25 +421,23 @@ test("Nomad catalog is optional and rejects ambiguous IDs, path segments and inv
       { port: 65536, jobs: [job] },
       { port: 4645, managed: true, jobs: [job] },
       { port: 4646, managed: true, token: "external", jobs: [job] },
-      // Empty strings are not absent: an empty token would ride as an
-      // `X-Nomad-Token: ` header, and empty Namespace/Region slipped the
-      // truthy guards to fail only at Nomad submission time.
+      // An empty string is not absent: an empty token would be sent as
+      // `X-Nomad-Token: `, and an empty Namespace or Region passed the truthy
+      // checks and failed only when Nomad got the job.
       { port: 4646, token: "", jobs: [job] },
       { port: 4646, jobs: [{ ID: "demo", Namespace: "" }] },
       { port: 4646, jobs: [{ ID: "demo", Region: "" }] },
-      // An unknown top-level key is a typo that used to load as absent (`tlsdir`
-      // silently downgraded HTTPS+pinning to plaintext); startup validity is kept
-      // per-catalog here, the full matrix lives in tests/nomad.test.ts.
+      // An unknown top-level key is a typo: read as absent, `tlsdir` turned HTTPS
+      // with pinning into plain HTTP. tests/nomad.test.ts has all the cases.
       { port: 4646, jobs: [job], tlsdir: "/abs/tls" },
-      // Nomad's JSON decoder folds key case, so a case variant of a guarded
-      // job key reaches Nomad as that key while passing the exact-spelling
-      // checks: `stop`/`STOP` starts a stopped job, `namespace`/`region`
-      // submits outside default/global, and a job-level `Token`/`token`
-      // rides as undeclared ACL material. Any case variant refused.
+      // Nomad's JSON decoder folds the case of keys, so a variant of a guarded
+      // job key arrives as that key: `stop` or `STOP` starts a stopped job,
+      // `namespace` or `region` submits outside default/global, and a job-level
+      // `Token` or `token` carries an undeclared ACL token.
       { port: 4646, jobs: [{ ID: "demo", stop: true }] },
       { port: 4646, jobs: [{ ID: "demo", STOP: true }] },
-      // Go's `EqualFold` also folds ſ (U+017F) to s, which `toLowerCase()` alone
-      // leaves distinct: `ſtop` reaches Nomad as `stop`.
+      // Go's `EqualFold` also folds ſ (U+017F) to s, which `toLowerCase()` does
+      // not: `ſtop` reaches Nomad as `stop`.
       { port: 4646, jobs: [{ ID: "demo", "\u017Ftop": true }] },
       { port: 4646, jobs: [{ ID: "demo", "Name\u017Fpace": "prod" }] },
       { port: 4646, jobs: [{ ID: "demo", Token: "x" }] },
@@ -452,8 +445,7 @@ test("Nomad catalog is optional and rejects ambiguous IDs, path segments and inv
       { port: 4646, jobs: [{ ID: "demo", namespace: "prod" }] },
       { port: 4646, jobs: [{ ID: "demo", NAMESPACE: "default" }] },
       { port: 4646, jobs: [{ ID: "demo", region: "eu" }] },
-      // Go's decoder also folds the long s (U+017F) onto `s`, where a bare
-      // `toLowerCase()` keeps it distinct: the guarded key still reaches Nomad.
+      // The long s (U+017F) once more, in a guarded key.
       { port: 4646, jobs: [{ ID: "demo", "\u017ftop": true }] },
       { port: 4646, jobs: [{ ID: "demo", "name\u017fpace": "prod" }] },
       { port: 4646, jobs: [null] },
@@ -461,10 +453,9 @@ test("Nomad catalog is optional and rejects ambiguous IDs, path segments and inv
       writeFileSync(path, JSON.stringify(catalog));
       expect(load).toThrow(ConfigError);
     }
-    // The startup error names the cause, not one generic line for every failure:
-    // a relative path, a missing file, bad JSON and a schema-invalid catalog
-    // each failed with the same message, sending the operator to debug JSON
-    // for a typo'd path. No catalog contents (job IDs, token) ride the message.
+    // A relative path, a missing file, bad JSON and an invalid catalog each have
+    // their own message, so that nobody debugs JSON because of a mistyped path.
+    // No message holds the contents (job IDs, token).
     expect(() => loadConfig({ SORTIE_MANAGER_NOMAD: "relative/jobs.json" })).toThrow("must be an absolute path");
     expect(() => loadConfig({ SORTIE_MANAGER_NOMAD: join(dir, "absent.json") })).toThrow("ENOENT");
     writeFileSync(path, "{bad json");

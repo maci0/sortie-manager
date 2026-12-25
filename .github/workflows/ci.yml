@@ -1,9 +1,9 @@
 name: ci
 
 on:
-  # `push` scoped to the default branch (and any tag): an unscoped push
-  # also fires for every PR branch push, duplicating the pull_request run
-  # for the same commit, and tag pushes must still gate the release.
+  # Only the default branch and release tags: an unscoped push would also run for
+  # every push to a PR branch and duplicate the pull_request run for the same commit.
+  # Tag pushes must still gate the release.
   push:
     branches: [main]
     tags: ["v*"]
@@ -12,91 +12,80 @@ on:
 permissions:
   contents: read
 
-# Pin the same locale/timezone/timestamp base the Makefile and package.json
-# scripts pin locally, at workflow scope, so a runner image whose default
-# locale or clock differs cannot make the reproducibility suites flake on a
-# leg that never changed in tree. SOURCE_DATE_EPOCH 0 matches the
-# `${SOURCE_DATE_EPOCH:-0}` default both local entry points use.
+# The locale, time zone and timestamp base the Makefile and the package.json scripts
+# use, so the reproducibility suites do not depend on the runner image's defaults.
+# SOURCE_DATE_EPOCH 0 matches their `${SOURCE_DATE_EPOCH:-0}`.
 env:
   LC_ALL: C
   TZ: UTC
   SOURCE_DATE_EPOCH: "0"
 
-# One run per ref (PR head ref for PRs). Cancel superseded pushes, except a
-# tag push: a release tag is the version record `git describe --exact-match`
-# asserts against, so cancelling its run would silently drop the gate that
-# proves the tag. Branch and PR runs still cancel.
+# One run per ref (the PR head ref for PRs). A newer push cancels the older branch or PR
+# run, but never a tag's: a release tag is the version record that `git describe
+# --exact-match` asserts against, and only its own run proves it.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   check:
-    # Test both README server hosts. Pin ubuntu-24.04 and macos-26 (currently macos-latest
-    # arm64). Bump deliberately. Floating labels change OS majors without a commit
-    # (ubuntu-latest to the next LTS, macos-latest from 15 to 26 in 2026).
+    # Both hosts the README names for the server. The labels are pinned: ubuntu-latest and
+    # macos-latest change OS majors without a commit here (macos-latest from 15 to 26 in
+    # 2026; macos-26 is arm64). Bump them deliberately.
     strategy:
       fail-fast: false
       matrix:
-        # `os` is the runner label itself: the artifact name and the
-        # shellcheck platform pairing key on it, so a separate `runs-on`
-        # field would let a leg be named for one OS and run on another.
+        # `os` is the runner label itself. The artifact name and the shellcheck
+        # platform follow from it, so a leg cannot be named for one OS and run on another.
         os: [ubuntu-24.04, macos-26]
     runs-on: ${{ matrix.os }}
     # Fail stalled steps in minutes instead of the platform default of 6 hours.
     timeout-minutes: 15
     steps:
-      # Even with contents:read, keep the checkout token out of reach of later third-party
-      # code. Every step carries a name: step history keys on name, and an
-      # unnamed action step shows only as its action slug.
+      # `contents: read` still leaves a token in the checkout: keep it away from the
+      # third-party code that runs later. Every step has a name because the step history
+      # keys on it; an unnamed action step shows only its action slug.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
         with:
           persist-credentials: false
-          # Full history: the release tests walk `git log`/`git tag` (the
-          # changelog-touch rule, tag-to-heading rule). The default shallow
-          # fetch silently skips both in CI, so a src/web commit missing its
-          # CHANGELOG entry merged green.
+          # Full history: the changelog-touch and tag-to-heading tests walk `git log` and
+          # `git tag`, and on the default shallow fetch they only print SKIP and pass.
           fetch-depth: 0
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         timeout-minutes: 5
         with:
           bun-version-file: .bun-version
-      # `bun-version-file` alone leaves `latest`/`canary` in the file to
-      # float setup-bun to whatever upstream ships; refuse anything but
-      # the exact pin `make check-bun` enforces, before any install.
-      # `!cancelled()` (not the implicit `success()` placeholder): a failed
-      # checkout/setup must read as that failure here, not as this verify
-      # silently skipped, and a cancelled job must not spin it up again.
+      # setup-bun reads `.bun-version` as it stands, so `latest` or `canary` there would
+      # float. Refuse anything but the exact pin, as `make check-bun` does, before an install.
+      # `!cancelled()` replaces the implicit `success()`: after a failed checkout or setup
+      # this step fails too and is not skipped silently, and a cancelled job does not run it.
       - name: Verify pinned Bun version
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: |
           _t0=$(date +%s); test "$(bun --version)" = "$(cat .bun-version)" || { echo "setup-bun installed '$(bun --version)', expected pin '$(cat .bun-version)'; refusing to float the bun version" >&2; _rc=1; }; echo "gate-step: verify bun $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
       - name: Install shellcheck
-        # Fail closed on the matrix legs (Linux/macOS) and skip only an
-        # explicit Windows leg: a future non-Windows OS/arch pairing must
-        # fail here (unsupported-runner exit below), not silently skip the
-        # blocking shell lint and merge green on `make check`'s SKIP.
+        # Both matrix legs (Linux and macOS) must install it, and only an explicit Windows leg
+        # may skip. Any other new OS or architecture has to fail at the unsupported-runner exit
+        # below: a skipped install would turn the blocking shell lint into the SKIP of
+        # `make check` and merge green.
         if: ${{ runner.os != 'Windows' }}
         timeout-minutes: 5
-        # Pin shellcheck 0.10.0 tarballs by sha256 on both legs. Noble apt
-        # 0.10.0-2 disappears on pocket rotation and Homebrew floats, risking mismatched
-        # versions or failures without a commit. Bump version and both hashes together.
+        # The 0.10.0 tarballs are pinned by sha256 on both legs. A noble apt package disappears
+        # when its pocket rotates and Homebrew floats, so either could change the version or
+        # fail without a commit here. Bump the version and both hashes together.
         env:
-          # Case on runner.os/arch, fail closed on any other pairing. A
-          # chained `${{ a && b || c && d || '' }}` would hand an unknown
-          # Linux arch the x86_64 tarball (exec-format error at best, a
-          # wrong-arch binary at worst) and an unknown macOS arch the empty
-          # string. Unknown pairings must fail the fetch step, not fetch.
+          # Both the OS and the architecture are named, and any other pair gives an empty
+          # string, which the first check below refuses. Matching the OS alone would hand an
+          # unknown architecture a tarball that does not run there.
           SHELLCHECK_PLATFORM: ${{ runner.os == 'Linux' && runner.arch == 'X64' && 'linux.x86_64' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'darwin.aarch64' || '' }}
           SHELLCHECK_SHA256: ${{ runner.os == 'Linux' && runner.arch == 'X64' && '6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81' || '' }}
         run: |
-          # Timed like the gate steps below: the pinned-tarball fetch (curl
-          # retries included) is on the chain that ends last, and an EXIT
-          # trap prints its wall time on failure too, not only on success.
+          # Timed like the gate steps below. The EXIT trap prints the time on failure too,
+          # so a slow or retrying download shows in the log.
           _t0=$(date +%s)
           trap 'echo "gate-step: install shellcheck $(( $(date +%s) - _t0 ))s"' EXIT
           test -n "$SHELLCHECK_PLATFORM" && test -n "$SHELLCHECK_SHA256" || { echo "unsupported shellcheck runner: ${{ runner.os }}/${{ runner.arch }} (only Linux/X64 and macOS/ARM64 are pinned)" >&2; exit 1; }
@@ -104,29 +93,22 @@ jobs:
           curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 --retry-delay 5 --retry-all-errors "https://github.com/koalaman/shellcheck/releases/download/v0.10.0/$SHELLCHECK_TARBALL" -o "$RUNNER_TEMP/$SHELLCHECK_TARBALL"
           if command -v sha256sum >/dev/null 2>&1; then echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$SHELLCHECK_TARBALL" | sha256sum -c -; else echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$SHELLCHECK_TARBALL" | shasum -a 256 -c -; fi
           tar -xJf "$RUNNER_TEMP/$SHELLCHECK_TARBALL" -C "$RUNNER_TEMP"
-          # Install under RUNNER_TEMP, not the home dir: the build must not
-          # depend on or mutate home-directory state, and a stale pinned-name
-          # binary left in the home bin dir could shadow this one.
+          # Install under RUNNER_TEMP, not the home directory: the build must not depend on
+          # or change it, and an older binary of the same name there could shadow this one.
           mkdir -p "$RUNNER_TEMP/bin"
           install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$RUNNER_TEMP/bin/shellcheck"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          # GITHUB_PATH applies to later steps only, so this step's own
-          # version print must use the full path or it resolves whatever
-          # (unpinned, possibly absent) shellcheck the runner image ships.
+          # GITHUB_PATH applies to later steps only. Without the full path this line would
+          # print the version of whatever shellcheck the runner image ships, if any.
           "$RUNNER_TEMP/bin/shellcheck" --version
-      # Key Bun’s global install cache on the frozen lockfile and the pinned Bun
-      # version. Cold `bun install` downloads all tarballs. Each lockfile or Bun
-      # bump misses once and saves again. setup-bun already restored Bun. Scoped by
-      # OS *and* arch: two architectures under one OS (arm64 vs Intel macOS image)
-      # share the prefix otherwise and restore each other's native tarballs. The
-      # `.bun-version` hash matters because a Bun bump changes the on-disk cache
-      # layout while `bun.lock` may stay identical: without it the bump restores a
-      # cache written by the old Bun and `bun install` re-downloads or misreads it.
-      # No restore-keys fallback: the prefix restore it used on a lockfile-only
-      # change also matches on a `.bun-version` bump, restoring the old Bun's
-      # cache under the new Bun — the exact misread the hash exists to prevent.
-      # A lockfile-only bump re-downloads once instead; setup-bun's own cache
-      # still covers the Bun binary, not this install cache.
+      # Bun's install cache is keyed on the lockfile, the pinned Bun version and the Makefile,
+      # whose install recipe pins the registry: a change of any of them misses once, downloads
+      # all tarballs and saves again. The key names OS and architecture because two
+      # architectures of one OS would restore each other's native tarballs. `.bun-version`
+      # counts because a Bun bump changes the cache layout on disk while `bun.lock` can stay
+      # identical, and the new Bun would misread the old cache or download again.
+      # There is no fallback to a partly matching key for the same reason: it would match
+      # after a `.bun-version` bump too. The cache of setup-bun covers the Bun binary only.
       - name: Restore Bun install cache
         id: bun-cache-restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -134,12 +116,9 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version', 'Makefile') }}
-      # Name the Bun install-cache outcome in the gate-step vocabulary:
-      # the restore action's own hit/miss line scrolls away and shows no
-      # key, so a cache that silently never hits looked like a cache at
-      # work. The line records exact hit, partial restore or cold miss
-      # with its primary key; the Install step's gate-step time beside it
-      # shows what the miss cost.
+      # The restore action does not print its key, so a cache that never hits would look like
+      # one that works. This line names the outcome (exact hit, partial restore or cold miss)
+      # and the primary key; the time of the install step below shows what a miss cost.
       - name: Report Bun install cache outcome
         if: ${{ !cancelled() }}
         timeout-minutes: 5
@@ -150,36 +129,26 @@ jobs:
           elif [ -n "$_matched" ]; then _outcome="restored $_matched";
           else _outcome="cold miss"; fi
           echo "gate-step: bun install cache $_outcome key=${{ steps.bun-cache-restore.outputs.cache-primary-key }}"
-      # Use make so CI enforces the same check-bun/check-deps prerequisites as
-      # local `make verify` on a clean clone. Job timeout (15) bounds the whole
-      # leg; per-step timeouts name which step wedged instead of the job alone.
-      # Each timed step is named (step history keys on name) and prints its own
-      # wall time (`gate-step: <step> <seconds>s`) so a grown step shows in the
-      # log itself; `date +%s` only, no new tool.
+      # CI goes through make so that check-bun and check-deps run as they do for a local
+      # `make verify` on a clean clone. The job timeout (15) bounds the whole leg; the timeout
+      # of each step names the one that hung. Each step prints its own wall time
+      # (`gate-step: <step> <seconds>s`), so a grown step shows in the log.
       - name: Install dependencies
         id: install-deps
         timeout-minutes: 5
-        # Frozen-only: a package.json/bun.lock mismatch must fail this leg,
-        # not repair itself. `make install` has no unfrozen path and refuses
-        # any value of this variable but `1`. The exit code lands in an
-        # output so the cache save below can stay off a failed install (see
-        # there) instead of caching tarballs the frozen tree never named.
+        # Frozen only: a mismatch of package.json and bun.lock must fail this leg, not repair
+        # itself. `make install` has no unfrozen path and refuses any value of this variable
+        # but `1`. The exit code goes to an output that the cache save below reads.
         env:
           MAKE_INSTALL_FROZEN_ONLY: "1"
         run: |
           _t0=$(date +%s); make install || _rc=$?; echo "gate-step: install dependencies $(( $(date +%s) - _t0 ))s"; echo "exit-code=${_rc:-0}" >> "$GITHUB_OUTPUT"; exit ${_rc:-0}
-      # Save the install cache mid-job, not in the post-job step: the
-      # combined `actions/cache` post step carries `post-if: success()`, so
-      # a red gate (a lockfile bump failing `make check`, a flaky suite)
-      # discarded the freshly installed tarballs and every retry
-      # re-downloaded them. `actions/cache/save` runs after a successful
-      # install (`steps.install-deps.outputs.exit-code == '0'`), unless
-      # cancelled; a failed install leaves the cache blobs it fetched
-      # without a saved entry (they are re-fetched), because saving them
-      # under the frozen lockfile key would poison later exact hits with
-      # tarballs the committed lock never pinned. The `cache-hit` guard
-      # avoids re-saving an exact hit, and the primary key from restore
-      # pins the entry to the key the restore computed.
+      # The install cache is saved here, not in the post-job step of the combined
+      # `actions/cache`: that one runs only on success, so a red gate after a lockfile bump
+      # would discard the fresh tarballs and every retry would download them again.
+      # A failed install is not saved. It may have fetched tarballs the committed lock never
+      # pinned, and under the lockfile's key they would poison later exact hits. An exact hit
+      # is not saved again, and the primary key of the restore step names the entry.
       - name: Save Bun install cache
         if: ${{ !cancelled() && steps.install-deps.outputs.exit-code == '0' && steps.bun-cache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -187,9 +156,8 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: ${{ steps.bun-cache-restore.outputs.cache-primary-key }}
-      # Name a skipped cache save in the log (the save step's `if:` would
-      # otherwise vanish): an exact hit stores nothing new, a miss saves
-      # after install; the restore outcome line above already named the hit.
+      # A skipped save would leave no line in the log, so this step says whether an exact hit
+      # made it unnecessary.
       - name: Name the cache-save outcome
         if: ${{ !cancelled() && steps.install-deps.outputs.exit-code == '0' }}
         shell: bash
@@ -207,20 +175,13 @@ jobs:
         timeout-minutes: 5
         run: |
           _t0=$(date +%s); make validate || _rc=$?; echo "gate-step: make validate $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
-      # `make sbom` had no CI caller: a lockfile-parse or license-lookup break
-      # in scripts/sbom.ts merged green and surfaced only when an operator
-      # ran it by hand for an audit. Run it so the generator stays exercised
-      # on both legs; it needs no network and no new tool. Upload the
-      # untracked output as a per-leg artifact so the generated SBOM (and
-      # any license drift it shows) survives the job instead of being
-      # discarded with the runner. Both steps carry
-      # `if: ${{ !cancelled() }}`: after a failed gate the generator still
-      # runs and the upload still keeps the evidence, but a cancelled run
-      # resurrects neither. The pair must match — an implicit `success()`
-      # on the generator alone left it skipped after a red gate while the
-      # `!cancelled()` upload still ran and failed `if-no-files-found:
-      # error` on the absent file, masking the gate failure it was meant
-      # to document.
+      # CI runs the generator so that a lockfile-parse or license-lookup break in
+      # scripts/sbom.ts fails here and not at the next audit; it needs no network. The upload
+      # keeps the untracked SBOM, one per leg, after the runner is gone.
+      # Both steps carry `if: ${{ !cancelled() }}`, and they must match: they run after a
+      # failed gate and keep the evidence, but not in a cancelled run. With the implicit
+      # `success()` on the generator alone, the upload would fail on the absent file
+      # (`if-no-files-found: error`) and hide the gate's own failure.
       - name: SBOM (CycloneDX inventory from the frozen lockfile)
         if: ${{ !cancelled() }}
         timeout-minutes: 5
@@ -232,11 +193,9 @@ jobs:
         timeout-minutes: 5
         with:
           name: sbom-${{ matrix.os }}
-          # Re-running a failed job/leg re-uploads the same per-leg name in
-          # the same run; v4 artifacts are immutable, so without overwrite
-          # the evidence upload fails on exactly the re-run path used after
-          # a flaky red. The file is regenerated from the frozen lockfile
-          # each attempt, so replacing it cannot mix legs or attempts.
+          # A re-run of a failed job uploads the same name in the same run, and v4 artifacts
+          # are immutable: without this the upload fails on every re-run. Each attempt
+          # regenerates the file from the frozen lockfile, so legs and attempts cannot mix.
           overwrite: true
           path: sbom.cdx.json
           if-no-files-found: error

@@ -1,5 +1,6 @@
 import { defined } from "../defined.ts";
-// Linux, local shell CPU and wire bytes for two frames. Remove the idle sleeps in both modes.
+// CPU of the local shell and bytes on the wire for two frames, Linux only. Both modes run without
+// their idle sleeps.
 import assert from "node:assert/strict";
 import { collectOutput, GROUP_SPAWN } from "../src/spawn.ts";
 import { collectorScript } from "../src/stats.ts";

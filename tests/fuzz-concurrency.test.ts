@@ -1,11 +1,10 @@
 /**
- * Seeded stateful fuzzing for `bounded()` (`src/concurrency.ts`), the capped
- * fan-out behind launch copies, Nomad allocation reads and profile listings.
- * An independent model tracks scheduling: at most `parallel` workers run at
- * once, results land in index order, the first failure stops new work and
- * throws after running items settle, and a non-integer count/parallel is
- * refused before any work starts. Set FUZZ_SEED / FUZZ_ITERS to replay or
- * extend; failures print seed and iteration.
+ * Seeded fuzzing for `bounded()` (`src/concurrency.ts`), which runs launch
+ * copies, Nomad allocation reads and profile listings a few at a time. At most
+ * `parallel` workers run at once, results come in index order, the first
+ * failure is thrown after the running ones have ended, and a count or a limit
+ * that is no such number is refused before any work. Set FUZZ_SEED / FUZZ_ITERS
+ * to replay or extend. A failure prints seed and iteration.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -25,13 +24,13 @@ function validParallel(v: number): boolean {
   return Number.isSafeInteger(v) && v >= 1;
 }
 
-test("fuzz: bounded honours its cap, order and first-failure model over random batches", async () => {
+test("fuzz: bounded keeps its cap and the order, and throws the first failure", async () => {
   const rand = rng(SEED);
   for (let i = 0; i < ITERS; i++) {
     const where = `iter ${i} seed ${SEED}`;
     const count = pick(rand, COUNTS);
     const parallel = pick(rand, PARALLELS);
-    // Failures are injected at a random index with a random completion order.
+    // One random index fails, and the items end in random order.
     const failAt = rand() < 0.4 && validCount(count) && count > 0 ? Math.floor(rand() * count) : -1;
     const failDelay = 1 + Math.floor(rand() * 5);
     let inFlight = 0;
@@ -42,7 +41,7 @@ test("fuzz: bounded honours its cap, order and first-failure model over random b
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
       try {
-        // Vary completion order: later indexes can finish first.
+        // Later items can end first.
         await new Promise((r) => setTimeout(r, Math.floor(rand() * 4)));
         if (idx === failAt) {
           await new Promise((r) => setTimeout(r, failDelay));
@@ -76,9 +75,7 @@ test("fuzz: bounded honours its cap, order and first-failure model over random b
     expect(new Set(started).size, `${where} each index once`).toBe(started.length);
     if (failAt >= 0) {
       expect((error as Error)?.message, `${where} first failure throws`).toBe(`boom-${failAt}`);
-      // No new work after the failure settles: every started index is one the
-      // model admits (the failing index plus at most `parallel - 1` already
-      // running when it failed, plus indexes claimed in the same tick).
+      // How many others had started depends on the order in which they end.
       expect(started.includes(failAt), `${where} failing index ran`).toBe(true);
       expect(started.length, `${where} bounded starts`).toBeLessThanOrEqual(count);
     } else {

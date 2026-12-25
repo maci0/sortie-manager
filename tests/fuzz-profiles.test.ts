@@ -1,13 +1,14 @@
 /**
- * Seeded structure-aware fuzzing for the custom-profile boundary (`src/profiles.ts`).
+ * Seeded fuzzing for the custom profiles (`src/profiles.ts`).
  *
- * `PUT /api/profiles/:name` saves browser JSON as a script sortie executes remotely.
- * Rejection must write nothing, even temporary files or paths outside the profiles
- * directory. Accepted bytes must round-trip exactly through `listProfiles`.
- * `GET /api/profiles` reads the directory. Despite foreign files, subdirectories, symlinks,
- * oversized or non-UTF-8 scripts, `listProfiles` must promptly return only regular, in-cap
- * UTF-8 scripts with valid names. Set FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures
- * print the seed.
+ * `PUT /api/profiles/:name` saves text from the browser as a script that sortie runs on a
+ * machine. A refusal must write nothing, no temporary file and nothing outside the profiles
+ * folder, and accepted bytes must come back from `listProfiles` unchanged.
+ *
+ * `GET /api/profiles` reads that folder. Among foreign files, folders, links and scripts
+ * that are too large or not UTF-8, `listProfiles` must return only regular UTF-8 scripts
+ * within the cap and with valid names, and quickly. Set FUZZ_SEED / FUZZ_ITERS to replay or
+ * extend. A failure prints the seed.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -24,7 +25,7 @@ const MAX_SCRIPT_BYTES = 256 * 1024;
 const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
-/** Mirrors `pathOf`'s accept rule, so the harness names its own expectation instead of trusting the implementation's. */
+/** The rule for names in `pathOf`, written a second time. */
 function nameAccepted(name: string): boolean {
   return PROFILE_NAME_RE.test(name) && !RESERVED_RE.test(name);
 }
@@ -47,24 +48,27 @@ function fuzzScript(rand: () => number): unknown {
   let s = "";
   for (let i = 0, n = Math.floor(rand() * 4); i < n; i++) s += pick(rand, HOSTILE_SCRIPT_PARTS);
   if (rand() < 0.35) s = `#!/bin/sh\n${s}`;
-  if (rand() < 0.1) s += "x".repeat(MAX_SCRIPT_BYTES); // past the cap
+  if (rand() < 0.1) s += "x".repeat(MAX_SCRIPT_BYTES); // above the cap
   return s;
 }
 
-/** The accept rule `saveProfile` documents, restated: valid name, string script, in cap, `#!` head, no NUL/lone surrogate. */
+/**
+ * The rule for scripts in `saveProfile`, written a second time: a valid name, a string within the cap that starts with
+ * `#!`, no NUL and no lone surrogate.
+ */
 function scriptAccepted(v: unknown): v is string {
   return typeof v === "string" && Buffer.byteLength(v) <= MAX_SCRIPT_BYTES && v.startsWith("#!") && !v.includes("\u0000") && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(v);
 }
 
 const lfOf = (s: string): string => s.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
 
-test("fuzz: saveProfile writes only accepted names/scripts, inside the dir, byte-for-byte, and rejections write nothing", async () => {
+test("fuzz: saveProfile writes accepted scripts unchanged into the folder, and a refusal writes nothing", async () => {
   const rand = rng(SEED);
   let accepted = 0;
   for (let i = 0; i < ITERS; i++) {
     const parent = mkdtempSync(join(resolve(tmpdir()), "sortie-profiles-fuzz-"));
     const dir = join(parent, "profiles");
-    const name = rand() < 0.3 ? "good-name" : pick(rand, HOSTILE_NAMES); // enough accepted saves for the guard below, whatever the seed
+    const name = rand() < 0.3 ? "good-name" : pick(rand, HOSTILE_NAMES); // enough accepted saves for the last check, whatever the seed
     const script = fuzzScript(rand);
     const t0 = Date.now();
     let saved: Awaited<ReturnType<typeof saveProfile>> | null = null;
@@ -84,7 +88,7 @@ test("fuzz: saveProfile writes only accepted names/scripts, inside the dir, byte
       expect(saved.name, `${where} name`).toBe(name);
       expect(saved.path, `${where} path inside dir`).toBe(join(dir, name + EXT));
       expect(saved.script, `${where} returned script is the LF form`).toBe(lfOf(lf));
-      // Pair assertion across the write/read boundary: bytes on disk are exactly what was validated.
+      // The bytes on disk are the ones that were checked.
       expect(readFileSync(saved.path, "utf8"), `${where} on-disk bytes`).toBe(lfOf(lf));
       expect(readdirSync(dir), `${where} exactly one file, no tmp leftover`).toEqual([name + EXT]);
       const listed = await listProfiles(dir);
@@ -92,7 +96,7 @@ test("fuzz: saveProfile writes only accepted names/scripts, inside the dir, byte
     } else {
       if (saved !== null) throw new Error(`${where} expected reject, got accept`);
       expect(err, `${where} error type`).toBeInstanceOf(ProfileError);
-      // Nothing written: no profile, no tmp, nothing outside the dir either.
+      // No profile, no temporary file, and nothing outside the folder.
       expect(readdirSync(parent).filter((f) => f !== "profiles"), `${where} nothing outside the profiles dir`).toEqual([]);
       let entries: string[];
       try {
@@ -104,18 +108,18 @@ test("fuzz: saveProfile writes only accepted names/scripts, inside the dir, byte
     }
     rmSync(parent, { recursive: true, force: true });
   }
-  // Guard against a generator collapse that only ever produces refusals.
+  // The generator must reach accepted saves.
   expect(accepted, "accepted saves exercised").toBeGreaterThan(ITERS / 20);
 });
 
-test("fuzz: listProfiles returns only regular in-cap UTF-8 scripts from a hostile directory, promptly", async () => {
+test("fuzz: listProfiles returns only valid scripts from a folder with foreign files, and quickly", async () => {
   const rand = rng(SEED ^ 0x9f0f);
   for (let i = 0; i < ITERS; i++) {
     const parent = mkdtempSync(join(resolve(tmpdir()), "sortie-profiles-fuzz-list-"));
     const dir = join(parent, "profiles");
     const { mkdirSync } = await import("node:fs");
     mkdirSync(dir, { recursive: true });
-    // One good profile through the real path, plus hostile neighbours.
+    // One good profile, saved the usual way, among foreign files.
     const goodName = pick(rand, ["good", "demo-1", "a"] as const);
     const goodScript = "#!/bin/sh\necho good\n";
     await saveProfile(dir, goodName, goodScript);
@@ -123,8 +127,7 @@ test("fuzz: listProfiles returns only regular in-cap UTF-8 scripts from a hostil
     const folders = new Set<string>();
     const n = Math.floor(rand() * 5);
     for (let j = 0; j < n; j++) {
-      // Hostile neighbours never target the good profile's own name: overwriting it would be a
-      // legitimate later write, not a listing failure.
+      // No foreign file takes the good profile's name, which would replace it rightfully.
       const base = pick(rand, [...HOSTILE_NAMES.filter((b) => b !== goodName), "foreign", "notes", "UPPER", "x".repeat(41)] as const);
       const file = base + EXT;
       const kind = pick(rand, ["utf8", "latin1", "oversized", "subdir", "symlink-out", "symlink-broken", "empty", "crlf"] as const);
@@ -150,7 +153,7 @@ test("fuzz: listProfiles returns only regular in-cap UTF-8 scripts from a hostil
           writeFileSync(join(dir, file), "#!/bin/sh\necho foreign\n");
         }
       } catch {
-        // Colliding hostile name (e.g. the good profile itself): the listing invariants below still hold.
+        // The name is taken already. The checks below hold all the same.
       }
       void file;
     }
@@ -162,14 +165,15 @@ test("fuzz: listProfiles returns only regular in-cap UTF-8 scripts from a hostil
       expect(PROFILE_NAME_RE.test(p.name) && !RESERVED_RE.test(p.name), `${where} listed name ${JSON.stringify(p.name)}`).toBe(true);
       expect(p.path, `${where} listed path`).toBe(join(dir, p.name + EXT));
       expect(Buffer.byteLength(p.script), `${where} listed size in cap`).toBeLessThanOrEqual(MAX_SCRIPT_BYTES);
-      // Pair: what listProfiles returns is what is on disk for regular files it may list.
+      // Each listed script is what is on disk.
       expect(readFileSync(p.path, "utf8"), `${where} disk pair for ${p.name}`).toBe(p.script);
     }
-    // The profile saved through the real path always lists, with its script intact.
+    // The good profile is always listed, unchanged.
     const good = listed.find((p) => p.name === goodName);
     expect(good?.script, `${where} good profile survives hostile neighbours`).toBe(goodScript);
     expect(expected.get(goodName)).toBe(goodScript);
-    // deleteProfile refuses hostile names and a folder in a script's place, and accepts the good one idempotently; never throws non-ProfileError.
+    // deleteProfile refuses an invalid name and a folder in a script's place, accepts the good name twice, and throws
+    // nothing but a ProfileError.
     const victim = pick(rand, HOSTILE_NAMES);
     try {
       await deleteProfile(dir, victim);

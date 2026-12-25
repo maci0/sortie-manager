@@ -1,15 +1,14 @@
 /**
- * Seeded structure-aware fuzzing for the spawn output boundary
- * (`collectOutput`/`drainStderr`, `src/spawn.ts`): sortie/ssh stdout and
- * stderr are remote bytes, capped per stream and decoded as UTF-8. The
- * cap must cut the kept byte prefix identically no matter how the pipe
- * chunks the stream — a sequence split across chunks must drop whole at
- * the cap, never flush as manufactured U+FFFDs that depend on pipe
- * chunking the caller does not control. Below the cap the streaming
- * decode must agree with a one-shot decode. `drainStderr` must hold its
- * bounded tail, flush an EOF-truncated sequence and never show a credential
- * that its cut or a chunk boundary splits. Set FUZZ_SEED /
- * FUZZ_ITERS to replay or extend; failures print the iteration.
+ * Seeded fuzzing for `collectOutput` and `drainStderr` (`src/spawn.ts`), which
+ * read what sortie and ssh print: bytes from a machine, capped per stream and
+ * decoded as UTF-8.
+ *
+ * The kept text must not depend on how the pipe splits the stream: a sequence
+ * cut by the cap is dropped whole and leaves no U+FFFD. Below the cap, decoding
+ * in parts must equal decoding at once. `drainStderr` must keep a bounded tail,
+ * decode a sequence cut by the end of the stream, and never show a credential
+ * split by its cut or by a chunk. Set FUZZ_SEED / FUZZ_ITERS to replay or
+ * extend. A failure prints the iteration and the seed.
  */
 import { expect, test } from "bun:test";
 import { collectOutput, drainStderr, STDERR_KEEP } from "../src/spawn.ts";
@@ -39,7 +38,7 @@ function fakeProc(outChunks: Uint8Array[], errChunks: Uint8Array[]): FakeProc {
 	} as FakeProc;
 }
 
-/** Remote byte soup: valid text mixed with leads, continuations and truncations. */
+/** Valid text mixed with lead bytes, continuation bytes and cut sequences. */
 function fuzzBytes(rand: () => number): Uint8Array {
 	const units: number[][] = [
 		[0x61], [0x20], [0x0a], [0xc3, 0xa9], [0xe2, 0x82, 0xac], [0xf0, 0x9f, 0x98, 0x80],
@@ -63,7 +62,7 @@ function chunkings(bytes: Uint8Array, rand: () => number): { whole: Uint8Array[]
 	return { whole: [bytes], split: split.length ? split : [bytes] };
 }
 
-test("fuzz: collectOutput cap cut is chunking-invariant and drops cut sequences whole", async () => {
+test("fuzz: collectOutput keeps the same text however the stream is split, and drops a sequence cut by the cap", async () => {
 	const rand = rng(SEED);
 	const caps = [0, 1, 2, 3, 4, 5, 7, 10, 16, 100, 10_000] as const;
 	for (let i = 0; i < ITERS; i++) {
@@ -73,23 +72,23 @@ test("fuzz: collectOutput cap cut is chunking-invariant and drops cut sequences 
 		const { whole, split } = chunkings(bytes, rand);
 		const a = await collectOutput(fakeProc(whole, []), { maxBytes: cap, timeoutMs: 5_000 });
 		const b = await collectOutput(fakeProc(split, []), { maxBytes: cap, timeoutMs: 5_000 });
-		// Pair assertion across the pipe-chunking boundary: the same bytes and
-		// cap must yield the same kept text however the OS chunked the pipe.
 		expect(b.out, `${where} chunked === whole (cap ${cap}, bytes ${Buffer.from(bytes).toString("hex")})`).toBe(a.out);
 		expect(a.code, `${where} code`).toBe(0);
 		expect(a.timedOut, `${where} timedOut`).toBe(false);
 		expect(hasLoneSurrogate(a.out), `${where} wire-clean`).toBe(false);
-		// Independent model: keep the first `cap` bytes, drop a trailing
-		// incomplete UTF-8 sequence whole, decode the rest as UTF-8.
+		// The model: the first `cap` bytes, without an incomplete sequence at their
+		// end.
 		const kept = bytes.subarray(0, Math.min(cap, bytes.length));
-		// Reaching the cap exactly (kept === cap) is a cut too: the kept prefix is
-		// judged as a prefix, its trailing incomplete sequence dropped whole.
+		// Output of exactly `cap` bytes counts as cut too.
 		const model = decodeKeptPrefix(kept, kept.byteLength >= cap && bytes.byteLength >= cap);
 		expect(a.out, `${where} model (cap ${cap}, bytes ${Buffer.from(bytes).toString("hex")})`).toBe(model);
 	}
 });
 
-/** Decode `kept` as the contract states: at the cap a trailing lead byte plus its partial continuations (an incomplete sequence by lead-byte length, valid range or not) drops whole; below it a genuinely truncated tail flushes as U+FFFD. Invalid bytes elsewhere decode to U+FFFD as before. */
+/**
+ * Decodes `kept` as collectOutput must. At the cap an incomplete sequence at the end, judged by the length its lead
+ * byte announces, is dropped whole; below the cap it gives U+FFFD. Invalid bytes elsewhere give U+FFFD in both cases.
+ */
 function decodeKeptPrefix(kept: Uint8Array, atCap: boolean): string {
 	if (!atCap) return new TextDecoder("utf-8").decode(kept);
 	const end = kept.byteLength;
@@ -102,7 +101,7 @@ function decodeKeptPrefix(kept: Uint8Array, atCap: boolean): string {
 	return new TextDecoder("utf-8").decode(end - i >= need ? kept : kept.subarray(0, i));
 }
 
-test("fuzz: collectOutput below the cap agrees with a one-shot decode, chunked or not", async () => {
+test("fuzz: collectOutput below the cap decodes like one call of TextDecoder", async () => {
 	const rand = rng(SEED ^ 0x51a1);
 	for (let i = 0; i < ITERS; i++) {
 		const where = `iter ${i} seed ${SEED}`;
@@ -115,7 +114,7 @@ test("fuzz: collectOutput below the cap agrees with a one-shot decode, chunked o
 	}
 });
 
-test("fuzz: drainStderr keeps a bounded tail and flushes an EOF-truncated sequence", async () => {
+test("fuzz: drainStderr keeps short output whole and decodes a sequence cut by the end of the stream", async () => {
 	const rand = rng(SEED ^ 0xd12a);
 	for (let i = 0; i < ITERS; i++) {
 		const where = `iter ${i} seed ${SEED}`;
@@ -129,7 +128,7 @@ test("fuzz: drainStderr keeps a bounded tail and flushes an EOF-truncated sequen
 		});
 		let errors = 0;
 		const drained = drainStderr(stream, () => true, () => { errors++; });
-		// Poll briefly: the drain is async; the tail model is the settled state.
+		// The drain is asynchronous, so poll until it has settled.
 		const want = tailModel(bytes, STDERR_KEEP);
 		for (let n = 0; n < 200; n++) {
 			await new Promise((r) => setTimeout(r, 1));
@@ -182,11 +181,10 @@ test("fuzz: drainStderr never shows a credential its cut or a chunk boundary spl
 
 function tailModel(bytes: Uint8Array, keep: number): string {
 	const full = redact(new TextDecoder("utf-8").decode(bytes));
-	// drainStderr shows at most STDERR_KEEP UTF-16 units of the redacted text via
-	// tailChars; model the same grapheme-safe tail by the tailChars contract.
+	// drainStderr shows the last STDERR_KEEP UTF-16 units of the redacted text.
 	let units = full;
 	if (units.length > keep) {
-		// Mirror tailChars: last `keep` units, backing off a split surrogate pair.
+		// Not reached here: fuzzBytes gives less than `keep`. The cut must not split a surrogate pair.
 		let start = units.length - keep;
 		const c = units.charCodeAt(start);
 		if (c >= 0xdc00 && c <= 0xdfff) start++;

@@ -1,12 +1,11 @@
 #!/usr/bin/env bun
 /**
- * Compile `sortie-manager` into a single native AOT executable using Bun 1.5
+ * Compiles `sortie-manager` into one native AOT executable with Bun 1.5
  * (`Bun.build` with `compile: { aot: true, trim, disallowCodeGenerationFromStrings: "strict" }`).
  *
- * Prebuilds the browser bundle (`buildPage()`), fonts, `xterm.css` and allowed
- * `@novnc/novnc` modules into one zstd-19 embedded pack so the resulting binary
- * runs standalone anywhere without `web/`, `node_modules/` or `package.json`,
- * and Bun's AOT trimmer strips the bundler/transpiler/JIT/CLI out of the binary.
+ * The browser bundle (`buildPage()`), the fonts, `xterm.css` and the allowed `@novnc/novnc`
+ * modules go into one embedded zstd-19 pack, so the binary runs without `web/`, `node_modules/`
+ * or `package.json`. Bun's AOT trimmer removes the bundler, transpiler, JIT and CLI from it.
  */
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -75,10 +74,8 @@ if (typeof pkg.version !== "string" || !pkg.version) {
 }
 const version = pkg.version;
 
-// 1. Prebuild the browser bundle once at compile time.
 const page = await buildPage();
 
-// 2. Collect all pinned checked-in fonts, xterm.css, and allowed noVNC modules.
 const fonts = new Map<string, Uint8Array>(page.fonts);
 const fontsDir = join(root, "web", "fonts");
 for (const file of readdirSync(fontsDir).filter((f) => f.endsWith(".woff2")).sort(codepoint)) {

@@ -17,7 +17,8 @@ const cfg = { port: 0, sortie: fake, intervalS: 2, profilesDir: join(import.meta
 const schemaDoc = await sortieJSON(cfg, ["schema"]);
 if (!schemaDoc.ok) throw new Error(schemaDoc.message);
 const token = "test-token";
-// Port 0 picks a free port; the Host/Origin allow-list is built from cfg.port, so rebind it.
+// Port 0 picks a free port. The Host and Origin allowlist is built from cfg.port, so the server
+// starts again on that port.
 const probe = startServer(cfg, parseSchema(schemaDoc.data), token);
 const port = probe.port;
 if (port === undefined) throw new Error("test server has no port");
@@ -29,17 +30,17 @@ afterAll(() => server.stop(true));
 const base = `http://127.0.0.1:${port}`;
 const authed = { cookie: `sortie_manager=${token}` };
 const FONT_BYTES = readFileSync(join(import.meta.dir, "..", "web", "fonts", "b612-latin-400-normal.woff2")).byteLength;
-// This server's own registry: other test files' scrapes must not inflate the exact counts asserted below.
+// A registry of its own, so that other test files do not change the counts below.
 beforeEach(() => serverRegistry.reset());
 
-// Poll until `pid` is reaped (kill(pid, 0) throws).
+// Waits until `pid` is gone (kill(pid, 0) throws).
 const expectReaped = (pid: number): Promise<void> =>
   until(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
 
-test("a dependency failure line carries the response request id, so the 502 pivots to its cause", async () => {
+test("the log line of a failed dependency carries the request id of the 502", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
-    // release runs the failing rm: the sortie-command line must carry this request id.
+    // The release runs the fake's failing rm.
     const res = await fetch(`${base}/api/sessions/20261211-122115/release`, {
       method: "POST",
       headers: { ...authed, origin: base, "x-request-id": "rid-release-1" },
@@ -48,7 +49,7 @@ test("a dependency failure line carries the response request id, so the 502 pivo
     expect(res.status).toBe(502);
     expect(res.headers.get("x-request-id")).toBe("rid-release-1");
     await res.text();
-    // A down machine journal + scrape: both ssh failure lines carry this request id.
+    // A machine that is down: the journal and the scrape both fail.
     const g = await fetch(`${base}/api/gauntlet?ids=20261211-130000`, { headers: { ...authed, "x-request-id": "rid-gauntlet-1" } });
     expect(g.headers.get("x-request-id")).toBe("rid-gauntlet-1");
     await g.text();
@@ -59,13 +60,11 @@ test("a dependency failure line carries the response request id, so the 502 pivo
   const sortieLine = objs.find((o) => o.msg === "sortie command failed");
   expect(sortieLine?.rid).toBe("rid-release-1");
   const sshLines = objs.filter((o) => o.msg === "ssh probe failed");
-  // A down machine (20261211-130000) journal + scrape fan out over ssh: both probes
-  // fail and both must carry this request's rid. Pinning the count (not >0) catches
-  // a fan-out that silently drops a probe or logs a success-path line in its place.
+  // Exactly two: with fewer, a probe was dropped without a word.
   expect(sshLines).toHaveLength(2);
   expect(sshLines.map((o) => o.id)).toEqual(["20261211-130000", "20261211-130000"]);
   for (const o of sshLines) expect(o.rid).toBe("rid-gauntlet-1");
-  // And the finished local calls landed on this server registry counters.
+  // The finished calls are counted in this server's registry.
   const self: string[] = [];
   serverRegistry.renderInto(self);
   const text = self.join("\n");
@@ -93,12 +92,12 @@ test("a refused login leaves one warn line naming the request id and the refusal
   expect(objs[0]?.rid).toBe("rid-login-1");
   expect(objs[0]?.level).toBe("warn");
   expect(objs[0]?.reason).toBe("bad token");
-  // The presented credential never reaches the log.
+  // The log must not hold the refused token.
   expect(seen.join("")).not.toContain("guess-the-token");
 });
 
-test("a cached ls failure re-logs under the asking request rid, a fresh one only once", async () => {
-  const falseBin = Bun.which("false"); // /usr/bin/false on macOS, no /bin/false
+test("a cached ls failure is logged again under the rid of the request that asks", async () => {
+  const falseBin = Bun.which("false"); // in /usr/bin on macOS, which has no /bin/false
   if (falseBin === null) throw new Error("test prerequisite missing from PATH: false");
   const probe = startServer({ ...cfg, port: 0, sortie: falseBin }, parseSchema(schemaDoc.data), token);
   const p3 = probe.port;
@@ -127,9 +126,8 @@ test("a cached ls failure re-logs under the asking request rid, a fresh one only
     expect(firstFails[0]?.cached).not.toBe(true);
     expect(secondFails).toHaveLength(1);
     expect(secondFails[0]?.cached).toBe(true);
-    // false exits 1 with no error line: parseSortieError defaults kind "error".
-    // Pinning it (not truthy) keeps a kind regression — e.g. replay logging `undefined`
-    // or the spawn kind — from passing as a successful pivot to the cause.
+    // `false` prints no error line, so parseSortieError gives kind "error". A replay
+    // that logs `undefined` or "spawn" would hide the cause.
     expect(secondFails[0]?.kind).toBe("error");
     expect(secondFails[0]?.exitCode).toBe(1);
   } finally {
@@ -156,7 +154,7 @@ test("login outcomes are counted on /metrics and a success logs at info", async 
   expect(text).toContain("sortie_manager_logins_total{outcome=\"refused\"}");
   expect(text).toContain("sortie_manager_page_failures_total{label=\"login_refused\"}");
 });
-test("refusals outside /api (bad Host/Origin on /login and /metrics, ?t= query token) log with rid+route+reason and never the token value", async () => {
+test("refusals outside /api (bad Host/Origin on /login and /metrics, ?t= query token) log the rid, route and reason and not the token", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const cases: [string, RequestInit][] = [
@@ -182,16 +180,16 @@ test("refusals outside /api (bad Host/Origin on /login and /metrics, ?t= query t
   expect(seen.join("")).not.toContain(token);
 });
 test("login sets an HttpOnly SameSite=Strict cookie only for the right token", async () => {
-  // A query token is refused even when correct: it would land in logs, history and Referer.
+  // In a query even the right token is refused: it would stand in logs, history and Referer.
   expect((await fetch(`${base}/login?t=wrong`, { redirect: "manual" })).status).toBe(401);
   const q = await fetch(`${base}/login?t=${token}`, { redirect: "manual" });
   expect(q.status).toBe(401);
   expect(q.headers.get("set-cookie")).toBeNull();
 });
 
-// Refused sign-ins are throttled in a sliding window: past the cap even the right token gets the
-// same 401 (a guesser learns nothing, not even that the throttle tripped). Needs its own server
-// instance so the burst cannot throttle the shared suite's logins.
+// Past the cap of the sliding window the right token gets the same 401, so a guesser does not
+// even learn that the throttle tripped. A server of its own keeps the burst away from the other
+// sign-ins of this file.
 test("a burst of refused logins throttles further sign-ins, right token included", async () => {
   const probe2 = startServer({ ...cfg, port: 0 }, parseSchema(schemaDoc.data), token);
   const p2 = probe2.port;
@@ -220,9 +218,8 @@ test("a burst of refused logins throttles further sign-ins, right token included
 });
 
 test("a concurrent login burst cannot slip past the throttle between its check and its record", async () => {
-  // The throttle check and the failure record must be one synchronous step: if any handler can
-  // suspend (reading its body) between reading "below cap" and recording its failure, a burst of
-  // concurrent guesses all read below-cap and each is evaluated.
+  // The check and the record must be one synchronous step. If a handler can wait (for its body)
+  // in between, every guess of a burst reads "below the cap" and is evaluated.
   const probeR = startServer({ ...cfg, port: 0 }, parseSchema(schemaDoc.data), token);
   const pR = probeR.port;
   if (pR === undefined) throw new Error("login race test server has no port");
@@ -237,12 +234,12 @@ test("a concurrent login burst cannot slip past the throttle between its check a
         start(c) {
           c.enqueue(new TextEncoder().encode(body.slice(0, 5)));
           setTimeout(() => {
-            if (cancelled) return; // the throttled refusal cancels the upload stream
+            if (cancelled) return; // the refusal cancels the upload
             try {
               c.enqueue(new TextEncoder().encode(body.slice(5)));
               c.close();
             } catch {
-              // Already closed by the refusal's cancel: nothing left to send.
+              // The refusal has already closed it.
             }
           }, ms);
         },
@@ -271,50 +268,47 @@ test("a concurrent login burst cannot slip past the throttle between its check a
   }
 });
 
-test("fragment login: the bare page posts the fragment token; only that exchange sets the cookie", async () => {
+test("the login page posts the token of its fragment, and only that sets the cookie", async () => {
   const page = await fetch(`${base}/login`);
   expect(page.status).toBe(200);
   const html = await page.text();
-  // The credential arrives in the fragment and is posted back same-origin; no query token is printed anywhere.
+  // The token comes in the fragment and is posted back to the same origin. The page prints none.
   expect(html).toContain("location.hash");
   expect(html).toContain('"/login"');
-  // A wedged login POST fails as a network error naming the retry, not "Signing
-  // in…" forever; a refusal keeps the expired-link text, and a failed fragment
-  // strip is named instead of leaving the token in the address bar silently.
+  // A login POST that hangs ends as a network error that says to try again, not
+  // as "Signing in…" for ever. If the token cannot be removed from the address
+  // bar, the page says so.
   expect(html).toContain("AbortController");
   expect(html).toContain("Could not reach sortie-manager to sign in");
   expect(html).toContain("Could not clear the sign-in token from the address bar");
-  // The sign-in page carries the app's tokens, not the browser defaults.
+  // The colors and the font of the app.
   expect(html).toContain("#0b0e16");
   expect(html).toContain('"B612"');
   expect(html).not.toContain(token);
   expect(page.headers.get("referrer-policy")).toBe("no-referrer");
   expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
-  // The login page's relaxed policy still bounds where its inline script may talk and what it
-  // may embed: `default-src 'none'` alone would fall back for `connect-src`/`object-src`.
+  // The page runs an inline script, so the policy also limits where it may connect and what
+  // it may embed.
   expect(page.headers.get("content-security-policy")).toContain("connect-src 'self'");
   expect(page.headers.get("content-security-policy")).toContain("object-src 'none'");
-  // The tab icon is an inline data: image, which `default-src 'none'` would refuse.
+  // The icon is a data: image, which `default-src 'none'` would refuse.
   expect(html).toContain('<link rel="icon" href="data:image/svg+xml,');
   expect(page.headers.get("content-security-policy")).toContain("img-src data:;");
   expect(page.headers.get("permissions-policy")).toContain("camera=()");
-  // The fixed page is content-negotiated (Bun's fetch sends no Accept-Encoding by default,
-  // so the leg above is identity): an explicit br offer encodes it, the body
-  // round-trips to the bare page's HTML, and Vary rides on both.
+  // Bun's fetch sends no Accept-Encoding by default, so the page above was plain. With br
+  // offered it is encoded, and Vary is on both.
   const offered = await fetch(`${base}/login`, { headers: { "accept-encoding": "br, zstd, gzip" } });
   expect(offered.status).toBe(200);
   expect(offered.headers.get("content-encoding")).toBe("br");
   expect(offered.headers.get("vary")).toBe("Accept-Encoding");
   expect(offered.headers.get("cache-control")).toBe("no-store");
-  // Bun's fetch transparently decodes the br body, so the text round-trip proves the
-  // encoding was valid; the wire size is pinned by the direct negotiateJson
-  // sizing in tests/assets.test.ts and the curl wire checks in tests/release.test.ts.
+  // fetch decodes the body, so equal text shows that the encoding was valid.
   expect(await offered.text()).toBe(html);
   const identity = await fetch(`${base}/login`, { headers: { "accept-encoding": "identity" } });
   expect(identity.headers.get("content-encoding")).toBeNull();
   expect(identity.headers.get("vary")).toBe("Accept-Encoding");
   expect(await identity.text()).toBe(html);
-  // Wrong token, missing token, and cross-origin posts all refuse; the cookie is never set.
+  // A wrong token, no token and a foreign origin are refused, without a cookie.
   const post = (body: unknown, origin?: string) =>
     fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
   expect((await post({ t: "wrong" }, base)).status).toBe(401);
@@ -330,7 +324,7 @@ test("fragment login: the bare page posts the fragment token; only that exchange
 test("signing in to a second server on this host keeps the browser signed in to the first", async () => {
   const second = startServer(cfg, parseSchema(schemaDoc.data), "second-token");
   try {
-    // A browser's jar holds one value per name for a host, whatever the port, and sends all of them to every port.
+    // A browser has one cookie of a name per host, whatever the port, and sends them all to every port.
     const jar = new Map<string, string>();
     const cookie = () => [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
     const servers = [[base, token], [`http://127.0.0.1:${second.port}`, "second-token"]] as const;
@@ -340,7 +334,7 @@ test("signing in to a second server on this host keeps the browser signed in to 
       jar.set(name, value);
     }
     for (const [at] of servers) expect((await fetch(`${at}/api/meta`, { headers: { cookie: cookie() } })).status).toBe(200);
-    // The other server's cookie opens nothing, under either name.
+    // The cookie of the other server opens nothing, under either name.
     for (const name of ["sortie_manager", `sortie_manager_${port}`]) expect((await fetch(`${base}/api/meta`, { headers: { cookie: `${name}=second-token` } })).status).toBe(401);
   } finally {
     await second.stop(true);
@@ -348,28 +342,27 @@ test("signing in to a second server on this host keeps the browser signed in to 
 });
 
 test("a malformed login body is a refused sign-in, not a 500", async () => {
-  // body() throws LaunchError on oversized/non-JSON input; the login POST must
-  // answer the same 401 as a wrong token instead of throwing out of fetch().
+  // body() throws a LaunchError on input that is too large or no JSON. The
+  // answer must be the 401 of a wrong token.
   const bad = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { origin: base, "content-type": "application/json" }, body: "not json" });
   expect(bad.status).toBe(401);
-  // Over the 512 KiB serve cap Bun refuses before the handler (413): still a
-  // refused sign-in, never a 500, and an oversized body can never carry a valid
-  // token, so no throttle slot is claimed for it.
+  // Above the 512 KiB cap Bun answers 413 before the handler. Such a body
+  // cannot carry a valid token, so it does not count for the throttle.
   const big = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { origin: base, "content-type": "application/json" }, body: "x".repeat(600_000) });
   expect(big.status).toBe(413);
 });
 
-test("a same-name cookie planted before login does not shadow the login cookie", async () => {
-  // Another loopback app can plant a `sortie_manager=junk` cookie (cookies are not port-scoped);
-  // browsers send equal-path cookies in creation order, so the plant precedes ours. cookieOf
-  // takes the last value (the login set), and a wrong last value still fails closed.
+test("a cookie of the same name set before the login does not hide the login cookie", async () => {
+  // Cookies are not bound to a port, so another app on loopback can set `sortie_manager=junk`.
+  // Browsers send cookies of one path in the order they were set, and cookieOf takes the last
+  // one, which is the login's. A wrong last value is refused.
   expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=junk; sortie_manager=${token}` } })).status).toBe(200);
   expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=${token}; sortie_manager=junk` } })).status).toBe(401);
 });
 
 test("a port-0 server admits the Host bearing its bound port", async () => {
-  // The Host/Origin allow-list is built from cfg.port; with port 0 it must be re-scoped to the
-  // bound ephemeral port, or every real request to it 421s.
+  // The allowlist is built from cfg.port. With port 0 it must take the port that was bound, or
+  // every request gets a 421.
   const eph = startServer(cfg, parseSchema(schemaDoc.data), token);
   try {
     const p = eph.port;
@@ -384,11 +377,9 @@ test("a port-0 server admits the Host bearing its bound port", async () => {
   }
 });
 
-test("a case-variant loopback Host and Origin pass the allowlist; every other variant still refuses", async () => {
-  // Host names and origin hosts are ASCII case-insensitive (RFC 9110 §4.2): a client that
-  // preserves typed case (`LOCALHOST:<port>`) names the same authority a browser lowercases,
-  // so `hostAllowed`/`originAllowed` fold case before the allowlist compare. Fold is the only
-  // relaxation: a trailing dot, a foreign host or a foreign origin still refuse (421/403).
+test("a loopback Host and Origin pass the allowlist in any case of letters, and nothing else does", async () => {
+  // Host names ignore case (RFC 9110 §4.2), and a client may send `LOCALHOST:<port>` as
+  // typed. A trailing dot, a foreign host and a foreign origin are refused (421, 403).
   expect((await fetch(`${base}/api/meta`, { headers: { ...authed, host: `LOCALHOST:${port}` } })).status).toBe(200);
   expect((await fetch(`${base}/api/meta`, { headers: { ...authed, host: `LocalHost:${port}` } })).status).toBe(200);
   expect((await fetch(`${base}/api/meta`, { headers: { ...authed, host: `localhost.:${port}` } })).status).toBe(421);
@@ -403,8 +394,9 @@ test("the API refuses a missing cookie, a foreign Host and a cross-origin write"
   expect(cross.status).toBe(403);
 });
 
-test("a malformed Host gets a header-carrying 421, not Bun's stack-trace page", async () => {
-  // Raw socket: fetch will not send a Host Bun parses as a bare-path target, which is the input that used to throw at `new URL(req.url)`.
+test("a malformed Host gets a 421 with the security headers", async () => {
+  // Through a raw socket, because fetch does not send a Host that Bun reads as a bare path. `new URL(req.url)` threw on
+  // it, and Bun answered with its stack-trace page.
   const { connect } = await import("node:net");
   const raw = await new Promise<string>((resolve) => {
     const s = connect(port, "127.0.0.1", () => s.write(`GET /api/meta HTTP/1.1\r\nHost: 127.0.0.1:${port}@evil\r\nCookie: sortie_manager=${token}\r\nConnection: close\r\n\r\n`));
@@ -417,10 +409,9 @@ test("a malformed Host gets a header-carrying 421, not Bun's stack-trace page", 
   expect(raw).toContain("421");
   expect(raw.toLowerCase()).toContain("content-security-policy");
   expect(raw).not.toContain("DevErrorPage");
-  // Accounted like every /api reply: the rid echoes and the 421 counts under route="other".
-  // Pin the minted rid itself, not mere presence: a broken mint echoing the
-  // malformed Host (or any unbounded bytes) into the header must fail here.
-  expect(raw.match(/x-request-id: [A-Za-z0-9._-]{1,64}\r\n/)?.[0], "421 rid is a bounded request id").toMatch(/^x-request-id: [A-Za-z0-9._-]{1,64}\r\n$/);
+  // The reply has a request id, and the 421 counts under route="other". The id must be a
+  // new one: echoing the malformed Host would put any bytes into the header.
+  expect(raw.match(/x-request-id: [A-Za-z0-9._-]{1,64}\r\n/)?.[0], "the 421 carries a bounded request id").toMatch(/^x-request-id: [A-Za-z0-9._-]{1,64}\r\n$/);
   const metrics = await (await fetch(`${base}/metrics`)).text();
   expect(metrics).toContain(`sortie_manager_http_requests_total{route="other",status="4xx"} `);
 });
@@ -428,17 +419,17 @@ test("a malformed Host gets a header-carrying 421, not Bun's stack-trace page", 
 test("sessions pass sortie's JSON through; meta comes from sortie schema", async () => {
   const r = await fetch(`${base}/api/sessions`, { headers: authed });
   expect(r.status).toBe(200);
-  // A GET that negotiated no encoding (identity) still carries Vary, so a
-  // shared cache keys the fleet answer per encoding either way.
+  // Vary is on the plain answer too, so that a shared cache keeps one answer
+  // per encoding.
   expect(r.headers.get("vary")).toBe("Accept-Encoding");
   const sessionsBody = (await r.json()) as { items: { id: string }[] };
   expect(sessionsBody.items[0]?.id).toBe("20261211-122115");
-  // `deploy_key` ships in fake-sortie's ls but no web/ reader names it (Item has no such field): the polled wire payload drops it per machine.
+  // fake-sortie's ls has `deploy_key`, which no reader in web/ knows, so the server drops it.
   expect(sessionsBody.items[0]).not.toHaveProperty("deploy_key");
   const meta = (await (await fetch(`${base}/api/meta`, { headers: authed })).json()) as { version: string; launch: string; profiles: string[] };
   expect(meta.version).toBe("9.9.9");
   expect(meta.profiles).toEqual(["gauntlet", "shell"]);
-  // The absolute profiles dir is a local install fact the page never reads: it stays out of meta.
+  // The page does not need the profiles folder's path, so meta leaves it out.
   expect(meta).not.toHaveProperty("profilesDir");
 });
 
@@ -462,38 +453,36 @@ test("custom profiles round-trip and refuse a script without #!", async () => {
   expect((await fetch(`${base}/api/profiles/demo`, { method: "DELETE", headers: { ...authed, origin: base } })).status).toBe(200);
   const putAux = () => fetch(`${base}/api/profiles/aux`, { method: "PUT", headers: { ...authed, origin: base }, body: JSON.stringify({ script: "#!/bin/sh\n" }) });
   expect((await fetch(`${base}/api/profiles/..%2Fx`, { method: "PUT", headers: { ...authed, origin: base }, body: '{"script":"#!"}' })).status).toBe(400);
-  expect((await putAux()).status).toBe(400); // Windows reserved device name, with .sh extension included
+  expect((await putAux()).status).toBe(400); // a reserved device name of Windows, with .sh too
 
 });
 
-test("session/profile path segments percent-decode once before validation; verbs never decode", async () => {
-  // The page percent-encodes the id (encodeURIComponent); url.pathname stays encoded, so
-  // without the server-side decode an id outside [A-Za-z0-9._-] (caf%C3%A9) compared encoded
-  // against the decoded fleet id and every action 400ed. Decode-once + gate: %2F becomes "/"
-  // inside the segment and still fails SESSION_ID, %252F decodes once to a literal %2F and
-  // fails too, and a malformed escape keeps the raw segment and fails the same gate.
+test("ids and profile names in a path are percent-decoded once before validation, verbs never", async () => {
+  // The page encodes the id, and url.pathname keeps it encoded: undecoded, an id like
+  // caf%C3%A9 matched no machine and every action answered 400. Decoded once, %2F becomes
+  // "/" and %252F becomes "%2F"; both fail SESSION_ID, and so does a malformed escape, which
+  // stays as it is.
   for (const raw of ["a%2Fb", "%252F", "%zz", "caf%C3%A9", "a%20b"]) {
     const res = await fetch(`${base}/api/sessions/${raw}/release`, { method: "POST", headers: { ...authed, origin: base }, body: "{}" });
     expect(res.status, raw).toBe(400);
     await res.text();
   }
-  // An encoded valid id decodes to the same id and reaches the handler (502 from the fake
-  // sortie's failing rm, never the 400 gate).
+  // An encoded valid id reaches the handler: 502 from the fake's failing rm, not a 400.
   const ok = await fetch(`${base}/api/sessions/20261211%2D122115/release`, { method: "POST", headers: { ...authed, origin: base }, body: "{}" });
   expect(ok.status).toBe(502);
   await ok.text();
-  // Route verbs stay raw: an encoded verb spelling never matches its handler.
+  // An encoded verb matches no handler.
   const verb = await fetch(`${base}/api/sessions/20261211-122115/%72elease`, { method: "POST", headers: { ...authed, origin: base }, body: "{}" });
   expect(verb.status).toBe(404);
   await verb.text();
-  // The profile segment decodes the same way: ..%2Fx decodes to ../x and still 400s.
+  // ..%2Fx is ../x once decoded, and is refused with 400.
   const prof = await fetch(`${base}/api/profiles/..%2Fx`, { method: "PUT", headers: { ...authed, origin: base }, body: '{"script":"#!"}' });
   expect(prof.status).toBe(400);
   await prof.text();
 });
 
 test("a terminal websocket needs a known kind and a valid id", async () => {
-  // Without upgrade headers, so the refusal is the answer; a valid terminal would say "websocket upgrade failed".
+  // Without upgrade headers the refusal is the answer. A valid terminal would say "websocket upgrade failed".
   const why = async (query: string) => {
     const res = await fetch(`${base}/ws/term?${query}`, { headers: { ...authed, origin: base } });
     return [res.status, ((await res.json()) as { error: { message: string } }).error.message];
@@ -507,10 +496,10 @@ test("a terminal websocket needs a known kind and a valid id", async () => {
   expect(await why("kind=shell&id=20261211-122115")).toEqual([400, "websocket upgrade failed"]);
 });
 
-test("a non-object terminal frame is logged redacted, never verbatim", async () => {
+test("a terminal frame that is no object is logged redacted", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const secret = "Bearer TOPSECRETVALUE99";
-  // A shell that stays open: the fake's exits at once, and its socket with it, before a late frame lands.
+  // A shell that stays open. The fake's exits at once and takes the socket with it.
   const wrapper = join(import.meta.dir, "..", ".scratch", "test-open-shell");
   writeFileSync(wrapper, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
   const probeShell = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
@@ -531,10 +520,8 @@ test("a non-object terminal frame is logged redacted, never verbatim", async () 
     srv.stopAll();
     rmSync(wrapper, { force: true });
   }
-  // Pin the whole line shape, not only non-containment: a frame logged
-  // verbatim (secret intact) or under a different msg both fail here, while
-  // the old toBeDefined + not.toContain let a differently-worded or
-  // differently-shaped log line pass so long as the secret was absent.
+  // The whole line is compared: without the secret, but with other words or
+  // fields, it is wrong too.
   const frameRow = JSON.parse(defined(seen.find((l) => l.includes("terminal input frame is not an object")))) as Record<string, unknown>;
   expect(frameRow.msg).toBe("terminal input frame is not an object, dropped");
   expect(frameRow.id).toBe("20261211-122115");
@@ -551,7 +538,7 @@ test("gauntlet totals cover the machines that answered and name the ones that di
   expect(body.machines[ok]?.tokens).toBe(1200);
   expect(body.machines[down]?.error).toBe("ssh: connect to host: Connection refused");
   expect([body.fleet.machines, body.fleet.tokens]).toEqual([1, 1200]);
-  expect(body.fleet.live).toBeNull(); // One scrape gives no rate interval.
+  expect(body.fleet.live).toBeNull(); // one scrape gives no rate
   expect(body.fleet.tokPerS).toBeCloseTo(1200 / 600); // ended a minute before the journal's clock
   expect((await fetch(`${base}/api/gauntlet?ids=${ok},x;reboot`, { headers: authed })).status).toBe(400);
 });
@@ -573,7 +560,8 @@ test("component updates run over ssh and report each machine's output and outcom
 
 test("/metrics without the cookie serves only this process's series; with it, the fleet page", async () => {
   expect((await fetch(`${base}/metrics`, { headers: { host: "evil.example:80" } })).status).toBe(421);
-  // Cookie-free (Prometheus) principal: no fleet labels, no token counts, no scrape fan-out.
+  // Without the cookie (Prometheus): no fleet labels, no token counts, and no scrape of the
+  // machines.
   const anon = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } });
   expect(anon.status).toBe(200);
   const anonBody = await anon.text();
@@ -583,8 +571,8 @@ test("/metrics without the cookie serves only this process's series; with it, th
   expect(anonBody).not.toContain("sortie_manager_machine_info");
   expect(anonBody).toContain("sortie_manager_ssh_probes_in_flight");
   expect(anonBody).toContain("sortie_manager_process_uptime_seconds ");
-  // Deny side: a valid cookie presented cross-origin or with a cross-site/
-  // same-site fetch stamp downgrades to the self series, never fleet.
+  // With a foreign origin, or a cross-site or same-site stamp, a valid cookie
+  // gives the server's own series only.
   for (const headers of [
     { ...authed, origin: "http://evil.example" },
     { ...authed, "sec-fetch-site": "cross-site" },
@@ -605,33 +593,30 @@ test("/metrics without the cookie serves only this process's series; with it, th
   expect(body).toMatch(/^# HELP sortie_manager_machine_info \S.*\n# TYPE sortie_manager_machine_info gauge\nsortie_manager_machine_info\{[^}]*machine="20261211-122115"[^}]*\} 1$/m);
   expect(body).toContain('sortie_manager_scrape_up{machine="20261211-122115",repo="o/r"} 1');
   expect(body).toContain('gauntlet_tokens_total{machine="20261211-122115",repo="o/r",gen_ai_agent_name="microagent",gauntlet_review="r",gauntlet_token_type="output"} 1200');
-  // The server's own RED and SSH series ride the same page, unlabelled by machine.
-  // A scrape cannot contain its own request yet, so scrape a second time.
+  // The server's own request and SSH series are on the page too, without a machine
+  // label. A scrape cannot contain itself, so scrape again.
   const again = await (await fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } })).text();
-  // The registry is process-wide and other test files scrape /metrics too, so counts are at least 1, not exactly 1.
   expect(again).toMatch(/sortie_manager_http_requests_total\{route="\/metrics",status="2xx"\} [1-9]\d*$/m);
   expect(again).toMatch(/sortie_manager_http_request_duration_seconds_bucket\{route="\/metrics",le="\+Inf"\} [1-9]\d*$/m);
   expect(again).toContain("sortie_manager_ssh_probes_in_flight 0");
   expect(again).toContain("sortie_manager_ssh_probes_waiting 0");
 });
 
-test("GET /healthz is a cookie-free liveness probe (Host check only, no fan-out) tracked in RED", async () => {
+test("GET /healthz needs only a valid Host, runs no sortie and is counted by route", async () => {
   const ok = await fetch(`${base}/healthz`);
   expect(ok.status).toBe(200);
   expect(await ok.text()).toBe("ok\n");
-  // Same hardening as cookie-free /metrics: a browser/proxy must not sniff the text body
-  // as HTML, frame it, or leak the probe URL via Referer.
+  // As on /metrics without a cookie: no sniffing as HTML, no framing, no Referer.
   expect(ok.headers.get("x-content-type-options")).toBe("nosniff");
   expect(ok.headers.get("x-frame-options")).toBe("DENY");
   expect(ok.headers.get("referrer-policy")).toBe("no-referrer");
-  // Minted server-side (no inbound id sent): must be a fresh UUID, not any
-  // truthy string — a broken mint echoing "" padded or a constant would pass truthy.
+  // No id was sent, so the server makes one: a UUID.
   expect(ok.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   const head = await fetch(`${base}/healthz`, { method: "HEAD" });
   expect(head.status).toBe(200);
   expect(await head.text()).toBe("");
   expect((await fetch(`${base}/healthz`, { headers: { host: "evil.example:80" } })).status).toBe(421);
-  // Liveness, not readiness: a probe must not trigger sortie/ssh fan-out.
+  // It tells whether the server runs, not whether sortie works, so it must start no probe.
   const m = await (await fetch(`${base}/metrics`)).text();
   expect(m).toMatch(/sortie_manager_http_requests_total\{route="\/healthz",status="2xx"\} [1-9]/);
 });
@@ -658,22 +643,18 @@ test("launch copies run the validated spec detached N times and report each resu
   expect(failed.results).toEqual(Array(2).fill({ ok: false, kind: "internal", message: "backend refused the machine", exitCode: 1 }));
 });
 
-test("an NFD retry of an in-flight launch joins it instead of provisioning a second machine", async () => {
-  // One logical launch spelled NFC then NFD (a macOS-pasted retry): the dedup hash
-  // folds NFC (`launchHash`, src/server.ts), so the second submit joins the running
-  // job and replays its result rather than running a second copy. The dir is the
-  // test dir itself (exists under either spelling on this host); the message carries
-  // the differing spellings, since cwd already canonicalizes through `existing()`.
+test("a launch sent again in NFD joins the one in flight in NFC", async () => {
+  // A retry pasted on macOS can be NFD. `launchHash` (src/server.ts) folds to NFC,
+  // so it joins the running job and gets its result. The difference is in the
+  // message, because `existing()` already resolves both spellings of the folder.
   const slowDir = join(import.meta.dir, "..", ".scratch", "launch-nfc-slow");
   rmSync(slowDir, { recursive: true, force: true });
   mkdirSync(slowDir, { recursive: true });
   const slowSortie = join(slowDir, "sortie");
   const runCount = join(slowDir, "runs");
-  // Count each `run` invocation (the fake answers identically every time, so only
-  // the count separates a replayed join from a second provisioning run), and sleep
-  // so the retry arrives while the first copy is still in flight. `$3` is the
-  // command (`run`) after `-o json`; the argv the server spawns is
-  // `sortie -o json run --detach ...` (`launchCopy`/`detachedArgv`).
+  // The fake answers the same every time, so only the number of `run` calls tells
+  // a joined launch from a second one. The sleep keeps the first one in flight.
+  // The server runs `sortie -o json run --detach …`, so `$3` is the command.
   writeFileSync(
     slowSortie,
     `#!/bin/sh\nif [ "$3" = run ]; then echo x >> "${runCount}"; sleep 2; fi\nexec "${fake}" "$@"\n`,
@@ -693,7 +674,7 @@ test("an NFD retry of an in-flight launch joins it instead of provisioning a sec
         body: JSON.stringify({ spec: { dir: import.meta.dir, profile: "shell", message }, count: 1 }),
       });
     const first = post("caf\u00e9 task");
-    // Let the first claim its hash and start its copy before the retry arrives.
+    // The first launch must have started its copy before the second one comes.
     await new Promise((r) => setTimeout(r, 300));
     const second = await post("cafe\u0301 task");
     expect(second.status).toBe(200);
@@ -701,8 +682,7 @@ test("an NFD retry of an in-flight launch joins it instead of provisioning a sec
     const firstRes = await first;
     expect(firstRes.status).toBe(200);
     const firstBody = (await firstRes.json()) as { results: unknown[] };
-    // One run, replayed: both replies carry the identical single result, and the
-    // wrapper saw exactly one `run` (a second provisioning would append again).
+    // Both replies carry the one result, and the wrapper saw one `run`.
     expect(secondBody.results).toEqual(firstBody.results);
     expect(firstBody.results).toEqual([{ ok: true, data: { id: "20261212-000000", cwd: "/fake-cwd", detached: true } }]);
     expect(readFileSync(runCount, "utf8")).toBe("x\n");
@@ -733,8 +713,8 @@ test("desktop socket carries raw bytes both ways and refuses a bad id or a missi
 });
 
 test("a view-only desktop socket completes the RFB handshake, then drops input; a full socket passes it", async () => {
-  // The client's opening bytes, then KeyEvent (type 4) and FramebufferUpdateRequest (type 3).
-  // The fake VNC server greets with its version and echoes whatever reaches it.
+  // The client's first bytes, then a KeyEvent (type 4) and a FramebufferUpdateRequest (type
+  // 3). The fake VNC server sends its version and echoes what it gets.
   const greeting = [...new TextEncoder().encode("RFB 003.008\n")];
   const handshake = [greeting, [1], [1]]; // version, security type None, ClientInit (shared)
   const keyEvent = [4, 1, 0, 0, 0, 0, 0, 0x61];
@@ -746,7 +726,7 @@ test("a view-only desktop socket completes the RFB handshake, then drops input; 
       const got: number[] = [];
       let sent = false;
       const end = () => { clearTimeout(timer); ws.close(); resolve(got.slice(greeting.length)); };
-      const timer = setTimeout(end, 25_000); // what arrived names the missing step
+      const timer = setTimeout(end, 25_000); // what has arrived by then names the missing step
       ws.onerror = () => { clearTimeout(timer); reject(new Error("desktop socket failed")); };
       ws.onmessage = (e) => {
         got.push(...new Uint8Array(e.data as ArrayBuffer));
@@ -759,7 +739,7 @@ test("a view-only desktop socket completes the RFB handshake, then drops input; 
     });
   const full = [...handshake, keyEvent, fbReq].flat();
   expect(await reached("", full)).toEqual(full);
-  // View-only: the KeyEvent is dropped before the pipe, everything else arrives in order.
+  // View-only: the KeyEvent is dropped, everything else arrives in order.
   const viewed = [...handshake, fbReq].flat();
   expect(await reached("&viewOnly=1", viewed)).toEqual(viewed);
 }, 60_000);
@@ -786,22 +766,20 @@ test("noVNC modules are served to the session only, and nothing else under that 
 test("a body over the byte limit is refused in bytes, not UTF-16 units", async () => {
   const big = JSON.stringify({ script: `#!\n${"\u00e9".repeat(300000)}` }); // 300k units, 600k bytes
   const r = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: big });
-  // Bun.serve caps the body it buffers at MAX_BODY_BYTES before the handler runs
-  // (413), so parseBody's streaming 400 is the second line for a body Bun admits.
+  // Bun.serve refuses above MAX_BODY_BYTES before the handler runs (413). The 400
+  // of parseBody is for a body that Bun lets through.
   expect(r.status).toBe(413);
   await r.text().catch(() => "");
 });
 
-test("a body on a route that never reads it is capped at the serve layer, not buffered whole", async () => {
-  // Bun's default maxRequestBodySize is 128 MiB; the fall-through 404 never reads
-  // req.body, so without the serve cap a 2 MiB body was accepted whole (404 after
-  // the full upload) instead of refusing at the same 512 KiB ceiling.
+test("a body on a route that does not read it is refused above the cap", async () => {
+  // Bun's own limit is 128 MiB, so a 2 MiB body was taken whole before the 404.
   const r = await fetch(`${base}/api/nope`, { method: "POST", headers: { ...authed, origin: base }, body: "x".repeat(2 * 1024 * 1024) });
   expect(r.status).toBe(413);
   await r.text().catch(() => "");
 });
 
-test("a body that is not valid UTF-8, or carries a BOM, is refused instead of silently mangled", async () => {
+test("a body that is not valid UTF-8, or carries a BOM, is refused", async () => {
   const bad = new Uint8Array([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]);
   const r1 = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: bad });
   expect(r1.status).toBe(400);
@@ -812,7 +790,7 @@ test("a body that is not valid UTF-8, or carries a BOM, is refused instead of si
   expect(((await r2.json()) as { error: { message: string } }).error.message).toBe("request body is not JSON");
 });
 
-test("a profile script with a lone surrogate or NUL is refused, not stored rewritten", async () => {
+test("a profile script with a lone surrogate or NUL is refused", async () => {
   for (const script of ["#!\nbad\ud800\n", "#!\na\u0000b\n"]) {
     const r = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: JSON.stringify({ script }) });
     expect(r.status).toBe(400);
@@ -822,8 +800,8 @@ test("a profile script with a lone surrogate or NUL is refused, not stored rewri
 test("kill takes one validated pid and reports the machine's refusal", async () => {
   const kill = (b: unknown) => fetch(`${base}/api/sessions/20261211-122115/kill`, { method: "POST", headers: { ...authed, origin: base }, body: JSON.stringify(b) });
   for (const pid of [1, 0, -5, 1.5, "4242", "1; rm -rf /", 4194305, undefined]) expect((await kill({ pid })).status).toBe(400);
-  // `started` is the /proc starttime the row was clicked from, re-checked remotely before
-  // the signal: a recycled pid (same number, different process) refuses instead of dying.
+  // `started` is the process's start time from the row that was clicked. The machine
+  // compares it before the signal, so a pid that went to another process is refused.
   for (const started of [-1, 1.5, "6000", Number.MAX_SAFE_INTEGER + 1]) expect((await kill({ pid: 4242, started })).status).toBe(400);
   expect(await (await kill({ pid: 4242, started: 6000 })).json()).toEqual({ ok: true });
   const recycled = await kill({ pid: 4242, started: 7000 });
@@ -835,28 +813,27 @@ test("kill takes one validated pid and reports the machine's refusal", async () 
   expect(((await gone.json()) as { error: { message: string } }).error.message).toBe(
     "bash: kill: (99) - No such process",
   );
-  // A refusal of sortie itself is JSON on stderr: the page gets its message, not the JSON.
+  // A refusal of sortie itself is JSON on stderr: the page gets its message.
   expect(await (await kill({ pid: 98 })).json()).toMatchObject({ error: { message: "no session matches 98" } });
 });
 
 test("every /api and /metrics reply carries x-request-id, minted or echoed", async () => {
   const minted = await fetch(`${base}/api/sessions`, { headers: authed });
   const rid = minted.headers.get("x-request-id");
-  expect(rid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/); // minted ids are UUIDs, not echoed junk
+  expect(rid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/); // a new id is a UUID
   const echoed = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": "trace-abc-1" } });
   expect(echoed.headers.get("x-request-id")).toBe("trace-abc-1");
   const metrics = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } });
   expect(metrics.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-  // An inbound id outside the bounded charset is replaced, never reflected into the log line.
+  // An inbound id with other characters is replaced and not logged.
   const junk = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": "has spaces/and slashes" } });
   expect(junk.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-  // The session token supplied as the rid would be echoed and stored in the log ring
-  // (served at /api/logs): it is replaced with a minted id, like the OTLP token.
+  // The session token as a request id would be echoed and stored in the log ring
+  // behind /api/logs, so it is replaced, like the OTLP token.
   const leak = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": token } });
   expect(leak.headers.get("x-request-id")).not.toBe(token);
   expect(leak.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-  // Padding the token does not smuggle it past that scrub (exact-match bypass):
-  // `x<token>` would be echoed verbatim and stored raw in the log ring.
+  // `x<token>` contains it and is replaced too.
   const padded = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": `x${token}` } });
   expect(padded.headers.get("x-request-id") ?? "").not.toContain(token);
   expect(padded.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -865,9 +842,8 @@ test("every /api and /metrics reply carries x-request-id, minted or echoed", asy
 });
 
 test("a launch validation error redacts a credential-shaped value in the echoed path", async () => {
-  // `existing()` names the caller-supplied dir in its LaunchError; the 400 the
-  // page reads must redact like every other remote/error tail, not echo a
-  // `Bearer <value>`-shaped substring verbatim.
+  // `existing()` puts the folder from the request into its LaunchError, and the
+  // page reads that 400.
   const shaped = "Bearer abcdefghijklmnopqrstuvwxyz0123456789abcd";
   const res = await fetch(`${base}/api/launch`, {
     method: "POST",
@@ -882,19 +858,12 @@ test("a launch validation error redacts a credential-shaped value in the echoed 
 
 let probeSeq = 0;
 
-test("a failed /api request pivots by rid to its sortie failure line, and counts the sortie call", async () => {
-  // One inbox for stderr, installed only for this test and always restored.
+test("the log lines of failed probes carry the request's id, and the sortie call is counted", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
-    // Drive the pivot on a /api/gauntlet probe failure (exit_255 journal/scrape):
-    // its ssh probe lines must carry the response's x-request-id.
-    // A fresh id each run: the journal/scrape answers are TTL-cached per machine, so a
-    // repeat id would join the cached promise and log no new probe line.
-    // Unique per run without relying on wall-clock modulo: Date.now() % 100
-    // cycles every 100 ids, so two runs landing on the same residue joined
-    // the TTL-cached probe and logged no new failure line (flaky). A
-    // process-unique counter plus the pid keeps runs apart; SESSION_ID
-    // admits only MMDDHHMMSS-shaped seconds, so vary the seconds field.
+    // The probes of /api/gauntlet fail with exit 255. Their answers are cached per
+    // machine, so a repeated id would log no new line: the counter gives every call
+    // another id. A SESSION_ID ends in seconds, 00 to 59.
     const probeId = `20261211-13${String((process.pid + (++probeSeq)) % 100).padStart(2, "0")}${String((process.pid * 7 + probeSeq) % 60).padStart(2, "0")}`;
     const r = await fetch(`${base}/api/gauntlet?ids=${probeId}`, { headers: { ...authed, "x-request-id": "rid-pivot-http" } });
     expect(r.status).toBe(200);
@@ -906,8 +875,7 @@ test("a failed /api request pivots by rid to its sortie failure line, and counts
     const probeFails = parsed.filter((o) => o.msg === "ssh probe failed" && o.rid === "rid-pivot-http");
     expect(access).toHaveLength(1);
     expect(probeFails.map((o) => o.kind).sort()).toEqual(["journal", "scrape"]);
-    // The sessions list makes the non-ssh ls call. Count its series before/after a
-    // cache-busting rm (which busts the ls cache), so the delta is this request's.
+    // The failed rm drops the cached list, so this request runs `ls` once.
     const lsCount = () => {
       const lines: string[] = [];
       serverRegistry.renderInto(lines);
@@ -915,10 +883,10 @@ test("a failed /api request pivots by rid to its sortie failure line, and counts
     };
     const before = lsCount();
     const rm = await fetch(`${base}/api/sessions/20261211-122115/release`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({}) });
-    expect(rm.status).toBe(502); // the fixture's rm fails remote; the call still counts
+    expect(rm.status).toBe(502); // the fake's rm fails on the remote side
     const ls = await fetch(`${base}/api/sessions`, { headers: authed });
     expect(ls.status).toBe(200);
-    expect(lsCount()).toBe(before + 1); // exactly one fresh ls call after the cache bust
+    expect(lsCount()).toBe(before + 1); // one new ls call
   } finally {
     restoreStderr();
   }
@@ -943,8 +911,7 @@ test("doctor answers a failed-check report instead of an error envelope", async 
 });
 
 test("doctor report and launch-copy failures mask credential-shaped values like every other remote tail", async () => {
-  // A sortie wrapper whose doctor report and launch error both carry a credential flag: the
-  // page must see [redacted], never the value (the fromSortie envelope already masked its own).
+  // The doctor report and the launch error both print a credential flag.
   const dir = join(import.meta.dir, "..", ".scratch", "doctor-redact-home");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -1013,14 +980,14 @@ test("denied page/login/ws failures count in RED under their bounded route, succ
   expect(count("other", "4xx")).toBe(loginBefore + 1);
   const wsBefore = count("/ws/term", "4xx");
   const h = { ...authed, origin: base, upgrade: "websocket", connection: "Upgrade", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
-  expect((await fetch(`${base}/ws/term?kind=rm&id=20261211-122115`, { headers: h })).status).toBe(101); // let in to be told why, still counted
+  expect((await fetch(`${base}/ws/term?kind=rm&id=20261211-122115`, { headers: h })).status).toBe(101); // let in to be told why, and counted
   expect(count("/ws/term", "4xx")).toBe(wsBefore + 1);
   const okBefore = count("other", "2xx");
   expect((await fetch(`${base}/`, { headers: authed })).status).toBe(200);
   expect(count("other", "2xx")).toBe(okBefore);
 });
 
-test("streaming spawns are capped: past the cap a desktop socket is closed, not spawned", async () => {
+test("past the cap on streams a desktop socket is closed without a spawn", async () => {
   const socks: WebSocket[] = [];
   const opened = (ws: WebSocket) =>
     new Promise<void>((resolve, reject) => {
@@ -1028,17 +995,16 @@ test("streaming spawns are capped: past the cap a desktop socket is closed, not 
       ws.onerror = () => reject(new Error("desktop socket failed to open"));
     });
   try {
-    // The cap is 256 live streaming spawns; 260 sockets must leave at least 4 refused.
+    // 256 streams may run, and 260 sockets are opened.
     for (let i = 0; i < 260; i++) {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/desktop?id=20261211-122115&v=${i}`, { headers: { ...authed, origin: base } } as unknown as string[]);
       ws.binaryType = "arraybuffer";
       socks.push(ws);
       await opened(ws);
     }
-    // Refused sockets are closed by the server at once (1011); accepted ones stay open
-    // on the fake's echo pipe. Poll until every socket settled OPEN or CLOSED, then the
-    // cap is exact: 260 offered, 256 live, the other 4 closed. A looser `>=4` also
-    // passed a cap of 250; counting only CONNECTING missed peers still CLOSING.
+    // The server closes a refused socket at once (1011), and an accepted one stays open
+    // on the fake's echo. When every socket is OPEN or CLOSED, exactly 256 must be
+    // open: `>= 4` refused would also pass with a cap of 250.
     await until(() => socks.filter((w) => w.readyState === WebSocket.CLOSED).length >= 4);
     expect(socks.filter((w) => w.readyState === WebSocket.OPEN)).toHaveLength(256);
     expect(socks.filter((w) => w.readyState === WebSocket.CLOSED)).toHaveLength(4);
@@ -1048,10 +1014,8 @@ test("streaming spawns are capped: past the cap a desktop socket is closed, not 
 }, 60_000);
 
 test("stopAll kills live desktop stream processes instead of orphaning them", async () => {
-  // Sleep wrapper recording its pid, so the assertion below can check the spawned
-  // stream process itself died — the socket closing alone also happens when
-  // stopAll stops the listener without killing streamProcs, which is exactly the
-  // orphan this test exists to forbid.
+  // The wrapper writes its pid, because a closed socket proves little: it closes
+  // with the listener too, while the process lives on.
   const dir = join(import.meta.dir, "..", ".scratch", "stopall-desktop");
   mkdirSync(dir, { recursive: true });
   const pidFile = join(dir, "child.pid");
@@ -1072,15 +1036,14 @@ test("stopAll kills live desktop stream processes instead of orphaning them", as
       ws.onerror = () => reject(new Error("desktop socket failed to open"));
     });
     await new Promise((r) => setTimeout(r, 200));
-    // The stream proc must be live before stopAll (else the kill assertion below is vacuous).
+    // The process must be running before stopAll.
     await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
     const pid = Number(readFileSync(pidFile, "utf8").trim());
     expect(Number.isInteger(pid)).toBe(true);
-    process.kill(pid, 0); // throws if already dead
+    process.kill(pid, 0); // throws if it is gone
     const closed = new Promise<void>((resolve) => { ws.onclose = () => resolve(); });
     srv.stopAll();
     await closed;
-    // The named contract: the live stream process is killed, not orphaned to outlive the server.
     await expectReaped(pid);
   } finally {
     try { ws.close(); } catch { /* already closed */ }
@@ -1098,7 +1061,7 @@ test("stopAll kills a probe still waiting on its machine", async () => {
   const probeStop = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
   const stopPort = defined(probeStop.port);
   try {
-    // The aborted request is the expected end: its server is going away.
+    // The request is aborted, because its server goes away.
     const pending = fetch(`http://127.0.0.1:${stopPort}/api/sessions/20261211-122115/probe?profile=gauntlet`, { headers: authed }).catch(() => null);
     await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
     const pid = Number(readFileSync(pidFile, "utf8").trim());
@@ -1114,7 +1077,7 @@ test("stopAll kills a probe still waiting on its machine", async () => {
   }
 }, 60_000);
 
-test("a missing sortie binary answers spawn errors instead of crashing the server", async () => {
+test("without the sortie binary the server answers spawn errors", async () => {
   const probe2 = startServer({ ...cfg, sortie: "/nonexistent/sortie-xyz-123" }, parseSchema(schemaDoc.data), token);
   const ghostPort = probe2.port;
   if (ghostPort === undefined) throw new Error("ghost server has no port");
@@ -1127,10 +1090,10 @@ test("a missing sortie binary answers spawn errors instead of crashing the serve
     expect(api.status).toBe(502);
     const spawnErr = ((await api.json()) as { error: { kind: string; message: string } }).error;
     expect(spawnErr.kind).toBe("spawn");
-    // The configured binary path is a local install fact: the page sees the bare form.
+    // The page does not get the configured path of the binary.
     expect(spawnErr.message).not.toContain("/nonexistent/sortie-xyz-123");
-    // sshProbe spawn errors (probe/gauntlet per-machine tails) take the same bare form:
-    // the detail repeats the path via `posix_spawn '<path>'` and stays in errFields logs only.
+    // The same for the errors of single machines: `posix_spawn '<path>'` names it, and only
+    // the log keeps that.
     const probeErr = ((await (await fetch(`${gbase}/api/sessions/20261211-122115/probe?profile=gauntlet`, { headers: authed })).json()) as { error?: { message: string } }).error;
     expect(probeErr?.message).toBe("cannot run sortie");
     const gauntletBody = await (await fetch(`${gbase}/api/gauntlet?ids=20261211-122115`, { headers: authed })).text();
@@ -1162,8 +1125,8 @@ test("doctor refuses an unknown backend/profile and a non-directory dir, and pas
     const refused = await fetch(`${base}/api/doctor?dir=${given}`, { headers: authed });
     expect([refused.status, await refused.json()]).toEqual([400, { error: { kind: "usage", message: says } }]);
   }
-  expect((await fetch(`${base}/api/doctor?dir=${join(import.meta.dir, "fixtures", "fake-sortie")}`, { headers: authed })).status).toBe(400); // a file, not a directory
-  expect((await fetch(`${base}/api/doctor?dir=%00`, { headers: authed })).status).toBe(400); // NUL makes statSync throw; still a bad dir, not a 500
+  expect((await fetch(`${base}/api/doctor?dir=${join(import.meta.dir, "fixtures", "fake-sortie")}`, { headers: authed })).status).toBe(400); // a file
+  expect((await fetch(`${base}/api/doctor?dir=%00`, { headers: authed })).status).toBe(400); // statSync throws on NUL
   const dir = join(import.meta.dir, "..", ".scratch", "doctor-home");
   mkdirSync(dir, { recursive: true });
   const log = join(dir, "calls.log");
@@ -1191,7 +1154,7 @@ test("doctor refuses an unknown backend/profile and a non-directory dir, and pas
   }
 });
 
-test("doctor answers a lone-surrogate check name cleaned, not as a raw escape", async () => {
+test("doctor replaces a lone surrogate in a check's name", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "doctor-lone-home");
   mkdirSync(dir, { recursive: true });
   const wrapper = join(dir, "fake-sortie");
@@ -1214,8 +1177,7 @@ test("doctor answers a lone-surrogate check name cleaned, not as a raw escape", 
 });
 
 test("doctor redacts credential-shaped text in a failed-check report", async () => {
-  // A failed check's message can carry a credential the checker printed; the report is
-  // displayed remote text like every other line, so it gets the same redaction.
+  // The checker can have printed a credential into its message.
   const dir = join(import.meta.dir, "..", ".scratch", "doctor-redact-home");
   mkdirSync(dir, { recursive: true });
   const wrapper = join(dir, "fake-sortie");
@@ -1240,9 +1202,9 @@ test("doctor redacts credential-shaped text in a failed-check report", async () 
 });
 
 test("doctor accepts an NFC dir spelling for an NFD-on-disk directory, like launch", async () => {
-  // The on-disk name is NFD bytes (as APFS stores them); the query carries the NFC spelling.
-  // On a byte-exact filesystem the NFC spelling alone does not open it, so doctor must try
-  // the alternate normalization forms like launchArgv's existing() and run in the form found.
+  // On disk the name is NFD, as APFS stores it, and the query has it in NFC. Linux does not
+  // open the NFC spelling, so doctor must try the other form, as `existing()` in launchArgv
+  // does, and run in the one it found.
   const dir = join(import.meta.dir, "..", ".scratch", "doctor-nfd-home");
   const nfdDir = join(dir, "cafe\u0301");
   mkdirSync(nfdDir, { recursive: true });
@@ -1265,7 +1227,7 @@ test("doctor accepts an NFC dir spelling for an NFD-on-disk directory, like laun
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ checks: [] });
     const lines = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
-    // The run happens in the on-disk form, whichever normalization the filesystem stores.
+    // The run happens in the form that is on disk.
     expect(lines.at(-1)).toBe(`${nfdDir}|-o json doctor`);
   } finally {
     await docServer.stop(true);
@@ -1320,7 +1282,8 @@ test("a launch websocket carries the validated spec with --detach second, and re
   try {
     const lauBase = `http://127.0.0.1:${lauPort}`;
     const wsOf = (spec: unknown) => new WebSocket(`ws://127.0.0.1:${lauPort}/ws/launch?spec=${encodeURIComponent(JSON.stringify(spec))}`, { headers: { ...authed, origin: lauBase } } as unknown as string[]);
-    // A browser gives a page no answer to a refused socket, so the terminal itself says why and that nothing ran.
+    // A browser does not tell a page why a socket was refused, so the terminal opens and says why, and that
+    // nothing ran.
     const refused = async (ws: WebSocket) => {
       ws.binaryType = "arraybuffer";
       const said: string[] = [];
@@ -1329,20 +1292,19 @@ test("a launch websocket carries the validated spec with --detach second, and re
       return { said, code, reason };
     };
     const exit = JSON.stringify({ t: "exit", code: 2 });
-    const missing = `Checkout does not exist: /${"é".repeat(80)}`; // over the 123 bytes a close reason holds
+    const missing = `Checkout does not exist: /${"é".repeat(80)}`; // a close reason holds 123 bytes
     expect(await refused(wsOf({ dir: missing.slice(25), profile: "shell" }))).toEqual({ said: [missing, exit], code: 1008, reason: `Checkout does not exist: /${"é".repeat(48)}` });
     expect(await refused(new WebSocket(`ws://127.0.0.1:${lauPort}/ws/term?kind=rm&id=20261211-122115`, { headers: { ...authed, origin: lauBase } } as unknown as string[]))).toEqual({ said: ["unknown terminal kind", exit], code: 1008, reason: "unknown terminal kind" });
-    // Only a signed-in page is told: any other socket stays refused.
+    // Only a signed-in page is told; any other socket is refused.
     expect((await refused(new WebSocket(`ws://127.0.0.1:${lauPort}/ws/launch?spec=null`, { headers: { origin: lauBase } } as unknown as string[]))).said).toEqual([]);
-    // An over-cap spec is refused before parsing (413), like an oversized JSON body. A plain request gets the status.
+    // A spec that is too large is refused before it is parsed (413). A plain request gets the status.
     const huge = await fetch(`${lauBase}/ws/launch?spec=${"a".repeat(512 * 1024 + 1)}`, { headers: { ...authed, origin: lauBase } });
     expect(huge.status).toBe(413);
     expect(((await huge.json()) as { error: { message: string } }).error.message).toBe("launch spec too large");
     const ws = wsOf({ dir: import.meta.dir, profile: "shell" });
     await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("launch socket failed")); });
-    // Wait for the launch frame, not merely 2 s: resolving on a timeout passed
-    // even when the server never ran the spec, as long as the log check below
-    // happened to race ahead of a slow spawn.
+    // Wait for the frame of the launch. After a fixed 2 s the test could go on
+    // although the server had run nothing.
     await new Promise<void>((resolve, reject) => {
       ws.onmessage = (e) => { if (e.data !== JSON.stringify({ t: "started" })) resolve(); };
       ws.onerror = () => reject(new Error("launch socket errored before its frame"));
@@ -1357,7 +1319,8 @@ test("a launch websocket carries the validated spec with --detach second, and re
 }, 60_000);
 
 test("a long path of hyphens is refused at once, before sign-in", async () => {
-  // Any site the user has open can request this. Scanned once per hyphen, it held the server for seconds.
+  // Any site that the user has open can send this. Scanned once per hyphen, it held the server for
+  // seconds.
   const started = performance.now();
   expect((await fetch(`${base}/${"a-".repeat(100_000)}`)).status).toBe(401);
   expect(performance.now() - started).toBeLessThan(2000);
@@ -1374,7 +1337,7 @@ test("a terminal launch carries the longest message the form accepts, whatever i
   await probeLong.stop(true);
   const srv = startServer({ ...cfg, sortie: wrapper, port: longPort }, parseSchema(schemaDoc.data), token, new Registry());
   try {
-    // sortie's 4000 bytes, each three of them nine in the URL.
+    // sortie's 4000 bytes; in the URL three of them take nine.
     const message = "\u5b57".repeat(1333);
     const query = new URLSearchParams({ spec: JSON.stringify({ dir, backend: "grok", profile: "gauntlet", message }) });
     const ws = new WebSocket(`ws://127.0.0.1:${longPort}/ws/launch?${query}`, { headers: { ...authed, origin: `http://127.0.0.1:${longPort}` } } as unknown as string[]);
@@ -1435,21 +1398,17 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   const html = await doc.text();
   const entry = /chunk-[A-Za-z0-9_-]+\.js/.exec(html)?.[0];
   if (entry === undefined) throw new Error("document references no entry chunk");
-  // Critical-path hints must name fetchable URLs: the entry chunk modulepreloaded beside
-  // its script, every font preload a canonical /fonts/ file (the CSS requests those, so
-  // the browser reuses the preload instead of waterfalling behind the CSS), and no
-  // chunk-*.woff2 (a renamed font chunk matches no route and 404s). Meta preloads in
-  // parallel so boot's first await does not wait on the entry chunk (preload, not
-  // prefetch: `as="fetch"` is only valid on preload).
+  // Every hint must name a URL that exists: the entry chunk, and fonts under /fonts/ as
+  // the CSS requests them (a chunk-*.woff2 has no route and answers 404). /api/meta
+  // loads beside the entry chunk. It is a preload, because `as="fetch"` is valid only
+  // there and not on a prefetch.
   expect(html).toContain(`<link rel="modulepreload" href="/${entry}" fetchpriority="high">`);
-  // The render-blocking stylesheet carries the same high priority at serve time
-  // (buildPage stamps it before pageHtml rewrites chunk hrefs absolute):
-  // default priority let it queue behind the low meta preload on a slow link.
+  // The stylesheet blocks the first paint. At the default priority it waited
+  // behind the preload of /api/meta on a slow link.
   expect(html).toMatch(/<link rel="stylesheet"[^>]*fetchpriority="high"[^>]*>/);
   expect(html).not.toMatch(/<link[^>]*rel="stylesheet"(?![^>]*fetchpriority="high")[^>]*>/);
-  // The lanes chunk (grouped-machines panel) rides beside the entry at low priority:
-  // drawTopology lazy-imports it on the first fleet paint, so preloading it here removes
-  // that waterfall without competing with the entry/CSS critical path.
+  // The lanes chunk (machines by branch) is imported on the first paint of the fleet, so
+  // it is preloaded at low priority.
   const dec = new TextDecoder();
   const entryBytes = new Uint8Array(await (await fetch(`${base}/${entry}`, { headers: authed })).arrayBuffer());
   const lazyNames = [...new Set([...dec.decode(entryBytes).matchAll(/import\("\.\/(chunk-[A-Za-z0-9_-]+\.js)"\)/g)].map((m) => defined(m[1])))];
@@ -1463,10 +1422,7 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   }
   if (!lanesChunk) throw new Error("document entry references no lanes chunk");
   expect(html).toContain(`<link rel="modulepreload" href="/${lanesChunk}" fetchpriority="low">`);
-  // The insights chunk (dashboard) rides beside the entry at low priority too:
-  // renderDashboard lazy-imports it on the first fleet paint, so preloading it (and
-  // its static dependencies, which importing it executes) removes that waterfall
-  // without competing with the entry/CSS critical path.
+  // So is the insights chunk (the dashboard).
   let insightsChunk: string | undefined;
   for (const lazy of lazyNames) {
     const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${lazy}`, { headers: authed })).arrayBuffer()));
@@ -1477,10 +1433,8 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   }
   if (!insightsChunk) throw new Error("document entry references no insights chunk");
   expect(html).toContain(`<link rel="modulepreload" href="/${insightsChunk}" fetchpriority="low">`);
-  // The hint covers the insights chunk's full static closure — from-imports and
-  // side-effect imports alike, transitively — because importing it executes
-  // them all on the first dashboard paint (profile-views' bulk/resources
-  // chunks included); an unhinted dep waterfalls a discovery hop per level.
+  // With everything it imports, directly or not: importing the chunk runs them
+  // all, and one without a hint costs a round trip per level.
   const closure = new Set<string>([entry, insightsChunk]);
   const queue = [insightsChunk];
   while (queue.length) {
@@ -1497,10 +1451,8 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     if (dep === entry || dep === insightsChunk) continue;
     expect(html).toContain(`<link rel="modulepreload" href="/${dep}" fetchpriority="low">`);
   }
-  // The transitive static deps ride too: insights imports profile-views through
-  // a shared dep chunk, and paintDashboard lazy-imports it for stopSampling, so
-  // that dep's own chunk (the "Render farm" profile card, 5,647 B br) modulepreloads
-  // low as well instead of waterfalling behind insights.
+  // One of them is the chunk with profile-views (the text "Render farm"), which
+  // paintDashboard also imports for stopSampling.
   {
     const seen = new Set<string>([insightsChunk]);
     const queue = [insightsChunk];
@@ -1518,9 +1470,7 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     }
     expect(sawProfile).toBe(true);
   }
-  // The telemetry chunk (mountTelemetry) modulepreloads low beside the entry:
-  // it is lazy-imported on first pick, so without the hint it waterfalls behind
-  // entry parse + pick on the detail paint.
+  // The telemetry chunk is imported when a machine is first opened.
   let telemetryChunk: string | undefined;
   for (const lazy of lazyNames) {
     const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${lazy}`, { headers: authed })).arrayBuffer()));
@@ -1531,9 +1481,7 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   }
   if (!telemetryChunk) throw new Error("document entry references no telemetry chunk");
   expect(html).toContain(`<link rel="modulepreload" href="/${telemetryChunk}" fetchpriority="low">`);
-  // The desktops-wall chunk (web/wall.ts) modulepreloads low beside the entry too:
-  // paintDashboard appends it (unawaited) on the first dashboard paint, so the hint
-  // keeps the card landing with the dashboard instead of waterfalling behind the entry parse.
+  // The wall of desktops (web/wall.ts) is imported on the first paint of the dashboard.
   let wallChunk: string | undefined;
   for (const lazy of lazyNames) {
     const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${lazy}`, { headers: authed })).arrayBuffer()));
@@ -1544,10 +1492,9 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   }
   if (!wallChunk) throw new Error("document entry references no desktops-wall chunk");
   expect(html).toContain(`<link rel="modulepreload" href="/${wallChunk}" fetchpriority="low">`);
-  // The distro-mark chunk (distroIcon, ~9 KB br) is deliberately not preloaded:
-  // only a machine pick reads it, the OS name paints without it, and the lazy
-  // import on pick names a failure beside the OS text. Preloading it spent
-  // those bytes on every load for visits that never pick a machine.
+  // The chunk with the distribution marks is not preloaded: only an opened
+  // machine shows one, and most visits would load it for nothing. The name of
+  // the system is shown without it.
   let distroChunk: string | undefined;
   for (const lazy of lazyNames) {
     const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${lazy}`, { headers: authed })).arrayBuffer()));
@@ -1558,9 +1505,9 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   }
   if (!distroChunk) throw new Error("document entry references no distro-mark chunk");
   expect(html).not.toContain(`<link rel="modulepreload" href="/${distroChunk}"`);
-  // GET JSON revalidates (private, no-cache + strong ETag -> 304), so the head's
-  // fetch preloads are reusable by boot's first fetch instead of discarded under
-  // no-store; POST replies keep no-store and never carry the revalidating ETag.
+  // GET answers can be revalidated (private, no-cache and a strong ETag), so the
+  // page's first fetch uses the preload; no-store would discard it. POST answers
+  // are no-store without an ETag.
   const meta1 = await fetch(`${base}/api/meta`, { headers: authed });
   expect(meta1.headers.get("cache-control")).toBe("private, no-cache");
   const metaEtag = defined(meta1.headers.get("etag"));
@@ -1569,9 +1516,8 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   const meta2 = await fetch(`${base}/api/meta`, { headers: { ...authed, "if-none-match": metaEtag } });
   expect(meta2.status).toBe(304);
   expect(meta2.headers.get("etag")).toBe(metaEtag);
-  // Vary rides the 304 too: the stored 200 it revalidates was negotiated per
-  // encoding (compressJson), so a 304 without it would let a shared cache
-  // serve one encoding's stored variant to a client that offered another.
+  // The 304 needs Vary too, or a shared cache could give the answer in one
+  // encoding to a client that offered another.
   expect(meta2.headers.get("vary")).toBe("Accept-Encoding");
   const perfPost = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ttfb: 1, domContentLoaded: 2, load: 3, type: "http" }) });
   expect(perfPost.status).toBe(200);
@@ -1579,14 +1525,13 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   expect(perfPost.headers.get("etag")).toBeNull();
   await perfPost.text();
   expect(html).toContain('<link rel="preload" href="/api/meta" as="fetch" crossorigin fetchpriority="low">');
-  // The first fleet poll preloads beside meta, so the list need not wait for the entry
-  // chunk to parse before its request starts; boot reuses it as a bodyless GET.
+  // The first poll of the fleet starts before the entry chunk is parsed.
   expect(html).toContain('<link rel="preload" href="/api/sessions" as="fetch" crossorigin fetchpriority="high">');
   expect(html).not.toMatch(/chunk-[A-Za-z0-9_-]+\.woff2/);
   const preloadFonts = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map((m) => defined(m[1]));
-  // Only the above-fold 400 face preloads: the 700 and mono faces are headings/
-  // numbers the CSS requests at paint (font-display:swap), so preloading them
-  // (32.3 KB) only competed with entry/CSS/fleet poll on a slow link for no gain.
+  // The headings and numbers use the 700 and the mono face, which the CSS
+  // requests when it paints (font-display: swap). Preloaded, they only competed
+  // with the stylesheet, the entry chunk and the fleet poll.
   expect(preloadFonts.length).toBe(1);
   expect(html).toContain('<link rel="preload" href="/fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high">');
   expect(html).not.toContain('<link rel="preload" href="/fonts/b612-latin-700-normal.woff2"');
@@ -1595,11 +1540,10 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     expect(f).toMatch(/^\/fonts\/b612-(?:mono-)?latin-(?:400|700)-normal\.woff2$/);
     const fr = await fetch(`${base}${f}`, { headers: authed });
     expect(fr.status).toBe(200);
-    // An upgrade can change a font under its name: the browser asks again after a day, while the page paints with what it has.
+    // An upgrade can change a font under its name: the browser asks again after a day, and paints with what it has.
     expect(fr.headers.get("cache-control")).toBe("public, max-age=86400, stale-while-revalidate=31536000");
-    // Byte-exact against the vendored face, not merely non-empty: a route serving an
-    // empty or wrong-face body under a preloaded name passes >0 only if non-empty, and
-    // the byte-exact href/src sweep below covers only refs it can see in this document.
+    // Compared with the vendored file, because an empty body or the wrong face would
+    // load as well.
     const served = new Uint8Array(await fr.arrayBuffer());
     const face = defined(f.split("/").pop());
     const canonical = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", face.includes("mono") ? "b612-mono" : "b612", "files", face));
@@ -1611,11 +1555,10 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   const etag = defined(chunk.headers.get("etag"));
   const again = await fetch(`${base}/${entry}`, { headers: { ...authed, "accept-encoding": "gzip", "if-none-match": etag } });
   expect(again.status).toBe(304);
-  // Terminal and GPU code stay out of the entry chunk; both load on demand instead.
+  // The code of the terminal and the GPU view is in chunks that load on demand.
   const entryText = await chunk.text();
   const lazy = [...new Set([...entryText.matchAll(/chunk-[A-Za-z0-9_-]+\.js/g)].map((m) => m[0]))].filter((n) => n !== entry);
-  // The entry must reach lazy code (term/gpu): >0 passed while a single stray
-  // chunk reference served, with the rest of the lazy graph unreachable.
+  // At least the two of them must be reachable from the entry chunk.
   expect(lazy.length).toBeGreaterThanOrEqual(2);
   for (const name of lazy) {
     const r = await fetch(`${base}/${name}`, { headers: authed });
@@ -1626,7 +1569,7 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
 }, 60_000);
 
 
-test("perf samples log at debug with the request rid, not info noise", async () => {
+test("perf samples log at debug with the request's id", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const good = { ttfb: 12, domContentLoaded: 90, load: 140, transfer: 30000, encoded: 29000, decoded: 80000, type: "http", saveData: false };
@@ -1640,7 +1583,7 @@ test("perf samples log at debug with the request rid, not info noise", async () 
   expect(objs[0]?.rid).toBe("rid-perf-1");
 });
 
-test("perf samples are validated, log-only, and refuse unauthenticated or cross-origin posts", async () => {
+test("perf samples are validated and only logged, and refused without a cookie or from another origin", async () => {
   const good = { ttfb: 12, domContentLoaded: 90, load: 140, transfer: 30000, encoded: 29000, decoded: 80000, type: "http", saveData: false };
   const ok = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify(good) });
   expect(ok.status).toBe(200);
@@ -1648,41 +1591,41 @@ test("perf samples are validated, log-only, and refuse unauthenticated or cross-
   const badSample = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ttfb: "soon" }) });
   expect(badSample.status).toBe(400);
   await badSample.arrayBuffer();
-  // Timings that go backwards never reached the load: refused, not logged as a fast one.
+  // Timings that go backwards are from a page that never finished loading, and would be logged as a
+  // fast one.
   const inverted = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, ttfb: 500, domContentLoaded: 90, load: 140 }) });
   expect(inverted.status).toBe(400);
   await inverted.arrayBuffer();
   const invertedLoad = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, load: 10 }) });
   expect(invertedLoad.status).toBe(400);
   await invertedLoad.arrayBuffer();
-  // All-zero passes the order check but never reached the load (the page refuses
-  // responseStart 0 / loadEventEnd 0 before sending): refused, not logged as instant.
+  // All zeros keep the order, but such a page never loaded either. The page itself
+  // does not send them.
   const unreached = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, ttfb: 0, domContentLoaded: 0, load: 0 }) });
   expect(unreached.status).toBe(400);
   await unreached.arrayBuffer();
-  // The `http/1.1` spelling `nextHopProtocol` reports over plain HTTP/1.1 counts
-  // verbatim (as do `http/2`/`http/3`), not relabelled and not refused.
+  // `nextHopProtocol` gives `http/1.1`, `http/2` or `http/3`, and the log keeps
+  // it as it is.
   for (const type of ["http/1.1", "http/2", "http/3"]) {
     const spelled = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, type }) });
     expect(spelled.status).toBe(200);
     await spelled.arrayBuffer();
   }
-  // An unknown protocol is no sample, never relabelled "http" to pass as a verdict.
+  // An unknown protocol is refused, not logged as "http".
   const wrongMode = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, type: "websocket" }) });
   expect(wrongMode.status).toBe(400);
   await wrongMode.arrayBuffer();
-  // Extra fields are dropped by validation, never echoed or retained.
+  // Other fields are dropped.
   const extra = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, ua: "must-not-leak" }) });
   expect(extra.status).toBe(200);
   expect((await extra.json()) as unknown).toEqual({ ok: true });
 });
 
-test("a JSON null body is a refused request, not an internal error, on every body-reading route", async () => {
+test("a JSON null body is refused on every route that reads a body", async () => {
   const post = (path: string, headers: Record<string, string> = { ...authed, origin: base, "content-type": "application/json" }) =>
     fetch(`${base}${path}`, { method: "POST", headers, body: "null", redirect: "manual" });
-  // Each route already answers its missing-field shape with 400 (release runs rm on the
-  // fake sortie, which fails 502); a null body names no fields, so it must land there
-  // too instead of throwing past the guard.
+  // A null body names no field, so it gets the 400 of a missing one. (Release then runs
+  // rm, which fails in the fake: 502.)
   for (const [path, want] of [
     ["/api/perf", 400],
     ["/api/sessions/20261211-122115/release", 502],
@@ -1694,7 +1637,7 @@ test("a JSON null body is a refused request, not an internal error, on every bod
     await res.arrayBuffer();
   }
   const profile = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base, "content-type": "application/json" }, body: "null" });
-  // ProfileError path: a missing script is a 400, never a 500.
+  // A missing script is a 400 too, by way of ProfileError.
   expect(profile.status).toBe(400);
   await profile.arrayBuffer();
   const login = await post("/login", { "content-type": "application/json", origin: base });
@@ -1705,8 +1648,8 @@ test("a JSON null body is a refused request, not an internal error, on every bod
 test("every href and src in the built page serves its file, fonts byte-exact", async () => {
   const html = await (await fetch(`${base}/`, { headers: authed })).text();
   const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => defined(m[1])).filter((u) => !u.startsWith("data:") && !u.startsWith("#"));
-  // Entry script + CSS + 3 preloaded fonts minimum: a page whose stylesheet
-  // link dropped out still passed >0 (the font loop below never fetched it).
+  // At least the entry script, the stylesheet, a font and the two data
+  // preloads.
   expect(refs.length).toBeGreaterThanOrEqual(5);
   expect(refs.some((u) => u.endsWith(".css"))).toBe(true);
   expect(refs).toContain("/fonts/b612-latin-400-normal.woff2");
@@ -1723,8 +1666,8 @@ test("every href and src in the built page serves its file, fonts byte-exact", a
 });
 
 test("hashed font names serve the canonical file and share its identity", async () => {
-  // Any hash suffix is accepted for the bundled url(); distinct names must not
-  // retain distinct copies (fontBytes is keyed by canonical file, not pathname).
+  // The CSS names the fonts with a hash, and any hash is accepted. The bytes are
+  // cached under the file's own name, so other suffixes make no copies.
   const a = await fetch(`${base}/fonts/b612-latin-400-normal-abc123.woff2`, { headers: authed });
   const b = await fetch(`${base}/fonts/b612-latin-400-normal-xyz789.woff2`, { headers: authed });
   expect(a.status).toBe(200);
@@ -1732,7 +1675,7 @@ test("hashed font names serve the canonical file and share its identity", async 
   expect(new Uint8Array(await b.arrayBuffer())).toEqual(new Uint8Array(await a.arrayBuffer()));
 });
 
-test("noVNC modules are compressed and revalidate by ETag under the pinned version (unhashed URLs are never immutable)", async () => {
+test("noVNC modules are compressed and revalidate by ETag, because their URLs have no hash", async () => {
   const r = await fetch(`${base}/novnc/core/rfb.js`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(r.status).toBe(200);
   expect(r.headers.get("content-encoding")).toBe("gzip");
@@ -1746,9 +1689,8 @@ test("noVNC modules are compressed and revalidate by ETag under the pinned versi
 });
 
 test("the deny side: every api and ws route refuses a missing cookie, and writes refuse a cross origin", async () => {
-  // One shared token authorises everything, so the matrix is binary: no cookie gets nothing
-  // on any route, a foreign Origin gets nothing on any acting route. Enumerate the surface here
-  // so a new route cannot ship unprotected by default.
+  // One token authorizes everything, so the rule is short: no route without the cookie, and no
+  // acting route with a foreign Origin. A new route belongs into these lists.
   const getRoutes = [
     "/api/meta",
     "/api/sessions",
@@ -1799,39 +1741,34 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
     expect((await fetch(`${base}${path}`, { headers: { ...wsHeaders, origin: base } })).status, path).toBe(401);
     expect((await fetch(`${base}${path}`, { headers: { ...authed, ...wsHeaders, origin: "http://evil.example" } })).status, path).toBe(403);
   }
-  // Read-only GETs under /api refuse a present foreign Origin and a cross-site fetch
-  // stamp, but a non-browser client sending neither (curl, the tests above) passes
-  // with the cookie alone — Origin is checked when present, required only on writes.
+  // A GET under /api refuses a foreign Origin and a cross-site stamp. A client that
+  // sends neither, like curl, needs only the cookie: an Origin is required for
+  // writes alone.
   for (const path of getRoutes) {
     expect((await fetch(`${base}${path}`, { headers: { ...authed, origin: "http://evil.example" } })).status, path).toBe(403);
     expect((await fetch(`${base}${path}`, { headers: { ...authed, "sec-fetch-site": "cross-site" } })).status, path).toBe(403);
-    // Header values are ASCII case-insensitive: a case-variant stamp still refuses.
+    // Case does not matter in this header.
     expect((await fetch(`${base}${path}`, { headers: { ...authed, "sec-fetch-site": "Cross-Site" } })).status, path).toBe(403);
-    // A duplicated stamp arrives comma-joined: every element is judged, so a
-    // `same-site, cross-site` pair refuses like the lone spelling.
+    // A header sent twice arrives joined by a comma, and every part is checked.
     expect((await fetch(`${base}${path}`, { headers: { ...authed, "sec-fetch-site": "same-site, cross-site" } })).status, path).toBe(403);
     const status = (await fetch(`${base}${path}`, { headers: { ...authed, origin: base } })).status;
     expect(status, path).not.toBe(401);
     expect(status, path).not.toBe(403);
   }
-  // HEAD is read-only like GET: cookie required, a present foreign Origin refused, no handler acts on it.
+  // HEAD is read-only like GET: it needs the cookie, and a foreign Origin is refused.
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: { ...authed, origin: "http://evil.example" } })).status).toBe(403);
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD" })).status).toBe(401);
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: authed })).status).toBe(404);
-  // Page assets answer HEAD like GET (same headers, no body bytes): a cache or probe
-  // asking HEAD for the document gets its encoding/length/ETag instead of the
-  // fall-through 404, and never pays the body bytes. Bun does not strip a Response
-  // body for HEAD, so the asset and document paths strip it (assetResponse /
-  // pageHtml) instead of sending bytes a HEAD client discards: the document,
-  // its chunk, and a font.
+  // HEAD answers like GET without the body, so a cache or a probe gets the encoding,
+  // length and ETag and no 404. Bun does not drop the body of a Response for HEAD,
+  // so assetResponse and pageHtml do. Checked for the document, a chunk and a font.
   const headDoc = await fetch(`${base}/`, { method: "HEAD", headers: { ...authed, "accept-encoding": "gzip" } });
   expect(headDoc.status).toBe(200);
   expect(headDoc.headers.get("content-encoding")).toBe("gzip");
   expect(headDoc.headers.get("etag")).toStartWith('"');
   expect(Number(headDoc.headers.get("content-length"))).toBeGreaterThan(0);
   expect(await headDoc.text()).toBe("");
-  // HEAD mirrors GET exactly (same ETag, same Content-Length), not merely a
-  // plausible one: a wrong length lets a cache store a truncated document.
+  // With another Content-Length a cache would store a cut document.
   const getDoc = await fetch(`${base}/`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(headDoc.headers.get("etag")).toBe(getDoc.headers.get("etag"));
   expect(headDoc.headers.get("content-length")).toBe(getDoc.headers.get("content-length"));
@@ -1847,10 +1784,8 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
     expect((await get.arrayBuffer()).byteLength).toBeGreaterThan(0);
   }
   const chunk = /chunk-[A-Za-z0-9_-]+\.js/.exec((await (await fetch(`${base}/`, { headers: authed })).text()))?.[0];
-  // defined(), not toBeTruthy(): a chunk name is a non-empty string, so both
-  // pass on the happy path; defined() names the missing-match bug ("page
-  // built without a chunk reference") instead of a generic falsy failure.
-  expect(chunk, "document references a hashed chunk").toBeDefined();
+  // defined() names the missing reference.
+  expect(chunk, "the document names a hashed chunk").toBeDefined();
   expect(chunk).toMatch(/^chunk-[A-Za-z0-9_-]+\.js$/);
   const chunkHead = await fetch(`${base}/${chunk}`, { method: "HEAD", headers: { ...authed, "accept-encoding": "gzip" } });
   const chunkGet = await fetch(`${base}/${chunk}`, { headers: { ...authed, "accept-encoding": "gzip" } });
@@ -1864,11 +1799,10 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
   expect(fontHead.status).toBe(200);
   expect(fontHead.headers.get("content-length")).toBe(String(FONT_BYTES));
   expect((await fontHead.arrayBuffer()).byteLength).toBe(0);
-  // HEAD on the document without the cookie is refused by the same session gate.
   expect((await fetch(`${base}/`, { method: "HEAD" })).status).toBe(401);
-  // Deny by default: a path matching no handler is refused before it is a 404,
-  // so a future handler added at the fall-through cannot ship unauthenticated.
-  // Read verbs need the cookie (Origin not checked); acting verbs need both.
+  // A path without a handler is refused before it is a 404, so a handler added
+  // there later cannot answer without the cookie. Reading needs the cookie,
+  // acting the Origin too.
   const fallRoutes = ["/", "/xterm.css", "/chunk-deadbeef.js", "/fonts/b612-latin-400-normal.woff2", "/novnc/core/rfb.js", "/metrics", "/nope"];
   for (const path of fallRoutes) {
     expect((await fetch(`${base}${path}`, { method: "POST", headers: { origin: base }, body: "{}" })).status, `POST ${path}`).toBe(401);
@@ -1878,19 +1812,18 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
   }
   expect((await fetch(`${base}/nope`)).status).toBe(401);
   expect((await fetch(`${base}/nope`, { headers: authed })).status).toBe(404);
-  // A duplicated cookie header is read last-value-wins (see the planted-cookie test above):
-  // a wrong last value never authenticates, and a correct last value does.
+  // Of two cookies the last one counts (see the test with the planted cookie above).
   expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=${token}; sortie_manager=wrong` } })).status).toBe(401);
   expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=wrong; sortie_manager=${token}` } })).status).toBe(200);
 });
 
-test("metrics negotiates encoding like polled JSON: Vary always, encoding only when offered", async () => {
+test("metrics is encoded when the client offers it, and always has Vary", async () => {
   const plain = await fetch(`${base}/metrics`, { headers: { ...authed, "accept-encoding": "identity" } });
   expect(plain.headers.get("vary")).toBe("Accept-Encoding");
   expect(plain.headers.get("content-encoding")).toBeNull();
   const body = await plain.text();
   expect(body).toContain("sortie_manager_process_uptime_seconds");
-  // The unauthenticated self-metrics reply negotiates too (same text path).
+  // So is the page without the cookie.
   const self = await fetch(`${base}/metrics`, { headers: { "accept-encoding": "identity" } });
   expect(self.headers.get("vary")).toBe("Accept-Encoding");
   expect(self.headers.get("content-encoding")).toBeNull();
@@ -1901,9 +1834,8 @@ test("metrics negotiates encoding like polled JSON: Vary always, encoding only w
     expect(gz.headers.get("content-encoding")).toBe(enc);
     expect(Number(gz.headers.get("content-length"))).toBeGreaterThan(0);
     const raw = Buffer.from(await gz.arrayBuffer());
-    // `fetch` may already have decoded the body transparently; either way the
-    // decoded text is the identity page, and a still-encoded body gunzips /
-    // zstd-decompresses to that same page (never a truncated or wrong body).
+    // `fetch` may have decoded the body already. Either way the text is that of
+    // the plain page.
     const text = new TextDecoder().decode(raw);
     if (text.includes("sortie_manager_process_uptime_seconds")) {
       expect(text).toContain("sortie_manager_process_uptime_seconds");
@@ -1915,18 +1847,18 @@ test("metrics negotiates encoding like polled JSON: Vary always, encoding only w
   }
 });
 
-test("document and api responses carry security headers; metrics is sniff-proof but CSP-free", async () => {
+test("the document and api answers carry security headers, metrics nosniff without a CSP", async () => {
   const doc = await fetch(`${base}/`, { headers: authed });
   expect(doc.headers.get("x-content-type-options")).toBe("nosniff");
   expect(doc.headers.get("x-frame-options")).toBe("DENY");
   expect(doc.headers.get("referrer-policy")).toBe("no-referrer");
-  // The page alone may use the two features its desktop tab has buttons for; every other
-  // feature, and every other reply, stays denied.
+  // The desktop tab has buttons for two browser features, so the page may use those.
+  // Every other feature is denied, and every other reply denies all.
   const policy = (res: Response) => (res.headers.get("permissions-policy") ?? "").split(", ").sort();
   const denied = ["accelerometer=()", "camera=()", "clipboard-read=()", "clipboard-write=()", "fullscreen=()", "geolocation=()", "gyroscope=()", "magnetometer=()", "microphone=()", "payment=()", "screen-wake-lock=()", "serial=()", "usb=()"];
   const own = denied.map((f) => f === "fullscreen=()" || f === "clipboard-read=()" ? f.replace("()", "(self)") : f);
   expect(policy(doc)).toEqual(own);
-  // A revalidated page keeps its features: browsers take the 304's headers.
+  // Browsers take the headers of the 304, so it must allow them too.
   const again = await fetch(`${base}/`, { headers: { ...authed, "if-none-match": doc.headers.get("etag") ?? "" } });
   expect(again.status).toBe(304);
   expect(policy(again)).toEqual(own);
@@ -1940,22 +1872,19 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   expect(csp).toContain("script-src 'self'");
   expect(csp).not.toContain("unsafe-inline");
   expect(csp).not.toContain("unsafe-eval");
-  // Sockets stay loopback naming this server's own bound port (never a hardcoded 7777):
-  // bare ws:/wss: would let any page code exfiltrate anywhere, and a fixed port would block
-  // every socket on a custom port while naming a port this process does not own.
+  // Sockets may go to loopback on this server's port only. A bare ws: or wss: would let
+  // code in the page send data anywhere, and a fixed 7777 would block the sockets of a
+  // server on another port.
   expect(csp).not.toContain("connect-src 'self' ws: ");
-  // The socket allowlist names the bound port (an ephemeral test port), never a wildcard.
   const boundPort = new URL(base).port;
   expect(csp).toContain(`ws://127.0.0.1:${boundPort}`);
   expect(csp).toContain(`ws://localhost:${boundPort}`);
-  // CSP host syntax has no IPv6 literal: browsers drop `ws://[::1]` and log an error on every load.
+  // CSP has no syntax for an IPv6 host: browsers drop `ws://[::1]` and log an error on every load.
   expect(csp).not.toContain("[");
-  // `data:` admits the page's inline tab icon; no remote image host is ever listed.
+  // `data:` is for the tab icon. No other host is listed.
   expect(await doc.text()).toContain('<link rel="icon" href="data:image/svg+xml,');
   expect(csp).toContain("img-src 'self' blob: data:;");
-  // The allowlist names this server's bound port only, never the default 7777
-  // this process does not own (nor a wildcard): a page served here has no
-  // socket business with another loopback listener.
+  // Another loopback server, also one on 7777, is not in the list.
   if (boundPort !== "7777") expect(csp).not.toContain("ws://127.0.0.1:7777");
   expect(csp).not.toContain("127.0.0.1:*");
   expect(csp).not.toContain("wss:");
@@ -1979,7 +1908,7 @@ test("idempotent launch replays carry the same security headers as the first res
   }
 });
 
-test("metrics carries x-frame-options DENY with and without a session", async () => {
+test("metrics carries x-frame-options DENY with a session and without", async () => {
   for (const h of [undefined, authed] as const) {
     const r = await fetch(`${base}/metrics`, h ? { headers: h } : undefined);
     expect(r.headers.get("x-frame-options")).toBe("DENY");
@@ -1987,28 +1916,23 @@ test("metrics carries x-frame-options DENY with and without a session", async ()
   }
 });
 
-test("hashed font variants serve the same bytes for any attacker-chosen suffix", async () => {
+test("a font name with any suffix serves the same bytes", async () => {
   const a = await fetch(`${base}/fonts/b612-latin-400-normal-abc123.woff2`, { headers: authed });
   const b = await fetch(`${base}/fonts/b612-latin-400-normal-xyz999.woff2`, { headers: authed });
   expect(a.status).toBe(200);
   expect(b.status).toBe(200);
   const [ab, bb] = await Promise.all([a.arrayBuffer(), b.arrayBuffer()]);
-  // Byte-identical, not same length + shared header: two different font files
-  // share the woff2 magic and often a length class, so a hashed-variant route
-  // resolving to the wrong face would pass a prefix check.
+  // Compared whole: two font files share the woff2 magic and often the length.
   expect(new Uint8Array(ab)).toEqual(new Uint8Array(bb));
-  // And the shared bytes are the canonical 400 face, not an empty or other-face body
-  // two wrong routes could agree on.
+  // And with the file of the 400 face, or two wrong routes could agree.
   const canonical = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", "b612", "files", "b612-latin-400-normal.woff2"));
   expect(new Uint8Array(ab)).toEqual(new Uint8Array(canonical));
 });
 
-test("a terminal socket closed mid-stream does not wedge the server: the close still kills its proc and the slot frees", async () => {
-  // The delivery paths on /ws/term and /ws/desktop now guard their sends and
-  // terminal writes against a peer that goes away mid-flight. The observable
-  // contract: abrupt closes during active streaming leave the server healthy
-  // (a fresh request still answers) and no uncaught send/write throw escapes
-  // the handlers (Bun would log it as an uncaught error).
+test("terminal and desktop sockets that close in mid-stream leave the server healthy", async () => {
+  // The peer can go away between two sends. A send or a terminal write that
+  // throws then would leave the handler, and Bun would log it as an uncaught
+  // error.
   const open = (path: string) =>
     new Promise<WebSocket>((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { ...authed, origin: base } } as unknown as string[]);
@@ -2017,23 +1941,20 @@ test("a terminal socket closed mid-stream does not wedge the server: the close s
     });
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
-    // Desktop: connect, receive the fake VNC greeting, then vanish abruptly.
+    // Desktop: connect, get the greeting of the fake VNC server, and vanish.
     const desk = await open("/ws/desktop?id=20261211-122115");
     desk.binaryType = "arraybuffer";
     await new Promise<void>((resolve) => { desk.onmessage = () => resolve(); });
     desk.close();
-    // Terminal: type into the shell, then vanish while output may still arrive.
+    // Terminal: type into the shell, and vanish while output may still come.
     const term = await open("/ws/term?kind=shell&id=20261211-122115");
     term.send(JSON.stringify({ t: "i", d: "echo hi\n" }));
-    // Wait for the terminal's output (echo reply) rather than a fixed 150 ms:
-    // on a loaded host the spawn may not have produced output yet, so closing
-    // then exercised only the idle path, not mid-stream delivery.
+    // Wait for the output of the echo. After a fixed 150 ms a loaded host may
+    // not have written anything yet, and the test would close an idle terminal.
     await new Promise<void>((resolve) => { term.onmessage = () => resolve(); });
     term.close();
-    // Poll until both server-side close handlers have released their streaming
-    // slots (streams_live back to 0) instead of a fixed 300 ms guess: a slow
-    // host could still be in the handler when the uncaught check below ran,
-    // letting a late sendBinary/terminal.write throw escape unseen.
+    // Wait until both closes have given back their slot (streams_live is 0), or
+    // a late throw could come after the check below.
     await until(async () => /^sortie_manager_streams_live 0$/m.test(await (await fetch(`${base}/metrics`, { headers: authed })).text()));
     const res = await fetch(`${base}/api/meta`, { headers: authed });
     expect(res.status).toBe(200);
@@ -2084,7 +2005,7 @@ test("a page that fell behind on output still gets its keys through, so Ctrl-C c
   const printed = join(dir, "printed");
   const typed = join(dir, "typed");
   const wrapper = join(dir, "fake-sortie-flood");
-  // Past what the kernel holds for one connection, short of the 16 MiB Bun queues.
+  // More than the kernel holds for one connection, and less than the 16 MiB that Bun queues.
   writeFileSync(wrapper, `#!/bin/sh\nhead -c 12000000 /dev/zero | tr '\\0' x\n: > '${printed}'\nread -r line\necho "$line" > '${typed}'\n`, { mode: 0o755 });
   const probeFlood = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
   const floodPort = defined(probeFlood.port);
@@ -2093,7 +2014,7 @@ test("a page that fell behind on output still gets its keys through, so Ctrl-C c
   const sock = connect(floodPort, "127.0.0.1");
   try {
     await new Promise<void>((resolve, reject) => { sock.once("connect", () => resolve()); sock.once("error", reject); });
-    sock.pause(); // reads nothing from here on
+    sock.pause(); // reads nothing more
     sock.write(`GET /ws/term?kind=shell&id=20261211-122115 HTTP/1.1\r\nHost: 127.0.0.1:${floodPort}\r\nOrigin: http://127.0.0.1:${floodPort}\r\nCookie: ${authed.cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${btoa("sixteen-byte-key")}\r\n\r\n`);
     await until(() => existsSync(printed));
     const keys = new TextEncoder().encode(JSON.stringify({ t: "i", d: "stop\r" }));
@@ -2129,7 +2050,7 @@ test("a page that closes mid-paste leaves one input warning, not one per queued 
   };
   try {
     expect(await warnings("/ws/desktop?id=20261211-122115", new Uint8Array(65_536), "desktop input write failed", "desktop stream ended")).toBe(1);
-    // A host without a PTY gives the terminal the same kind of pipe.
+    // A host without a PTY gives the terminal such a pipe too.
     Bun.spawn = ((argv: string[], opts: { terminal?: unknown }) => {
       if (opts.terminal) throw new Error("Failed to open PTY");
       return spawn(argv, opts as Parameters<typeof spawn>[1]);
@@ -2147,7 +2068,7 @@ test("a terminal or desktop the server ended counts as ended, and one that died 
   const dir = join(import.meta.dir, "..", ".scratch", "ended-streams");
   mkdirSync(dir, { recursive: true });
   const wrapper = join(dir, "fake-sortie-ends");
-  // The second machine's client dies of the same signal the server uses.
+  // The client of the second machine dies of the signal that the server uses.
   writeFileSync(wrapper, "#!/bin/sh\ncase \"$*\" in *20261211-000002*) kill -9 $$ ;; esac\necho ready\nexec sleep 60\n", { mode: 0o755 });
   const registry = new Registry();
   const srv = startServer({ ...cfg, port: 0, sortie: wrapper }, parseSchema(schemaDoc.data), token, registry);
@@ -2182,7 +2103,8 @@ test("a terminal or desktop the server ended counts as ended, and one that died 
 }, 60_000);
 
 test("a terminal closes after its exit code once the page has sent something, but its slot and launch key are free at once", async () => {
-  // Firefox drops every frame it gets together with the close while it is still opening the socket.
+  // Firefox drops every frame that arrives together with the close while it is still opening the
+  // socket.
   const dir = join(import.meta.dir, "..", ".scratch", "exit-grace");
   mkdirSync(dir, { recursive: true });
   const wrapper = join(dir, "fake-sortie-quick");
@@ -2218,7 +2140,7 @@ test("a terminal closes after its exit code once the page has sent something, bu
     expect([first.ws.readyState, refused.ws.readyState]).toEqual([WebSocket.OPEN, WebSocket.OPEN]);
     first.ws.send(JSON.stringify({ t: "r", c: 80, r: 24 }));
     await until(() => first.got.length === 4);
-    // Input before the exit counts too: that socket closes with no time passing.
+    // Input before the exit counts too: that socket closes at once.
     const typed = open("/ws/term?kind=attach&id=20261211-122115");
     await until(() => typed.got.includes("said"));
     typed.ws.send(JSON.stringify({ t: "i", d: "x\n" }));
@@ -2230,7 +2152,7 @@ test("a terminal closes after its exit code once the page has sent something, bu
     // A launch says that it runs, which a refused one never does: the form of the page stays open until then.
     expect(first.got).toEqual([JSON.stringify({ t: "started" }), "said", exit(3), "closed 1000 process exited"]);
     expect(refused.got).toEqual(["unknown terminal kind", exit(2), "closed 1008 unknown terminal kind"]);
-    // Shutdown does not wait for the close.
+    // Stopping the server does not wait for the close.
     const last = open(launch);
     await until(() => last.got.includes(exit(3)));
     srv.stopAll();
@@ -2240,7 +2162,7 @@ test("a terminal closes after its exit code once the page has sent something, bu
     srv.stopAll();
     rmSync(dir, { recursive: true, force: true });
   }
-  expect(lines.filter((l) => /"level":"(warn|error)"/.test(l)).map((l) => (JSON.parse(l) as Record<string, unknown>).msg)).toEqual(["terminal exited nonzero", "terminal exited nonzero", "request", "terminal exited nonzero", "terminal exited nonzero"]); // the refused one
+  expect(lines.filter((l) => /"level":"(warn|error)"/.test(l)).map((l) => (JSON.parse(l) as Record<string, unknown>).msg)).toEqual(["terminal exited nonzero", "terminal exited nonzero", "request", "terminal exited nonzero", "terminal exited nonzero"]); // "request" is the refused one
 }, 15_000);
 
 test("an update killed by a signal is not killed again ten minutes after its tab closed", async () => {
@@ -2255,11 +2177,11 @@ test("an update killed by a signal is not killed again ten minutes after its tab
   try {
     const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/ws/term?kind=components&id=20261211-122115&mode=update`, { headers: { ...authed, origin: `http://127.0.0.1:${srv.port}` } } as unknown as string[]);
     const closed = new Promise((resolve) => { ws.onclose = resolve; });
-    await new Promise((resolve) => { ws.onmessage = resolve; }); // its exit code
+    await new Promise((resolve) => { ws.onmessage = resolve; }); // the exit code
     clock.advance(2_000);
     await closed;
     await new Promise((r) => setTimeout(r, 100));
-    // By then the system may have given the pid to another process.
+    // The system may have given the pid to another process by then.
     process.kill = (pid) => { signalled.push(pid); return true; };
     clock.advance(10 * 60_000);
   } finally {
@@ -2271,13 +2193,14 @@ test("an update killed by a signal is not killed again ten minutes after its tab
 });
 
 test("a launch may take as long as sortie allows it, and its key refuses a retry after it", async () => {
-  // sortie ends a launch after an hour and needs up to two minutes to remove the machine. Killed sooner, it leaves it behind.
+  // sortie ends a launch after an hour and needs up to two minutes to remove the machine. Killed sooner, it leaves the
+  // machine behind.
   const dir = join(import.meta.dir, "..", ".scratch", "launch-bound");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const pids = join(dir, "pids");
   const wrapper = join(dir, "fake-sortie-slow");
-  // Each launch runs in its own directory and ends well once that holds `done`.
+  // Each launch runs in its own directory and succeeds once that holds `done`.
   writeFileSync(wrapper, `#!/bin/sh\necho $$ >> "${pids}"\nwhile [ ! -e done ]; do sleep 0.05; done\n`, { mode: 0o755 });
   const clock = fakeTimers();
   const slowCfg = { ...cfg, sortie: wrapper, timers: clock, now: clock.now };
@@ -2322,7 +2245,7 @@ test("a launch may take as long as sortie allows it, and its key refuses a retry
     await until(() => code !== 0 || started().length > 3);
     expect({ code, started: started().length }, "the retry starts no second machine").toEqual({ code: 1008, started: 3 });
     for (let minute = 62; minute < 80; minute += 2) clock.advance(2 * 60_000);
-    await until(() => alive().length === 0); // a sortie that hangs still ends
+    await until(() => alive().length === 0); // a sortie that hangs is ended
   } finally {
     restore();
     srv.stopAll();
@@ -2352,8 +2275,9 @@ test("a component update keeps running past a closed tab, and keeps its claim, u
     expect(ws).not.toBeNull();
     await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
     const pid = Number(readFileSync(pidFile, "utf8").trim());
-    // Two-minute steps, so the claim's heartbeat fires on its own schedule. Closing two
-    // minutes after a beat puts the bound past the claim's own ten-minute life.
+    // In steps of two minutes, so that the claim's heartbeat fires. The tab closes two
+    // minutes after a beat, which puts the bound past the ten minutes that the claim
+    // itself lives.
     for (let i = 0; i < 3; i++) clock.advance(2 * 60_000);
     const armed = clock.timers.length;
     defined(ws ?? undefined).close();
@@ -2399,7 +2323,7 @@ exec '${fake}' "$@"
   await probeRel.stop(true);
   const srv = startServer({ ...relCfg, port: relPort }, parseSchema(schemaDoc.data), token, new Registry());
   const obase = `http://127.0.0.1:${relPort}`;
-  const pids = () => existsSync(pidFile) ? readFileSync(pidFile, "utf8").split("\n").filter(Boolean).map(Number) : []; // an empty file is no pid, never 0
+  const pids = () => existsSync(pidFile) ? readFileSync(pidFile, "utf8").split("\n").filter(Boolean).map(Number) : []; // an empty file is no pid
   const spawned = async (n: number) => {
     await until(() => pids().length >= n);
     expect(pids().length, "telemetry streams spawned").toBe(n);
@@ -2422,13 +2346,13 @@ exec '${fake}' "$@"
     expect(await release()).toBe(502);
     await expectReaped(before);
     const revived = await spawned(2);
-    // A second socket joins that stream instead of starting its own beside it.
+    // A second socket joins that stream.
     const second = await openStats();
     writeFileSync(gate, "held\n");
     const held = release();
     await expectReaped(revived);
-    // Opened while `rm` runs: this one starts a new stream, so the two older sockets are
-    // closed when the release fails, and the page offers to reopen them.
+    // This one opens while `rm` runs and starts a new stream. The two older sockets are
+    // closed when the release fails, and the page offers to open them again.
     const third = await openStats();
     const successor = await spawned(3);
     rmSync(gate);
@@ -2446,11 +2370,10 @@ exec '${fake}' "$@"
 }, 60_000);
 
 test("a stats socket closed after a failed release leaves the history watcher's stream running", async () => {
-  // A stats socket and the history watcher share one collector; a release stops
-  // its proc C0, its rm fails, and the collector restarts as C1; the socket then
-  // closes. The contract: C1 keeps streaming for the history watcher (live gauge
-  // stays 1, C1's proc alive). The test above covers a socket pinned to a
-  // collector that another one replaced.
+  // The socket and the history watcher share a collector. The release stops its
+  // process C0, rm fails, and the collector starts C1. When the socket closes,
+  // C1 must go on for the watcher. The test above has a socket whose collector
+  // was replaced by another.
   const dir = join(import.meta.dir, "..", ".scratch", "stats-close-release");
   mkdirSync(dir, { recursive: true });
   const pidFile = join(dir, "collector.pid");
@@ -2483,10 +2406,10 @@ exec '${fake}' "$@"
   let second: WebSocket | undefined;
   try {
     await until(() => pids().length >= 1);
-    expect(await liveNow(), "one live stream after history start").toBe(1);
+    expect(await liveNow(), "one live stream once the history runs").toBe(1);
     first = await openStats();
     const rel = await fetch(`${obase}/api/sessions/${id}/release`, { method: "POST", headers: { ...authed, origin: obase }, body: "{}" });
-    expect(rel.status, "fake rm fails, so the stream comes back").toBe(502);
+    expect(rel.status, "the fake's rm fails, so the stream comes back").toBe(502);
     await rel.text();
     await until(() => {
       const procPids = pids();
@@ -2497,21 +2420,21 @@ exec '${fake}' "$@"
     const pid0 = procPids[0] as number;
     const pid1 = procPids[procPids.length - 1] as number;
     await expectReaped(pid0);
-    expect(alive(pid1), "successor proc running").toBe(true);
-    expect(await liveNow(), "exactly one live stream (the successor)").toBe(1);
+    expect(alive(pid1), "the new process runs").toBe(true);
+    expect(await liveNow(), "one live stream, the new one").toBe(1);
     first.close();
     first = undefined;
     await new Promise((r) => setTimeout(r, 300));
-    expect(alive(pid1), "closing the replaced socket leaves the successor proc alone").toBe(true);
-    expect(await liveNow(), "successor slot still held after replaced socket close").toBe(1);
+    expect(alive(pid1), "closing the older socket leaves the new process alone").toBe(true);
+    expect(await liveNow(), "the new stream keeps its slot after the older socket closed").toBe(1);
     second = await openStats();
     second.close();
     second = undefined;
-    // The history watcher is also subscribed to C1, so closing our socket
-    // detaches it without stopping C1; stopAll (finally) reaps C1.
+    // The history watcher still uses C1, so closing this socket does not stop
+    // it; stopAll does, in `finally`.
     await new Promise((r) => setTimeout(r, 300));
-    expect(alive(pid1), "successor still running under the history watcher").toBe(true);
-    expect(await liveNow(), "successor slot still held by history watcher").toBe(1);
+    expect(alive(pid1), "the new process runs for the history watcher").toBe(true);
+    expect(await liveNow(), "the history watcher holds the slot").toBe(1);
   } finally {
     first?.close();
     second?.close();
@@ -2557,9 +2480,8 @@ test("Nomad limits submissions and log reads to the authenticated catalog", asyn
     expect(calls).toEqual([]);
     expect(await (await post("run", "batch")).json()).toEqual({ evaluation: id });
     expect(submitted).toEqual({ Job: job });
-    // Keyed Nomad submit: a sequential retry replays the evaluation without a second
-    // POST to Nomad, concurrent duplicates join the one run, and key reuse with a
-    // different action conflicts without running.
+    // With a key, a retry gets the evaluation again without a second POST to Nomad,
+    // concurrent duplicates join, and another action under the same key conflicts.
     const keyed = (key: string, action: string) => fetch(url, {
       method: "POST", headers: { ...authed, origin, "content-type": "application/json", "idempotency-key": key },
       body: JSON.stringify({ action, job: "batch" }),
@@ -2584,10 +2506,8 @@ test("Nomad limits submissions and log reads to the authenticated catalog", asyn
     expect((await fetch(`${log}foreign`, { headers: authed })).status).toBe(404);
     expect(await (await fetch(`${log}worker`, { headers: authed })).json()).toEqual({ text: "TOKEN=[redacted]\n", truncated: false });
     expect((await post("stop", "batch")).status).toBe(202);
-    // A duplicate run/stop (double-click, lost response retried) must reach Nomad once:
-    // unkeyed duplicates coalesce while in flight, a keyed retry replays the accepted
-    // evaluation, and the same key with a different action conflicts. A later deliberate
-    // submit runs again (coalesce frees on settle; only the key ledger replays).
+    // Without a key, duplicates join while one is in flight, and a later submit runs
+    // again.
     const before = calls.length;
     const keyedAction = (action: string, key?: string) => fetch(url, {
       method: "POST", headers: { ...authed, origin, "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) },
@@ -2656,11 +2576,10 @@ test("managed Nomad start failure is logged with kind/exitCode/message, page kee
   expect(String(hits[0]?.error)).toContain("nomad server did not start");
 });
 
-test("managed Nomad start coalesces concurrent submits into one start spawn", async () => {
-  // Two run submits for different jobs racing one sleeping managed server must
-  // share a single `sortie nomad start`, not spawn it twice. The wrapper holds
-  // the start behind a gate file while counting invocations, like the launch
-  // gate in tests/idempotency.test.ts.
+test("concurrent submits start a managed Nomad once", async () => {
+  // Two jobs submitted at once need one `sortie nomad start`. The wrapper
+  // counts the starts and holds them behind a gate file, as the launches in
+  // tests/idempotency.test.ts.
   const { rmSync, readFileSync, writeFileSync, chmodSync } = await import("node:fs");
   const countFile = join(import.meta.dir, "..", ".scratch", "test-nomad-start-count");
   const gateFile = join(import.meta.dir, "..", ".scratch", "test-nomad-start-gate");
@@ -2724,7 +2643,7 @@ test("managed Nomad start coalesces concurrent submits into one start spawn", as
   }
 });
 
-test("a running Paseo probe answering unparseably is logged, answer stays null version", async () => {
+test("a Paseo probe whose answer cannot be parsed is logged, and the version is null", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const res = await fetch(`${base}/api/sessions/20261211-122116/paseo`, { headers: { ...authed, "x-request-id": "rid-paseo-1" } });
@@ -2739,10 +2658,9 @@ test("a running Paseo probe answering unparseably is logged, answer stays null v
   expect(String(hits[0]?.stdoutTail)).toContain("not-a-paseo-build");
 });
 
-test("a compressor fault serves identity and the compression catch logs route and cause", async () => {
-  // negotiateJson absorbs a per-encoding codec failure and returns identity without
-  // throwing (assets.ts), so compressJson's catch covers clone/read/new-Response
-  // faults: pin that the catch logs with route + errFields and still answers identity.
+test("a compression failure is logged with route and cause, and the plain body is served", async () => {
+  // negotiateJson handles the failure of a single encoder itself (assets.ts). The
+  // catch of compressJson is for a clone, a read or a new Response that throws.
   const server = readFileSync("src/server.ts", "utf8");
   expect(server).toContain('logLine("warn", "response compression failed, serving identity"');
   expect(server).toContain("route, ...errFields(e)");
@@ -2757,11 +2675,11 @@ test("a compressor fault serves identity and the compression catch logs route an
     const out = await negotiateJson(req, body, () => seeded);
     expect(out.encoding).toBeNull();
     expect(out.body).toBe(body);
-    // The failure line stamps the server's wall clock, not the real one, so a seeded run replays byte-for-byte.
+    // The line has the server's wall clock, so a seeded run replays it byte for byte.
     const hits = parseLog(lines).filter((o) => o.msg === "response compression failed, falling back");
     expect(hits).toHaveLength(1);
     expect(hits[0]?.ts).toBe("2027-01-01T00:00:00.000Z");
-    // Production wiring: every negotiateJson/assetResponse call in server.ts passes the wall clock.
+    // Every call of negotiateJson and assetResponse in server.ts must pass the wall clock.
     expect(server).toContain("negotiateJson(req, bytes, ts)");
     expect(server).toContain("negotiateJson(req, encoder.encode(text), ts)");
     expect(server).toContain("negotiateJson(req, loginBytes, ts, true)");
@@ -2773,7 +2691,7 @@ test("a compressor fault serves identity and the compression catch logs route an
   }
 });
 
-test("login page compression failure logs route and cause before serving identity", () => {
+test("a compression failure of the login page is logged with route and cause", () => {
   const server = readFileSync("src/server.ts", "utf8");
   expect(server).toContain('logLine("warn", "login page compression failed, serving identity"');
   expect(server).toContain('route: "/login", ...errFields(e)');
@@ -2814,9 +2732,9 @@ test("remote text is redacted before it is cut, so a tail never starts just past
   const dir = join(import.meta.dir, "..", ".scratch", "redact-cut");
   mkdirSync(dir, { recursive: true });
   const secret = "hunter2secret";
-  // A tail of exactly `n` characters that starts right after a flag's name.
+  // The last `n` characters start right after the name of a flag.
   const after = (n: number) => ` ${secret} `.padEnd(n, "done ").slice(0, n - 1).concat(".");
-  // Both cuts these call sites use: the last 1000 characters start past one name, the last 500 past another.
+  // The callers keep the last 1000 or the last 500 characters: each cut starts just past a name.
   const line = `starting ${"wait ".repeat(4000)}--token${after(1000 - 507)} --token${after(500)}`;
   expect(line.slice(-1000).startsWith(`${` ${secret}`}`) || line.slice(-1000).startsWith(secret)).toBe(true);
   expect(line.slice(-500).startsWith(` ${secret}`)).toBe(true);
@@ -2843,7 +2761,8 @@ exec '${fake}' "$@"
   try {
     say("", `${line}\n`, 1);
     answers.push(await ask(`/api/sessions/${shell}/probe?profile=gauntlet`));
-    // The window the redactor reads is itself a cut: a name just outside it, with the rest redacted away.
+    // The redactor reads a window that is cut too: here a name just outside it, with the rest redacted
+    // away.
     say("", `--token ${secret} --key ${"k".repeat(500 + REDACT_MARGIN - secret.length - 8)}\n`, 1);
     answers.push(await ask(`/api/sessions/${shell}/probe?profile=gauntlet`));
     say(`${line}\n`, `${line}\n`, 1);
@@ -2852,7 +2771,7 @@ exec '${fake}' "$@"
     await ask(`/api/sessions/${paseo}/paseo`, { localPort: 5999 });
     say(`1.2.3-bun.1-${"a".repeat(64)} 4000\n${line}\n`, "", 0);
     answers.push(await ask(`/api/sessions/${paseo}/paseo`));
-    // The desktop's close reason is the head of a stderr tail kept at 2048 characters.
+    // The close reason of a desktop is the start of a stderr tail of 2048 characters.
     say("", `starting --token ${secret} ${"done ".repeat(500)}`.slice(0, 2048 + "starting --token".length), 1);
     answers.push(await new Promise<string>((resolve) => {
       const ws = new WebSocket(`ws://127.0.0.1:${cutPort}/ws/desktop?id=${shell}`, { headers: { ...authed, origin: obase } } as unknown as string[]);
@@ -2879,7 +2798,7 @@ exec '${fake}' "$@"
   const logged = parseLog(seen);
   const leaks = answers.flatMap((a, i) => a.includes(secret) ? [`answer ${i}`] : []);
   for (const msg of ["ssh probe failed", "paseo probe unparseable", "paseo agents unparseable", "paseo tunnel probe unparseable", "desktop stream ended", "fleet metrics inventory failed", "managed nomad start failed", "doctor report unparseable", "sortie command failed"]) {
-    // A fresh `sortie command failed` line is src/sortie.ts's own; only the cached replay is logged here.
+    // src/sortie.ts logs the fresh failure; only the cached one is logged here.
     const rows = JSON.stringify(logged.filter((o) => o.msg === msg && (msg !== "sortie command failed" || o.cached === true)));
     expect(rows, `${msg} keeps its tail`).toContain("done done");
     if (rows.includes(secret)) leaks.push(msg);
@@ -2887,7 +2806,7 @@ exec '${fake}' "$@"
   expect(leaks).toEqual([]);
 }, 60_000);
 
-test("a failed journal or kill answers with a bounded last line, not the whole of it", async () => {
+test("a failed journal or kill answers with a bounded last line", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "long-line");
   mkdirSync(dir, { recursive: true });
   const errFile = join(dir, "err");

@@ -79,19 +79,19 @@ test("wsDesktopSend tears down on stall only once, and a late drain is a no-op",
   const pending = wsDesktopSend(ws, new Uint8Array([1]), () => { stalls++; });
   const parked = ws.data.resumeDesktop;
   expect(parked).toHaveLength(1);
-  // Close path: releasing the parked waiter clears the stall timer, so no teardown follows.
+  // Closing releases the parked waiter and clears the stall timer, so no teardown follows.
   for (const finish of [...(parked ?? [])]) finish();
   await pending;
   expect(stalls).toBe(0);
   expect(ws.data.resumeDesktop).toBeUndefined();
-  // A second drain after resolution must not re-fire anything.
+  // A second drain does nothing.
   for (const finish of [...(parked ?? [])]) finish();
   expect(stalls).toBe(0);
 });
 
 test("wsDesktopSend parks concurrent stalled sends in a queue a drain releases together", async () => {
-  // Overwriting resumeDesktop on a second stall let drain wake only the newest waiter. The
-  // first then timed out and killed a healthy stream.
+  // With one slot for the resume function, a drain woke only the newest waiter; the first
+  // one timed out and killed a healthy stream.
   const ws = fakeWs(() => -1);
   let stalls = 0;
   const first = wsDesktopSend(ws, new Uint8Array([1]), () => { stalls++; });
@@ -104,7 +104,8 @@ test("wsDesktopSend parks concurrent stalled sends in a queue a drain releases t
 });
 
 test("a page that fell behind on the display still gets its keys through", async () => {
-  // Pausing the socket stopped its input, not the display: keys and pointer waited for the repaint.
+  // Pausing the socket stopped its input and not the display, so keys and pointer waited for the
+  // repaint.
   const { connect } = await import("node:net");
   const behind = Promise.withResolvers<void>();
   const key = Promise.withResolvers<number[]>();
@@ -145,8 +146,8 @@ test("a page that fell behind on the display still gets its keys through", async
 }, 60_000);
 
 test("termStall refuses a bound the runtime would clamp to a 1 ms teardown", () => {
-  // Past MAX_TIMER_MS (or NaN/negative) Bun/Node fires in 1 ms, tearing down a
-  // healthy terminal instead of after the chosen stall bound.
+  // Past MAX_TIMER_MS, and for NaN or a negative number, the runtime fires
+  // after 1 ms, which would tear down a healthy terminal.
   for (const bad of [-1, 1.5, Number.NaN, 2_147_483_648]) {
     expect(() => termStall({}, () => {}, bad), String(bad)).toThrow("stall must be a non-negative integer");
   }

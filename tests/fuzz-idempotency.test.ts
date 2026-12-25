@@ -1,13 +1,14 @@
 import { defined } from "../defined.ts";
 /**
- * Seeded stateful fuzzing for the dedup ledger (`src/idempotency.ts`).
+ * Seeded fuzzing for the dedup ledger (`src/idempotency.ts`), which keeps a repeated
+ * request from starting a second machine, installing twice or removing twice.
  *
- * Model arbitrary interleavings independently and check each operation afterward. Effects
- * include provisioning per launch copy, installing binaries and removing machines. Within
- * TTL and cap, each key executes one payload at most once and replays its result. Different
- * payloads neither run nor replay. Rejection frees the key. Claims block duplicates until
- * release or expiry. Stale holders cannot release successors. Set FUZZ_SEED / FUZZ_ITERS to
- * replay or extend. Failures print seed and operation trace.
+ * Random sequences of calls run against the ledger and a model, compared after every step.
+ * Within the TTL and the cap a key runs one payload at most once and replays its result;
+ * another payload neither runs nor replays. A rejection frees the key. A claim blocks
+ * duplicates until it is released or expires, and an old holder cannot release its
+ * successor's. Set FUZZ_SEED / FUZZ_ITERS to replay or extend. A failure prints the seed
+ * and the steps.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -24,7 +25,7 @@ type ModelEntry =
   | { form: "inflight"; hash: string; at: number }
   | { form: "claim"; hash: string; at: number; token: object };
 
-test("fuzz: DedupLedger honours once/claimScoped against an independent model over random sequences", async () => {
+test("fuzz: DedupLedger behaves like its model over random sequences", async () => {
   const rand = rng(SEED);
   for (let i = 0; i < ITERS; i++) {
     const ttlMs = pick(rand, [0, 1, 100, 1000] as const);
@@ -36,8 +37,8 @@ test("fuzz: DedupLedger honours once/claimScoped against an independent model ov
     let effectCount = 0;
     const effects = new Map<string, number>();
 
-    // Mirror of the ledger's retention cap: inserting past `maxEntries` evicts the oldest
-    // settled entry; in-flight runs and claims are never evicted by the cap.
+    // As in the ledger, inserting past `maxEntries` evicts the oldest settled entry and
+    // never a run in flight or a claim.
     const capEvict = () => {
       while (model.size >= maxEntries) {
         let victim: string | undefined;
@@ -49,7 +50,7 @@ test("fuzz: DedupLedger honours once/claimScoped against an independent model ov
       }
     };
     const expire = () => {
-      // Model mirror of the documented retention: a settled/claim entry is gone once now-at >= ttl.
+      // A settled entry or a claim is gone once now-at >= ttl.
       for (const [k, e] of model) {
         if (e.form !== "inflight" && t - e.at >= ttlMs) model.delete(k);
       }
@@ -92,7 +93,7 @@ test("fuzz: DedupLedger honours once/claimScoped against an independent model ov
             capEvict();
             model.set(key, { form: "inflight", hash, at: t });
             effects.set(tag, (effects.get(tag) ?? 0) + 1);
-            // A duplicate issued while this run is still in flight must join it, never run again.
+            // A duplicate that comes while this run is in flight must join it.
             const dupTag = `dup-${++effectCount}`;
             const dupPromise = ledger.once(key, hash, async () => dupTag) as Promise<DedupResult<string>>;
             const fail = rand() < 0.25;
@@ -117,11 +118,11 @@ test("fuzz: DedupLedger honours once/claimScoped against an independent model ov
             }
             expect(effects.get(dupTag) ?? 0, `${trace.join("\n")}\nduplicate effect never ran`).toBe(0);
           } else if (shouldMismatch) {
-            // The gate is never opened: a mismatched call must not run its effect at all.
+            // This gate is never opened: a call with another payload must not run.
             const r = (await guard("mismatch", p)) as DedupResult<string>;
             expect(r, `${trace.join("\n")}\nmismatch`).toEqual({ kind: "mismatch" });
           } else {
-            // Settled replay: the candidate run is not executed, the stored value comes back.
+            // A replay of the settled value, without another run.
             const r = (await guard("replay", p)) as DedupResult<string>;
             const want = known?.form === "result" ? known.value : undefined;
             if (want !== undefined) expect(r, `${trace.join("\n")}\nreplay`).toEqual({ kind: "ran", value: want });
@@ -139,7 +140,7 @@ test("fuzz: DedupLedger honours once/claimScoped against an independent model ov
             expect(r.verdict, `${trace.join("\n")}\nclaim hit`).toBe("hit");
           }
         } else {
-          // release (both forms): with the live claim's token, a stale/forged token, or no token.
+          // Release with the token of the live claim, with an old one, or with none.
           const known = model.get(key);
           const stale = [...model.values()].filter((e): e is Extract<ModelEntry, { form: "claim" }> => e.form === "claim" && e.token !== (known?.form === "claim" ? known.token : undefined));
           const mode = pick(rand, ["live", "stale", "none"] as const);
@@ -148,14 +149,14 @@ test("fuzz: DedupLedger honours once/claimScoped against an independent model ov
             model.delete(key);
           } else if (mode === "stale" && stale.length) {
             ledger.release(key, defined(stale[0]).token);
-            // The model is unchanged: a forged release must not free a live claim.
+            // The model stays as it is: an old token frees nothing.
           } else {
             ledger.release(key);
             if (known?.form === "claim") model.delete(key);
             else if (known === undefined) {
-              // Releasing an absent key is a no-op.
+              // Nothing to release.
             } else {
-              // Unconditional release frees whatever stands (tests-only form).
+              // Without a token the entry is freed, whatever it is. Only tests do this.
               model.delete(key);
             }
           }
@@ -165,13 +166,13 @@ test("fuzz: DedupLedger honours once/claimScoped against an independent model ov
         throw new Error(`${trace.join("\n")}\nthrew: ${e instanceof Error ? e.stack ?? e.message : String(e)}`, { cause: e });
       }
     }
-    // No prototype pollution from hostile keys, ever.
+    // Keys like `__proto__` must not reach Object.prototype.
     const proto = Object.prototype as Record<string, unknown>;
     for (const k of ["polluted", "h1", "effect-1"]) expect(proto[k], `iter ${i} polluted ${k}`).toBeUndefined();
   }
 });
 
-test("fuzz: validIdempotencyKey accepts exactly the bounded printable-token shape", () => {
+test("fuzz: validIdempotencyKey accepts a bounded token only", () => {
   const rand = rng(SEED ^ 0x1de9);
   const alphabet = "abcXYZ019._- /\\\n\t\0é\"'=:;@#%";
   for (let i = 0; i < ITERS; i++) {

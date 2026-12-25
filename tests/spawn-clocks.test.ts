@@ -4,16 +4,15 @@ import { browserClocks } from "../web/time.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 import { until } from "./fixtures/until.ts";
 
-test("collectOutput fires its timeout off the injected timers, never the real clock", async () => {
-  // A proc whose pipes stay held open; the fake timers are the only thing that
-  // can finish the collect (timeout, then the two grace settles), so a fake
-  // timer queue drives it. `exited` resolves only when `kill` runs, like a real
-  // child the group kill terminates (`collectOutput` awaits `exited` too).
+test("collectOutput times out on the injected timers", async () => {
+  // The pipes stay open, so only the fake timers can end the call: the timeout,
+  // then two grace periods. `exited` resolves when `kill` runs, as for a real
+  // child that the group kill ends.
   const held = () => new ReadableStream<Uint8Array>({ start() {} });
   let exit!: (code: number) => void;
   const exited = new Promise<number>((res) => (exit = res));
   const proc = {
-    pid: 4194304, // past every real pid: a group kill reaches nobody
+    pid: 4194304, // past every real pid, so a group kill reaches nobody
     kill: () => { exit(137); },
     stdout: held(),
     stderr: held(),
@@ -25,10 +24,10 @@ test("collectOutput fires its timeout off the injected timers, never the real cl
   const { advance } = fake;
 
   const pending = collectOutput(proc, { timeoutMs: 100, maxBytes: 1024, timers: fake });
-  advance(100); // timeout fires: kill (exited resolves) + grace scheduled
-  await Promise.resolve(); // let the exited continuation schedule its grace
-  advance(1_000); // first grace fires (pipes still open): kill again + second grace
-  advance(1_000); // second grace settles with what was kept (nothing)
+  advance(100); // the timeout: kill (exited resolves), and the grace starts
+  await Promise.resolve(); // lets the code behind `exited` start its grace
+  advance(1_000); // the first grace ends with the pipes open: kill again, and a second grace
+  advance(1_000); // the second grace ends the call with what was kept (nothing)
   const result = await pending;
   expect(result.timedOut).toBe(true);
   expect(result.out).toBe("");
@@ -36,14 +35,14 @@ test("collectOutput fires its timeout off the injected timers, never the real cl
 });
 
 test("collectOutput settles after the deadline's grace when the child never exits", async () => {
-  // A child the kill cannot end (uninterruptible sleep, or owned by another uid through a
-  // setuid wrapper) never resolves `exited`: the call and its probe slot used to hang for good.
-  // Both pipe states count: still held open, and already closed.
+  // A child that no kill ends (in uninterruptible sleep, or with another uid through a setuid
+  // wrapper) never resolves `exited`, and the call kept its probe slot for good. Tested with
+  // the pipes open and closed.
   for (const open of [true, false]) {
     let kills = 0;
     const stream = (text: string) => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode(text)); if (!open) c.close(); } });
     const proc = {
-      pid: 4194304, // past every real pid: a group kill reaches nobody
+      pid: 4194304, // past every real pid, so a group kill reaches nobody
       kill: () => { kills++; },
       stdout: stream("partial"),
       stderr: stream("why"),
@@ -52,7 +51,7 @@ test("collectOutput settles after the deadline's grace when the child never exit
     } as unknown as Parameters<typeof collectOutput>[0];
     const fake = fakeTimers();
     const pending = collectOutput(proc, { timeoutMs: 100, maxBytes: 1024, timers: fake });
-    await Bun.sleep(0); // let the readers take the queued chunk
+    await Bun.sleep(0); // lets the readers take the queued chunk
     fake.advance(100);
     fake.advance(1_000);
     fake.advance(1_000);
@@ -63,17 +62,15 @@ test("collectOutput settles after the deadline's grace when the child never exit
   }
 });
 
-test("browserClocks production pair reads the real clocks", () => {
+test("browserClocks reads the real clocks by default", () => {
   expect(Number.isFinite(browserClocks.wall())).toBe(true);
   expect(Number.isFinite(browserClocks.mono())).toBe(true);
 });
 
-test("sortieJSON fires its timeout off Config.timers, so one seed replays the deadline", async () => {
-  // A stand-in sortie that never answers (holds its pipes): only the injected
-  // timer queue can settle the call. Before the seam was wired through
-  // Config, sortieJSON ignored cfg timers and waited real milliseconds
-  // (10 min default) even though collectOutput itself was drivable — a
-  // seeded replay could not fast-forward a hung sortie call.
+test("sortieJSON times out on the timers of its config", async () => {
+  // A sortie that never answers and holds its pipes, so only the injected
+  // timers can end the call. sortieJSON must pass cfg.timers on to
+  // collectOutput, or the call waits in real time.
   const { mkdtempSync, chmodSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -85,7 +82,7 @@ test("sortieJSON fires its timeout off Config.timers, so one seed replays the de
   const fake = fakeTimers();
   const { timers, advance } = fake;
   const pending = sortieJSON({ sortie: bin, timers: fake, now: fake.now }, ["ls"], undefined, { timeoutMs: 100 });
-  // Let the spawn + collectOutput arm its timeout before advancing.
+  // The spawn must have armed its timeout before the time moves.
   await until(() => timers.length > 0);
   expect(timers.length).toBeGreaterThan(0);
   advance(100);

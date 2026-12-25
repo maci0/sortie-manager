@@ -1,21 +1,20 @@
 /**
- * Seeded structure-aware fuzzing for the parsed-JSON tree walks that serve
- * sortie answers: `cleanLoneSurrogates` / `cleanDoctorReport` (`src/sortie.ts`)
- * and `redactDeep` (`src/redact.ts`, over the shared `mapJsonStrings` walk).
+ * Seeded fuzzing for the walks over parsed JSON: `cleanLoneSurrogates` and
+ * `cleanDoctorReport` (`src/sortie.ts`) and `redactDeep` (`src/redact.ts`, on
+ * `mapJsonStrings`).
  *
- * Every `sortie -o json` document crosses these walks before the browser
- * (`sortieJSON` surrogate-cleaning, `fromSortie`/`doctor`/`launchCopy`
- * redaction), and a backend's stdout is capped at 16 MB but not nested —
- * `JSON.parse` accepts a 1M-deep document while the recursive walks and
- * `JSON.stringify` threw `RangeError` past ~30k, failing the request (or, in
- * `launchCopy`, misreporting a healthy copy as a spawn failure). The walks are
- * now iterative and `sortieJSON` refuses documents past `MAX_JSON_DEPTH`.
- * This harness pins: never throws on parseable hostile trees (including
- * 200k-deep nesting), `__proto__` stays data, planted secrets never survive
- * `redactDeep`/`cleanDoctorReport`, lone halves never survive the surrogate
- * cleaner, scalars pass through, and the wire pair (in-process value ==
- * its JSON round-trip) holds. Set FUZZ_SEED / FUZZ_ITERS to replay or extend.
- * Failures print the seed and the input.
+ * Every `sortie -o json` document goes through them on its way to the browser.
+ * A backend's output is capped at 16 MiB, and `JSON.parse` accepts a million
+ * levels within that, while a recursive walk and `JSON.stringify` throw a
+ * `RangeError` past about 30,000: the request failed, or a healthy launch copy
+ * was reported as a failed spawn. So the walks are loops, and `sortieJSON`
+ * refuses more than `MAX_JSON_DEPTH` levels.
+ *
+ * Checked are trees up to 200,000 levels deep: nothing throws, `__proto__`
+ * stays data, no planted secret is left by `redactDeep` and
+ * `cleanDoctorReport`, no lone surrogate by the cleaners, and the value equals
+ * its JSON read back. Set FUZZ_SEED / FUZZ_ITERS to replay or extend. A failure
+ * prints the seed and the input.
  */
 import { expect, test } from "bun:test";
 import { redactDeep } from "../src/redact.ts";
@@ -81,15 +80,15 @@ function fuzzValue(rand: () => number, depth: number): unknown {
 	return o;
 }
 
-/** JSON.parse so `__proto__` arrives as data, exactly as a sortie answer does. */
+/** Through JSON.parse, so that `__proto__` is data, as in an answer of sortie. */
 function fuzzTree(rand: () => number): unknown {
 	const value = fuzzValue(rand, 0);
-	// Re-parse through text so hostile keys are own data properties, not setters.
+	// From text, so that such keys are own properties and set no prototype.
 	return JSON.parse(JSON.stringify(value)) as unknown;
 }
 
 function assertNoLone(value: unknown, where: string): void {
-	// Iterative: the harness must not recurse deeper than the code under test.
+	// A loop, because this check must go as deep as the code under test.
 	const stack: unknown[] = [value];
 	while (stack.length > 0) {
 		const v = stack.pop();
@@ -119,7 +118,7 @@ function assertNoSecret(value: unknown, where: string): void {
 	}
 }
 
-test("fuzz: JSON tree cleaners never throw, keep __proto__ as data, and hold the wire pair", () => {
+test("fuzz: the JSON cleaners never throw, keep __proto__ as data, and give what JSON can carry", () => {
 	const rand = rng(SEED ^ 0x7ee5);
 	for (let i = 0; i < ITERS; i++) {
 		const tree = fuzzTree(rand);
@@ -138,7 +137,7 @@ test("fuzz: JSON tree cleaners never throw, keep __proto__ as data, and hold the
 		const proto = Object.prototype as Record<string, unknown>;
 		expect(proto.polluted, `${where} polluted`).toBeUndefined();
 		expect(proto.token, `${where} polluted token`).toBeUndefined();
-		// Pair assertions across the trust boundary: in-process value == wire form.
+		// The value must equal its JSON read back.
 		for (const [name, out] of [
 			["cleaned", cleaned],
 			["redacted", redacted],
@@ -151,13 +150,13 @@ test("fuzz: JSON tree cleaners never throw, keep __proto__ as data, and hold the
 		}
 		assertNoLone(cleaned, `${where} cleaned lone-free`);
 		assertNoLone(doctor, `${where} doctor lone-free`);
-		// The composed doctor exit (server.ts) must hide secrets in keys and values.
+		// What the doctor route of server.ts sends: no secret in keys or values.
 		assertNoSecret(
 			redactDeep(doctor),
 			`${where} doctor+redactDeep secret-free`,
 		);
 		assertNoSecret(redacted, `${where} redactDeep secret-free`);
-		// Depth refusal predicate agrees with the textual nesting it guards.
+		// These trees are shallow, and jsonDepth must say so.
 		expect(
 			jsonDepth(tree) <= MAX_JSON_DEPTH,
 			`${where} shallow tree within ceiling`,
@@ -169,7 +168,7 @@ test("fuzz: JSON tree cleaners never throw, keep __proto__ as data, and hold the
 	}
 });
 
-test("fuzz: deeply nested documents (arrays and objects) survive every cleaner whole", () => {
+test("fuzz: deeply nested arrays and objects come through every cleaner", () => {
 	const rand = rng(SEED ^ 0xd33f);
 	const depths = [
 		0,
@@ -183,7 +182,7 @@ test("fuzz: deeply nested documents (arrays and objects) survive every cleaner w
 	];
 	for (const depth of depths) {
 		const leaf = pick(rand, [`--token ${SECRET}`, "a\ud800b", "ok"] as const);
-		// Build as text: `JSON.parse` is the production entry and accepts any depth.
+		// Built as text, because `JSON.parse` is the way in and accepts any depth.
 		const arrayText =
 			"[".repeat(depth) + JSON.stringify(leaf) + "]".repeat(depth);
 		const objectText =
@@ -208,7 +207,7 @@ test("fuzz: deeply nested documents (arrays and objects) survive every cleaner w
 			}
 			assertNoLone(out, `${where} lone-free`);
 			assertNoSecret(out, `${where} secret-free`);
-			// The ceiling itself: refused past MAX_JSON_DEPTH (sortieJSON/doctor), served whole at it.
+			// At MAX_JSON_DEPTH a document is served, one level deeper it is refused.
 			expect(
 				jsonDepth(tree) > MAX_JSON_DEPTH,
 				`${where} ceiling predicate`,

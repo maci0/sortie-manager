@@ -1,8 +1,4 @@
-/**
- * Shared stderr capture for log assertions: intercept `process.stderr.write`, collect
- * chunks into `lines`, and restore the original writer with `restore()`. One definition
- * instead of a copy per test file that can drift.
- */
+/** Collects what is written to `process.stderr` in `lines` until `restore()` puts the original writer back. */
 export function captureStderr(): { lines: string[]; restore(): void } {
   const lines: string[] = [];
   const orig = process.stderr.write.bind(process.stderr);

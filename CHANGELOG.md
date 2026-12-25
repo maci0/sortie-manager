@@ -190,7 +190,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In a fleet of more than 512 machines the token rates of those not read for the longest are dropped first. The first ones ever read went, also while they were read every minute.
 - [Fixed] A process that reports a negative memory size shows `n/a`, not 0%.
 - [Changed] The documents are rewritten for the people who read them. The threat model is sorted by boundary and states each control and open risk once, `SECURITY.md` lists what the server promises and what it does not, and [recovery](docs/recovery.md) starts from what you see. It also has a way to restore a deleted preset.
-- [Internal] Comments say what the code cannot show, once and in plain sentences, and several that were wrong are corrected.
+- [Internal] Comments and test names say what the code cannot show, once and in plain sentences, and those that were wrong are corrected.
 - [Fixed] The launch form stays open until the server has answered. A refusal stands at the field it is about, with the cursor in it, and what you typed is kept. The form used to close at once, and a wrong checkout path left only a small red line at the bottom left.
 - [Changed] A refused launch no longer opens a terminal tab. The tab opens once sortie runs. If you close the form while it waits, the line under the machine list says how the launch went.
 - [Added] **Queue** in the header counts the copies on their way and those that did not start, and a toast names the checkout and the reason. With the queue closed, the page went on saying "Submitted 6 machines" in green when three of them had failed.

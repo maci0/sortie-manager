@@ -1,16 +1,12 @@
 version: 2
 updates:
-  # Exact pins + bun.lock integrity hashes stay the gate: Dependabot
-  # PRs are reviewed like any dependency bump (release tests pin
-  # every version and NOTICE entry). Weekly, production deps only
-  # in their own group so a bump cannot hide inside tooling noise.
-  # The `bun` ecosystem (not `npm`): only it updates `bun.lock`; the
-  # `npm` ecosystem manages package-lock/yarn/pnpm lockfiles, none of
-  # which exist here, so its PRs would bump package.json versions
-  # without the frozen lockfile CI installs from.
-  # One entry per ecosystem+directory: two `bun` entries for "/" would
-  # be ambiguous, so both groups live here (production first, tooling
-  # second; first match wins for a dependency in both).
+  # The exact pins and the integrity hashes in bun.lock stay the gate: these PRs are reviewed like
+  # any dependency change, and the release tests pin versions and NOTICE entries. Production
+  # dependencies have a group of their own, so a bump cannot hide among the tooling ones.
+  # The ecosystem is `bun`, not `npm`: only `bun` updates `bun.lock`. `npm` would change the versions
+  # in package.json and leave the frozen lockfile behind that CI installs from.
+  # Both groups are in one entry because two `bun` entries for "/" would be ambiguous. Production
+  # comes first: the first match wins for a dependency in both.
   - package-ecosystem: bun
     directory: "/"
     schedule:
@@ -25,29 +21,23 @@ updates:
         patterns: ["@types/*"]
     commit-message:
       prefix: "build(deps)"
-  # Toolchain pins in `.tool-versions` (bun/uv/python) and `.bun-version`
-  # are likewise hand-bumped: no Dependabot ecosystem reads those files,
-  # so no entry here covers them. A bump must move every copy together
-  # (`package.json` `packageManager`/`engines`, `tests/browser/run.py`,
-  # `docs/browser-e2e.md`); `tests/release.test.ts` pins the agreement.
-  # Browser harness: PEP 723 pin in tests/browser/run.py (playwright==).
-  # No Dependabot entry covers it, deliberately: the `pip` updater does
-  # not read PEP 723 inline script metadata (dependabot-core#11946, still
-  # open; it reads requirements files, Pipfile or PEP 621 pyproject.toml,
-  # none of which exist here, so a pip entry only errors weekly), and
-  # the `uv` updater needs a committed uv.lock, which this harness
-  # intentionally has none of (docs/browser-e2e.md: the pin is a version
-  # pin only, no lockfile). An entry here would pose as bump coverage
-  # while never opening a PR. Bump the pin in run.py deliberately
-  # instead; a bump must also move NOTICE and docs/browser-e2e.md
-  # (release tests fail otherwise). Pinned in tests/release.test.ts so
-  # re-adding a dead pip/uv entry fails there.
-  # Actions are SHA-pinned in ci.yml; these PRs keep the SHA + the
-  # version comment beside it current instead of floating on a tag.
-  # `insecure-external-code-execution: deny`: a bump must never point an
-  # action at a fork/other repo and execute it during the update job
-  # (the default is already deny; pin it in-tree so widening it is a
-  # reviewed change, pinned in tests/release.test.ts).
+  # `.tool-versions` (bun/uv/python) and `.bun-version` are bumped by hand:
+  # no Dependabot ecosystem reads those files. A bump moves every copy
+  # together (`package.json` `packageManager`/`engines`, `tests/browser/run.py`,
+  # `docs/browser-e2e.md`); `tests/release.test.ts` checks that they agree.
+  # The PEP 723 pins of the browser harness (tests/browser/run.py, playwright==)
+  # are bumped by hand too, together with NOTICE and docs/browser-e2e.md. The
+  # `pip` updater does not read inline script metadata (dependabot-core#11946,
+  # still open): it reads requirements files, Pipfile or PEP 621 pyproject.toml,
+  # none of which exist here, so an entry would only fail every week. The `uv`
+  # updater needs a committed uv.lock, which this harness has none of on
+  # purpose (docs/browser-e2e.md). Either entry would look like coverage and
+  # never open a PR; tests/release.test.ts refuses both.
+  # Actions are pinned by SHA in ci.yml; these PRs keep the SHA and the
+  # version comment beside it current.
+  # `insecure-external-code-execution: deny` is the default. It is written out
+  # so that widening it is a reviewed change: a bump must never point an action
+  # at a fork or another repository and execute it during the update job.
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

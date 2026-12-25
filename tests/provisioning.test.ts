@@ -11,20 +11,20 @@ import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 import { until } from "./fixtures/until.ts";
 
-test("provisioning refuses a non-integer slot cap or queue wait at construction", () => {
-  // A NaN parallel would admit unlimited terminal slots (`active >= NaN` never holds) and a
-  // fractional one its ceiling; a NaN/zero wait would cancel queued copies on the first tick.
+test("provisioning refuses a slot cap or queue wait that is no positive integer", () => {
+  // `active >= NaN` never holds, so a NaN cap would admit any number of terminals, and a NaN
+  // or zero wait would cancel queued copies at once.
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => new Provisioning(bad), String(bad)).toThrow("provisioning parallel must be a positive integer");
   }
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => new Provisioning(1, bad), String(bad)).toThrow("provisioning wait must be a positive integer");
   }
-  // Past the 32-bit timer ceiling the one queue-wait timer would clamp to 1 ms and cancel
-  // queued copies at once, so the ceiling itself passes and one ms past it refuses.
-  expect(() => new Provisioning(1, 2_147_483_648), "wait past timer ceiling").toThrow("provisioning wait must be a positive integer");
+  // Past 32 bits the timer would fire after 1 ms and cancel the queue. The ceiling itself
+  // is valid, one ms more is not.
+  expect(() => new Provisioning(1, 2_147_483_648), "a wait past the timer ceiling").toThrow("provisioning wait must be a positive integer");
   expect(new Provisioning(1, 2_147_483_647)).toBeInstanceOf(Provisioning);
-  // The production shape (server wires 4 and the default wait) still constructs and caps.
+  // As the server makes it: a cap of 4 and the default wait.
   const queue = new Provisioning(4);
   const slots = [queue.terminalSlot(), queue.terminalSlot(), queue.terminalSlot(), queue.terminalSlot()];
   expect(slots.every((s) => s !== null)).toBe(true);
@@ -32,7 +32,7 @@ test("provisioning refuses a non-integer slot cap or queue wait at construction"
   for (const s of slots) s?.();
 });
 
-test("claimHash refuses a concurrent duplicate in the same synchronous turn and frees on release", () => {
+test("claimHash refuses a second claim until the first is released", () => {
   const queue = new Provisioning(2);
   const claim = defined(queue.claimHash("spec"));
   expect(queue.claimHash("spec")).toBeNull();
@@ -43,7 +43,7 @@ test("claimHash refuses a concurrent duplicate in the same synchronous turn and 
   expect(queue.claimHash("spec")).not.toBeNull();
 });
 
-test("claimHash joins an in-flight job only when joinable (HTTP), never for a terminal", async () => {
+test("claimHash joins a job in flight for HTTP and refuses for a terminal", async () => {
   const queue = new Provisioning(1);
   const gate = Promise.withResolvers<void>();
   const job = queue.submit("spec", undefined, 1, async () => {
@@ -76,8 +76,8 @@ test("queue shares slots with terminals, deduplicates, and cancels only queued c
   expect(queue.list()[0]?.copies.map((c) => c.state)).toEqual(["running", "queued", "queued"]);
   queue.cancel(job.id);
   terminal();
-  // Releasing a terminal slot twice (close + exit paths can both fire) must
-  // not drive `active` negative and admit past the cap.
+  // The close and the exit of a terminal can both release its slot. The second
+  // one must not push `active` below zero, or more than the cap are admitted.
   terminal();
   const again = queue.terminalSlot();
   expect(again).not.toBeNull();
@@ -102,7 +102,7 @@ test("a cancel says how many copies it cancelled, and every copy reports its end
   if (job.kind !== "ok") throw new Error(job.kind);
   expect(queue.cancel(job.id)).toBe(2);
   expect(ended).toBe(2);
-  expect(queue.cancel(job.id)).toBe(0); // both others run
+  expect(queue.cancel(job.id)).toBe(0); // the other two run
   gate.resolve();
   await job.done;
   expect(ended).toBe(4);
@@ -111,12 +111,11 @@ test("a cancel says how many copies it cancelled, and every copy reports its end
   queue.stop();
 });
 
-test("an unkeyed or keyed duplicate joins an overlapping launch regardless of which came first", async () => {
-  // The page holds its key across retries, but a retry without one (second tab, curl)
-  // of the same spec must join the keyed job's in-flight copies instead of provisioning
-  // a second fleet; the reverse order adopts the key so a later keyed retry still
-  // replays the settled job within retention. After settle, an unkeyed repeat is a
-  // new deliberate launch and runs again.
+test("a duplicate with or without a key joins the launch in flight, whichever came first", async () => {
+  // A second tab or curl can send the same spec without the page's key, and must not
+  // start a second fleet. In the other order the job takes the key, so a later retry
+  // with it replays the settled job. After it settled, a repeat without a key is a new
+  // launch.
   const queue = new Provisioning(1);
   const gate = Promise.withResolvers<void>();
   let runs = 0;
@@ -150,7 +149,7 @@ test("an unkeyed or keyed duplicate joins an overlapping launch regardless of wh
   gate2.resolve();
   await unkeyedFirst.done;
   expect(runs2).toBe(1);
-  // The adopted key replays inside retention; an unkeyed repeat after settle runs again.
+  // The key replays within the retention; without a key the launch runs again.
   expect(reverse.submit("spec", "page-key", 1, run2)).toMatchObject({ kind: "ok", id: unkeyedFirst.id, replay: true });
   const deliberate = reverse.submit("spec", undefined, 1, run2);
   if (deliberate.kind !== "ok") throw new Error(deliberate.kind);
@@ -172,12 +171,12 @@ test("a launch submitted again after its waiting copies were cancelled starts it
   const first = queue.submit("spec", "first", 2, run);
   if (first.kind !== "ok") throw new Error(first.kind);
   queue.cancel(first.id);
-  // A retry of the cancelled submission still gets that submission.
+  // A retry of the cancelled submission gets that submission.
   expect(queue.submit("spec", "first", 2, run)).toEqual({ ...first, replay: true });
   const again = queue.submit("spec", "again", 2, run);
   if (again.kind !== "ok") throw new Error(again.kind);
   expect(again.id).not.toBe(first.id);
-  // With nothing cancelled, the new submission is the one a duplicate joins.
+  // With nothing cancelled, a duplicate joins the new submission.
   expect(queue.submit("spec", undefined, 2, run)).toEqual({ ...again, replay: true, joined: true });
   gate.resolve();
   expect((await first.done).map((copy) => copy.ok)).toEqual([true, false]);
@@ -185,11 +184,10 @@ test("a launch submitted again after its waiting copies were cancelled starts it
   expect(runs).toBe(3);
 });
 
-test("a terminal slot release is idempotent, so duplicate frees cannot exceed the parallel cap", () => {
+test("releasing a terminal slot twice frees one slot", () => {
   const queue = new Provisioning(1);
   const slot = defined(queue.terminalSlot());
-  // The WS open path, the socket close and the exited path each reach this release for one
-  // terminal; invoking it twice must free the slot once, not twice.
+  // The open, the close and the exit of a terminal's socket can each release the slot.
   slot();
   slot();
   expect(queue.terminalSlot()).not.toBeNull();
@@ -219,8 +217,8 @@ test("pending copies expire, the queue has a hard cap, and shutdown signals the 
 });
 
 test("a queue-full submit via the HTTP route logs provisioning refused", async () => {
-  // Fill a 1-slot queue through the HTTP layer so the server's refusal line (not
-  // Provisioning.submit itself, which only returns {kind:"full"}) is pinned.
+  // Submitted through HTTP, because the server writes the line;
+  // Provisioning.submit only returns {kind:"full"}.
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const dir = mkdtempSync(join(tmpdir(), "sortie-provfull-"));
   const sortie = join(dir, "sortie");
@@ -231,8 +229,8 @@ test("a queue-full submit via the HTTP route logs provisioning refused", async (
   const base = `http://127.0.0.1:${server.port}`;
   const headers = { origin: base, cookie: "sortie_manager=test-token", "content-type": "application/json" };
   try {
-    // Identical specs join one job, so vary the spec per submit; 4 run under
-    // `sleep 30`, the rest queue to the 80-copy cap, then one refuses 429.
+    // Equal specs join one job, so each submit differs. 4 run under `sleep 30`,
+    // 80 copies wait, and the next one is refused with 429.
     let refused = false;
     for (let i = 0; i < 90 && !refused; i++) {
       const spec = { dir, profile: "bench", message: `m${i}` };
@@ -252,10 +250,9 @@ test("a queue-full submit via the HTTP route logs provisioning refused", async (
   expect(lines[0]).toMatchObject({ level: "warn", reason: "queue full" });
 });
 
-test("two keys joining one in-flight job both replay it after settle instead of re-running", async () => {
-  // Two tabs hold distinct keys for one logical launch. The second key joins in
-  // flight; remembering only the first key would let the second tab\'s
-  // lost-response retry after settle provision a second fleet.
+test("two keys that join one job both replay it after it settled", async () => {
+  // Two tabs have a key each for the same launch. With only the first key
+  // remembered, a retry of the second tab would start a second fleet.
   const queue = new Provisioning(1);
   let runs = 0;
   let release!: () => void;
@@ -306,7 +303,7 @@ test("provisioning HTTP routes authenticate, replay submissions and cancel a bat
     const { id } = await response.json() as { id: string };
     expect(await (await post()).json()).toEqual({ id });
     const second = await fetch(url, { method: "POST", headers: { ...headers, "idempotency-key": "second-submit" }, body: JSON.stringify({ spec: { dir, profile: "shell" }, count: 5 }) });
-    expect(await second.json()).toEqual({ id, joined: true }); // not a retry: nothing was added for it
+    expect(await second.json()).toEqual({ id, joined: true }); // no retry, and nothing was added for it
     expect((await fetch(`${url}/${id}`, { method: "DELETE", headers: { ...headers, origin: "http://example.invalid" } })).status).toBe(403);
     expect((await fetch(`${url}/${id}`, { method: "DELETE", headers })).status).toBe(200);
     const { jobs } = await (await fetch(url, { headers })).json() as { jobs: { from: string; copies: { state: string }[] }[] };
@@ -323,7 +320,7 @@ test("stopping the manager lets sortie roll its launches back", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sortie-rollback-"));
   const sortie = join(dir, "sortie");
   const log = join(dir, "log");
-  // Like sortie, which removes the machine it requested when a signal ends the launch. SIGKILL would leave it running.
+  // sortie removes the machine it asked for when a signal ends the launch. After SIGKILL the machine would stay.
   writeFileSync(sortie, `#!/bin/sh
 [ "$1" = -o ] && who=queue || who=terminal
 trap 'echo "$who: rolled back" >> "${log}"; exit 130' TERM
@@ -393,10 +390,9 @@ test("a thrown provisioning worker error keeps its cause in the copy message and
   }
 });
 
-test("a worker throwing a hostile non-Error still settles its copy and frees the slot", async () => {
-  // errMessage formatting the cause must not throw out of the catch: a throwing
-  // toString used to reject the chain before the slot decrement, stranding the
-  // copy running and leaking the parallel slot.
+test("a worker that throws a value without a string form still settles its copy and frees the slot", async () => {
+  // errMessage must not throw inside the catch: with a throwing toString the
+  // slot was never given back and the copy stayed running.
   const queue = new Provisioning(1);
   try {
     const hostile = { toString() { throw new Error("hostile"); } };
@@ -415,9 +411,8 @@ test("a worker throwing a hostile non-Error still settles its copy and frees the
   }
 });
 
-test("provisioning copy failure stamps the injected wall clock, not the retention clock", async () => {
-  // DST: `now` measures retention monotonically and must never stamp a log line; the copy-
-  // failure line stamps `ts`, so a seeded run replays the line byte-for-byte outside a request.
+test("a failed copy is logged with the injected wall clock, not the retention clock", async () => {
+  // `now` is monotonic and measures the retention, `ts` stamps the log lines.
   const fixed = Date.parse("2026-12-11T13:40:00Z");
   const queue = new Provisioning(1, undefined, () => 0, () => "job-1", () => fixed);
   const { lines: seen, restore: restoreStderr } = captureStderr();
@@ -434,9 +429,8 @@ test("provisioning copy failure stamps the injected wall clock, not the retentio
   }
 });
 
-test("injected clock and job-id source replay job lists byte-for-byte and expire retention on simulated time", async () => {
-  // Same seed, twice: the listed job ids and the retention sweep must not depend on real
-  // `performance.now()`/`crypto.randomUUID()` (DST: one seed replays the whole run).
+test("job lists and their retention follow the injected clock and id source", async () => {
+  // The same run twice, without `performance.now()` and `crypto.randomUUID()`.
   async function runOnce() {
     let t = 0;
     let n = 0;
@@ -446,10 +440,10 @@ test("injected clock and job-id source replay job lists byte-for-byte and expire
     expect(job.id).toBe("job-1");
     const listed = JSON.stringify(queue.list());
     await job.done;
-    // Still inside RETAIN_MS on the simulated clock: the same submit replays.
+    // Within RETAIN_MS the same submit replays.
     t = 29 * 60_000;
     expect(queue.submit("spec", "key-1", 1, async () => ({ ok: true as const, data: {} }))).toMatchObject({ kind: "ok", id: "job-1", replay: true });
-    // Past RETAIN_MS: the settled job is swept and a fresh job takes the next id.
+    // After RETAIN_MS the settled job is gone, and a new job takes the next id.
     t = 31 * 60_000;
     const fresh = queue.submit("spec", "key-1", 1, async () => ({ ok: true as const, data: { id: "20261212-140001" } }));
     if (fresh.kind !== "ok") throw new Error(fresh.kind);
@@ -461,7 +455,7 @@ test("injected clock and job-id source replay job lists byte-for-byte and expire
   expect(await runOnce()).toBe(await runOnce());
 });
 
-test("a returned (not thrown) failed provisioning copy is logged once with kind and exit code", async () => {
+test("a copy that returns a failure is logged once with kind and exit code", async () => {
   const queue = new Provisioning(1);
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
@@ -480,25 +474,22 @@ test("a returned (not thrown) failed provisioning copy is logged once with kind 
   }
 });
 
-test("queue-wait deadline fires off the injected timers, so one seed replays the cancel", async () => {
-  // DST: the wait limit must not need real PROVISION_RUNTIME_MS (10 min) of
-  // wall time to fire. A queued copy behind a full parallel slot is cancelled
-  // only when the simulated queue advances past waitMs; before the seam the
-  // cancel arms a real timer a seeded clock advance cannot fire.
+test("the queue wait runs on the injected timers", async () => {
+  // The default wait is ten minutes. With a slot taken, the queued copy is
+  // cancelled only when the simulated time passes waitMs.
   const fake = fakeTimers();
   const { advance } = fake;
   let releaseFirst!: () => void;
   const firstGate = new Promise<void>((r) => (releaseFirst = r));
   const queue = new Provisioning(1, 5_000, fake.now, () => "job-q", fake.now, fake);
   try {
-    // Occupy the single parallel slot so the second job stays queued.
+    // The first job takes the only slot.
     const first = queue.submit("spec-first", "k-first", 1, async () => { await firstGate; return { ok: true as const, data: { id: "20261212-140000" } }; });
     if (first.kind !== "ok") throw new Error(first.kind);
     const second = queue.submit("spec-second", "k-second", 1, async () => ({ ok: true as const, data: { id: "20261212-140001" } }));
     if (second.kind !== "ok") throw new Error(second.kind);
     advance(4_999);
     await Promise.resolve();
-    // Past waitMs: the deadline cancels the queued copy on simulated time.
     advance(2);
     const results = await second.done;
     expect(results[0]?.ok).toBe(false);
@@ -510,7 +501,7 @@ test("queue-wait deadline fires off the injected timers, so one seed replays the
   }
 });
 
-test("Provisioning.submit checks key identity across all jobs before in-flight hash join", async () => {
+test("Provisioning.submit checks the key against all jobs before it joins one by its spec", async () => {
   let releaseB!: () => void;
   const gateB = new Promise<void>((r) => (releaseB = r));
   const queue = new Provisioning(2);
@@ -522,7 +513,7 @@ test("Provisioning.submit checks key identity across all jobs before in-flight h
     const jobA = queue.submit("hash-A", "key-A", 1, async () => ({ ok: true as const, data: { id: "20261212-140001" } }));
     if (jobB.kind !== "ok" || jobA.kind !== "ok") throw new Error("unexpected reject");
     await jobA.done;
-    // key-A belongs to hash-A (later in map order than in-flight hash-B): reusing key-A with hash-B must mismatch.
+    // key-A belongs to hash-A, which comes after hash-B in the map: with hash-B it must mismatch.
     expect(queue.submit("hash-B", "key-A", 1, async () => ({ ok: true as const, data: {} }))).toEqual({ kind: "mismatch" });
     releaseB();
     await jobB.done;

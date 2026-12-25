@@ -1,25 +1,17 @@
 /**
- * Seeded fuzzing for the HTTP trust boundary every POST route shares
- * (`src/httpbody.ts`, extracted from `src/server.ts`): the byte-capped
- * streaming body reader (`parseBody`, the `body()` every `/api/*` route and
- * `POST /login` reads its untrusted JSON through), the session cookie
- * reader (`cookieOf`, last-match-wins against a planted same-name cookie),
- * and the terminal dimension clamp (`dim`, `?cols=`/`?rows=` and WS resize
- * frames). Only fixed cases were pinned before (`tests/server.test.ts`
- * body refusals, `tests/server-cookie.test.ts` handmade headers); generated
- * garbage over the whole boundary was not.
+ * Seeded fuzzing for what every request goes through (`src/httpbody.ts`): the
+ * body reader with its byte cap (`parseBody`, for `/api/*` and `POST /login`),
+ * the cookie reader (`cookieOf`, where the last cookie of a name wins over one
+ * planted before it), and the size of a terminal (`dim`, for `?cols=`, `?rows=`
+ * and the resize frames).
  *
- * Invariants are independent of the implementations, restated from the
- * documented contract: a body is refused with a `LaunchError` naming its
- * class (too large / not UTF-8 / not JSON, BOM refused as not JSON) or
- * admitted as exactly the `JSON.parse` of its one-shot fatal decode (empty
- * and literal `null` read as `{}`); the reader lock is released and the
- * stream cancelled on refusal; the cookie answer is the last matching
- * segment's value by an independent scan; a dimension is admitted only as
- * decimal digits naming 1..1000, else the caller's fallback. Seed shapes
- * come from the committed cases in `tests/server.test.ts` (oversized,
- * invalid UTF-8, BOM, `null`, scalars; cookie cases in the same file) —
- * never captured traffic. Set FUZZ_SEED / FUZZ_ITERS to replay.
+ * The rules are written down here a second time. A body is refused with a
+ * `LaunchError` that says too large, not UTF-8 or not JSON (a BOM is not JSON),
+ * or gives exactly the `JSON.parse` of its bytes, with empty and `null` as
+ * `{}`. After a refusal the reader is released and the stream cancelled. The
+ * cookie is the last one of its name. A size is 1 to 1000 in decimal digits, or
+ * else the caller's default. The shapes come from `tests/server.test.ts`, not
+ * from captured traffic. Set FUZZ_SEED / FUZZ_ITERS to replay.
  */
 import { expect, test } from "bun:test";
 import {
@@ -37,7 +29,7 @@ const ITERS = fuzzIters(600);
 
 const COOKIE = "sortie_manager";
 
-/** One-shot model of `parseBody` over already-split chunks: refuses by class, else the parsed value. */
+/** What `parseBody` must do with these chunks: refuse with a reason, or return the value. */
 function modelBody(
 	chunks: Uint8Array[],
 ):
@@ -73,7 +65,7 @@ function modelBody(
 	}
 }
 
-/** Why-model message prefix: the refusal class each message names. */
+/** How the message of each reason starts. */
 const WHY_PREFIX = {
 	large: "request body too large",
 	utf8: "request body is not valid UTF-8",
@@ -107,7 +99,7 @@ function byteSoup(rand: () => number, max: number): Uint8Array {
 	return b;
 }
 
-/** JSON-shaped bytes with one mutation: flipped digit, cut tail, stray byte, swapped token. */
+/** JSON with one change: another digit, a cut end, a stray byte, or another token. */
 function mutatedJson(rand: () => number): Uint8Array {
 	const seeds = [
 		'{"t":"abc"}',
@@ -135,12 +127,12 @@ function bodyBytes(rand: () => number): Uint8Array {
 	const kind = Math.floor(rand() * 8);
 	if (kind === 0) return byteSoup(rand, 96);
 	if (kind === 1) {
-		// Around the cap: one byte either side of MAX_BODY_BYTES, in valid JSON padding.
+		// One byte around MAX_BODY_BYTES on either side, padded within valid JSON.
 		const pad = MAX_BODY_BYTES - 11 + Math.floor(rand() * 5) - 2;
 		return enc(`{"pad":"${"x".repeat(Math.max(0, pad))}"}`);
 	}
 	if (kind === 2) {
-		// BOM-prefixed JSON (encoded bytes, so the decoder keeps the mark).
+		// JSON with a BOM, as bytes, so that the decoder sees the mark.
 		const bom = new Uint8Array([0xef, 0xbb, 0xbf]);
 		const rest = mutatedJson(rand);
 		const out = new Uint8Array(bom.byteLength + rest.byteLength);
@@ -149,7 +141,7 @@ function bodyBytes(rand: () => number): Uint8Array {
 		return out;
 	}
 	if (kind === 3) {
-		// A lone surrogate spelled as a JSON escape: valid JSON, wire-clean only after cleaning downstream.
+		// A lone surrogate as a JSON escape: valid JSON that is cleaned later.
 		return enc(
 			pick(rand, ['"\\ud800"', '{"t":"\\udcffx"}', '"a\\ud800\\ud800b"']),
 		);
@@ -159,7 +151,7 @@ function bodyBytes(rand: () => number): Uint8Array {
 	return mutatedJson(rand);
 }
 
-test("fuzz: HTTP body reader admits exactly the one-shot model, refuses by class, and frees the stream", {
+test("fuzz: the body reader returns the parsed JSON or refuses with its reason, and frees the stream", {
 	timeout: 120_000,
 }, async () => {
 	const rand = rng(SEED ^ 0x11);
@@ -182,8 +174,8 @@ test("fuzz: HTTP body reader admits exactly the one-shot model, refuses by class
 			body: stream,
 			duplex: "half",
 		} as RequestInit);
-		// Wrap the reader parseBody acquires so lock release is observable: parseBody
-		// calls getReader() itself; a second getReader must succeed after it returns.
+		// parseBody takes the reader itself. When it has returned, a second
+		// getReader() must succeed.
 		let value: unknown;
 		let thrown: unknown;
 		try {
@@ -191,7 +183,7 @@ test("fuzz: HTTP body reader admits exactly the one-shot model, refuses by class
 		} catch (e) {
 			thrown = e;
 		}
-		// Lock released on every exit (success and refusal alike).
+		// Released after a success and after a refusal.
 		const probe = stream.getReader();
 		probe.releaseLock();
 		expect(req.body?.locked ?? false).toBe(false);
@@ -215,9 +207,8 @@ test("fuzz: HTTP body reader admits exactly the one-shot model, refuses by class
 			if (expected.why === "large") {
 				expect(msg).toBe(WHY_PREFIX.large);
 			}
-			// The class prefix itself is plain ASCII; the decoder's own detail after it
-			// is library text, never echoed body bytes, so it cannot carry invisible
-			// format characters from the input into a log or response line.
+			// What follows this start is the decoder's own text and not the bytes of the
+			// body.
 			expect(msg.slice(0, WHY_PREFIX[expected.why].length)).toBe(
 				WHY_PREFIX[expected.why],
 			);
@@ -225,7 +216,7 @@ test("fuzz: HTTP body reader admits exactly the one-shot model, refuses by class
 	}
 });
 
-test("a refused body stops being read: its unfinished stream is cancelled", async () => {
+test("a refused body is read no further", async () => {
 	for (const [chunk, why] of [
 		[new Uint8Array(MAX_BODY_BYTES + 1), "large"],
 		[new Uint8Array([0xff]), "utf8"],
@@ -247,7 +238,7 @@ test("a refused body stops being read: its unfinished stream is cancelled", asyn
 	}
 });
 
-test("fuzz: empty and null bodies read as {}, scalars and arrays pass through untouched", async () => {
+test("fuzz: empty and null bodies read as {}, scalars and arrays come out as they are", async () => {
 	for (const raw of ["", "null"]) {
 		const req = new Request("http://127.0.0.1/api/launch", {
 			method: "POST",
@@ -263,7 +254,7 @@ test("fuzz: empty and null bodies read as {}, scalars and arrays pass through un
 		const v = await parseBody(req);
 		expect(v).toEqual(JSON.parse(raw) as unknown);
 	}
-	// No body at all (GET-shaped request): the empty object, never a throw.
+	// A request without a body, like a GET.
 	const bare = new Request("http://127.0.0.1/api/launch", { method: "GET" });
 	expect(await parseBody(bare)).toEqual({});
 });
@@ -297,7 +288,7 @@ function modelCookie(header: string | null): string | undefined {
 	return found;
 }
 
-test("fuzz: cookie reader returns the last matching segment, by an independent scan", () => {
+test("fuzz: the cookie reader returns the last cookie of its name", () => {
 	const rand = rng(SEED ^ 0x22);
 	for (let i = 0; i < ITERS; i++) {
 		const sep = pick(rand, ["; ", ";", " ;", ";;\t"] as const);
@@ -308,14 +299,14 @@ test("fuzz: cookie reader returns the last matching segment, by an independent s
 		const got = cookieOf(header, COOKIE);
 		const want = modelCookie(header);
 		expect(got, `iter ${i}: ${JSON.stringify(header)}`).toBe(want);
-		// A value never carries a segment separator or a leading name fragment.
+		// A value never contains the separator.
 		if (got !== undefined) {
 			expect(got.includes(";")).toBe(false);
 		}
-		// No pollution through a crafted name: the lookup itself is inert.
+		// The lookup writes nothing to Object.prototype.
 		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 	}
-	// The planted-cookie contract, pinned directly: ours is the later writer.
+	// Of a planted and a real cookie, the later one counts.
 	expect(cookieOf(`${COOKIE}=planted; ${COOKIE}=ours`, COOKIE)).toBe("ours");
 	expect(cookieOf(`${COOKIE}=ours; ${COOKIE}=planted`, COOKIE)).toBe("planted");
 	expect(cookieOf(null, COOKIE)).toBeUndefined();
@@ -353,7 +344,7 @@ function modelDim(v: string | null, fallback: number): number {
 	return n >= 1 && n <= MAX_DIM ? n : fallback;
 }
 
-test("fuzz: dimension clamp admits only decimal 1..1000, else the fallback", () => {
+test("fuzz: a terminal size is decimal and 1 to 1000, or else the default", () => {
 	const rand = rng(SEED ^ 0x33);
 	for (let i = 0; i < ITERS; i++) {
 		const v = rand() < 0.1 ? null : pick(rand, DIM_PIECES);

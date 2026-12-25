@@ -18,7 +18,7 @@ test("a full spec becomes one argv element per value", () => {
   expect(argv).toEqual(["run", "--backend=grok", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "k0s", "--labels", "a=b c"]);
 });
 
-test("a folder that cannot be entered is refused by name, not left to fail as sortie", () => {
+test("a folder that cannot be entered is refused by name", () => {
   if (getuid?.() === 0) {
     console.error("SKIP launch folder without search permission: running as root (uid 0), every folder can be entered");
     return;
@@ -37,7 +37,8 @@ test("unknown enum values, relative paths and cross-backend fields are refused",
   expect(() => launchArgv({ dir: "relative" }, s)).toThrow("absolute");
   expect(() => launchArgv({ dir: "/nonexistent-sortie-manager" }, s)).toThrow("does not exist");
   expect(() => launchArgv({ dir, backend: "grok", host: "box" }, s)).toThrow("ssh backend only");
-  // sortie reads SORTIE_HOST or its config.yaml then, and refuses with its own words when neither names one.
+  // sortie then reads SORTIE_HOST or its config.yaml, and refuses in its own words when neither names a
+  // host.
   expect(launchArgv({ dir, backend: "ssh", profile: "shell" }, s).argv).toEqual(["run", "--backend=ssh", "shell"]);
   expect(() => launchArgv({ dir, backend: "provider", provider: "Bad Name" }, s)).toThrow("lowercase");
   expect(() => launchArgv({ dir, profile: "shell", profileFile: import.meta.path }, s)).toThrow("not both");
@@ -58,24 +59,23 @@ test("unknown enum values, relative paths and cross-backend fields are refused",
   for (const bad of ["1\uFE0F", "\u2764\uFE0F\uFE0F", "\uFE0F", "\u2764\u200B"]) expect(() => launchArgv({ dir, message: bad }, s)).toThrow(": control or invisible characters are not allowed");
   expect(() => launchArgv({ dir, message: "a\u{E0041}b" }, s)).toThrow(": control or invisible characters are not allowed"); // tag character
   expect(() => launchArgv({ dir, backend: "ssh", host: "a\u00ADb", profile: "shell" }, s)).toThrow(": control or invisible characters are not allowed"); // soft hyphen
-  // ZWJ/ZWNJ stay allowed: scripts that need them inside a word are not controls.
+  // Some scripts need ZWJ and ZWNJ inside a word, so they are allowed.
   expect(launchArgv({ dir, profile: "shell", message: "a\u200db" }, s).argv.join(" ")).toContain("a\u200db");
-  // At a host's edge ZWJ/ZWNJ join nothing and render as nothing, so the shown host would
-  // differ from the host sortie receives; interior ones stay.
+  // At the edge of a host they join nothing and show nothing, so the shown host would not
+  // be the one that sortie gets. Inside it they stay.
   expect(() => launchArgv({ dir, backend: "ssh", host: "\u200dbox.example", profile: "shell" }, s)).toThrow("zero-width joiner");
   expect(() => launchArgv({ dir, backend: "ssh", host: "box.example\u200c", profile: "shell" }, s)).toThrow("zero-width joiner");
   expect(launchArgv({ dir, backend: "ssh", host: "bo\u200dx.example", profile: "shell" }, s).argv.join(" ")).toContain("bo\u200dx.example");
   expect(() => launchArgv({ dir, args: "not a list" }, s)).toThrow("list");
   expect(() => launchArgv(null, s)).toThrow("JSON object");
-  // A present non-boolean keep is refused, never read as "do not keep": `1`/`"true"` from a
-  // JSON client asks to preserve the VM, and silently dropping it launches an ephemeral
-  // machine whose checkout is destroyed on exit. Null counts as present-and-wrong, like a
-  // null list item below, not as absent.
+  // `1` or `"true"` from a JSON client asks to keep the VM. Read as "do not keep", it would
+  // launch a machine whose checkout is destroyed on exit. Null is present and wrong, as in
+  // the list below.
   for (const keep of [1, 0, "true", "yes", null, {}, []] as const) {
     expect(() => launchArgv({ dir, profile: "k0s", keep }, s)).toThrow("keep must be a boolean");
   }
-  // A null/number/object list item is no argument: folding it to "" would forward an
-  // empty-string argv element the caller never named. An explicit "" stays an argument.
+  // Folded to "", such an item would add an empty argument that the caller never gave.
+  // An explicit "" is an argument.
   for (const bad of [[null], [1], [true], [{}], [[]]] as const) {
     expect(() => launchArgv({ dir, profile: "k0s", args: bad }, s)).toThrow("Profile argument 1 must be text");
     expect(() => launchArgv({ dir, profile: "k0s", providerOpts: bad }, s)).toThrow("Provider option 1 must be text");
@@ -88,7 +88,7 @@ test("run puts options first, then the profile, then its arguments verbatim", ()
     { dir, backend: "grok", profile: "k0s", envFile: import.meta.path, keep: true, detach: true, message: "x; rm -rf /", args: ["--", "--labels", "a=b c"] },
     schema,
   );
-  // detach is not from the spec: every caller adds it after the command, so launchArgv never emits it.
+  // Every caller adds --detach itself, after the command.
   expect(argv).toEqual(["run", "--backend=grok", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "k0s", "--", "--labels", "a=b c"]);
   expect(launchArgv({ dir, backend: "ssh", host: "me@box:22", profile: "k0s" }, schema).argv).toEqual(["run", "--backend=ssh", "--host=me@box:22", "k0s"]);
   expect(() => launchArgv({ dir, backend: "ssh", host: "me@box:22", profile: "k0s", message: "hello" }, schema)).toThrow("cloud backends only");
@@ -137,28 +137,28 @@ test("parseSchema reads the run command and rejects schemas without it", () => {
   expect(() => parseSchema(upOnly)).toThrow("no run command");
 });
 
-test("parseSchema fails loudly without run or its enums", () => {
+test("parseSchema names the missing command, version or enum", () => {
   expect(() => parseSchema({ version: "1", commands: [{ name: "ls" }] })).toThrow("no run command");
   expect(() => parseSchema({ commands: [{ name: "run", args: [backend] }] })).toThrow("no version");
   expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: [backend] }] })).toThrow("doctor has no --profile enum");
   expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: [] }, { name: "doctor", args: [profile] }] })).toThrow("run has no --backend enum");
 });
 
-test("an NFD-spelled existing directory (macOS form) resolves to an openable spelling", async () => {
+test("an NFD-spelled existing directory (macOS form) resolves to a spelling that opens", async () => {
   const { mkdtempSync, existsSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join, resolve } = await import("node:path");
   const nfc = mkdtempSync(join(resolve(tmpdir()), "café-"));
   const nfd = nfc.normalize("NFD");
   expect(nfd).not.toBe(nfc);
-  // A byte-exact filesystem (Linux) opens only the stored NFC bytes; a
-  // normalization-insensitive one (APFS) opens the NFD spelling as given.
+  // Linux opens only the stored NFC bytes. APFS ignores normalization and opens
+  // the NFD spelling as given.
   const insensitive = existsSync(nfd);
   const { cwd } = launchArgv({ dir: nfd, profile: "shell" }, schema);
   expect(cwd).toBe(insensitive ? nfd : nfc);
 });
 
-test("an NFC-spelled dir for an NFD-on-disk directory resolves to an openable spelling", async () => {
+test("an NFC-spelled dir for an NFD-on-disk directory resolves to a spelling that opens", async () => {
   const { mkdirSync, readdirSync, mkdtempSync, existsSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join, resolve } = await import("node:path");
@@ -172,7 +172,7 @@ test("an NFC-spelled dir for an NFD-on-disk directory resolves to an openable sp
   const { cwd } = launchArgv({ dir: nfc, profile: "shell" }, schema);
   expect(cwd).toBe(insensitive ? nfc : onDisk);
 });
-test("an NFD spelling of a schema profile/backend matches by NFC identity and argv carries the schema spelling", () => {
+test("an NFD spelling of a schema profile/backend matches, and argv has the schema's spelling", () => {
   const accentedSchema: Schema = { version: "0.31.0", profiles: ["caf\u00e9", "shell"], backends: ["dock\u00e9r", "ssh"] };
   const nfd = "cafe\u0301";
   expect(nfd).not.toBe("caf\u00e9");
@@ -240,7 +240,7 @@ test("a cloud agent message keeps its line breaks and tabs, as sortie run --mess
     expect(() => argvFor(bad), JSON.stringify(bad)).toThrow("Instructions: control or invisible characters are not allowed");
   }
   expect(() => argvFor("\n".repeat(4097))).toThrow("longer than 4096 characters");
-  // Only the message is prose: a line break anywhere else is still refused.
+  // The message alone is prose: a line break anywhere else is refused.
   expect(() => launchArgv({ dir, profile: "k0s", args: ["a\nb"] }, schema)).toThrow("Profile argument 1: control");
   expect(() => launchArgv({ dir, profile: "k0s", image: "a\nb" }, schema)).toThrow("Container image: control");
 });
@@ -253,6 +253,6 @@ test("a symlinked profile file reaches sortie as its target, which sortie opens 
   writeFileSync(join(d, "target.sh"), "#!/bin/sh\necho hi\n");
   symlinkSync("target.sh", join(d, "linked.sh"));
   expect(launchArgv({ dir, profileFile: join(d, "linked.sh") }, schema).argv).toEqual(["run", join(d, "target.sh")]);
-  // An env file carries secrets: sortie's own refusal of a symlink there stands.
+  // An env file holds secrets, and sortie refuses a symlink there. Its refusal must stand.
   expect(launchArgv({ dir, profileFile: join(d, "target.sh"), envFile: join(d, "linked.sh") }, schema).argv).toEqual(["run", `--env-file=${join(d, "linked.sh")}`, join(d, "target.sh")]);
 });

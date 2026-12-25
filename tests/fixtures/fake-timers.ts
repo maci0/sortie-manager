@@ -1,10 +1,9 @@
 import type { CollectTimers } from "../../src/timers.ts";
 
 /**
- * Simulated timer queue for the `CollectTimers` seam: `advance(ms)` moves
- * the simulated clock and fires due callbacks in deadline order, like the
- * real timers would. One definition instead of a copy per test file that
- * can drift. `now()` reads the simulated clock for `Config.now` callers.
+ * Simulated timer queue for the `CollectTimers` seam: `advance(ms)` moves the simulated clock and
+ * fires due callbacks in deadline order, as real timers would. `now()` reads that clock, for callers
+ * that take a `Config.now`.
  */
 export function fakeTimers(): CollectTimers & {
   advance(ms: number): void;

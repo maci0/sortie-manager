@@ -1,12 +1,12 @@
 /**
- * Seeded differential fuzzing for the browser time twin (`web/time.ts`).
+ * Seeded fuzzing for the clock of the page (`web/time.ts`).
  *
- * Match root `instant.ts` `parseInstantMs` (fuzz-remote-parsers.test.ts) on every browser
- * timestamp to avoid divergent journal ages. `ServerClock` anchors ages to HTTP `Date` plus
- * monotonic elapsed time. Treat headers, monotonic and wall readings as hostile. Browser
- * skew or clock steps must never reverse ages or yield non-finite sums. Fall back on
- * overflow near 1e308 (never `Infinity`) and finite sums outside `Date` range (±8.64e15 ms).
- * Set FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print the seed.
+ * `parseInstantMs` must agree with the one of `instant.ts`, or page and server would give a
+ * journal different ages. `ServerClock` counts from the HTTP `Date` header plus monotonic
+ * time. Header, monotonic and wall readings are hostile here: no skew or step of the
+ * browser's clock may turn an age back or give a sum that is not finite. A sum that
+ * overflows near 1e308 or leaves the range of Date (±8.64e15 ms) falls back to the wall
+ * reading. Set FUZZ_SEED / FUZZ_ITERS to replay or extend. A failure prints the iteration.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -35,7 +35,7 @@ function fuzzStamp(rand: () => number): string | unknown {
   return parts;
 }
 
-test("fuzz: browser parseInstantMs agrees with the server twin on every generated stamp", () => {
+test("fuzz: parseInstantMs of web/time.ts agrees with the one of instant.ts", () => {
   const rand = rng(SEED);
   for (let i = 0; i < ITERS; i++) {
     const stamp = fuzzStamp(rand);
@@ -51,20 +51,18 @@ test("fuzz: browser parseInstantMs agrees with the server twin on every generate
 
 const CLOCK_VALUES = [0, 1, -1, 5_000, 1e12, -1e12, 1e308, -1e308, Number.MAX_SAFE_INTEGER, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY] as const;
 
-test("fuzz: ServerClock never yields non-finite when anchored, and a valid anchor re-anchors exactly", () => {
+test("fuzz: ServerClock gives the anchor plus the elapsed time, or the wall reading when that is no date", () => {
   const rand = rng(SEED ^ 0x51c1);
   for (let i = 0; i < ITERS; i++) {
     const clock = new ServerClock();
     const where = `iter ${i} seed ${SEED}`;
-    // Random observe inputs: only a finite header at a finite mono reading anchors.
+    // Only a finite header read at a finite monotonic time sets the anchor.
     const header = rand() < 0.3 ? pick(rand, CLOCK_VALUES) : Math.floor(rand() * 2e12) * (rand() < 0.5 ? 1 : -1);
     const anchorMono = rand() < 0.3 ? pick(rand, CLOCK_VALUES) : rand() * 1e6;
     clock.observe(header, anchorMono);
     const anchored = Number.isFinite(header) && Number.isFinite(anchorMono);
-    // now() over random readings: an anchored finite sum, else the wall
-    // fallback verbatim (which a hostile wall reading may make non-finite —
-    // the caller's Date.now()/performance.now() never supply one, and the
-    // clock must not launder it). Overflow of anchor+elapsed falls back too.
+    // The fallback is the wall reading as it is, so a hostile one may come back
+    // not finite. The callers pass `Date.now()`, which is always finite.
     for (let j = 0; j < 4; j++) {
       const wall = rand() < 0.3 ? pick(rand, CLOCK_VALUES) : Math.floor(rand() * 2e12);
       const mono = rand() < 0.3 ? pick(rand, CLOCK_VALUES) : anchorMono + rand() * 1e6;
@@ -78,13 +76,13 @@ test("fuzz: ServerClock never yields non-finite when anchored, and a valid ancho
         expect(v, `${where} fallback is the wall reading (wall ${wall} mono ${mono} header ${header} anchorMono ${anchorMono})`).toBe(wall);
       }
     }
-    // A null/non-finite observe must not move an existing anchor.
+    // A header that is missing or not finite leaves the anchor where it is.
     clock.observe(pick(rand, [null, Number.NaN, Number.POSITIVE_INFINITY] as const), rand() * 1e6);
     expect(clock.now(0, anchorMono), `${where} anchor survives a null observe`).toBe(anchored && Math.abs(header) <= 8640000000000000 ? header : 0);
   }
 });
 
-test("fuzz: ServerClock stays monotonic under a stepped or rewritten browser wall clock", () => {
+test("fuzz: ServerClock never goes back when the wall clock of the browser jumps", () => {
   const rand = rng(SEED ^ 0x51c2);
   for (let i = 0; i < ITERS; i++) {
     const clock = new ServerClock();
@@ -95,7 +93,7 @@ test("fuzz: ServerClock stays monotonic under a stepped or rewritten browser wal
     let mono = mono0;
     for (let j = 0; j < 6; j++) {
       mono += rand() * 2e6; // a monotonic source never steps back
-      const wall = pick(rand, CLOCK_VALUES); // wall steps arbitrarily, incl. non-finite
+      const wall = pick(rand, CLOCK_VALUES); // any wall clock, also one that is not finite
       const v = clock.now(wall, mono);
       expect(Number.isFinite(v), `iter ${i} finite`).toBe(true);
       expect(v, `iter ${i} anchored, wall-independent`).toBe(header + (mono - mono0));

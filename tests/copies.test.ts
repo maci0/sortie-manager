@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { copyCount, detachedArgv, launchCopy } from "../src/copies.ts";
-// The production fan-out is Provisioning (src/provisioning.ts, server.ts);
-// these tests drive launchCopy directly as that queue does.
+// In production `Provisioning` (src/provisioning.ts) runs the copies; these
+// tests call launchCopy as that queue does.
 const launchCopies = async (cfg: Parameters<typeof launchCopy>[0], argv: string[], cwd: string, count: number) => bounded(count, 4, (i) => launchCopy(cfg, argv, cwd, i));
 import { bounded } from "../src/concurrency.ts";
 import { sortieJSON } from "../src/sortie.ts";
@@ -11,9 +11,9 @@ import { enterRequest, runInRequest } from "../src/requestctx.ts";
 import { Registry } from "../src/registry.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 
-test("bounded runs every copy in order and never more than the limit at once", async () => {
-  // The driver holds each copy open and releases it by hand, so the interleaving
-  // is stepped rather than left to real timers.
+test("bounded runs every copy in order, never more than the limit at once", async () => {
+  // The test holds each copy open and releases it by hand, so the order does not
+  // depend on real timers.
   const release: (() => void)[] = [];
   let running = 0;
   let peak = 0;
@@ -60,7 +60,7 @@ test("copyCount takes only integers from 1 to 20", () => {
   }
 });
 
-test("launchCopies passes --detach as the second argv element (after run/up) to every copy", async () => {
+test("launchCopy passes --detach as the second argv element (after run/up) to every copy", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "copies-argv");
   mkdirSync(dir, { recursive: true });
   const log = join(dir, "calls.log");
@@ -74,7 +74,7 @@ test("launchCopies passes --detach as the second argv element (after run/up) to 
   expect(lines).toEqual(Array(3).fill("-o json run --detach --backend=ssh shell --labels a=b"));
 });
 
-test("launchCopies logs each failed copy once with its index, kind and stderr, and logs nothing on success", async () => {
+test("launchCopy logs each failed copy once with its index, kind and stderr, and logs nothing on success", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "copies-log");
   mkdirSync(dir, { recursive: true });
   const failing = join(dir, "fail-sortie");
@@ -93,7 +93,8 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
     expect(lines[0]?.exitCode).toBe(1);
     expect(lines[0]?.rid).toBeUndefined();
     expect(String(lines[0]?.error)).toContain("backend refused");
-    // A frozen injected clock logs a 0 ms duration, not elapsed wall time.
+    // The injected clock stands still, so the logged duration is 0 ms and not the elapsed wall
+    // time.
     seen.length = 0;
     await launchCopies({ sortie: failing, now: () => 42 }, ["run", "shell"], ".", 1);
     const frozenLines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
@@ -119,9 +120,9 @@ test("a missing sortie binary is a per-call result, not a throw, so every copy s
 });
 
 test("bounded waits for running copies and starts no new ones after a failure", async () => {
-  // Copy 0 fails at once; copies 1 and 2 are held open. The batch must not settle
-  // (and the held copies must not be abandoned mid-launch) until they finish, and
-  // copies 3+ must never start: the caller still gets copy 0's error.
+  // Copy 0 fails at once, copies 1 and 2 are held open. The batch must not settle
+  // before they finish, copies 3 and up must never start, and the caller still
+  // gets copy 0's error.
   const release: (() => void)[] = [];
   const started: number[] = [];
   let finished = 0;
@@ -158,8 +159,8 @@ test("bounded starts no new copy after the first failure and throws it", async (
       return i;
     }),
   ).rejects.toThrow("boom0");
-  // Copy 1 was already in flight when copy 0 failed; copies 2..5 must never start.
-  // The batch waits for copy 1 to settle before rejecting, but starts nothing new.
+  // Copy 1 was running when copy 0 failed; copies 2 to 5 must never start. The
+  // batch waits for copy 1 before it rejects.
   expect(started).toEqual([0, 1]);
 });
 
@@ -170,9 +171,9 @@ test("bounded refuses a count or parallelism that could never settle", async () 
   expect(await bounded(0, 4, async () => 1)).toEqual([]);
 });
 
-test("launchCopies stamps the caller's rid on every failed-copy line", async () => {
-  // Create the failing binary here. Depending on an earlier test’s fail-sortie let `-t
-  // "stamps"` pass on clean trees because a missing binary also fails every copy.
+test("launchCopy stamps the caller's rid on every line of a failed copy", async () => {
+  // The failing binary is made here: with one left by another test, this test alone
+  // (`-t`) passed on a clean tree, because a missing binary fails every copy too.
   const dir = join(import.meta.dir, "..", ".scratch", "copies-rid-log");
   mkdirSync(dir, { recursive: true });
   const failing = join(dir, "fail-sortie");
@@ -187,7 +188,7 @@ test("launchCopies stamps the caller's rid on every failed-copy line", async () 
     expect(lines.map((l) => l.copy).sort()).toEqual([0, 1]);
     expect(lines.map((l) => [l.kind, l.exitCode, l.cmd])).toEqual(Array(2).fill(["error", 1, "run"]));
     expect(lines.map((l) => String(l.error).includes("backend refused"))).toEqual([true, true]);
-    // Counting comes from the ALS-bound registry, not a passed-in sink.
+    // The count comes from the registry of the request context, not from an argument.
     const reg = new Registry();
     await runInRequest("rid-count", reg, async () => {
       await launchCopies({ sortie: failing }, ["run", "shell"], ".", 2);

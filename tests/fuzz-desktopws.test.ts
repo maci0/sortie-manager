@@ -1,14 +1,15 @@
 /**
- * Seeded stateful fuzzing for desktop/terminal socket delivery
- * (`wsDesktopSend`, `termStall`/`clearTermStall`, `src/desktopws.ts`) — an
- * untrusted-input surface with no fuzz target: the sockets are driven by a
- * browser (pauses, drains, closes) and a remote VNC/PTY byte stream, so a
- * wedged or throwing send, a late drain, or a double stall must never strand
- * a waiter, stack timers, fire a teardown twice, or pause the page's input.
- * Fixed cases live in `tests/desktop-backpressure.test.ts`; here the send
- * outcome sequence, drain/close/advance order and stall arming are generated
- * and checked against an independent model on the one `fakeTimers()` queue.
- * Set FUZZ_SEED / FUZZ_ITERS to replay or extend; failures print seed+iter.
+ * Seeded fuzzing for sending to desktop and terminal sockets (`wsDesktopSend`,
+ * `termStall`, `clearTermStall`, `src/desktopws.ts`). The browser pauses,
+ * drains and closes a socket whenever it wants, and the bytes come from a
+ * remote VNC server or PTY. A send that fails or waits, a late drain or a
+ * second stall must leave no waiter behind, start no second timer, tear down
+ * once, and never pause the input of the page.
+ *
+ * The outcomes of the sends, and the order of drain, close and time, are
+ * generated and compared with a model on one `fakeTimers()` queue;
+ * `tests/desktop-backpressure.test.ts` has fixed cases. Set FUZZ_SEED /
+ * FUZZ_ITERS to replay or extend. A failure prints seed and iteration.
  */
 import { expect, test } from "bun:test";
 import { TERM_STALL_MS, clearTermStall, termStall, wsDesktopSend } from "../src/desktopws.ts";
@@ -19,7 +20,7 @@ import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(500);
 
-/** The production desktop stall bound, restated: `wsDesktopSend` never exposes it. */
+/** The stall limit of a desktop in production, which `wsDesktopSend` does not export. */
 const DESKTOP_STALL_MS = 30_000;
 
 type Outcome = "queued" | "full" | "throw";
@@ -30,10 +31,9 @@ function outcome(rand: () => number): Outcome {
 }
 
 /**
- * A fake desktop socket: `sendBinary` follows the scripted outcome sequence
- * (the last one repeats) and every effect lands in `events` so the model pins
- * order. `resumeDesktop` is the parked-waiter queue the server's drain and
- * close handlers release.
+ * A fake desktop socket. `sendBinary` gives the outcomes in order and repeats
+ * the last one, and every effect goes into `events`. `resumeDesktop` holds the
+ * waiters that the server's drain and close handlers release.
  */
 function fakeSocket(outcomes: readonly Outcome[], events: string[]) {
   let sends = 0;
@@ -56,7 +56,7 @@ function fakeSocket(outcomes: readonly Outcome[], events: string[]) {
   return ws;
 }
 
-/** Model of one `wsDesktopSend` call sequence on an open socket. */
+/** What a sequence of `wsDesktopSend` calls does on an open socket. */
 function model(outcomes: readonly Outcome[], sends: number) {
   const at = (i: number): Outcome => outcomes[Math.min(i, outcomes.length - 1)] ?? "queued";
   const parkedIdx = Array.from({ length: sends }, (_, i) => i).filter((i) => at(i) === "full");
@@ -65,7 +65,7 @@ function model(outcomes: readonly Outcome[], sends: number) {
   return { parked: parkedIdx.length, thrown: thrown.length, immediate };
 }
 
-test("fuzz: wsDesktopSend settles exactly once per frame and never strands a waiter", async () => {
+test("fuzz: wsDesktopSend settles once per frame and leaves no waiter behind", async () => {
   const rand = rng(SEED);
   for (let i = 0; i < ITERS; i++) {
     const where = `iter ${i} seed ${SEED}`;
@@ -99,9 +99,8 @@ test("fuzz: wsDesktopSend settles exactly once per frame and never strands a wai
         continue;
       }
       const m = model(outcomes, sends);
-      // Throws resolve at once through the stall path (one stall each);
-      // queued frames resolve at once; full frames park exactly one waiter
-      // each and leave the socket reading input.
+      // A send that throws stalls and resolves at once, a queued one resolves
+      // at once, and a full one waits. The socket goes on reading input.
       const parked = [...(ws.data.resumeDesktop ?? [])];
       expect(parked.length, `${where} one waiter per full send`).toBe(m.parked);
       expect(events, `${where} only sends`).toEqual(Array.from({ length: sends }, () => "send:1"));
@@ -110,12 +109,12 @@ test("fuzz: wsDesktopSend settles exactly once per frame and never strands a wai
         expect(settled, `${where} immediate settles`).toBe(sends);
         expect(ws.data.resumeDesktop, `${where} nothing parked`).toBeUndefined();
         expect(stalls, `${where} one stall per throwing send`).toBe(m.thrown);
-        // No timer may be armed for an immediate frame.
+        // No timer may run for such a frame.
         timers.advance(DESKTOP_STALL_MS * 2);
         expect(stalls, `${where} no late stall`).toBe(m.thrown);
         continue;
       }
-      // Parked frames are unsettled until drain/close/stall releases them.
+      // A waiting frame resolves with the drain, the close or the stall.
       await flush();
       expect(settled, `${where} parked frames unsettled`).toBe(m.immediate);
       expect(stalls, `${where} throws stalled at once`).toBe(m.thrown);
@@ -127,7 +126,7 @@ test("fuzz: wsDesktopSend settles exactly once per frame and never strands a wai
         expect(settled, `${where} drain settles all`).toBe(sends);
         expect(stalls, `${where} drain adds no stall`).toBe(m.thrown);
         expect(ws.data.resumeDesktop, `${where} drain unparks`).toBeUndefined();
-        // A second drain storm and the (cleared) stall timers are no-ops.
+        // A second drain and the cleared timers do nothing.
         for (const finish of parked) finish();
         timers.advance(DESKTOP_STALL_MS * 2);
         expect(stalls, `${where} late drain never stalls`).toBe(m.thrown);
@@ -161,13 +160,13 @@ async function flush(): Promise<void> {
   await Promise.resolve();
 }
 
-/** Await every frame: a parked/immediate send never rejects on this contract. */
+/** Awaits every frame; none may reject. */
 async function settleAll(pending: Promise<void>[], where: string): Promise<void> {
   const results = await Promise.allSettled(pending);
   expect(results.every((r) => r.status === "fulfilled"), `${where} every frame fulfils`).toBe(true);
 }
 
-test("fuzz: termStall arms once per stall, clearTermStall disarms, teardown fires once", () => {
+test("fuzz: termStall starts one timer per stall, clearTermStall stops it, and the teardown runs once", () => {
   const rand = rng(SEED ^ 0x7e57);
   for (let i = 0; i < ITERS; i++) {
     const where = `iter ${i} seed ${SEED ^ 0x7e57}`;
@@ -175,7 +174,7 @@ test("fuzz: termStall arms once per stall, clearTermStall disarms, teardown fire
     const d: { stallTimer?: unknown } = {};
     let stalls = 0;
     const ms = pick(rand, [0, 1, 5, 50, TERM_STALL_MS] as const);
-    // Absolute model: the armed timer's deadline on the fake clock.
+    // The time at which the timer must fire, on the fake clock.
     let simNow = 0;
     let deadline: number | null = null;
     let expectedStalls = 0;

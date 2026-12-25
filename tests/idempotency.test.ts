@@ -3,10 +3,11 @@ import { mkdtempSync, readdirSync } from "node:fs";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "../src/idempotency.ts";
 import { bindProcessContext, clearProcessContext } from "../src/requestctx.ts";
 
-test("DedupLedger refuses a non-count retention or capacity at construction", () => {
-  // A NaN/Infinity capacity never evicts (`size >= NaN` never holds), so the ledger
-  // grows without bound; a negative or fractional ttl expires entries unasked.
-  // Zero ttl (expire at once, the fuzz model's case) and a capacity of one pass.
+test("DedupLedger refuses a retention or capacity that is no count", () => {
+  // `size >= NaN` never holds, so a NaN or infinite capacity never evicts and the
+  // ledger grows without bound; a negative or fractional ttl expires entries too
+  // early. A ttl of 0 (expire at once, as in the fuzz model) and a capacity of 1
+  // are valid.
   for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => new DedupLedger<string>(bad, 8), String(bad)).toThrow("dedup ttl must be a non-negative integer");
   }
@@ -16,10 +17,9 @@ test("DedupLedger refuses a non-count retention or capacity at construction", ()
   expect(new DedupLedger<string>(0, 1)).toBeInstanceOf(DedupLedger);
 });
 
-test("DedupLedger: a stepped-back clock does not expire a settled entry early or keep it fresh forever", async () => {
-  // Injected wall clock steps back 90 s after the entry lands (production is
-  // monotonic, but replays drive `cfg.now`): the entry must neither expire at
-  // the stepped-back reading nor survive past stamp+ttl in forward time.
+test("DedupLedger keeps a settled entry for its ttl when the clock steps back", async () => {
+  // Production is monotonic; replays inject `cfg.now`, which can step back. The
+  // entry must neither expire at the earlier reading nor outlive stamp + ttl.
   let clock = 100_000;
   const ledger = new DedupLedger<string>(60_000, 8, () => clock);
   expect(await ledger.once("k", "h", async () => "v1")).toEqual({ kind: "ran", value: "v1" });
@@ -31,11 +31,10 @@ test("DedupLedger: a stepped-back clock does not expire a settled entry early or
   expect(await ledger.once("k", "h", async () => "v2")).toEqual({ kind: "ran", value: "v2" });
 });
 
-test("DedupLedger: a duplicate arriving during run's synchronous prefix joins the real run, never a placeholder", async () => {
-  // The claim lands before `run` is invoked, so a `run` whose synchronous prefix re-enters
-  // the ledger (before its first await) must still join the entry being claimed: the joiner
-  // receives the run's actual result, and a synchronously throwing run rejects the joiner
-  // with that error, instead of either seeing a placeholder null.
+test("DedupLedger: a duplicate that arrives before the run's first await joins that run", async () => {
+  // The claim is stored before `run` is called, so a `run` that calls the ledger again
+  // before its first await joins its own entry. The joiner must get the result, or the
+  // error when `run` throws synchronously, and not a null placeholder.
   const ledger = new DedupLedger<string>(60_000, 8, () => 0);
   let joined: unknown = "unset";
   const first = ledger.once("k", "h", async () => {
@@ -46,7 +45,7 @@ test("DedupLedger: a duplicate arriving during run's synchronous prefix joins th
     return "first-real-result";
   });
   expect(await first).toEqual({ kind: "ran", value: "first-real-result" });
-  // The joiner settles through one extra promise hop (the entry deferred), so flush before reading it.
+  // The joiner settles one promise hop later.
   await new Promise((r) => setTimeout(r, 0));
   expect(joined).toEqual({ kind: "ran", value: "first-real-result" });
 
@@ -79,10 +78,9 @@ test("DedupLedger runs once per key: sequential and concurrent duplicates join t
   const [a, b] = await Promise.all([ledger.once("k", "h", run), ledger.once("k", "h", run)]);
   expect(a).toEqual({ kind: "ran", value: "run-1" });
   expect(b).toEqual({ kind: "ran", value: "run-1" });
-  // A later duplicate within the window replays, never re-runs.
   expect(await ledger.once("k", "h", run)).toEqual({ kind: "ran", value: "run-1" });
   expect(runs).toBe(1);
-  // A different key is a different logical operation.
+  // Another key is another operation.
   expect(await ledger.once("other", "h", run)).toEqual({ kind: "ran", value: "run-2" });
   expect(runs).toBe(2);
 });
@@ -113,7 +111,7 @@ test("DedupLedger.forget frees a settled entry for its own holder only, never in
   let runs = 0;
   const ledger = new DedupLedger<{ n: number }>(60_000, 8, () => 0);
   const run = async () => ({ n: ++runs });
-  // In flight: forget is a no-op (the entry is not settled), the duplicate still joins.
+  // In flight there is nothing to forget: the duplicate still joins.
   let releaseRun!: () => void;
   const gate = new Promise<void>((r) => (releaseRun = r));
   const first = ledger.once("k", "h", async () => {
@@ -125,12 +123,12 @@ test("DedupLedger.forget frees a settled entry for its own holder only, never in
   const r1 = await first;
   expect(r1.kind).toBe("ran");
   const v1 = (r1 as { value: { n: number } }).value;
-  // Settled, own value: the key frees, so the retry runs again.
+  // Settled, and the caller's own value: the key is free, so the retry runs.
   ledger.forget("k", v1);
   await new Promise((r) => setTimeout(r, 0));
   expect(await ledger.once("k", "h", run)).toEqual({ kind: "ran", value: { n: 2 } });
   expect(runs).toBe(2);
-  // A stale holder's value frees nothing: the successor's entry stands.
+  // The value of an earlier holder frees nothing.
   const r2 = await ledger.once("k", "h", run);
   ledger.forget("k", v1);
   await new Promise((r) => setTimeout(r, 0));
@@ -148,16 +146,16 @@ test("DedupLedger expires keys after the TTL and caps retention, oldest first", 
   await ledger.once("b", "h", run);
   t = 150; // past the TTL: both keys are re-runnable
   expect(await ledger.once("a", "h", run)).toEqual({ kind: "ran", value: "run-3" });
-  // Cap of 2: inserting "c" evicts the oldest entry ("b" was pruned as expired; "a" is now oldest).
+  // The cap is 2: "b" was pruned as expired, and "c" evicts the oldest entry.
   await ledger.once("c", "h", run);
   expect(await ledger.once("c", "different", run)).toEqual({ kind: "mismatch" });
-  // Inserting "d" evicts the oldest entry ("a"), so its key runs again instead of mismatching.
+  // "d" evicts "a", now the oldest, so its key runs again instead of mismatching.
   await ledger.once("d", "h", run);
   expect((await ledger.once("a", "different", run)).kind).toBe("ran");
 });
 
 test("a stale claim holder cannot free its successor's claim, and the cap never evicts in-flight work", async () => {
-  // Stale release: holder 1's claim expires by TTL, holder 2 takes over, holder 1 exits last.
+  // Holder 1's claim expires, holder 2 takes over, and holder 1 exits last.
   let t = 0;
   const claims = new DedupLedger<string>(100, 8, () => t);
   const claim1 = claims.claimScoped(null, "k", "h");
@@ -165,14 +163,14 @@ test("a stale claim holder cannot free its successor's claim, and the cap never 
   t = 200;
   const second = claims.claimScoped(null, "k", "h");
   expect(second.verdict).toBe("claimed");
-  // Holder 1 exits last with its own token: the successor's same-payload claim must survive.
+  // Holder 1 releases with its own token, so the claim of holder 2 for the same payload stands.
   claims.release("k", claim1.verdict === "claimed" ? claim1.token : undefined);
   expect(claims.claimScoped(null, "k", "h").verdict).toBe("hit");
   claims.release("k", second.verdict === "claimed" ? second.token : undefined);
   expect(claims.claimScoped(null, "k", "h").verdict).toBe("claimed");
 
-  // Cap of 1: filling the ledger with another key while a run is in flight must not evict it,
-  // or a duplicate would run the side effect a second time under the same key.
+  // With a cap of 1, evicting a run in flight for another key would let a duplicate run the
+  // side effect a second time.
   let runs = 0;
   let unblock!: () => void;
   const slow = new Promise<void>((r) => {
@@ -198,7 +196,7 @@ test("a stale claim holder cannot free its successor's claim, and the cap never 
   expect(runs).toBe(2);
 });
 
-test("DedupLedger.guarded runs once per operation across keys: an unkeyed or other-keyed duplicate joins the in-flight run, a settled claim never blocks a later deliberate run", async () => {
+test("DedupLedger.guarded runs an operation once at a time, whatever the key, and lets a later one run", async () => {
   let runs = 0;
   let release!: (v: string) => void;
   const slow = new Promise<string>((r) => (release = r));
@@ -208,8 +206,8 @@ test("DedupLedger.guarded runs once per operation across keys: an unkeyed or oth
     return slow;
   };
   const first = ledger.guarded("client-a", "op", "h", run);
-  // Unkeyed and other-keyed duplicates arriving while the run is in flight join it:
-  // one side-effect execution, one shared outcome.
+  // Duplicates without a key or with another one join the run in flight and get its
+  // outcome.
   const unkeyed = ledger.guarded(null, "op", "h", run);
   const otherKeyed = ledger.guarded("client-b", "op", "h", run);
   expect(await ledger.guarded("client-c", "op", "h2", run)).toEqual({ kind: "mismatch" });
@@ -218,11 +216,11 @@ test("DedupLedger.guarded runs once per operation across keys: an unkeyed or oth
   expect(await unkeyed).toEqual({ kind: "ran", value: "done" });
   expect(await otherKeyed).toEqual({ kind: "ran", value: "done" });
   expect(runs).toBe(1);
-  // The joiner's own key now replays the joined outcome instead of re-running.
+  // The joiner's own key replays the outcome too.
   expect(await ledger.guarded("client-b", "op", "h", run)).toEqual({ kind: "ran", value: "done" });
   expect(runs).toBe(1);
-  // A settled op claim is spent: a later deliberate call under a fresh key runs again,
-  // and a terminal-style claimScoped takes over instead of reading a stale hit.
+  // The claim of a settled operation is spent: a call with a fresh key runs, and the
+  // terminal's claimScoped takes over.
   expect(await ledger.guarded("client-d", "op", "h", async () => {
     runs++;
     return "again";
@@ -231,9 +229,9 @@ test("DedupLedger.guarded runs once per operation across keys: an unkeyed or oth
   expect(ledger.claimScoped(null, "op", "h").verdict).toBe("claimed");
 });
 
-test("a guarded run that outlives the retention window still joins duplicates, and its replay window starts when it settles", async () => {
-  // A pull may run 20 minutes against a 10-minute window: past the window a duplicate
-  // must join the running pull, not start a second one in the same checkout.
+test("a guarded run longer than the retention window still joins duplicates, and its replay window starts when it settles", async () => {
+  // A pull may take 20 minutes and the window is 10: a duplicate must not start a
+  // second pull in the same checkout.
   let t = 0;
   let runs = 0;
   let release!: (v: string) => void;
@@ -248,11 +246,11 @@ test("a guarded run that outlives the retention window still joins duplicates, a
   const unkeyed = ledger.guarded(null, "op", "h", run);
   const otherKeyed = ledger.guarded("client-b", "op", "h", run);
   expect(runs).toBe(1);
-  // The terminal transport claims the same operation key: still held, never taken over.
+  // A terminal claims the same operation: still held.
   expect(ledger.claimScoped(null, "op", "h").verdict).toBe("hit");
   release("done");
   for (const joined of [first, unkeyed, otherKeyed]) expect(await joined).toEqual({ kind: "ran", value: "done" });
-  // The response to a run longer than the window can be lost too: the retry replays it.
+  // The answer to such a long run can be lost too, and the retry replays it.
   t = 200;
   expect(await ledger.guarded("client-a", "op", "h", run)).toEqual({ kind: "ran", value: "done" });
   expect(runs).toBe(1);
@@ -264,7 +262,7 @@ test("a caller's own finished key replays even while the same operation runs aga
   const ledger = new DedupLedger<string>(60_000, 8, () => 0);
   const again = async () => "ran twice";
   expect(await ledger.guarded("client-a", "op", "h", async () => "first")).toEqual({ kind: "ran", value: "first" });
-  // A terminal holds the operation (no outcome to join): the retry was refused as a reused key.
+  // The terminal has no outcome to join, so the retry was refused as a reused key.
   const held = ledger.claimScoped(null, "op", "h");
   expect(await ledger.guarded("client-a", "op", "h", again)).toEqual({ kind: "ran", value: "first" });
   if (held.verdict === "claimed") ledger.release("op", held.token);
@@ -272,15 +270,15 @@ test("a caller's own finished key replays even while the same operation runs aga
   const other = ledger.guarded("client-b", "op", "h", async () => "second");
   expect(await ledger.guarded("client-a", "op", "h", again)).toEqual({ kind: "ran", value: "first" });
   expect(await other).toEqual({ kind: "ran", value: "second" });
-  // A key already spent on another payload conflicts instead of joining the running one.
+  // A key that was used for another payload conflicts and does not join the running one.
   const third = ledger.guarded(null, "op", "h3", async () => "third");
   expect(await ledger.guarded("client-a", "op", "h3", again)).toEqual({ kind: "mismatch" });
   expect(await third).toEqual({ kind: "ran", value: "third" });
 });
 
 test("settled guarded operations do not use up the replay capacity", async () => {
-  // Each settled operation left a spent claim the cap could not evict, so after
-  // `maxEntries` operations every call evicted all retained replays instead.
+  // A settled operation left a spent claim that the cap could not evict, so
+  // after `maxEntries` operations every call evicted all the kept replays.
   const ledger = new DedupLedger<string>(60_000, 4, () => 0);
   for (let i = 0; i < 8; i++) await ledger.guarded(null, `op-${i}`, "h", async () => "unkeyed");
   await ledger.guarded("client-a", "op-a", "h", async () => "first");
@@ -301,11 +299,10 @@ test("DedupLedger claimScoped holds until release or TTL, mismatches on a differ
   expect(ledger.claimScoped(null, "k", "h2").verdict).toBe("claimed");
 });
 
-test("a refreshed claim outlives its original TTL, and a stale holder cannot refresh a successor", () => {
-  // The terminal-launch and components-install claims guard operations that outrun the
-  // dedup TTL (a launch client reaped at the provisioning cap, a slow install): without a
-  // refresh the claim expires mid-run and a duplicate under the same key is admitted, so a
-  // second machine provisions or two installers race the same renames.
+test("a refreshed claim outlives its first TTL, and an old holder cannot refresh its successor's", () => {
+  // A terminal launch or a slow component install can take longer than the TTL. An expired
+  // claim would let a duplicate with the same key start a second machine, or a second
+  // installer that renames the same files.
   let t = 0;
   const ledger = new DedupLedger<string>(100, 8, () => t);
   const held = ledger.claimScoped(null, "k", "h");
@@ -316,22 +313,22 @@ test("a refreshed claim outlives its original TTL, and a stale holder cannot ref
   t = 150; // past the original TTL, inside the refreshed one: still held
   expect(ledger.claimScoped(null, "k", "h").verdict).toBe("hit");
   expect(ledger.claimScoped(null, "k", "other").verdict).toBe("mismatch");
-  // An unrefreshed claim still expires (a vanished holder cannot block the key for good).
+  // Without a refresh it expires, so a holder that vanished does not block the key for good.
   t = 300;
   expect(ledger.claimScoped(null, "k", "h").verdict).toBe("claimed");
-  // The stale holder's late refresh (its exit path) must not extend the successor's claim:
-  // the successor, refreshed by nobody, still expires on its own clock.
+  // Holder 1 refreshes on its way out; the successor's claim still expires on its own
+  // clock.
   ledger.refresh("k", token);
   t = 500;
   expect(ledger.claimScoped(null, "k", "h").verdict).toBe("claimed");
-  // Wiring: the launch claim refreshes at terminal exit (window from exit, not claim) and
-  // the components claim heartbeats while its terminal runs.
+  // In the server, the launch claim is refreshed when its terminal exits, and the
+  // components claim while its terminal runs.
   const server = readFileSync("src/server.ts", "utf8");
   expect(server).toContain("wsLaunches.refresh(d.idempotencyKey, d.claimToken)");
   expect(server).toContain("componentUpdates.refresh(coalesceKey, d.coalesceToken)");
 });
 
-test("claimScoped guards one operation across keys: an other-keyed or unkeyed concurrent duplicate hits, the client twin survives op release", () => {
+test("claimScoped guards an operation across keys, and the client's own key outlives the operation's claim", () => {
   let t = 0;
   const ledger = new DedupLedger<string>(100, 8, () => t);
   const held = ledger.claimScoped("key-a", "launch:h", "h");
@@ -356,11 +353,10 @@ test("claimScoped guards one operation across keys: an other-keyed or unkeyed co
   expect(failed.claimScoped(null, "launch:h", "h").verdict).toBe("claimed");
 });
 
-test("a stray replay-seed failure is logged, never swallowed silently", async () => {
-  // The joiner's replay seed under its own key runs with nobody awaiting it: a
-  // failure inside it (here a clock that throws on the seed's read, after the
-  // join itself read fine) must leave an operator line naming both keys, while
-  // the joiner still holds the joined value.
+test("a failure while storing a joiner's replay is logged", async () => {
+  // Nobody awaits the replay that is stored under the joiner's own key. When it
+  // fails (here the clock throws on that read, after the join read it fine), a
+  // line names both keys and the joiner still gets the joined value.
   const captured: Array<Record<string, unknown>> = [];
   bindProcessContext(null, (entry) => captured.push({ ...entry }));
   try {
@@ -406,7 +402,7 @@ import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import type { Config as ServerConfig } from "../src/config.ts";
 import { until } from "./fixtures/until.ts";
 
-// Counting wrapper: records each `run|up` the server actually executes, then delegates.
+// Records every `run|up` that the server executes, then delegates.
 const countFile = join(import.meta.dir, "..", ".scratch", "test-launch-count");
 const wrapper = join(import.meta.dir, "..", ".scratch", "counting-sortie");
 const updateFile = join(import.meta.dir, "..", ".scratch", "test-update-count");
@@ -414,12 +410,10 @@ const rmFile = join(import.meta.dir, "..", ".scratch", "test-rm-count");
 const pullFile = join(import.meta.dir, "..", ".scratch", "test-pull-count");
 const pruneFile = join(import.meta.dir, "..", ".scratch", "test-prune-count");
 const killFile = join(import.meta.dir, "..", ".scratch", "test-kill-count");
-// Gate for the terminal components update: while this file exists the wrapper's
-// ssh branch sleeps, holding the terminal claim open deterministically (instead
-// of racing the fake's instant exit, which made the overlap assertions either/or).
+// While this file exists the wrapper's ssh branch sleeps and the terminal keeps
+// its claim. Without it, the overlap depended on how fast the fake exits.
 const gateFile = join(import.meta.dir, "..", ".scratch", "test-components-gate");
-// Same gate for a launch: while this file exists the wrapper's run branch sleeps
-// after recording the start, holding the launch coalesce/dedup entry in flight.
+// The same for a launch: the run branch records the start, then sleeps.
 const launchGateFile = join(import.meta.dir, "..", ".scratch", "test-launch-gate");
 // While this file exists a launch ends with the exit code in it.
 const launchExitFile = join(import.meta.dir, "..", ".scratch", "test-launch-exit");
@@ -497,12 +491,10 @@ test("POST /api/launch under one Idempotency-Key runs once: duplicates replay, a
   expect(launches()).toBe(4);
 });
 
-test("unkeyed identical launches coalesce while in flight, then a later identical call runs again", async () => {
-  // No Idempotency-Key (curl, an old page, a retry without one): a double submit must
-  // not provision a second fleet while the first is still running. The counting wrapper
-  // holds `run` while the gate file exists, so the overlap is deterministic. After the
-  // first settles the same call is a new deliberate launch and runs again (no key to
-  // replay against) — coalesce, not a ledger.
+test("identical launches without a key join while one is in flight, and a later one runs again", async () => {
+  // curl, an old page or a retry can send no Idempotency-Key, and a double submit must
+  // not start a second fleet. After the first has settled, the same call is a new
+  // launch: there is no key to replay.
   rmSync(countFile, { force: true });
   rmSync(launchGateFile, { force: true });
   const unkeyed = () =>
@@ -526,7 +518,7 @@ test("unkeyed identical launches coalesce while in flight, then a later identica
   } finally {
     rmSync(launchGateFile, { force: true });
   }
-  // Deliberate repeat after settle: runs again (the keyed path above is what replays).
+  // After it settled the same call runs again. Only a key replays.
   expect((await unkeyed()).status).toBe(200);
   expect(launches()).toBe(2);
 });
@@ -539,7 +531,7 @@ async function launchesEnded(n: number): Promise<void> {
   expect(await live()).toBe("0");
 }
 
-test("/ws/launch under one idem key provisions once; other shells are untouched", async () => {
+test("/ws/launch under one idem key provisions once; other shells are not affected", async () => {
   rmSync(countFile, { force: true });
   const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
   const wsOpen = async (suffix: string) => await refusal(`/ws/launch?spec=${spec}${suffix}`) === "";
@@ -551,10 +543,9 @@ test("/ws/launch under one idem key provisions once; other shells are untouched"
   await launchesEnded(1);
   // Told why, without an exit frame: the page then keeps its key.
   expect(await refusal(`/ws/launch?spec=${spec}&idem=ws-op-1`)).toBe("launch already in progress or completed under this idempotency-key");
-  // No key: a later deliberate socket still provisions (the hash guard freed at exit),
-  // and a second one after it exits does too — only overlapping duplicates are refused.
-  // The first unkeyed socket is closed on open, so wait for its exit to free the guard
-  // before submitting the second (an immediate retry overlaps and is refused).
+  // Without a key only overlapping duplicates are refused, because the guard is freed
+  // when the launch exits. The first socket is closed on open: wait for that exit
+  // before the second one, or it overlaps and is refused.
   expect(await wsOpen("")).toBe(true);
   await launchesEnded(2);
   expect(await wsOpen("")).toBe(true);
@@ -578,7 +569,7 @@ test("/ws/launch frees the key of a launch that sortie refused, so a page that l
   }
 });
 
-test("/ws/launch overlapping duplicates across keys or unkeyed provision once; a deliberate relaunch after exit runs again", async () => {
+test("/ws/launch starts one machine for overlapping duplicates, with other keys or none, and runs again after the exit", async () => {
   rmSync(countFile, { force: true });
   await Bun.write(launchGateFile, "held");
   try {
@@ -601,12 +592,10 @@ test("/ws/launch overlapping duplicates across keys or unkeyed provision once; a
 });
 
 test("a launch already in flight on one transport refuses the same spec on the other", async () => {
-  // The page picks HTTP provisioning or the attached terminal per submit, so the same
-  // logical launch can arrive on either transport (second tab, changed attach toggle,
-  // retried submit after a socket drop). Each transport coalesced its own duplicates,
-  // but the guards were separate ledgers: an HTTP job and a /ws/launch terminal with
-  // the same spec provisioned two machines. The overlap must refuse cross-transport,
-  // in both orders; after settle/exit the same spec launches again on either.
+  // The page chooses HTTP provisioning or an attached terminal per submit, so the
+  // same launch can arrive on both (a second tab, a changed attach toggle, a retry
+  // after a lost socket). With a ledger for each, an HTTP job and a terminal with the
+  // same spec started two machines.
   rmSync(countFile, { force: true });
   await Bun.write(launchGateFile, "held");
   const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
@@ -614,7 +603,7 @@ test("a launch already in flight on one transport refuses the same spec on the o
   const httpOnce = () =>
     fetch(`${idemBase}/api/launch`, { method: "POST", headers: idemAuthed, body: JSON.stringify({ spec: { dir: import.meta.dir, profile: "shell" }, count: 1 }) });
   try {
-    // HTTP first: the attached terminal for the same spec is refused while it runs.
+    // HTTP first: the attached terminal for the same spec is refused.
     const httpFirst = httpOnce();
     await until(() => launches() >= 1);
     expect(launches()).toBe(1);
@@ -624,7 +613,7 @@ test("a launch already in flight on one transport refuses the same spec on the o
     // The job frees the spec before it answers, so nothing is left to wait for.
     expect((await httpFirst).status).toBe(200);
 
-    // Terminal first: the HTTP launch for the same spec is refused while it runs.
+    // Terminal first: the HTTP launch for the same spec is refused.
     await Bun.write(launchGateFile, "held");
     expect(await wsOpen("&idem=http-vs-ws")).toBe(true);
     await until(() => launches() >= 2);
@@ -635,7 +624,7 @@ test("a launch already in flight on one transport refuses the same spec on the o
     rmSync(launchGateFile, { force: true });
     await launchesEnded(2);
 
-    // Deliberate relaunch after both settled: runs again on HTTP.
+    // Both have settled: the same spec runs again.
     expect((await httpOnce()).status).toBe(200);
     expect(launches()).toBe(3);
   } finally {
@@ -643,7 +632,7 @@ test("a launch already in flight on one transport refuses the same spec on the o
   }
 });
 
-test("keyed component update replays a settled outcome: a lost-response retry does not re-install", async () => {
+test("a keyed component update replays its outcome when the response was lost", async () => {
   const keyed = (key: string, mode: string) =>
     fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key }, body: JSON.stringify({ mode }) });
   rmSync(updateFile, { force: true });
@@ -655,12 +644,12 @@ test("keyed component update replays a settled outcome: a lost-response retry do
   expect(redo.status).toBe(200);
   expect(await redo.text()).toBe(firstBody);
   expect(updates()).toBe(1);
-  // Same key, different machine (different hash): conflicts, never runs. A `check`
-  // ignores the key (coalesce-only, read-only), so it runs as a fresh check.
+  // The same key for another machine conflicts and does not run. A `check` only
+  // reads, ignores the key and runs again.
   const clash = await fetch(`${idemBase}/api/sessions/20261211-130000/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-op-1" }, body: JSON.stringify({ mode: "update" }) });
   expect(clash.status).toBe(409);
   expect(updates()).toBe(1);
-  // A failed update frees its key: the holder retry re-runs instead of replaying the failure.
+  // A failed update frees its key, so the retry runs.
   const failedKey = (key: string) =>
     fetch(`${idemBase}/api/sessions/20261211-130000/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key }, body: JSON.stringify({ mode: "update" }) });
   const f1 = await failedKey("comp-op-fail");
@@ -671,7 +660,7 @@ test("keyed component update replays a settled outcome: a lost-response retry do
   expect(((await f2.json()) as { ok: boolean }).ok).toBe(false);
 });
 
-test("a keyed terminal components update replays on a lost-socket retry: no second install, an HTTP retry replays too", async () => {
+test("a keyed component update in a terminal replays its outcome after a lost socket, over HTTP too", async () => {
   rmSync(updateFile, { force: true });
   const termUpdate = (key: string) => new Promise<{ code: number | null; opened: boolean }>((resolve) => {
     const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update&idem=${key}`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
@@ -687,30 +676,29 @@ test("a keyed terminal components update replays on a lost-socket retry: no seco
   expect(first.opened).toBe(true);
   expect(first.code).toBe(0);
   expect(updates()).toBe(1);
-  // Lost socket, same key: the settled outcome replays as the exit frame; no second install.
+  // The outcome comes back as the exit frame, with no second install.
   const redo = await termUpdate("comp-term-1");
   expect(redo.opened).toBe(true);
   expect(redo.code).toBe(0);
   expect(updates()).toBe(1);
-  // Same key, different machine: conflicts, never runs.
+  // The same key for another machine conflicts and does not run.
   expect(await refusal("/ws/term?id=20261211-130000&kind=components&mode=update&idem=comp-term-1")).toBe("a different component update already used this idempotency-key");
   expect(updates()).toBe(1);
-  // A keyed HTTP retry of the terminal run replays the same outcome: both transports share the ledger.
+  // Both transports share the ledger.
   const httpRedo = await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-term-1" }, body: JSON.stringify({ mode: "update" }) });
   expect(httpRedo.status).toBe(200);
   expect(((await httpRedo.json()) as { ok: boolean }).ok).toBe(true);
   expect(updates()).toBe(1);
-  // A new key is a new logical update and runs again.
+  // A new key is a new update.
   const again = await termUpdate("comp-term-2");
   expect(again.code).toBe(0);
   expect(updates()).toBe(2);
 });
 
-test("keyed terminal components replays release their streaming-cap slot: 300 lost-socket retries leave capacity intact", async () => {
-  // Each replay claims the terminal cap slot at `open` and spawns nothing, so the
-  // slot must come straight back with the exit frame: leaking one per retry meant
-  // 256 lost-socket retries bricked every terminal/desktop stream for the server's
-  // life (the cap, not the process, is what a client can exhaust by hand).
+test("replays of a keyed component update in a terminal give back their stream slot", async () => {
+  // A replay takes a slot at `open` and spawns nothing, so the slot must come back
+  // with the exit frame. With one leaked per retry, 256 lost sockets ended every
+  // terminal and desktop until a restart.
   for (let i = 0; i < 300; i++) {
     const redo = await new Promise<{ code: number | null; opened: boolean }>((resolve) => {
       const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update&idem=comp-term-1`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
@@ -726,7 +714,7 @@ test("keyed terminal components replays release their streaming-cap slot: 300 lo
     expect(redo.code).toBe(0);
   }
   const beforeFresh = updates();
-  // A fresh key still runs a real spawn past 256 replays: capacity survived.
+  // After more than 256 replays a fresh key still spawns.
   const again = await new Promise<{ code: number | null; opened: boolean }>((resolve) => {
     const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update&idem=comp-term-3`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
     let code: number | null = null;
@@ -742,7 +730,7 @@ test("keyed terminal components replays release their streaming-cap slot: 300 lo
   expect(updates()).toBe(beforeFresh + 1);
 });
 
-test("component updates coalesce: concurrent duplicates run once, a later update runs again", async () => {
+test("concurrent component updates run once, and a later one runs again", async () => {
   const post = (mode: string) =>
     fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: idemAuthed, body: JSON.stringify({ mode }) });
   rmSync(updateFile, { force: true });
@@ -754,9 +742,8 @@ test("component updates coalesce: concurrent duplicates run once, a later update
   expect(updates()).toBe(1);
   expect((await post("update")).status).toBe(200);
   expect(updates()).toBe(2);
-  // Terminal components update claims the same key: while it runs, the HTTP update is refused.
-  // The wrapper sleeps while the gate file exists, so the terminal proc (and its claim, held
-  // until proc exit in server.ts) stays live deterministically — no race on the fake's exit.
+  // The terminal update holds the claim until its process exits; the wrapper sleeps while the
+  // gate file exists. The HTTP update is refused meanwhile.
   writeFileSync(gateFile, "held\n");
   const ws = await new Promise<{ ws: WebSocket; ok: boolean }>((resolve) => {
     const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
@@ -765,9 +752,8 @@ test("component updates coalesce: concurrent duplicates run once, a later update
   });
   expect(ws.ok).toBe(true);
   try {
-    // Wait until the gated update has actually started (wrapper recorded it), so the
-    // claim is certainly held, then pin both refusals: HTTP coalesce sees the claim
-    // entry and answers 409 mismatch; a second terminal is told the same and ends.
+    // The wrapper has recorded the update, so the claim is held: HTTP answers 409,
+    // and a second terminal is told the same and ends.
     await until(() => updates() >= 3);
     expect(updates()).toBe(3);
     const during = await post("update");
@@ -775,7 +761,7 @@ test("component updates coalesce: concurrent duplicates run once, a later update
     // With a key of its own too: the key is new, the update runs.
     const keyed = await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-during-1" }, body: JSON.stringify({ mode: "update" }) });
     expect((await keyed.json() as { error: { message: string } }).error.message).toBe("a component update is already running on this machine");
-    expect(updates()).toBe(3); // refused, not run: a second remote update would race the renames
+    expect(updates()).toBe(3); // a second remote update would race the renames
     expect(await refusal("/ws/term?id=20261211-122115&kind=components&mode=update")).toBe("a component update is already running on this machine");
   } finally {
     rmSync(gateFile, { force: true });
@@ -799,13 +785,12 @@ test("release under one Idempotency-Key runs rm once: duplicates replay, a new p
   expect(b.status).toBe(502);
   expect(await a.text()).toBe(await b.text());
   expect(rms()).toBe(1);
-  // The rm failed (fake refuses): the settled failure frees its own key, so the page's
-  // held-key retry re-runs rm instead of replaying the refusal for the whole window.
+  // The rm failed (the fake refuses). That frees its key, so the page's retry runs rm
+  // again.
   const redo = await keyed("rel-op-1");
   expect(redo.status).toBe(502);
   expect(rms()).toBe(2);
-  // The predecessor failed and freed its key, so the forced payload runs under the same
-  // key instead of conflicting with the dead one (the page's force path reuses its key).
+  // The page forces under the same key, and the failed release has freed it.
   const forced = await keyed("rel-op-1", true);
   expect(forced.status).toBe(502);
   expect(rms()).toBe(3);
@@ -821,7 +806,7 @@ const pulls = () => {
   }
 };
 
-test("pull under one Idempotency-Key runs once: a lost-response retry replays, a different machine conflicts", async () => {
+test("pull under one Idempotency-Key runs once: a retry replays, a different machine conflicts", async () => {
   rmSync(pullFile, { force: true });
   const keyed = (key: string, id: string) =>
     fetch(`${idemBase}/api/sessions/${id}/pull`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key }, body: "{}" });
@@ -837,7 +822,7 @@ test("pull under one Idempotency-Key runs once: a lost-response retry replays, a
   expect(pulls()).toBe(1);
 });
 
-test("pull keyed and unkeyed duplicates arriving together run once: only the first execution pulls", async () => {
+test("pulls that arrive together, with a key or without, run once", async () => {
   rmSync(pullFile, { force: true });
   writeFileSync(launchGateFile, "held\n");
   try {
@@ -855,7 +840,7 @@ test("pull keyed and unkeyed duplicates arriving together run once: only the fir
   }
 });
 
-test("a keyed HTTP components update during a terminal update is refused: the terminal claim guards both transports", async () => {
+test("a keyed HTTP component update is refused while a terminal updates", async () => {
   rmSync(updateFile, { force: true });
   writeFileSync(gateFile, "held\n");
   const ws = await new Promise<{ ws: WebSocket; ok: boolean }>((resolve) => {
@@ -873,17 +858,16 @@ test("a keyed HTTP components update during a terminal update is refused: the te
   } finally {
     rmSync(gateFile, { force: true });
     ws.ws.close();
-    // Draining wait: the gated wrapper of the terminal above polls the gate file
-    // every 50 ms and exits once it is gone; its exit handler then releases the
-    // claim. Poll a guarded keyed update until it runs (200, not 409); each
-    // probe that runs finishes instantly now that the gate is open.
+    // The wrapper polls the gate file every 50 ms and exits once it is gone; its
+    // exit frees the claim. Ask until the update runs (200 and not 409): with
+    // the gate open it ends at once.
     await until(async () => (await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": `comp-probe-${Date.now()}` }, body: JSON.stringify({ mode: "update" }) })).status === 200);
-    // The probe's own guarded claim is settled and spent, so the next test's
-    // terminal claim takes over immediately (see DedupLedger.claim).
+    // The claim of this last update is spent, so the terminal of the next test
+    // takes over at once (see DedupLedger.claim).
   }
 });
 
-test("a terminal components update during a keyed HTTP update is refused: the keyed run claims the terminal key", async () => {
+test("a terminal component update is refused while a keyed HTTP update runs", async () => {
   rmSync(updateFile, { force: true });
   writeFileSync(gateFile, "held\n");
   try {
@@ -900,7 +884,7 @@ test("a terminal components update during a keyed HTTP update is refused: the ke
   }
 });
 
-test("a replayed components retry that never upgrades leaves a running update's claim and its own replay alone", async () => {
+test("a replayed component retry that never upgrades leaves the running update's claim and its own replay alone", async () => {
   rmSync(updateFile, { force: true });
   const url = `/ws/term?id=20261211-122115&kind=components&mode=update`;
   const openWs = (suffix: string) => new Promise<{ ws: WebSocket; ok: boolean }>((resolve) => {
@@ -917,7 +901,7 @@ test("a replayed components retry that never upgrades leaves a running update's 
     expect(running.ok).toBe(true);
     await until(() => updates() >= 2);
     expect(updates()).toBe(2);
-    // The settled key's retry reaches the route as a plain GET: nothing to upgrade, nothing claimed.
+    // The retry comes as a plain GET: nothing to upgrade, nothing claimed.
     expect((await fetch(`${idemBase}${url}&idem=comp-replay-1`, { headers: idemAuthed })).status).toBe(400);
     expect(await refusal(url), "a second update while the first still runs").toBe("a component update is already running on this machine");
     const replay = await openWs("&idem=comp-replay-1");
@@ -937,7 +921,7 @@ const prunes = () => {
   }
 };
 
-test("prune under one Idempotency-Key runs once: a lost-response retry replays", async () => {
+test("prune under one Idempotency-Key runs once, and a retry replays", async () => {
   rmSync(pruneFile, { force: true });
   const keyed = (key: string) =>
     fetch(`${idemBase}/api/prune`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key } });
@@ -958,7 +942,7 @@ const kills = () => {
   }
 };
 
-test("kill under one Idempotency-Key sends one SIGTERM: a lost-response retry replays, a new payload conflicts", async () => {
+test("kill under one Idempotency-Key sends one SIGTERM: a retry replays, a new payload conflicts", async () => {
   rmSync(killFile, { force: true });
   const keyed = (key: string, pid: number) =>
     fetch(`${idemBase}/api/sessions/20261211-122115/kill`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key }, body: JSON.stringify({ pid }) });
@@ -973,12 +957,11 @@ test("kill under one Idempotency-Key sends one SIGTERM: a lost-response retry re
   expect(kills()).toBe(1);
 });
 
-test("a keyed Nomad action that accepted nothing frees its key, so the held-key retry re-runs instead of replaying the 404", async () => {
-  // The dialog holds one key across retries, so a settled null (the cluster's reply
-  // carried no evaluation) must free it -- like pull/release/kill/prune -- or the retry
-  // replays the 404 for the whole window and can never submit. nomad() returns null
-  // only for a log target, so the freed path is pinned here at the ledger level the
-  // forget wires into: a run whose value is null, forgotten, runs again under one key.
+test("a keyed Nomad action that was not accepted frees its key", async () => {
+  // The dialog keeps one key across retries. A null outcome (no evaluation in the
+  // cluster's reply) must free it, as pull, release, kill and prune do, or every retry
+  // in the window replays the 404. nomad() returns null only for a log target, so the
+  // test calls the ledger directly and then checks that the server forgets.
   const ledger = new DedupLedger<null>(60_000, 8, () => 0);
   let runs = 0;
   const run = async (): Promise<null> => {
@@ -986,60 +969,59 @@ test("a keyed Nomad action that accepted nothing frees its key, so the held-key 
     return null;
   };
   expect(await ledger.once("nomad-op", "h", run)).toEqual({ kind: "ran", value: null });
-  // Without forget the duplicate replays; forget (the server's null branch) frees it.
+  // Without forget the duplicate replays.
   expect(await ledger.once("nomad-op", "h", run)).toEqual({ kind: "ran", value: null });
   expect(runs).toBe(1);
   ledger.forget("nomad-op", null);
   await new Promise((r) => setTimeout(r, 0));
   expect(await ledger.once("nomad-op", "h", run)).toEqual({ kind: "ran", value: null });
   expect(runs).toBe(2);
-  // Wiring: the server forgets on the null outcome (and only there).
+  // The server forgets on the null outcome only.
   expect(readFileSync("src/server.ts", "utf8")).toContain("if (clientKey && done.value === null) nomadActions.forget(clientKey, done.value)");
 });
 
-test("web launch and release submits hold one key per logical submit instead of minting per attempt", () => {
+test("the page keeps one key per submit, not one per attempt", () => {
   const app = readFileSync("web/app.ts", "utf8") + readFileSync("web/launch.ts", "utf8");
-  // Launch: key looked up by payload, cleared only on completion, never minted inline per attempt.
+  // Launch: the key is looked up by payload and cleared when the launch completes.
   expect(app).toContain("submitKey(launchSubmit");
   expect(app).toContain("clearSubmitKey(launchSubmit");
   expect(app).not.toMatch(/"idempotency-key": crypto\.randomUUID\(\)/);
   expect(app).not.toMatch(/idem: crypto\.randomUUID\(\)/);
-  // Release (single, forced, bulk): keyed and held across retries per machine.
+  // Release (single, forced, several): one key per machine, kept across retries.
   expect(app).toContain("submitKey(releaseSubmits");
   expect(app).toContain("clearSubmitKey(releaseSubmits");
-  // Bulk update: keyed per machine and held across a failed retry, cleared on success.
+  // Update of several machines: one key per machine, kept after a failure and cleared after
+  // success.
   expect(app).toContain("submitKey(updateSubmits");
   expect(app).toContain("clearSubmitKey(updateSubmits");
-  // Pull (single and bulk), kill and prune: one held key per logical submit, cleared on
-  // success, so a lost-response retry replays server-side instead of re-running the
-  // fetch, the signal, or the prune. Kill scopes by machine so two rows of one machine
-  // cannot share a key; prune has no payload beyond the fleet-wide call itself.
+  // Pull, kill and prune: one key per submit, cleared after success, so a retry after a
+  // lost response does not fetch, signal or prune again. Kill has the machine in its
+  // key, so two rows of one machine do not share one; prune covers the whole fleet and
+  // has no payload.
   expect(app).toContain("submitKey(pullSubmits");
   expect(app).toContain("clearSubmitKey(pullSubmits");
   expect(app).toContain("submitKey(pruneSubmits");
   expect(app).toContain("clearSubmitKey(pruneSubmits");
-  // Nomad run/stop: one key per submit in the lazy module, held across a failed
-  // submit, cleared on success; never minted inline per attempt.
+  // Nomad run and stop: the same, in the lazy module.
   const nomad = readFileSync("web/nomad.ts", "utf8");
   expect(nomad).toContain('"idempotency-key": submitKey(`nomad:${job}`, payload)');
   expect(nomad).not.toMatch(/nomadSubmit\.key = crypto\.randomUUID\(\)/);
   expect(nomad).not.toMatch(/"idempotency-key": crypto\.randomUUID\(\)/);
-  // Prune: the button disables itself for the submit, so a double-click cannot
-  // confirm-and-run a second prune while the first is in flight.
+  // The prune button is disabled for the submit, so a double click cannot start
+  // a second one.
   expect(app).toContain("pruneBtn.disabled = true");
-  // Nomad run/stop: one key per job, the action is in the payload. A key per action let a submit whose
-  // answer was lost be replayed after a stop: "Submitted", with the job still stopped.
+  // Nomad has one key per job, and the action is in the payload. With a key per action, a submit whose
+  // answer was lost was replayed after a stop: "Submitted", with the job still stopped.
   expect(nomad).toContain("submitKey(");
   expect(nomad).toContain("clearSubmitKey(");
   expect(nomad).toContain("clearSubmitKey(`nomad:${job}`)");
   expect(nomad).not.toContain("nomad:${job}:${action}");
   expect(app).toContain("mountNomad(jobs, api, ask, ");
-  // Nomad keys live in their own map: a fleet poll prunes the release and update maps to session
-  // ids, which dropped a held Nomad key and let a lost-response retry run twice.
+  // Nomad keys have their own map: a fleet poll prunes the release and update maps to session
+  // ids, which dropped a Nomad key and let a retry run twice.
   expect(app).toContain("(s, p) => submitKey(nomadSubmits, s, p), (s) => clearSubmitKey(nomadSubmits, s)");
   expect(app.match(/nomadSubmits/g)).toHaveLength(3);
-  // A lost Nomad response holds its key: the only clear is after a successful
-  // submit above, never in the catch, so the retry replays server-side.
+  // The only clear is after a successful submit and never in the catch.
   const submit = nomad.indexOf('"idempotency-key": submitKey(');
   const cleared = nomad.indexOf("clearSubmitKey(`nomad:${job}`)");
   const caught = nomad.indexOf("catch (e) {", submit);
@@ -1048,30 +1030,32 @@ test("web launch and release submits hold one key per logical submit instead of 
   expect(nomad.indexOf("clearSubmitKey(", caught)).toBe(-1);
 });
 
-test("a lost response keeps the submit key at every keyed submit, so the retry replays instead of executing twice", () => {
+test("every keyed submit keeps its key when the response is lost", () => {
   const app = readFileSync("web/app.ts", "utf8") + readFileSync("web/launch.ts", "utf8");
-  // One release predicate: clear unless the failure is a network/protocol ApiError (response possibly lost after execution).
+  // The key is cleared unless the failure is a network or protocol ApiError: then the server may have run it.
   expect(app).toContain("function releaseSubmitKey(");
   expect(app).toContain("if (!answerLost(error)) clearSubmitKey(map, scope);");
   expect(app).toContain('error instanceof ApiError && ["network", "protocol"].includes(error.kind)');
-  // Wired into every keyed submit's catch: bulk update/release/pull, single pull/release (forced or not), kill, prune, launch queue.
+  // The catch of every keyed submit: update, release and pull of several machines, pull and release of one (forced or
+  // not), kill, prune, and the launch queue.
   expect(app).toContain("releaseSubmitKey(updateSubmits, i.id, e)");
   expect(app).toContain("releaseSubmitKey(releaseSubmits, i.id, e)");
   expect(app).toContain("releaseSubmitKey(pullSubmits, i.id, e)");
   expect(app).toContain("releaseSubmitKey(pullSubmits, `kill:${i.id}`, e)");
   expect(app).toContain('releaseSubmitKey(pruneSubmits, "prune", e)');
   expect(app).toContain("releaseSubmitKey(launchSubmit,");
-  // The inline predicate is gone: queueLaunch goes through the shared helper.
+  // queueLaunch uses the shared helper too.
   expect(app).not.toContain('if (!(e instanceof ApiError) || !["network", "protocol"].includes(e.kind)) clearSubmitKey(launchSubmit, "launch")');
-  // Profile save/delete hold one key per name, released on failure. Two keys would let a save whose answer
-  // was lost be replayed after a delete (the next test's server rule): "Saved", with no file.
+  // Saving and deleting a profile share one key per name, freed on failure. With two keys, a save whose
+  // answer was lost was replayed after a delete (the server's side is in the next test): "Saved", with no
+  // file.
   const profiles = readFileSync("web/profiles.ts", "utf8");
   expect(profiles).toContain("submitKey(submits, name, putPayload)");
   expect(profiles).toContain("submitKey(submits, name, delPayload)");
   expect(profiles).toContain("releaseSubmitKey(submits, name, e)");
 });
 
-test("a keyed profile PUT replayed after DELETE does not resurrect it, and a keyed DELETE replays without re-trashing", async () => {
+test("a keyed profile PUT that is replayed after a DELETE does not bring the profile back, and a replayed DELETE does not trash it twice", async () => {
   const dir = mkdtempSync(join(import.meta.dir, "..", ".scratch", "manager-profile-idem-"));
   const cfg = { port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: dir };
   const schema = await sortieJSON(cfg, ["schema"]);
@@ -1085,13 +1069,13 @@ test("a keyed profile PUT replayed after DELETE does not resurrect it, and a key
     const del = (key: string) => fetch(base, { method: "DELETE", headers: { ...cookie, "idempotency-key": key }, body: "{}" });
     expect((await put("put-key-1")).status).toBe(200);
     expect((await del("del-key-1")).status).toBe(200);
-    // Replay of the landed PUT: same key, same payload — replayed, still deleted.
+    // The PUT again, with its key and payload: replayed, and the profile stays deleted.
     expect((await put("put-key-1")).status).toBe(200);
     expect(existsSync(join(dir, "demo.sh"))).toBe(false);
-    // Replay of the landed DELETE: no second trash copy.
+    // The DELETE again: no second copy in the trash.
     expect((await del("del-key-1")).status).toBe(200);
     expect(readdirSync(join(dir, ".trash"))).toHaveLength(1);
-    // A fresh key is a deliberate new write: it runs again.
+    // A fresh key is a new write.
     expect((await put("put-key-2")).status).toBe(200);
     expect(existsSync(join(dir, "demo.sh"))).toBe(true);
   } finally { server.stopAll(); rmSync(dir, { recursive: true, force: true }); }

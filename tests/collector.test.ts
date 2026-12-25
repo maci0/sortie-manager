@@ -10,36 +10,34 @@ import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 import { until } from "./fixtures/until.ts";
 
-// Check componentsScript literally for gauntlet-first order, its exit code even on
-// microagent success and --check reaching both. A fake sortie executable feeds real @@framed
-// output through Collector to verify parsed info/sample delivery and clean shutdown.
+// componentsScript is checked as text and by running it; a fake sortie executable feeds real
+// @@-framed output through Collector.
 
-test("componentsScript runs gauntlet first, preserves its exit code, and --check reaches both", () => {
+test("componentsScript runs gauntlet first, keeps its exit code and passes --check to both", () => {
   const id = "20261211-122115";
   const bin = `~/.sortie/${id}/bin`;
-  // Each binary runs under the remote `timeout` where one exists (capability
-  // probe, plain `timeout N` as in stats.ts): the terminal caller has no
-  // bound, so a wedged download must not pin the dedup claim forever. The
-  // bound exceeds the HTTP whole-run bound (COMPONENTS_TIMEOUT_MS in
-  // server.ts), so a healthy slow download is never cut by this leg.
+  // Each binary runs under the remote `timeout` where one exists (probed; plain
+  // `timeout N`, as in stats.ts). The terminal caller sets no limit of its own,
+  // so a hung download would hold the dedup claim for ever. The limit is above
+  // COMPONENTS_TIMEOUT_MS in server.ts, so it never cuts a slow download that
+  // is healthy.
   const run = (name: string, c: string) => `if command -v timeout >/dev/null 2>&1; then timeout $fg ${COMPONENTS_TIMEOUT_S} ${bin}/${name} update${c}; else ${bin}/${name} update${c}; fi`;
   const fg = "fg=--foreground; timeout $fg 1 true 2>/dev/null || fg=; ";
   expect(COMPONENTS_TIMEOUT_S).toBeGreaterThan(600);
   expect(componentsScript(id, false)).toBe(`${fg}${run("gauntlet", "")}; g=$?; ${run("microagent", "")} && exit $g`);
   expect(componentsScript(id, true)).toBe(`${fg}${run("gauntlet", " --check")}; g=$?; ${run("microagent", " --check")} && exit $g`);
-  // The id is spliced into a remote shell command: anything but sortie's id shape
-  // (8 or legacy 4 digits, hyphen, 6 digits) must be refused here, not trusted to callers.
+  // The id goes into a remote shell command: anything but sortie's id form (8 digits or
+  // the older 4, hyphen, 6 digits) is refused here and not left to the callers.
   for (const bad of ["x; reboot", "20261211-122115; reboot", "../20261211-122115", "20261211_122115", "20261211-122115\nreboot", "$(reboot)", "", "2026121-122115"]) {
     expect(() => componentsScript(bad, false), bad).toThrow("invalid session id");
     expect(() => componentsScript(bad, true), bad).toThrow("invalid session id");
   }
-  // The legacy MMDD form is a valid session id and splices as-is.
+  // The older MMDD form is a valid session id.
   expect(componentsScript("1211-122115", false)).toContain("~/.sortie/1211-122115/bin/gauntlet update");
 });
 
-test("componentsScript exit plumbing: gauntlet failure survives microagent success, microagent failure wins", async () => {
-  // componentsScript is ~/.sortie/<id>/bin/{gauntlet,microagent}; HOME is the fixture home.
-  // componentsScript splices a sortie id (YYYYMMDD-HHMMSS, 8 digits, hyphen, 6 digits); the fixture id satisfies SESSION_ID.
+test("componentsScript exits with gauntlet's failure when microagent succeeds, and with microagent's when that fails", async () => {
+  // The binaries are ~/.sortie/<id>/bin/{gauntlet,microagent}, and HOME is the fixture's. The id satisfies SESSION_ID.
   const id = "20261211-122115";
   const bin = join(import.meta.dir, "..", ".scratch", "collector-components", ".sortie", id, "bin");
   const dir = join(import.meta.dir, "..", ".scratch", "collector-components");
@@ -50,8 +48,8 @@ test("componentsScript exit plumbing: gauntlet failure survives microagent succe
     writeFileSync(join(bin, "microagent"), `#!/bin/sh\necho "microagent:$@"\nexit ${micro}\n`, { mode: 0o755 });
     chmodSync(join(bin, "gauntlet"), 0o755);
     chmodSync(join(bin, "microagent"), 0o755);
-    // "~" in the script is the login home of the ssh user; HOME points it at the fixture tree.
-    // A valid session id: componentsScript refuses any id it cannot splice into the remote shell.
+    // "~" in the script is the ssh user's home; HOME points it at the fixture. The id must be
+    // valid, or componentsScript refuses it.
     return componentsScript(id, name === "check");
   };
   const run = async (name: string, gauntlet: number, micro: number) => {
@@ -64,7 +62,7 @@ test("componentsScript exit plumbing: gauntlet failure survives microagent succe
     return { out, code: await p.exited };
   };
   try {
-    // A terminal sends Ctrl-C to its foreground group: GNU timeout moved the updater out of it.
+    // A terminal sends Ctrl-C to its foreground group, and GNU timeout moves the updater out of it.
     const both = script("update", 0, 0);
     const group = "python3 -c 'import os; print(os.getpgrp())'"; // not `ps`: a minimal Linux has none
     writeFileSync(join(bin, "gauntlet"), `#!/bin/sh\n${group}\n`);
@@ -72,11 +70,11 @@ test("componentsScript exit plumbing: gauntlet failure survives microagent succe
     const [shell, updater] = (await new Response(p.stdout).text()).split("\n").map((l) => l.trim());
     expect(shell).toMatch(/^\d+$/);
     expect(updater).toBe(shell);
-    // gauntlet fails (3), microagent succeeds: whole script must exit 3, not 0.
+    // gauntlet fails (3), microagent succeeds: 3, not 0.
     expect(await run("update", 3, 0)).toEqual({ out: "gauntlet:update\nmicroagent:update\n", code: 3 });
-    // gauntlet ok, microagent fails: script exits with microagent's code.
+    // gauntlet succeeds, microagent fails: microagent's code.
     expect(await run("update", 0, 7)).toEqual({ out: "gauntlet:update\nmicroagent:update\n", code: 7 });
-    // check mode: --check reaches both binaries.
+    // --check reaches both binaries.
     expect(await run("check", 0, 0)).toEqual({ out: "gauntlet:update --check\nmicroagent:update --check\n", code: 0 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -88,7 +86,7 @@ test("Collector streams parsed info and metrics to subscribers and stops without
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const fake = join(dir, "fake-sortie");
-  // stdout: one @@info frame then one @@uptime/@@loadavg frame (parseSample needs at least those).
+  // One @@info frame, then one @@uptime/@@loadavg frame, the least parseSample needs.
   writeFileSync(
     fake,
     [
@@ -123,8 +121,8 @@ test("Collector streams parsed info and metrics to subscribers and stops without
 });
 
 test("Collector stops a stream whose only subscriber died on send", async () => {
-  // A socket that throws on send is dropped from subs; when it was the last one,
-  // the stream must stop instead of running unwatched until it exits on its own.
+  // A socket that throws on send is dropped from subs. When it was the last one,
+  // the stream must stop and not run unwatched until it exits.
   const dir = join(import.meta.dir, "..", ".scratch", "collector-dead-subs");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -151,12 +149,12 @@ test("Collector stops a stream whose only subscriber died on send", async () => 
     await until(() => c.subs.size === 0);
     expect(c.subs.size).toBe(0);
     await new Promise((r) => setTimeout(r, 100));
-    // A stop detaches the stream (no live proc a restart could race); the
-    // observable half is c.info/c.last cleared below.
+    // stop() detaches the process, so a restart cannot race it; c.info and
+    // c.last, checked below, are the part that can be seen.
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
-    // The send()-stop must also drop replayable state: this collector stays parked in the
-    // server's map, and a later watcher must not be replayed the dead stream's info (its
-    // restart may fail to spawn, which is exactly when the stale replay would show).
+    // The replay state must go too: this collector stays in the server's map, and the
+    // next watcher must not get the dead stream's info, above all when its restart fails
+    // to spawn.
     expect(c.info).toBeNull();
     expect(c.last).toBeNull();
   } finally {
@@ -184,29 +182,28 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
   const spawns = () => { try { return readFileSync(calls, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
   try {
     c.start();
-    // Poll for the observable spawn (the fake's own record) instead of a fixed
-    // 100 ms or the private slot count: on a loaded CI host the spawn had not
-    // happened yet at 100 ms, so released==0 then stop()==1 passed even if
-    // start() never spawned (stop would still release once).
+    // Wait for the spawn that the fake itself records. After a fixed 100 ms on
+    // a loaded host it had not happened yet, and the checks below passed even
+    // if start() never spawned.
     await until(() => spawns() >= 1);
     expect(spawns()).toBe(1);
     expect(released).toBe(0);
-    // The server-side claim fires with the spawn, once per acquire.
+    // The server's claim comes with the spawn, once per slot.
     expect(claimed).toBe(1);
     c.stop();
     expect(released).toBe(1);
     expect(seen).toEqual([c]);
-    // A second stop (close handler, then release) must not double-release.
+    // A second stop (close handler, then release) releases nothing.
     c.stop();
     expect(released).toBe(1);
-    // A fresh stream on the same collector re-takes the slot and spawns again.
+    // A new stream on the same collector takes the slot and spawns again.
     c.subs.add({ send: () => {} });
     c.start();
     await until(() => spawns() >= 2);
     expect(spawns()).toBe(2);
     expect(released).toBe(1);
-    // Revive re-claims server-side too: without the mirror claim the server's
-    // live-stream count stays short by one per revive (cap under-count).
+    // A revived stream claims at the server too, or its count of live streams
+    // would be one short per revival.
     expect(claimed).toBe(2);
     c.stop();
     expect(released).toBe(2);
@@ -217,10 +214,10 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
 });
 
 test("a refused server slot claim defers the spawn instead of overshooting the streaming cap", async () => {
-  // The server room check runs at collector construction; a retry or revive re-claims long
-  // after it. The claim must therefore be able to refuse, and the collector must not spawn
-  // (or hold a slot) on refusal: an unconditional claim overshot STREAMING_MAX by one per
-  // re-claiming collector. "No spawn" is the fake's own record, not the private slot count.
+  // The server checks for room when the collector is built, and a retry or a revival claims
+  // long after that. The claim must be able to refuse, and the collector must then not
+  // spawn or hold a slot: an unconditional claim passed STREAMING_MAX by one per collector.
+  // "No spawn" is read from the fake's own record.
   const dir = join(import.meta.dir, "..", ".scratch", "collector-claim-refused");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -239,7 +236,7 @@ test("a refused server slot claim defers the spawn instead of overshooting the s
     expect(spawns()).toBe(0);
     expect(sent.some((s) => s.includes("streaming cap reached"))).toBe(true);
     expect(released).toBe(0);
-    // Admission opens: the deferred retry claims and spawns normally, exactly one release.
+    // With room again, the deferred retry claims and spawns, and releases once.
     admit = true;
     c.start();
     await until(() => spawns() >= 1);
@@ -253,16 +250,15 @@ test("a refused server slot claim defers the spawn instead of overshooting the s
 });
 
 test("production stall bound exceeds the sample period at every config interval", () => {
-  // Fixed 60s raced the second sample at intervalS=60 (config max).
+  // At the longest interval (60 s) a fixed limit of 60 s raced the second sample.
   for (const s of [1, 2, 30, 60]) expect(stallMsFor(s), `interval ${s}`).toBeGreaterThan(s * 1000);
   expect(stallMsFor(2)).toBe(60_000);
   expect(stallMsFor(60)).toBe(150_000);
 });
 
 test("Collector and its stall bound refuse a non-count interval or stall at construction", () => {
-  // A NaN interval armed the watchdog on a 1 ms timer killing every healthy stream;
-  // the remote script already refused the same values at spawn, so the stream's own
-  // invariants name them at construction instead. Production shapes still construct.
+  // A NaN interval set the watchdog to a 1 ms timer, which killed every healthy
+  // stream.
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => stallMsFor(bad), String(bad)).toThrow("interval must be a positive integer");
     expect(() => new Collector({ sortie: "/no/such/sortie", intervalS: bad }, "20261211-122115"), String(bad)).toThrow("interval must be a positive integer");
@@ -274,9 +270,8 @@ test("Collector and its stall bound refuse a non-count interval or stall at cons
   expect(() => new Collector({ sortie: "/no/such/sortie", intervalS: 1 }, "bad;id")).toThrow("invalid session id");
   expect(new Collector({ sortie: "/no/such/sortie", intervalS: 1 }, "20261211-122115")).toBeInstanceOf(Collector);
   expect(new Collector({ sortie: "/no/such/sortie", intervalS: 1, stallMs: 250 }, "20261211-122115")).toBeInstanceOf(Collector);
-  // Past signed 32-bit ms one JS timer clamps to 1 ms, firing the watchdog at once on a
-  // healthy stream: the largest armable stall passes, one ms past it (and the interval
-  // naming it) refuses at construction instead.
+  // A JS timer past signed 32-bit ms fires after 1 ms. The longest stall that a timer
+  // can hold passes; one ms more, or an interval that leads to it, is refused.
   expect(stallMsFor(1_073_726)).toBeLessThanOrEqual(2_147_483_647);
   expect(() => stallMsFor(1_073_727), "interval past timer ceiling").toThrow("interval must be a positive integer");
   expect(() => stallMsFor(Number.MAX_SAFE_INTEGER), "safe but unarmable interval").toThrow("interval must be a positive integer");
@@ -286,10 +281,9 @@ test("Collector and its stall bound refuse a non-count interval or stall at cons
 });
 
 test("Collector kills a stream that stalls without samples and reports down", async () => {
-  // A fake sortie that accepts the channel, prints a banner, then hangs: the
-  // stall watchdog must kill it (proc exits, `down` sent naming the stall)
-  // instead of leaving the pane on "opening…" with the stream pinned for the
-  // subscriber's lifetime. cfg.stallMs is the test seam (250 ms here).
+  // The fake accepts the channel, prints a banner and hangs. The watchdog must
+  // kill it and send a `down` that names the stall, or the pane would show
+  // "opening…" for as long as it is watched. cfg.stallMs is 250 ms here.
   const dir = join(import.meta.dir, "..", ".scratch", "collector-stall");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -306,8 +300,8 @@ test("Collector kills a stream that stalls without samples and reports down", as
     const down = JSON.parse(defined(sent.find((s) => s.includes("stalled")))) as { t: string; message: string };
     expect(down.t).toBe("down");
     expect(down.message).toContain("stalled");
-    // The watchdog kill settles the exit path, which detaches the dead proc
-    // and drops its replay state with it.
+    // The kill ends the exit path, which detaches the process and drops its
+    // replay state.
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
     expect(c.info).toBeNull();
     expect(c.last).toBeNull();
@@ -365,12 +359,11 @@ test("Collector does not resurrect state from the next frame of a chunk whose se
     c.start();
     await until(() => c.subs.size === 0);
     expect(c.subs.size).toBe(0);
-    // The dead socket is closed at drop time, not left counted live until a
-    // close event that may never arrive for a half-dead peer.
+    // The dead socket is closed when it is dropped: the close event of a
+    // half-dead peer may never come.
     expect(closes).toBeGreaterThanOrEqual(1);
     await new Promise((r) => setTimeout(r, 200));
-    // No live stream remains to resurrect state; detached is the mechanism,
-    // cleared info/last (below) the observable.
+    // No live stream is left; c.info and c.last below show it.
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
     expect(c.info).toBeNull();
     expect(c.last).toBeNull();
@@ -394,11 +387,10 @@ test("Collector counts a spawn failure and a clean stop in the registry, without
 });
 
 test("Collector spawn failure counts without stealing another stream's live gauge", () => {
-  // The spawn-fail path ends a stream that never started (streamStart runs only on a
-  // successful spawn): decrementing would steal the gauge of any stream started
-  // elsewhere and drive streams_live one low per failed spawn, clamped at zero.
+  // A failed spawn never ran streamStart. Counting its end would take the gauge from
+  // a stream started elsewhere, and streams_live would be one low per failed spawn.
   const reg = new Registry();
-  reg.streamStart(); // a real stream elsewhere
+  reg.streamStart(); // a stream elsewhere
   const c = new Collector({ sortie: "/nonexistent-sortie-collector", intervalS: 1 }, "20261211-122115", undefined, reg);
   c.subs.add({ send: () => {} });
   c.start();
@@ -411,9 +403,8 @@ test("Collector spawn failure counts without stealing another stream's live gaug
 });
 
 test("Collector ends the live gauge on a clean stop, counted once as ended", async () => {
-  // A stopped stream's exit must still end what streamStart claimed: ending it only on the
-  // live-error path leaked one live gauge per clean stop (watch, close the pane), so the
-  // gauge climbed for the process's life and never returned to 0.
+  // A stopped stream must end what streamStart began, or the live gauge climbs by one per
+  // closed pane and never returns to 0.
   const dir = join(import.meta.dir, "..", ".scratch", "collector-clean-stop");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -437,7 +428,7 @@ test("Collector ends the live gauge on a clean stop, counted once as ended", asy
     await until(() => live().includes('outcome="ended"'));
     expect(live()).toContain('sortie_manager_streams_total{kind="telemetry",outcome="ended"} 1');
     expect(live()).toContain("sortie_manager_streams_live 0");
-    // A second stop must not end the gauge twice.
+    // A second stop does not end the gauge again.
     c.stop();
     await new Promise((r) => setTimeout(r, 100));
     expect(live()).toContain('sortie_manager_streams_total{kind="telemetry",outcome="ended"} 1');
@@ -460,7 +451,7 @@ test("repeat telemetry deaths log at debug after the first warn (flapping stream
   c.subs.add({ send: () => {} });
   try {
     c.start();
-    // First death (attempt 1) warns; force two more by restarting into the same collector.
+    // The first death (attempt 1) warns; two more follow in the same collector.
     const waitEnded = (n: number) => until(() => seen.filter((l) => l.includes("telemetry stream ended")).length >= n);
     await waitEnded(1);
     c.start();
@@ -480,9 +471,9 @@ test("repeat telemetry deaths log at debug after the first warn (flapping stream
   expect(objs[1]?.attempt).toBe(2);
 });
 
-test("a stop+start restart counts the superseded stream as ended, not error", async () => {
-  // The old proc's exit lands after start() reset `stopped` for its successor; naming the
-  // outcome from `stopped` alone would count the stopped stream as a failure.
+test("a stream replaced by stop and start counts as ended, not as an error", async () => {
+  // The old process exits after start() has reset `stopped` for its successor, so
+  // `stopped` alone would call the stopped stream a failure.
   const dir = join(import.meta.dir, "..", ".scratch", "collector-restart");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -501,7 +492,7 @@ test("a stop+start restart counts the superseded stream as ended, not error", as
     c.start();
     await new Promise((r) => setTimeout(r, 100));
     c.stop();
-    // Re-watch at once: start() runs before the killed proc's exit path settles.
+    // Watch again at once: start() runs before the killed process has exited.
     c.subs.add({ send: () => {} });
     c.start();
     await until(() => live().includes('outcome="ended"'));
@@ -539,9 +530,9 @@ test("a throwing history observer is logged and isolated: spawn retry and down s
 });
 
 test("a stream whose exited promise rejects still runs the exit path: down, slot release, retry", async () => {
-  // `exited` rejection (a wait failure) used to escape the frame loop's await and
-  // skip the whole exit path: `this.proc` stayed set forever, so every restart
-  // no-opped on the live-proc guard and the pane hung on "opening…" with no retry.
+  // When `exited` rejected (a failed wait), the frame loop's await threw past the
+  // whole exit path: `this.proc` stayed set, every restart was a no-op, and the
+  // pane stayed on "opening…".
   const dir = join(import.meta.dir, "..", ".scratch", "collector-exited-reject");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -565,7 +556,7 @@ test("a stream whose exited promise rejects still runs the exit path: down, slot
     c.start();
     await until(() => sent.some((s) => s.includes('"t":"down"')));
     expect(sent.some((s) => s.includes('"t":"down"'))).toBe(true);
-    // The exit path detached the dead proc (below) and cleared replay state.
+    // The exit path detached the process and cleared the replay state.
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
     expect(c.info).toBeNull();
     expect(c.last).toBeNull();
@@ -581,8 +572,8 @@ test("a stream whose exited promise rejects still runs the exit path: down, slot
 });
 
 test("a collector deferred by the streaming cap counts a stats refusal", async () => {
-  // Deferred by the cap must read on /metrics like every other cap refusal:
-  // the log line alone is invisible to an operator watching the refusal series.
+  // A collector deferred by the cap counts on /metrics like every other cap
+  // refusal; whoever watches that series does not see the log line.
   const { Registry } = await import("../src/registry.ts");
   const dir = join(import.meta.dir, "..", ".scratch", "collector-refused-count");
   rmSync(dir, { recursive: true, force: true });
@@ -632,8 +623,8 @@ test("a stream that stalls again and again logs one error and counts its attempt
 });
 
 test("stall watchdog fires off the injected timers, so one seed replays the stall", async () => {
-  // Before the seam, the watchdog armed a real setTimeout a seeded clock
-  // advance could not fire — replaying a stalled stream meant waiting real stallMs.
+  // A real setTimeout would not move with a simulated clock, and a replay would
+  // have to wait stallMs.
   const fake = fakeTimers();
   const { timers, advance } = fake;
   const dir = join(import.meta.dir, "..", ".scratch", "collector-stall-seam");
@@ -647,7 +638,7 @@ test("stall watchdog fires off the injected timers, so one seed replays the stal
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();
-    // Let the spawn happen and the watchdog arm on the fake queue.
+    // Let the spawn happen and the watchdog start on the fake queue.
     await until(() => timers.length > 0);
     expect(timers.length).toBeGreaterThan(0);
     advance(100); // watchdog fires: kill group, exit path sends down
@@ -660,7 +651,7 @@ test("stall watchdog fires off the injected timers, so one seed replays the stal
 });
 
 test("a failed stream's message hides credentials in the remote stderr", async () => {
-  // The log line was redacted by its sink; the same text went to the page as it came.
+  // The log sink redacts its line; the text sent to the page was the unredacted one.
   const dir = join(import.meta.dir, "..", ".scratch", "collector-down-redacted");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -683,14 +674,14 @@ test("a failed stream's message hides credentials in the remote stderr", async (
 });
 
 test("a detail subscriber joining between retries gets the full stream, not the paused one", async () => {
-  // `resume(true)` returned early while no stream was running, so the retry started the watch
-  // script again: it waits for `next` after each sample, and nothing sends one to a detail pane.
+  // `resume(true)` returned early while no stream was running, and the retry started the watch
+  // script again. That one waits for `next` after each sample, which a detail pane never sends.
   const dir = join(import.meta.dir, "..", ".scratch", `collector-resume-retry-${Bun.randomUUIDv7()}`);
   mkdirSync(dir, { recursive: true });
   const fake = join(dir, "fake-sortie");
   const run = async (admitFirst: boolean) => {
     const modes = join(dir, `modes-${admitFirst}`);
-    // Records which script it was handed; dies while the first subscriber is alone.
+    // Records which script it got, and exits while the first subscriber is alone.
     writeFileSync(fake, `#!/bin/sh\ncase "$4" in *"read -r mode"*) echo watch >> '${modes}'; exit 1;; esac\necho full >> '${modes}'\nexec sleep 60\n`, { mode: 0o755 });
     const started = () => { try { return readFileSync(modes, "utf8").split("\n").filter(Boolean); } catch { return []; } };
     const clock = fakeTimers();

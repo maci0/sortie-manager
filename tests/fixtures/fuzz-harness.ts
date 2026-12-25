@@ -1,10 +1,6 @@
-/**
- * Shared seeded-fuzz harness for the `tests/fuzz-*.test.ts` suites: one
- * definition of the env parsing and the PRNG, instead of a copy per file
- * that can drift.
- */
+/** Seeded fuzz harness of the `tests/fuzz-*.test.ts` suites: env parsing and the PRNG. */
 
-/** FUZZ_SEED/FUZZ_ITERS parsed once here: anything else (non-numeric, negative, empty, or past safe-integer range) fails loudly instead of silently running zero or unbounded iterations. */
+/** Reads FUZZ_SEED or FUZZ_ITERS. Anything but a safe non-negative integer without leading zeros throws, so a typo cannot run zero or unbounded iterations; unset or empty gives `fallback`. */
 export function fuzzEnv(name: string, fallback: number): number {
   const raw = process.env[name]?.trim();
   if (raw === undefined || raw === "") return fallback;
@@ -16,11 +12,9 @@ export function fuzzEnv(name: string, fallback: number): number {
 }
 
 /**
- * Iteration count for a fuzz suite: `fuzzEnv("FUZZ_ITERS", …)` plus the zero
- * refusal. `FUZZ_SEED=0` is a legitimate seed, but a zero iteration count
- * runs no loop at all — every test in the file passes having checked
- * nothing, so a gate that honours it reports a pass for checks that never
- * ran. Fails loudly naming the variable, like every other invalid value.
+/**
+ * Iteration count of a fuzz suite. Zero is a valid seed but not a valid count: no loop would run,
+ * and every test of the file would pass having checked nothing.
  */
 export function fuzzIters(fallback: number): number {
   const n = fuzzEnv("FUZZ_ITERS", fallback);

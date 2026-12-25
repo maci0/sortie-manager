@@ -1,13 +1,13 @@
 /**
- * Seeded structure-aware fuzzing for the sortie stderr boundary (`parseSortieError`
- * in `src/sortie.ts`): the last `{...}` line of a failed `sortie -o json` call is
- * parsed as `{"error":{"kind","message"}}` and the tail stands in otherwise.
- * Sortie output is untrusted remote text: a lying or broken backend writes junk,
- * torn JSON, huge lines and lone surrogates here, and the kind/message flow into
- * the HTTP error body, log lines and Prometheus outcome labels, so what comes out
- * must never throw, never carry a lone surrogate (no UTF-8 encoder can emit one),
- * and never let the structured arm exceed the plain tail's bound.
- * Set FUZZ_SEED / FUZZ_ITERS to replay or extend; a failing iteration prints its input.
+ * Seeded fuzzing for `parseSortieError` (`src/sortie.ts`), which reads the last line
+ * `{"error":{"kind","message"}}` from the stderr of a failed `sortie -o json` call, or
+ * else takes the end of the text.
+ *
+ * A broken backend can write junk, torn JSON, huge lines and lone surrogates there, and
+ * kind and message go to the HTTP answer, the log and a metric label. The function must
+ * never throw, never give a lone surrogate, which UTF-8 cannot encode, and keep the end
+ * of the text within its bound. Set FUZZ_SEED / FUZZ_ITERS to replay or extend. A
+ * failure prints the iteration and the seed, a throw also the input.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -17,7 +17,7 @@ import { hasLoneSurrogate } from "../src/text.ts";
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(600);
 
-/** Same bound as the production tail arm (`STDERR_TAIL_CHARS` in `src/sortie.ts`). */
+/** The value of `STDERR_TAIL_CHARS` in `src/sortie.ts`. */
 const STDERR_TAIL_CHARS = 4096;
 
 const ERROR_KINDS = ["usage", "remote", "internal", "error", "", "__proto__", "exit_500", "a".repeat(300)] as const;
@@ -64,7 +64,7 @@ function fuzzStderr(rand: () => number): string {
   return lines.join("\n");
 }
 
-test("fuzz: parseSortieError never throws, keeps kind/message lone-surrogate-free and bounded, and names its exit code", () => {
+test("fuzz: parseSortieError never throws, gives no lone surrogate and keeps the exit code", () => {
   const rand = rng(SEED ^ 0x5e11);
   for (let i = 0; i < ITERS; i++) {
     const stderr = fuzzStderr(rand);
@@ -80,17 +80,15 @@ test("fuzz: parseSortieError never throws, keeps kind/message lone-surrogate-fre
     expect(r.exitCode, `${where} exitCode`).toBe(exitCode);
     expect(hasLoneSurrogate(r.kind), `${where} kind wire-clean`).toBe(false);
     expect(hasLoneSurrogate(r.message), `${where} message wire-clean`).toBe(false);
-    // The plain-text arm is bounded by the tail cap; a structured message is the
-    // document's own string, taken whole. An empty message is the document's own
-    // (`{"error":{"message":""}}`), never an invented fallback: either way the
-    // pair assertion below pins it across the wire boundary.
+    // The end of the text is bounded. A message from the JSON is taken whole,
+    // also an empty one.
     expect(typeof r.message, `${where} message is a string`).toBe("string");
     if (!stderr.includes('{"error":')) expect(r.message.length, `${where} tail bounded`).toBeLessThanOrEqual(STDERR_TAIL_CHARS);
-    // Pair across the wire boundary: kind and message survive JSON unchanged.
+    // Kind and message equal their JSON read back.
     const round = JSON.parse(JSON.stringify(r)) as typeof r;
     expect(round.kind, `${where} kind round-trip`).toBe(r.kind);
     expect(round.message, `${where} message round-trip`).toBe(r.message);
-    // No prototype pollution through a hostile kind or message.
+    // A hostile kind or message must not reach Object.prototype.
     const proto = Object.prototype as Record<string, unknown>;
     for (const k of ["polluted", "kind", "message"]) expect(proto[k], `${where} polluted ${k}`).toBeUndefined();
   }
@@ -99,8 +97,8 @@ test("fuzz: parseSortieError never throws, keeps kind/message lone-surrogate-fre
 test("fuzz: parseSortieError takes the last well-formed error line, past junk after it", () => {
   const rand = rng(SEED ^ 0x1a57);
   for (let i = 0; i < ITERS; i++) {
-    // One well-formed error document, then junk lines after it: the scan walks
-    // backwards, skipping non-JSON lines, so the document still wins.
+    // One error line, then lines without an error: the scan goes backwards and
+    // skips them.
     const message = pick(rand, ERROR_MESSAGES);
     const kind = pick(rand, ERROR_KINDS);
     const doc = `{"error":{"kind":${JSON.stringify(kind)},"message":${JSON.stringify(message)}}}`;
@@ -108,7 +106,7 @@ test("fuzz: parseSortieError takes the last well-formed error line, past junk af
     const stderr = `${doc}${tail ? `\n${tail}` : ""}`;
     const r = parseSortieError(stderr, 7);
     const where = `iter ${i} seed ${SEED}`;
-    // The document's own strings, with lone surrogates replaced: never the tail.
+    // The strings of the document, with lone surrogates replaced.
     expect(r, where).toEqual({ ok: false, kind: kind.toWellFormed(), message: message.toWellFormed(), exitCode: 7 });
   }
 });

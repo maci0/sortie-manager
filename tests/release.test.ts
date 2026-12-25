@@ -9,11 +9,9 @@ import { join } from "node:path";
 const root = join(import.meta.dir, "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 
-// The release contract: one version, stated identically everywhere a consumer
-// or operator reads it, and a changelog heading matching it. package.json is
-// the source; SECURITY.md, the threat model, and CHANGELOG.md repeat it in
-// prose and drifted once already (0.3.0 shipped with no changelog at all).
-test("version declarations agree: package.json, SECURITY, threat model, changelog", () => {
+// package.json is the source of the version. SECURITY.md, the threat model and
+// CHANGELOG.md repeat it in prose, and 0.3.0 shipped without a changelog.
+test("package.json, SECURITY.md, the threat model and the changelog name the same version", () => {
   expect(read("CHANGELOG.md")).toContain("## [Unreleased]\n\n");
   const pkg = JSON.parse(read("package.json")) as { version: string };
   expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);
@@ -29,13 +27,10 @@ test("the docs that restate the version name the single source", () => {
 
 const notes011 = /^## \[0\.11\.0\] - 2026-12-13\n\n([\s\S]*?)\n## \[/m.exec(read("CHANGELOG.md"))?.[1] ?? "";
 
-// Wire breaks in 0.11.0 must be labelled Breaking with
-// before/after (the CHANGELOG header promises it), and the threat
-// model's entry-point table must not re-publish a removed field as
-// served. The staged break: spawn errors collapse to the bare
-// `cannot run sortie` and /api/meta drops `profilesDir` (edbf006),
-// which the prose entry alone hid from a consumer matching on the
-// message text or the meta field.
+// The CHANGELOG header promises that every break is labelled Breaking, with
+// before and after. Here: spawn errors became the bare `cannot run sortie`, and
+// /api/meta lost `profilesDir`. The threat model must not list a removed field
+// as served.
 test("0.11.0 wire breaks are labelled Breaking and the threat model stops serving the removed field", () => {
   expect(notes011).toContain("### Breaking changes");
   expect(notes011).toContain("**Breaking:");
@@ -45,17 +40,13 @@ test("0.11.0 wire breaks are labelled Breaking and the threat model stops servin
   expect(threat).not.toContain("**profiles directory path**");
   expect(threat).not.toContain("`/api/meta` reveals\nthe profiles path");
   expect(threat).not.toContain("`GET /api/meta` reveals the profiles directory");
-  // Code side: the field really is gone from /api/meta, or the prose lies.
+  // The field is gone from the code too.
   const metaRoute = read("src/server.ts").match(/if \(m === "GET" && route === "meta"\) \{[^}]*\}/)?.[0] ?? "";
   expect(metaRoute).not.toContain("profilesDir");
 });
 
-// Second staged break (same promise): error rows dropped their `stack`
-// field and the sortie timeout stopped joining the launch argv. Both
-// sat in prose while the header promised every break is labelled
-// Breaking; a consumer keying on `stack` or on the timeout text would
-// upgrade surprised. Pin the label, the before/after, both security
-// docs, and the code side so neither claim can drift back.
+// Error rows lost their `stack` field, and the timeout message no longer
+// contains the launch argv.
 test("0.11.0 stack-field and timeout-message breaks are labelled Breaking", () => {
   expect(notes011).toContain("**Breaking: error log rows no longer carry a `stack` field");
   expect(notes011).toContain("names only the command");
@@ -66,8 +57,8 @@ test("0.11.0 stack-field and timeout-message breaks are labelled Breaking", () =
     expect(doc).not.toContain("+ error stacks");
     expect(doc).toContain("no `stack` field");
   }
-  // Code side: errFields returns no stack, the ring drops one, and the
-  // timeout message names only args[0], or the prose lies.
+  // In the code: errFields returns no stack, the log ring drops one, and the
+  // timeout message names only args[0].
   expect(read("src/log.ts")).toContain("export function errFields(e: unknown): { error: string }");
   expect(read("src/log-search.ts")).toContain('key === "stack"');
   const joined = "sortie $" + "{args.join(";
@@ -75,13 +66,10 @@ test("0.11.0 stack-field and timeout-message breaks are labelled Breaking", () =
   expect(read("src/sortie.ts")).not.toContain(joined);
 });
 
-// Third staged break set (same promise): the history schema pin refuses
-// a mismatched file at startup, the Paseo DELETE gained a fleet gate
-// (409 where 0.10.0 stopped any named forward), and a failed profile
-// preservation copy now refuses a save 0.10.0 reported as success, beside
-// a relative SORTIE_MANAGER_NOMAD 0.10.0 loaded. Each sat in prose (Fixed)
-// while the header promises every break is labelled Breaking with
-// before/after; the pin compat window is pinned on both sides.
+// The history schema pin refuses a mismatched file at startup, with a
+// compatibility window of one release. The Paseo DELETE answers 409 without a
+// paseo session in the fleet. A profile save whose preservation copy fails is
+// refused, and SORTIE_MANAGER_NOMAD must be an absolute path.
 test("0.11.0 history-pin, Paseo-stop and profile-save breaks are labelled Breaking", () => {
   expect(notes011).toContain("history databases are schema-pinned, with a one-release compat window");
   expect(notes011).toContain("is adopted and restamped on first open");
@@ -93,15 +81,10 @@ test("0.11.0 history-pin, Paseo-stop and profile-save breaks are labelled Breaki
   expect(read("src/profiles.ts")).toContain("profile overwrite preservation failed, save refused");
 });
 
-// Fourth staged break set (same promise): three more consumer-visible
-// narrowings sat unlabelled while the header promises every break is
-// labelled Breaking with before/after — the OTLP per-minute accepted-span
-// budget drops excess spans 0.10.0 admitted (evicting stored ones), a
-// Nomad catalog with an unknown top-level key or a group/other-readable
-// inline token loaded in 0.10.0 and now refuses at startup, and inexact
-// XDG_CONFIG_HOME/HOME spellings (plus invisible-INFESTED config values)
-// loaded or silently defaulted in 0.10.0 and now abort startup. Pin the
-// labels and the code sides so none can drift back to prose.
+// Spans past the OTLP per-minute budget are dropped. A Nomad catalog with an
+// unknown top-level key, or with an inline token in a file that others can
+// read, is refused at startup. So are inexact XDG_CONFIG_HOME/HOME spellings
+// and invisible characters in config values.
 test("0.11.0 OTLP-minute, Nomad-catalog and inexact-config breaks are labelled Breaking", () => {
   expect(notes011).toContain(
     "**Breaking: OTLP ingest past the per-minute accepted-span budget now drops spans instead of evicting stored spans to admit them.** Before: 0.10.0 capped one request's walk but put no bound on accepted spans across requests",
@@ -112,21 +95,16 @@ test("0.11.0 OTLP-minute, Nomad-catalog and inexact-config breaks are labelled B
   expect(read("src/agent-telemetry.ts")).toContain("MAX_MINUTE_SCOPED_SPANS");
   expect(notes011).toContain("**Breaking: an inline Nomad `token` that is not a non-empty string free");
   expect(read("src/nomad.ts")).toContain("CATALOG_KEYS");
-  // The token-shape side of the same break: a non-string, empty,
-  // control-bearing or lone-surrogate inline token refuses like every
-  // other malformed catalog field instead of riding the header.
+  // An inline token that is not a string, is empty, or holds control characters
+  // or a lone surrogate is refused like any other malformed field.
   expect(read("src/nomad.ts")).toContain('cfg.token === ""');
   expect(read("src/config.ts")).toContain("contains control or invisible characters");
 });
 
-// 0.11.0 is grouped by impact (Keep a Changelog): everything staged
-// must sit under one breaking group — a primary `### Breaking changes` and,
-// because the long Fixed block already sits between the two staged groups,
-// an explicitly continued second group — never two identically named
-// sections a scanning reader would take for one. Pin the corrected
-// Nomad/CLI claims too: POST never accepted a read action and the 0.10.0
-// server parsed no CLI arguments, so neither may read as a released-version
-// break that never happened.
+// The breaks stand in two groups because the long Fixed block lies between
+// them, and two headings of the same name would read as one section. The text
+// must not claim breaks that never happened: POST never accepted a read action,
+// and the 0.10.0 server parsed no CLI arguments.
 test("0.11.0 groups breaks under one continued heading and Nomad/CLI claims match the code", () => {
   const breakingHeads = [...notes011.matchAll(/^### Breaking changes.*$/gm)].map((m) => m[0]);
   expect(breakingHeads).toEqual(["### Breaking changes", "### Breaking changes (continued)"]);
@@ -134,22 +112,20 @@ test("0.11.0 groups breaks under one continued heading and Nomad/CLI claims matc
   expect(notes011).not.toContain("answered help/version exit 0 ignoring trailing arguments");
   expect(notes011).toContain("POST /api/nomad` never accepted a read action");
   expect(notes011).toContain("parsed no CLI arguments");
-  // Code side: POST still accepts only run/stop, reads stay GET-only, and the
-  // log branch answers 200 while the write branch alone answers 202.
+  // In the code: POST accepts only run and stop, reads are GET only, and only
+  // the write branch answers 202.
   const server = read("src/server.ts");
   expect(server).toContain('!(action === "status" && m === "GET"');
   expect(server).toContain("json(done.value, 202)");
   expect(server).toContain("json(result, 200");
 });
 
-// Fifth staged break set (same promise): `GET /api/sessions` stopped
-// carrying sortie's `deploy_key`, a present non-boolean `keep` and a
-// non-string `args`/`providerOpts` item stopped launching (0.10.0 read
-// `keep === true` only and folded bad items to ""), and a direct
-// `bun scripts/sbom.ts <path>` refuses to clobber (wx) while the
-// `make sbom`/`bun run sbom` wrappers keep regenerating by removing the
-// fixed output first. Each sat in prose — the SBOM entry even claimed the
-// wrappers now exited 1 — so pin labels, before/after and code sides.
+// `GET /api/sessions` lost `deploy_key`. A `keep` that is no boolean and an
+// `args` or `providerOpts` item that is no string are refused (0.10.0 read only
+// `keep === true` and turned bad items into ""). A direct
+// `bun scripts/sbom.ts <path>` refuses to overwrite, while `make sbom` and
+// `bun run sbom` remove their fixed output first: the entry must not say that
+// those exit 1.
 test("0.11.0 deploy_key, launch-spec and SBOM-regen breaks are labelled Breaking", () => {
   expect(notes011).toContain("**Breaking: `GET /api/sessions` no longer carries `deploy_key` per item.**");
   expect(notes011).toContain("passed each machine's sortie `deploy_key` through untouched");
@@ -165,14 +141,9 @@ test("0.11.0 deploy_key, launch-spec and SBOM-regen breaks are labelled Breaking
   expect(sbomScript).toContain("rm -f sbom.cdx.json");
 });
 
-// Sixth staged break set (same promise): the read/write Origin gate and
-// 7-day session bound (c651eeb), separator-variant config refusal
-// (94cfd98), OTLP bearer throttle with redacted 400s and a
-// case-insensitive fetch stamp (10bf70c), and the zero-byte
-// --backup-history refusal (f1ee41f) each sat in prose while the header
-// promises every break is labelled Breaking with before/after; 10bf70c
-// had no changelog entry at all. Pin the labels, before/after and code
-// sides so none can drift back to prose.
+// The Origin gate for reads and writes with the 7-day session, the refusal of
+// separator variants in config keys, the OTLP bearer throttle, and the refusal
+// of a zero-byte --backup-history source.
 test("0.11.0 Origin-gate, config-separator, OTLP-throttle and backup breaks are labelled Breaking", () => {
   expect(notes011).toContain("**Breaking: cookie routes now refuse a present foreign `Origin`");
   expect(notes011).toContain("the session cookie expires server-side after 7");
@@ -180,8 +151,7 @@ test("0.11.0 Origin-gate, config-separator, OTLP-throttle and backup breaks are 
   expect(notes011).toContain("**Breaking: separator-variant `SORTIE_MANAGER_*` keys");
   expect(notes011).toContain("**Breaking: the OTLP ingest bearer throttles like sign-in");
   expect(notes011).toContain("**Breaking: `--backup-history` refuses a zero-byte history source");
-  // Code side: the gate, the fold, the throttle and the backup guard are
-  // what the prose claims, or the prose lies.
+  // The code does what the entries say.
   const server = read("src/server.ts");
   expect(server).toContain("SESSION_MAX_MS");
   expect(server).toContain("crossSiteFetch");
@@ -189,20 +159,15 @@ test("0.11.0 Origin-gate, config-separator, OTLP-throttle and backup breaks are 
   expect(server).toContain("history backup source is empty");
   expect(read("src/childenv.ts")).toContain("foldedManagerKey");
   expect(read("src/config.ts")).toContain("foldedManagerKey");
-  // Security docs carry the throttle and the redacted 400s.
   expect(read("SECURITY.md")).toContain("OTLP_MAX_FAILURES");
   expect(read("docs/THREAT_MODEL.md")).toContain("OTLP_MAX_FAILURES");
   expect(read("docs/THREAT_MODEL.md")).toContain("every 400 (`bad`)");
 });
 
-// Seventh staged break set (same promise): a Nomad catalog carrying a
-// lone surrogate anywhere, or a job key case-folding onto
-// stop/token/Namespace/Region, now refuses (28e6fbb) where 0.10.0
-// validated only the exact fields; and a `sortie schema` whose version
-// is blank or whose profile/backend enum holds a whitespace-only member
-// now fails parsing (e9de0b5) where 0.10.0 required only string/empty.
-// Each sat in prose while the header promises every break is labelled
-// Breaking with before/after. Pin labels, before/after and code sides.
+// A Nomad catalog with a lone surrogate anywhere, or with a job key that folds
+// to stop, token, Namespace or Region, is refused; 0.10.0 checked only the
+// exact fields. So is a `sortie schema` with a blank version or a
+// whitespace-only profile or backend.
 test("0.11.0 Nomad-surrogate, Nomad job-key and blank-schema breaks are labelled Breaking", () => {
   expect(notes011).toContain("**Breaking: a Nomad catalog carrying a lone surrogate anywhere now");
   expect(notes011).toContain("validated only the exact `Stop`/`Namespace`/`Region` fields");
@@ -226,11 +191,10 @@ test("docs that list the refused-login reasons list every reason the server logs
   }
 });
 
-// Redaction is claimed in SECURITY.md
-// and the threat model; both drifted once (naming doctor reports, launch-copy
-// results and fromSortie successes unredacted after cleanDoctorReport/
-// cleanLaunchResult/redactDeep shipped). Pin the claim to the code paths so a
-// future unredacted display path fails here instead of in a prose-only pass.
+// SECURITY.md and the threat model once called doctor reports, launch-copy
+// results and sortie's answers unredacted after the code redacted them. The
+// claims are checked against the code paths, so an unredacted display path
+// fails here.
 test("redaction claims in SECURITY.md and threat model match the shipped paths", () => {
   const security = read("SECURITY.md");
   const threat = read("docs/THREAT_MODEL.md");
@@ -242,23 +206,16 @@ test("redaction claims in SECURITY.md and threat model match the shipped paths",
   expect(security).toContain("`redactDeep`");
   expect(threat).toContain("cleanDoctorReport");
   expect(threat).toContain("cleanLaunchResult");
-  // Code side: the three paths must stay wired or the prose above lies.
+  // The code redacts all of them.
   expect(read("src/server.ts")).toContain("redactDeep(cleanDoctorReport(");
   expect(read("src/server.ts")).toContain("redactDeep(r.data)");
   expect(read("src/copies.ts")).toContain("redactDeep(r.data)");
   expect(read("src/sortie.ts")).toContain("export function cleanLaunchResult");
 });
 
-// The heading guard above only proves a matching heading exists somewhere; it
-// passes while the version is still "[Unreleased]" with the release cut from
-// the manifest alone (0.4.0 shipped exactly that way: manifest and heading
-// bumped, tag never cut, breaks parked in [Unreleased]). Require the current
-// version to be the newest released heading, so breaks cannot hide above a
-// published heading. [Unreleased] may hold staged entries — that is its job —
-// but a tagged HEAD must not carry them: the tag asserts the manifest version
-// is released, so parked entries under its heading would ship unrecorded in
-// that version. The same failure mode as 0.4.0, caught at the tag instead of
-// after it.
+// 0.4.0 shipped with version and heading bumped but its breaks still under
+// [Unreleased]. Entries may wait there between releases; under a tag they would
+// ship unrecorded.
 test("current version is the newest released heading; a tagged HEAD carries no Unreleased entries", () => {
   const md = read("CHANGELOG.md");
   const pkg = JSON.parse(read("package.json")) as { version: string };
@@ -270,8 +227,7 @@ test("current version is the newest released heading; a tagged HEAD carries no U
     execFileSync("git", ["describe", "--tags", "--exact-match", "HEAD"], { cwd: root, stdio: "ignore" });
     tagged = true;
   } catch {
-    // HEAD is not tagged (the common case between releases): staged
-    // [Unreleased] entries are expected and must ship under the next bump.
+    // Between releases HEAD has no tag, and [Unreleased] may hold entries.
   }
   if (!tagged) {
     console.error("SKIP tagged-HEAD Unreleased guard: HEAD is not tagged (staged [Unreleased] entries are expected)");
@@ -283,24 +239,18 @@ test("current version is the newest released heading; a tagged HEAD carries no U
   expect(unreleased?.trim(), "[Unreleased] must be empty at a tagged HEAD").toBe("");
 });
 
-// Every consumer-visible commit since the last changelog reconciliation
-// must carry its own entry: the fixes after 3d51033 shipped src/web
-// changes (perf refusal, case-variant config keys, bound-port CSP,
-// deny-by-default, killable-pid/launch guards, ZWJ-edge refusals) with no
-// entry, so [Unreleased] silently stopped describing the tree. Pin the
-// rule, not the prose: walk from HEAD back to the newest commit that
-// touched CHANGELOG.md (the stop commit, exempt); every newer commit
-// that touches src/ or web/ must also touch CHANGELOG.md. Older history
-// was reconciled under [0.4.0] (heading test above). Skip cleanly where
-// git or history is unavailable (packed export, shallow clone).
+// Commits once changed src/ and web/ without an entry, so [Unreleased] no
+// longer described the tree. The walk goes from HEAD back to the newest commit
+// that touched CHANGELOG.md; older history was reconciled under [0.4.0]. It is
+// skipped where git or the history is missing (packed export, shallow clone).
 test("every src/web commit since the last changelog touch also touched CHANGELOG.md", () => {
   const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   let log: string;
   try {
-    // `--no-renames`: rename detection emits `R100\told\tnew`, so a rename
-    // into src/ would read as one tabbed path matching neither prefix nor
-    // CHANGELOG.md and pass. Off, a rename is delete + add, both named.
+    // With rename detection a move prints as one line with both paths, of which
+    // only the new one is read, so a move out of src/ would pass. --no-renames
+    // prints a delete and an add.
     log = git("log", "--format=%H", "--name-status", "--no-renames", "HEAD");
   } catch {
     console.error("SKIP changelog-touch guard: git log unavailable (packed export or shallow clone); CI pins fetch-depth: 0 so it runs there");
@@ -310,10 +260,9 @@ test("every src/web commit since the last changelog touch also touched CHANGELOG
     console.error("SKIP changelog-touch guard: git log is empty (no history reachable from HEAD)");
     return;
   }
-  // `%H` lines start a commit; following `<status>\t<path>` lines are its
-  // files (path alone kept). (git emits one blank line before each hash,
-  // so blocks split on "\n\n" would glue the next hash onto the previous
-  // block's file list.)
+  // A 40-digit hash starts a commit, and the `<status>\t<path>` lines after it
+  // are its files. git prints a blank line before each hash, so a split at
+  // blank lines would glue the hash to the commit before.
   const commits: { hash: string; files: string[] }[] = [];
   for (const line of log.split("\n")) {
     if (/^[0-9a-f]{40}$/.test(line)) {
@@ -322,7 +271,6 @@ test("every src/web commit since the last changelog touch also touched CHANGELOG
       defined(commits[commits.length - 1]).files.push(line.split("\t").pop() ?? line);
     }
   }
-  // Stop at (including) the newest commit that touched CHANGELOG.md.
   const stopAt = commits.findIndex((c) => c.files.includes("CHANGELOG.md"));
   if (stopAt >= 0) commits.length = stopAt + 1;
   if (commits.length === 0) {
@@ -337,13 +285,10 @@ test("every src/web commit since the last changelog touch also touched CHANGELOG
   }
 });
 
-// Tags are the release record consumers fetch (`git tag`, release pages): a
-// tag with no matching heading is a release with no notes (0.2.0 and 0.3.0
-// shipped with no changelog at all). The reverse — a v<version> tag
-// for the current manifest version — is cut at release time, after the bump
-// commit, so it cannot be asserted on every commit; assert it only when HEAD
-// itself is tagged, where any mismatch is a real release error. Skip cleanly
-// where git or tags are unavailable (packed export, shallow clone).
+// A tag without a heading is a release without notes, as 0.2.0 and 0.3.0 were.
+// The tag of the current version is cut after the bump commit, so it is
+// compared with package.json only when HEAD itself is tagged. Skipped where git
+// or tags are missing (packed export, shallow clone).
 test("every version tag has a changelog heading; a tagged HEAD matches package.json", () => {
   const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -361,11 +306,8 @@ test("every version tag has a changelog heading; a tagged HEAD matches package.j
   const md = read("CHANGELOG.md");
   const released = [...md.matchAll(/^## \[([^\]]+)\] - \d{4}-\d{2}-\d{2}$/gm)].map((m) => m[1]);
   for (const t of tags) expect(released, `changelog heading for ${t}`).toContain(t.slice(1));
-  // HEAD is not tagged: the release tag lands after the bump commit, so
-  // there is nothing to compare yet (the heading guard above is the
-  // pre-tag check). Only the describe probe may fail into the skip: running
-  // the expect inside the try would swallow a real version mismatch at a
-  // tagged HEAD as "not tagged" and pass.
+  // Only this probe may end in a skip: with the expect inside the try, a wrong
+  // version at a tagged HEAD would read as "not tagged" and pass.
   let atHead: string;
   try {
     atHead = git("describe", "--tags", "--exact-match", "HEAD");
@@ -377,10 +319,9 @@ test("every version tag has a changelog heading; a tagged HEAD matches package.j
   expect(atHead, "tagged HEAD vs package.json").toBe(`v${pkg.version}`);
 });
 
-// Supply-chain pin: every direct dependency is an exact version (no range, tag
-// or URL that could silently move) and every lockfile entry carries a sha512
-// integrity hash, so `bun install --frozen-lockfile` cannot resolve anything
-// the manifest did not name exactly. Transitives are locked the same way.
+// Direct dependencies are exact versions (no range, tag or URL) and every
+// lockfile entry has a sha512 hash, transitives included, so a frozen install
+// cannot resolve anything the manifest does not name.
 test("dependencies are exact-pinned and the lockfile is integrity-checked", () => {
   const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
   const direct = { ...pkg.dependencies, ...pkg.devDependencies };
@@ -392,7 +333,6 @@ test("dependencies are exact-pinned and the lockfile is integrity-checked", () =
   for (const name of Object.keys(direct)) {
     expect(lock, `${name} in bun.lock`).toContain(`"${name}":`);
   }
-  // Every package entry carries an integrity hash; a new entry without one fails here.
   const entries = [...lock.matchAll(/"[^"]+": \[[^\]]+\]/g)].map((m) => m[0]);
   expect(entries.length).toBeGreaterThan(0);
   for (const entry of entries) {
@@ -401,20 +341,11 @@ test("dependencies are exact-pinned and the lockfile is integrity-checked", () =
   expect(lock).not.toMatch(/"(?:registry|resolved)":\s*"https?:\/\//);
 });
 
-// The 0.4.0 changelog once claimed `@types/three` was removed (three ships
-// no types of its own, so tsc needs it) and the fontsource packages had
-// moved to devDependencies (the page is built at request time by the running
-// server, so a production-only install must resolve them). Pin the manifest
-// and the prose to the same truth so the entry cannot drift again silently.
-// `@types/three` declares runtime dependencies (rapier3d-compat, tween.js,
-// fflate, meshoptimizer) that no project code imports: three ships no types,
-// so tsc needs the declarations, but nothing at runtime or typecheck time
-// loads those packages. `overrides` aliases each to the types-only
-// `@types/stats.js` already locked via `@types/three`, so a fresh
-// `bun install --frozen-lockfile` downloads declaration files only: no
-// 7.5 MB physics engine and no `prepare` script from tween.js. Dropping
-// the override (or a `@types/three` bump whose new runtime deps are not
-// aliased) must fail here, not silently restore the bloat.
+// three ships no types, so the type check needs `@types/three`. Nothing here
+// imports its runtime dependencies (rapier3d-compat, tween.js, fflate,
+// meshoptimizer): `overrides` aliases each to the types-only `@types/stats.js`,
+// which saves a 7.5 MB physics engine and a `prepare` script. A dropped
+// override must fail here.
 test("types-only transitives of @types/three are overridden to declaration files", () => {
   const pkg = JSON.parse(read("package.json")) as { overrides?: Record<string, Record<string, string>> };
   const three = pkg.overrides?.["@types/three"] ?? {};
@@ -427,15 +358,10 @@ test("types-only transitives of @types/three are overridden to declaration files
   }
 });
 
-// Every transitive range in the locked tree is overridden to an exact
-// version, so a lockfile regeneration cannot float a type-only package
-// (`*`/`>=`/`~` upstream) to an unreviewed release. Direct deps are
-// exact-pinned above; these overrides close the remaining ranges
-// (@types/three's stats/webxr types, bun-types' node/undici types,
-// @types/node's undici types) at the versions already in bun.lock. The
-// lockfile packages[*].dependencies still echoes the upstream ranges;
-// the overrides block plus the sha512 integrity hashes pin resolution.
-// Dropping an override must fail here instead of reopening the float.
+// Upstream ranges (`*`, `>=`, `~`) of type-only packages are overridden with
+// the versions in bun.lock, so a regenerated lockfile cannot move to a release
+// nobody reviewed. bun.lock still repeats the upstream ranges in
+// packages[*].dependencies; the overrides and the sha512 hashes decide.
 test("floating transitive ranges are overridden to exact versions", () => {
   const pkg = JSON.parse(read("package.json")) as { license?: string; overrides?: Record<string, Record<string, string>> };
   expect(pkg.license, "package.json license").toBe("UNLICENSED");
@@ -463,25 +389,16 @@ test("floating transitive ranges are overridden to exact versions", () => {
     expect(notice, `${name} in NOTICE`).toContain(base);
   }
   expect(notice).toContain("playwright 1.61.0");
-  // NOTICE must not claim Dependabot covers the hand-bumped pins: the
-  // PEP 723 pin lives outside bun.lock and no `pip`/`uv` entry exists
-  // (pinned below), so naming it as Dependabot-covered overstates the
-  // bump automation a consumer relies on.
+  // No Dependabot entry covers the PEP 723 pin, so NOTICE must not say that one
+  // does.
   expect(notice).not.toContain("proposes bumps for bun, the\n  PEP 723 Playwright pin");
   expect(notice).toContain("PEP 723 Playwright pin and the");
   expect(notice).toContain("bumped by hand");
 });
 
-// What is installed must be what the lockfile names: a package present in
-// node_modules but absent from bun.lock carries no sha512 integrity record,
-// no SBOM component, no NOTICE entry and no Dependabot bump — it ships
-// (and is scanned by nobody) while the manifest claims an exact-pinned
-// tree. A frozen install produces exactly the locked set (`bun install
-// --frozen-lockfile` in a scratch copy resolved all 18 top-level packages
-// and no `@webgpu/types`), so an undeclared extra is local drift, not a
-// needed transitive: `@types/three` carries no `webgpu` type-ref (only
-// `webxr`) and tsc passes with it removed. No locked package is
-// platform-specific, so a locked package missing here is a partial install.
+// A package in node_modules that bun.lock does not name has no integrity hash,
+// no SBOM component, no NOTICE entry and no Dependabot bump. No locked package
+// is specific to a platform, so a missing one means a partial install.
 test("installed packages are exactly the lockfile set (no undeclared extras)", () => {
   const lockPkgs = new Set([...read("bun.lock").matchAll(/^ {4}"([^"]+)": \[/gm)].flatMap((m) => (m[1] === undefined ? [] : [m[1]])));
   expect(lockPkgs.size, "locked packages found").toBeGreaterThan(0);
@@ -504,11 +421,8 @@ test("installed packages are exactly the lockfile set (no undeclared extras)", (
   for (const name of lockPkgs) expect(installed, `${name} in bun.lock but not installed`).toContain(name);
 });
 
-// A checkout redistributes the B612 woff2 bytes (web/fonts/) without
-// node_modules, so the OFL grant must travel with them: the two
-// checked-in texts are byte-identical to the pinned packages'
-// LICENSE files, or a fontsource bump that changes the grant text
-// ships fonts whose license no consumer in the tree can read.
+// web/fonts/ redistributes the B612 files without node_modules, so the license
+// texts must be there too, byte for byte those of the pinned packages.
 test("font license texts travel with the redistributed font copies", () => {
   const same = (a: string, b: string) => readFileSync(join(root, a)).equals(readFileSync(join(root, b)));
   expect(same("web/fonts/OFL-B612.txt", "node_modules/@fontsource/b612/LICENSE")).toBe(true);
@@ -516,16 +430,11 @@ test("font license texts travel with the redistributed font copies", () => {
   expect(read("NOTICE")).toContain("OFL-B612.txt");
 });
 
-// The browser harness pins are the one dependency tree outside
-// bun.lock: every version must agree in run.py, NOTICE and the SBOM
-// generator's inventory, or a bump in one place silently desyncs
-// what consumers scan. Playwright's own transitives are pinned
-// exactly too: its ranges (`pyee<14,>=13`, `greenlet<4,>=3.1.1`,
-// pyee's unbounded typing-extensions) would otherwise float to
-// unreviewed releases on each fresh resolve (pyee 16 even needs
-// Python >=3.12 against the harness's >=3.10 floor). Dependabot
-// proposes bumps; these pins keep a merged bump honest.
-test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem", () => {
+// The harness pins are the one dependency tree outside bun.lock. Playwright's
+// own transitives are pinned too: its ranges (`pyee<14,>=13`,
+// `greenlet<4,>=3.1.1`, pyee's unbounded typing-extensions) would float to
+// unreviewed releases.
+test("the harness pins agree in run.py, NOTICE, the docs and the SBOM, and Dependabot has the ecosystems it can update", () => {
   const run = read("tests/browser/run.py");
   const pin = /playwright==([^"']+)/.exec(run)?.[1] ?? "";
   expect(pin).toMatch(/^\d+\.\d+\.\d+$/);
@@ -539,67 +448,46 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
     expect(read("docs/browser-e2e.md"), spec).toContain(spec);
   }
   const sbomGen = read("scripts/sbom.ts");
-  // The generator reads the PEP 723 pins generically (every
-  // `name==version`), never a hardcoded playwright slice, and maps
-  // each pin's license — a pinned transitive must not vanish from
-  // the inventory scanners read.
+  // The generator reads every `name==version` pin and maps its license, so a
+  // pinned transitive cannot be missing from the inventory.
   expect(sbomGen).toContain("pwPins");
   expect(sbomGen).toContain("([A-Za-z0-9._-]+)==([0-9]");
   for (const name of ["playwright", "pyee", "greenlet", "typing-extensions"]) {
     expect(sbomGen, name).toContain(name);
   }
-  // The SBOM generator reads package.json/bun.lock with the fatal BOM-tolerant
-  // decoder every sibling JSON boundary names, never lossy utf8 with the BOM kept.
+  // package.json and bun.lock are read as fatal UTF-8 without a BOM, as every
+  // other JSON file is.
   expect(sbomGen).toContain('new TextDecoder("utf-8", { fatal: true })');
-  // sbom reads license ids from installed node_modules, so it shares
-  // check-deps: ungated on a bare clone it exits 0 having stamped
-  // NOASSERTION on every component instead of naming the missing install.
+  // The licenses come from node_modules, so the target needs check-deps.
   expect(read("Makefile")).toContain("sbom: check-bun check-deps");
   expect(read("Makefile")).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts");
-  // A lockfile-format change must fail the generator, not emit a partial
-  // inventory: it counts every package line before testing the sha512
-  // shape and exits 1 naming the mismatch. Ordering is codepoint, not
-  // localeCompare (ICU default locale is host-dependent, every gate
-  // export pins LC_ALL=C but a bare `bun scripts/sbom.ts` does not).
+  // A changed lockfile format fails the generator instead of giving a partial
+  // inventory, and the order does not depend on the host's locale.
   expect(sbomGen).toContain("pkgLines");
   expect(sbomGen).toContain("refusing to emit a partial inventory");
   expect(sbomGen).not.toContain(".localeCompare(");
-  // The output write refuses to clobber (`O_EXCL`, the `wx` spelling): regeneration over an
-  // existing inventory is a labelled breaking change, and the remedy
-  // (remove the old file first) is named where a reader lands — the
-  // changelog entry, the CLI help, and the Makefile target comment.
+  // The generator never overwrites, and its help and the changelog say what to do instead.
   expect(sbomGen).toContain("O_EXCL");
   expect(sbomGen).toContain("never overwritten: remove it first");
   expect(read("CHANGELOG.md")).toContain("**Breaking (SBOM regeneration):**");
-  // The generator keeps the refuse-clobber `wx` write for a direct
-  // `bun scripts/sbom.ts <path>` (a symlink at an arbitrary path must
-  // never be written through), but the documented entry points write
-  // only the fixed default `sbom.cdx.json`, so they remove it first:
-  // a second `make sbom` / `bun run sbom` — and therefore a second
-  // `make verify` over yesterday's inventory — regenerates instead of
-  // exiting 1 EEXIST three quarters through the gate.
+  // The wrappers write only the fixed default path and remove it first, so a
+  // second `make verify` regenerates the file and does not exit 1 on it.
   expect(read("Makefile")).toContain("sbom: check-bun check-deps\n\t@_t0=$$(date +%s); rm -f sbom.cdx.json");
   expect(read("Makefile")).not.toContain("refuses to clobber an existing output (wx): make clean");
   expect(read("CHANGELOG.md")).toContain("`make verify` now re-runs over an existing `sbom.cdx.json`");
   expect(read(".gitignore")).toContain("sbom.cdx.json");
-  // The generator must run in CI, not only by hand: a lockfile-format break
-  // in scripts/sbom.ts otherwise merges green until an audit runs it.
+  // Without this, a lockfile-format break in scripts/sbom.ts would merge green.
   expect(read(".github/workflows/ci.yml"), "CI runs make sbom").toContain("make sbom");
   const dep = read(".github/dependabot.yml");
   for (const eco of ["package-ecosystem: bun", "package-ecosystem: github-actions"]) {
     expect(dep, eco).toContain(eco);
   }
-  // No pip/uv entry for the PEP 723 harness pin: the pip updater does
-  // not read inline script metadata (dependabot-core#11946) and the uv
-  // updater needs a committed uv.lock this harness deliberately has
-  // none of, so either entry would pose as bump coverage while never
-  // opening a PR. The pin is bumped by hand in run.py (with NOTICE and
-  // docs/browser-e2e.md, pinned above).
+  // Neither updater can bump the PEP 723 pins (dependabot-core#11946; no
+  // uv.lock), so an entry would look like coverage and never open a PR.
   expect(dep).not.toContain("package-ecosystem: pip");
   expect(dep).not.toContain("package-ecosystem: uv");
   expect(dep).toContain("dependabot-core#11946");
-  // A group pattern naming a package this tree does not depend on (removed
-  // tools stayed listed) groups nothing.
+  // A pattern that names no package of this tree groups nothing.
   const pkg = JSON.parse(read("package.json")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
   const direct = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
   const patterns = [...dep.matchAll(/patterns: \[(.*)\]/g)].flatMap((m) => [...defined(m[1]).matchAll(/"([^"]+)"/g)].map((p) => defined(p[1])));
@@ -607,39 +495,21 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   for (const p of patterns) {
     expect(direct.some((name) => new Bun.Glob(p === "*" ? "**" : p).match(name)), `dependabot pattern ${p}`).toBe(true);
   }
-  // A github-actions bump must never execute a fork/other-repo action
-  // during the update job: the deny is Dependabot's default, pinned
-  // in-tree like every other CI default here so widening it is reviewed.
+  // Dependabot's default, written out so that widening it is a reviewed change.
   expect(dep).toContain("insecure-external-code-execution: deny");
-  // The `bun` ecosystem, not `npm`: only it updates `bun.lock` (the sole
-  // lockfile here; no package-lock/yarn/pnpm lockfile exists for the `npm`
-  // ecosystem to write), so an `npm` entry would bump package.json versions
-  // without the frozen lockfile `bun install --frozen-lockfile` installs from.
+  // `npm` would bump package.json and leave bun.lock behind, the lockfile CI
+  // installs from.
   expect(dep).not.toContain("package-ecosystem: npm");
-  // No `pip` entry: Dependabot's pip updater reads requirements files,
-  // Pipfile or PEP 621 pyproject.toml, none of which exist here — the
-  // harness pins live in PEP 723 inline script metadata, which it does
-  // not parse (dependabot-core#11946, still open), so a pip entry only
-  // errors `dependency_file_not_found` weekly and proposes no bump.
-  // The exact pins above are the gate; bump them by hand.
   expect(dep).not.toContain("package-ecosystem: pip");
-  // The toolchain pins are hand-bumped too: no Dependabot ecosystem reads
-  // `.tool-versions`/`.bun-version`, so the file names them as uncovered
-  // instead of letting the two entries above pose as cover for them. The
-  // agreement itself is pinned by the bun-pin tests; dropping this note
-  // reopens the false-coverage reading.
+  // The file says that the toolchain pins have no coverage, so that its entries
+  // do not seem to give it.
   expect(dep).toContain("`.tool-versions` (bun/uv/python) and `.bun-version`");
   expect(dep).toContain("no Dependabot ecosystem reads those files");
 });
 
-// The SBOM scope must follow dev-only reachability, not direct
-// devDependencies alone: type-only transitives are reachable only
-// through dev tooling, so an unscoped entry reads as a required
-// runtime dependency to every scanner and inflates the production
-// inventory. Run the generator to a temp file and pin the partition:
-// production packages carry no scope, every dev-reached package is
-// `excluded` (CycloneDX has no `development` scope) with the npm
-// taxonomy's development property.
+// A type-only transitive is reachable only through dev tooling; without a scope
+// every scanner reads it as a required runtime dependency. CycloneDX has no
+// `development` scope, so it is `excluded` plus the npm taxonomy's property.
 test("sbom scopes dev-reached transitives as excluded, production unscoped", () => {
   const out = join(tmpdir(), `sbom-scope-${process.pid}.json`);
   try {
@@ -673,22 +543,20 @@ test("sbom scopes dev-reached transitives as excluded, production unscoped", () 
       expect(development.has(name), `${name} development property`).toBe(true);
     }
     expect(byName.get("playwright"), "playwright scope").toBe("excluded");
-    // Every PEP 723 pin is inventoried, not playwright alone: a
-    // pinned transitive missing here floats unreviewed and unscanned.
+    // Every PEP 723 pin is listed, not only playwright.
     for (const name of ["pyee", "greenlet", "typing-extensions"]) {
       expect(byName.get(name), `${name} scope`).toBe("excluded");
     }
-    // Aliased lock keys carry the resolved target's purl, never the
-    // key's: `pkg:npm/fflate@0.17.4` would invent a real fflate
-    // tarball that was never downloaded (0.17.4 is stats.js's).
+    // An aliased lock key has the purl of its target: `pkg:npm/fflate@0.17.4`
+    // would name a tarball that was never downloaded (0.17.4 is the version of
+    // stats.js).
     const byBomRef = new Map(sbom.components.map((c) => [c["bom-ref"], c.purl]));
     for (const name of ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"]) {
       expect(byBomRef.get(`pkg:npm/${name.replace("@", "%40")}@0.17.4`), `${name} aliased purl`).toBe("pkg:npm/%40types/stats.js@0.17.4");
     }
-    // CycloneDX 1.6 `hash-content` is hex, not the lockfile's base64:
-    // every SHA-512 value is 128 hex chars, and no component (root
-    // included) stamps a non-SPDX string as a license `id` — strict
-    // schema validators reject the whole BOM for either.
+    // CycloneDX 1.6 wants the hash in hex, not the lockfile's base64, and only
+    // SPDX identifiers as a license `id`. Strict validators reject the whole
+    // BOM otherwise.
     for (const c of sbom.components) {
       for (const h of c.hashes ?? []) {
         expect(h.content, `${c.name} hash`).toMatch(/^[0-9a-fA-F]{128}$/);
@@ -701,11 +569,8 @@ test("sbom scopes dev-reached transitives as excluded, production unscoped", () 
     const rootLic = sbom.metadata?.component?.licenses?.[0]?.license;
     expect(rootLic?.id, "root license id").toBeUndefined();
     expect(rootLic?.name, "root license name").toBe("UNLICENSED");
-    // Buildinfo: the inventory names the pinned runtime that parsed the
-    // lockfile (`.bun-version`), so a rebuild attempt can name its
-    // toolchain — and nothing host- or time-derived rides along, which
-    // would make two builds of the same lockfile differ (verified by the
-    // double-build diff in the sbom section).
+    // The inventory names the Bun that parsed the lockfile, so that a rebuild
+    // can use the same.
     const tools = (sbom.metadata as { tools?: { name: string; version: string }[] } | undefined)?.tools;
     expect(tools?.find((t) => t.name === "bun")?.version, "sbom bun buildinfo").toBe(read(".bun-version").trim());
   } finally {
@@ -713,12 +578,9 @@ test("sbom scopes dev-reached transitives as excluded, production unscoped", () 
   }
 });
 
-test("sbom builds byte-identical twice, hostile locale/time/epoch included", () => {
-  // Reproducibility evidence for the one generated artifact that ships
-  // (CI uploads it): build twice, pinned env vs hostile
-  // LC_ALL/TZ/SOURCE_DATE_EPOCH, and require identical bytes. A future
-  // timestamp/host/path stamp in the generator fails here instead of
-  // silently making the CI artifact unreproducible.
+test("the sbom is byte-identical under another locale, time zone and epoch", () => {
+  // CI uploads this file: a timestamp, host or path in it would make the
+  // artifact unreproducible.
   const a = join(tmpdir(), `sbom-repro-a-${process.pid}.json`);
   const b = join(tmpdir(), `sbom-repro-b-${process.pid}.json`);
   const cOut = join(tmpdir(), `sbom-repro-c-${process.pid}.json`);
@@ -726,14 +588,13 @@ test("sbom builds byte-identical twice, hostile locale/time/epoch included", () 
     const { SOURCE_DATE_EPOCH: _drop, ...noEpoch } = process.env;
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), a], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "C", TZ: "UTC", SOURCE_DATE_EPOCH: "0" } });
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), b], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "en_US.UTF-8", TZ: "Pacific/Kiritimati", SOURCE_DATE_EPOCH: "999999999" } });
-    // Unset epoch defaults to 0 like `${SOURCE_DATE_EPOCH:-0}`: a bare
-    // invocation must not stamp the wall clock into the shipped mtime.
+    // An unset epoch counts as 0, as in `${SOURCE_DATE_EPOCH:-0}`, and not as
+    // the wall clock.
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), cOut], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...noEpoch, LC_ALL: "C", TZ: "UTC" } });
     expect(readFileSync(b, "utf8"), "sbom double-build bytes").toBe(readFileSync(a, "utf8"));
     expect(readFileSync(cOut, "utf8"), "sbom unset-epoch bytes").toBe(readFileSync(a, "utf8"));
-    // mtime follows SOURCE_DATE_EPOCH too: the CI artifact zip reads entry
-    // times from the filesystem, so wall-clock mtimes would package the
-    // same bytes differently per runner clock.
+    // The zip of the CI artifact reads its entry times from the filesystem, so
+    // the mtime follows the epoch too.
     expect(statSync(a).mtime.getTime(), "sbom a mtime from epoch").toBe(0);
     expect(statSync(b).mtime.getTime(), "sbom b mtime from epoch").toBe(999999999000);
     expect(statSync(cOut).mtime.getTime(), "sbom unset-epoch mtime defaults to 0").toBe(0);
@@ -745,10 +606,9 @@ test("sbom builds byte-identical twice, hostile locale/time/epoch included", () 
 });
 
 test("sbom falls back to epoch 0 for a SOURCE_DATE_EPOCH past the Date range instead of failing the write", () => {
-  // A digit string can be a safe integer in seconds yet name no Date once
-  // scaled to ms (epoch*1000 past ±8.64e15): the stamp then reads Invalid
-  // Date and utimesSync throws after the inventory is written, exiting 1
-  // over a value the generator promises to fall back from.
+  // 9999999999999 is a safe integer in seconds, but its milliseconds exceed the
+  // Date range (±8.64e15). utimesSync threw on that Invalid Date after the
+  // inventory was written, and the run exited 1.
   const out = join(tmpdir(), `sbom-huge-epoch-${process.pid}.json`);
   try {
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), out], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "C", TZ: "UTC", SOURCE_DATE_EPOCH: "9999999999999" } });
@@ -759,11 +619,9 @@ test("sbom falls back to epoch 0 for a SOURCE_DATE_EPOCH past the Date range ins
 });
 
 test("sbom refuses a bare clone instead of emitting NOASSERTION licenses", () => {
-  // `make sbom` gates on check-deps, but the generator is itself a
-  // documented direct entry point (`bun scripts/sbom.ts`): on a bare
-  // clone it read no installed license and exited 0 with a plausible
-  // inventory stamping NOASSERTION on every locked component (50 of
-  // 54 here). It must exit 1 naming `make install` and write nothing.
+  // `bun scripts/sbom.ts` is a documented entry point without check-deps. On a
+  // clone without an install it once exited 0 with NOASSERTION on most
+  // components.
   const alt = mkdtempSync(join(tmpdir(), "sortie-manager-sbom-bare-"));
   try {
     cpSync(join(root, "scripts"), join(alt, "scripts"), { recursive: true });
@@ -781,6 +639,8 @@ test("sbom refuses a bare clone instead of emitting NOASSERTION licenses", () =>
   expect(read("scripts/sbom.ts")).toContain("run 'make install' first");
 });
 
+// The running server builds the page, so a production install needs the fontsource packages: they
+// stay in `dependencies`. The 0.4.0 entry once said the opposite, and that `@types/three` was gone.
 test("changelog dependency claims match package.json", () => {
   const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
   const md = read("CHANGELOG.md");
@@ -791,28 +651,24 @@ test("changelog dependency claims match package.json", () => {
   expect(md).toContain("stay production");
 });
 
-// Vendored copies must not drift from the pinned packages they copy:
-// web/xterm.css and web/fonts/*.woff2 are byte-identical to the installed
-// @xterm/xterm 6.0.0 / @fontsource files. A bump that forgets to re-vendor
-// fails here instead of shipping a silent mix. Deleting web/fonts.css was
-// the same class: an unlinked duplicate of the @fontsource faces.
+// web/xterm.css and web/fonts/*.woff2 are copies from the pinned packages. A
+// bump that does not copy them again fails here.
 test("vendored web assets match their pinned packages byte for byte", () => {
   const same = (a: string, b: string) => readFileSync(join(root, a)).equals(readFileSync(join(root, b)));
   expect(same("web/xterm.css", "node_modules/@xterm/xterm/css/xterm.css")).toBe(true);
   expect(same("web/fonts/b612-latin-400-normal.woff2", "node_modules/@fontsource/b612/files/b612-latin-400-normal.woff2")).toBe(true);
   expect(same("web/fonts/b612-latin-700-normal.woff2", "node_modules/@fontsource/b612/files/b612-latin-700-normal.woff2")).toBe(true);
   expect(same("web/fonts/b612-mono-latin-400-normal.woff2", "node_modules/@fontsource/b612-mono/files/b612-mono-latin-400-normal.woff2")).toBe(true);
-  // The font fallback serves the checked-in copies (like xterm.css), never the
-  // packages: a production install resolving the CSS at page-build time must not
-  // also need the packages present at font-request time to serve a face.
+  // The font fallback serves the copies, like xterm.css, so a production install
+  // needs the packages when the page is built and not again when a font is
+  // requested.
   const server = read("src/server.ts");
   expect(server).toContain('"web", "fonts", file');
   expect(server).not.toContain('"node_modules", "@fontsource"');
 });
 
-// The bun toolchain pin: .bun-version is the single source the Makefile gates
-// on; packageManager, engines.bun and .tool-versions must agree exactly or a
-// clean install builds/tests under a different bun than the one pinned.
+// make reads the pin from .bun-version; a copy that differs would build and
+// test under another bun.
 test("bun pins agree: .bun-version, packageManager, engines, .tool-versions", () => {
   const pkg = JSON.parse(read("package.json")) as { packageManager?: string; engines?: { bun?: string } };
   const pinned = read(".bun-version").trim();
@@ -820,47 +676,37 @@ test("bun pins agree: .bun-version, packageManager, engines, .tool-versions", ()
   expect(pkg.packageManager).toBe(`bun@${pinned}`);
   expect(pkg.engines?.bun).toBe(pinned);
   expect(read(".tool-versions")).toContain(`bun ${pinned}`);
-  // uv is refused unless exactly 0.14.0 by `make test-browser`, so the
-  // mise/asdf pin must carry it too or that path installs a floating uv.
+  // `make test-browser` refuses any uv but this one, so mise and asdf must
+  // install it.
   expect(read(".tool-versions")).toContain("uv 0.14.0");
 });
 
-// Supply-chain pin beyond versions: no package may run install lifecycle
-// scripts implicitly via Bun's built-in trust list, and the registry must be
-// the in-tree bunfig.toml pin, not whatever a user/global config names.
-// `trustedDependencies: []` replaces the default list (Bun docs); the current
-// tree needs none (fresh lock resolves only types-only transitives, no
-// preinstall/install/postinstall/prepare in any resolved package). The audit
-// gate lives in the check script so CI (bun run check) cannot skip it.
-test("no implicit lifecycle trust, registry pinned in-tree, check audits", () => {
+// `trustedDependencies: []` replaces Bun's built-in list of packages that may
+// run install scripts; no locked package needs one. The registry is the one in
+// bunfig.toml, not that of a user or global config. The audit is part of
+// `check`, so CI cannot skip it.
+test("no dependency may run install scripts, the registry is pinned here and check runs the audit", () => {
   const pkg = JSON.parse(read("package.json")) as { trustedDependencies?: string[]; scripts?: Record<string, string> };
   expect(pkg.trustedDependencies).toEqual([]);
   expect(read("bunfig.toml")).toContain('[install]');
   expect(read("bunfig.toml")).toContain('registry = "https://registry.npmjs.org"');
   expect(read("bun.lock")).toContain('"trustedDependencies": []');
-  // Fresh-release age floor (7 days): a same-day compromised tarball cannot
-  // enter via a lockfile regen; the frozen locked set is unaffected.
+  // 7 days: a release that was compromised today cannot enter through a
+  // regenerated lockfile.
   expect(read("bunfig.toml")).toContain("minimumReleaseAge = 604800");
-  // Bare bun test preload names make install on a clean clone (gated
-  // make/bun run refuse earlier); pure suites still run before install.
+  // `bun test` without make names `make install` on a clean clone.
   expect(read("bunfig.toml")).toContain("preload");
   expect(read("tests/preload.ts")).toContain("make install");
-  // A Makefile install must name the registry itself: BUN_CONFIG_REGISTRY
-  // still overrides bunfig.toml, so the frozen-lockfile gate honors the
-  // in-tree pin only when the recipe passes it explicitly.
+  // BUN_CONFIG_REGISTRY overrides bunfig.toml, so the recipe passes the
+  // registry itself.
   expect(read("Makefile")).toContain("--registry=https://registry.npmjs.org");
   expect(pkg.scripts?.check).toContain("bun --no-env-file audit");
-  // The browser harness is Python: `bun run check` must parse it in the
-  // blocking gate (ast.parse needs no playwright install and writes no
-  // __pycache__), or a syntax error merges green and fails only test-browser.
-  // Explicit encoding: a C-locale python3 without UTF-8 mode/coercion reads
-  // the harness as ASCII and dies on its first non-ASCII byte, so the same
-  // tree parsed on one host and failed the gate on another.
+  // `check` parses the browser harness, or a syntax error would fail only
+  // `make test-browser`. The encoding is explicit because python3 in a C locale
+  // can read the file as ASCII and stop at the first other byte.
   expect(pkg.scripts?.check).toContain("python3 -c \"import ast; ast.parse(open('tests/browser/run.py', encoding='utf-8').read())\"");
-  // The harness is then fully annotated (every function: params + return),
-  // so the one untyped remainder cannot silently grow: a checker would
-  // verify these signatures against their callers, and there is no
-  // type-checker gate for Python in this tree to lean on instead.
+  // No gate type-checks the Python, so every function must at least carry its
+  // annotations.
   const browserSrc = read("tests/browser/run.py");
   const browserFuncs = [...browserSrc.matchAll(/^def (\w+)\(([^)]*)\)\s*(?:->\s*([^:]+))?:/gmu)];
   expect(browserFuncs.length, "browser harness functions found").toBeGreaterThan(0);
@@ -872,33 +718,25 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
       }
     }
   }
-  // The parse leg must not write bytecode into the tree even if a future
-  // edit imports the harness instead of parsing it: a tracked `__pycache__`
-  // .pyc shipped once, so the leg pins PYTHONDONTWRITEBYTECODE + scratch.
+  // No bytecode in the tree, even if this leg imports the harness one day: a
+  // `.pyc` was committed once.
   expect(pkg.scripts?.check).toContain("PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=.scratch/pycache python3 -c");
-  // Each `check` leg prints its own wall time (`gate-step: <leg> <n>s` on
-  // stderr, in a subshell whose exit is the leg's own code), so a grown
-  // typecheck/audit/shell-lint leg shows in the log itself instead of
-  // hiding inside the CI step total for `make check`. The subshell shape
-  // keeps the `&&` short-circuit: a failed leg still stops the chain.
+  // Each leg prints its wall time from a subshell that exits with the leg's own
+  // code, so a failed leg still stops the chain.
   for (const leg of ["typecheck", "test", "audit", "shell lint"]) {
     expect(pkg.scripts?.check, `check leg ${leg} is timed`).toContain(`gate-step: ${leg} $(( $(date +%s) - _t0 ))s`);
   }
   expect(pkg.scripts?.check).toContain("exit $_rc");
   expect(read(".github/workflows/ci.yml")).toContain("make check");
-  // No gate entry point may auto-load a stray operator `.env*` beside the
-  // checkout (Bun loads it before any script runs): it could set
-  // NODE_ENV/BUN_ENV/BUN_CONFIG_REGISTRY/TZ/LC_ALL for the gate itself, so
-  // `make install`/`bun run check` on one machine differed from the same
-  // tree on another. Every build/test `bun` invocation carries
-  // `--no-env-file`; only the runtime `bun start` keeps auto-load.
+  // Bun loads `.env*` from the current directory before any script runs: a
+  // stray file there could change the registry, the locale or the time zone of
+  // the gate. Only `bun start` keeps that.
   expect(read("Makefile")).toContain("bun --no-env-file install");
   expect(read("Makefile")).toContain("bun --no-env-file test");
   expect(read("Makefile")).toContain("bun --no-env-file scripts/sbom.ts");
   for (const [name, script] of Object.entries((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts ?? {})) {
     if (name === "start" || name === "demo") continue; // demo mirrors `bun start`: operator .env auto-load kept, like make demo
-    // test-one/shellcheck spawn no bun themselves: they delegate to the
-    // Makefile targets, whose recipes seal every bun invocation there.
+    // These two call make, whose recipes seal every bun call.
     if (name === "test-one" || name === "shellcheck") continue;
     expect(script, `package.json ${name} seals env files`).toContain("--no-env-file");
   }
@@ -927,10 +765,7 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  // The local `bun run validate`/`sbom` legs print their own gate-step
-  // wall time (same subshell shape as the `check` legs above), so growth
-  // there shows in a bare `bun run verify` log instead of only inside
-  // CI's `make validate`/`make sbom` step totals.
+  // These legs print their own time too, for a local `bun run verify`.
   for (const leg of ["validate", "sbom"] as const) {
     expect(pkg.scripts?.[leg], `${leg} leg is timed`).toContain(`gate-step: ${leg} $(( $(date +%s) - _t0 ))s`);
   }
@@ -966,57 +801,40 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   expect(make).toContain("check: check-bun check-deps");
   expect(make).toContain("typecheck: check-bun check-deps");
   expect(make).toContain("validate: check-bun check-deps");
-  // run/demo build the page at startup (buildPage bundles web/ against
-  // node_modules), so a bare clone must name `make install` there too instead
-  // of starting the server and answering every page with a 503 Bundle failed.
+  // run and demo build the page from web/ and node_modules: without an install
+  // every page request would answer 503.
   expect(make).toContain("run: check-bun check-deps");
   expect(make).toContain("demo: check-bun check-deps");
-  // All-suites `make test` builds the page in assets/release suites, so a bare
-  // clone must name `make install` there instead of failing every page-build
-  // suite with Bun's `Could not resolve "@fontsource/..."`. test-one stays
-  // exempt for the pure-suite single-file loop before install.
+  // The full suite builds pages too. test-one is exempt, for the pure suites.
   expect(make).toContain("test: check-bun check-deps check-tools");
   expect(make).toContain("check: check-bun check-deps check-tools");
-  // check-tools names the undeclared host tools the full suites spawn, so a
-  // missing python3/curl/openssl fails with an install hint instead of a bare
-  // expect mismatch (depth fixture), a silent skip (desktop leg), a child
-  // crash (wire fetch), or a bare fixture error (Nomad mTLS openssl).
+  // check-tools names a missing host tool before a test fails on it.
   expect(make).toContain("check-tools: python3 not found on PATH");
   expect(make).toContain("check-tools: curl not found on PATH");
   expect(make).toContain("check-tools: openssl not found on PATH");
-  // bash is spawned the same way (probe/journal/scrape/component sections
-  // under `bash -c`, stand-ins via `#!/usr/bin/env bash`, the shell-lint
-  // leg's `bash -n`), so a bash-less host must name it at the gate instead
-  // of a bare ENOENT from the first spawn.
   expect(make).toContain("check-tools: bash not found on PATH");
-  // git is spawned the same way: the changelog-touch and version-tag guards
-  // below walk `git log`/`git tag` and SKIP (green) where git is unavailable,
-  // while CI pins fetch-depth: 0 and runs them blocking — so a git-less host
-  // passed `make check` locally and failed only after push.
+  // Without git the changelog and version-tag tests only print SKIP, and would
+  // first run in CI.
   expect(make).toContain("check-tools: git not found on PATH");
-  // The CI shellcheck install lands under RUNNER_TEMP, never the home dir,
-  // so a stale home-bin binary cannot shadow the pinned one (or vice versa).
+  // Under RUNNER_TEMP, an older shellcheck in the home directory cannot shadow
+  // the pinned one.
   expect(read(".github/workflows/ci.yml")).toContain('install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$RUNNER_TEMP/bin/shellcheck"');
   expect(read(".github/workflows/ci.yml")).not.toContain('"$HOME/.local/bin"');
   expect(make).toContain("bun not found on PATH; install bun");
   expect(make).toContain("https://bun.sh");
-  // test-one names a path-like FILE that does not exist instead of bun's note.
+  // A path that does not exist is named, instead of bun's own note.
   expect(make).toContain("test-one: no such test file:");
-  // test-browser runs tests/browser/run.py under uv (PEP 723 inline pin);
-  // a missing uv must fail with an install hint, not a bare 127.
+  // A missing uv gets an install hint instead of a bare 127.
   expect(make).toContain("test-browser: uv not found on PATH");
-  // test-one must not hand the browser harness to `bun test`: name make test-browser.
+  // The browser harness is no bun test; the message names make test-browser.
   expect(make).toContain("test-one: FILE=");
   expect(make).toContain("make test-browser");
-  // `make help` names every leg `make check` runs: the old line omitted
-  // `bun audit`, the shellcheck lint and the harness `ast.parse`, so a
-  // contributor budgeting the gate read it as tsc+tests+`bash -n` only.
+  // `make help` once left out the audit and the shell lint.
   const helpCheck = /make check\s+([^']*)/.exec(make)?.[1] ?? "";
   expect(helpCheck, "help names the audit leg").toContain("audit");
   expect(helpCheck, "help names the shellcheck leg").toContain("shellcheck");
-  // One shell-script list feeds both gates: Makefile SHELL_SCRIPTS and the
-  // package.json check script must name the same files, or a script added to
-  // one silently drops out of the other gate.
+  // The Makefile and the check script list the same shell scripts, or a new one
+  // would be missing from one gate.
   const shellScripts = /SHELL_SCRIPTS := ([^\n]+)/.exec(make)?.[1]?.trim() ?? "";
   expect(shellScripts).toBe("scripts/demo-sortie tests/fixtures/fake-sortie tests/browser/sortie");
   const pkgCheck = (JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "";
@@ -1024,62 +842,40 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   // Browser harness failure paths name the fix, not a bare KeyError/launch error.
   const browser = read("tests/browser/run.py");
   expect(browser).toContain("PATH is unset");
-  // A bare `python3 tests/browser/run.py` on a clean clone (no uv resolve) names
-  // `make test-browser` instead of a ModuleNotFoundError traceback.
+  // `python3 tests/browser/run.py` on a clean clone names `make test-browser`
+  // instead of a ModuleNotFoundError.
   expect(browser).toContain("playwright is not installed for this Python");
   expect(browser).toContain("run `make test-browser`");
-  // The bundled-browser hint must name the pinned driver (`playwright==1.61.0`
-  // in the script metadata above): an unpinned `uvx playwright` floats to the
-  // latest release and installs a Chromium the pinned driver cannot launch.
-  // Same hermeticity as the `uv run` resolve below (no-config, isolated,
-  // pinned index, declared system interpreter only, checkout-local
-  // uv/playwright caches, PYTHONHASHSEED=0) plus the pinned uv version
-  // named: without them this one-time install floats the
-  // interpreter/config/cache the pinned driver runs under, even though
-  // the driver pin itself is exact. `--isolated` in particular: without
-  // it uvx reads ambient `UV_NO_PROJECT`/venv hints and the cwd
-  // `pyproject.toml`, and `--python 3.12.3` stops a host `UV_PYTHON` or a
-  // newer system interpreter from resolving the driver under a different
-  // Python than `make test-browser` pinned.
+  // The hint must name the pinned driver: an unpinned `uvx playwright` installs
+  // a Chromium that the pinned driver cannot launch. The other flags are those
+  // of the `uv run` below, so that no config, venv, interpreter or cache of the
+  // host changes the result. Without `--isolated` uvx reads `UV_NO_PROJECT`,
+  // venv hints and the pyproject.toml of the current directory; without
+  // `--python` a host `UV_PYTHON` wins.
   expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(browser).toContain("uv 0.14.0");
   expect(browser).not.toContain("uvx playwright install chromium");
-  // The uvx installer resolves playwright's ranges (pyee/greenlet/
-  // typing-extensions) fresh unless the PEP 723 exact pins ride along:
-  // the bare driver-only form floated those transitives to unreviewed
-  // releases on the one-time Chromium install, unlike the `uv run`
-  // resolve the docs claim it matches.
+  // Without the other three pins, uvx would resolve playwright's ranges to
+  // unreviewed releases.
   expect(browser).not.toContain("playwright==1.61.0 install chromium");
   expect(read("docs/browser-e2e.md")).not.toContain("playwright==1.61.0 install chromium");
   expect(read("Makefile")).not.toContain("playwright==1.61.0 install chromium");
   expect(browser).not.toContain("uvx --no-config");
   expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(read("docs/browser-e2e.md")).not.toContain("uvx --no-config");
-  // Interpreter floor is declared in the harness itself: `uv run` honors
-  // `requires-python` before resolving, so an old system python fails naming
-  // the floor instead of dying mid-run on a newer syntax/stdlib use.
+  // `uv run` checks `requires-python` before it resolves, so a wrong python is
+  // named and the harness does not fail in the middle of a run.
   expect(browser).toContain('requires-python = "==3.12.3.*"');
-  // The fixture server's port line is UTF-8 on every host; an unpinned
-  // text=True would decode it with the locale codec (non-UTF-8 locales fail).
+  // text=True alone would decode the server's port line with the host's locale.
   expect(browser).toContain('encoding="utf-8"');
-  // Hermetic resolve: `--no-project` alone still reads ambient `tool.uv.sources`
-  // and user `uv.toml`/`$HOME` config (a parent `pyproject.toml` or a global
-  // index can redirect the resolve off the `playwright==` pin), so the harness
-  // entry points pin `--no-sources --no-config` and the default index, exactly
-  // as `make install` pins `--registry` over `BUN_CONFIG_REGISTRY`.
+  // `--no-project` alone still reads `tool.uv.sources` of a parent
+  // pyproject.toml and the user's uv.toml, which can redirect the resolve.
   expect(read("Makefile")).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple tests/browser/run.py");
   expect(browser).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple tests/browser/run.py");
   expect(read("docs/browser-e2e.md")).toContain("--no-sources --no-config --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple");
-  // The uv tool itself floats otherwise: `uv run` over any host uv resolves
-  // a different interpreter (and, by default, downloads a managed CPython
-  // into its cache at whatever version upstream ships that month), so the
-  // harness resolve is pinned twice over — the tool version refused unless
-  // exactly 0.14.0, and only the declared system python (3.12.3 exactly:
-  // the `.tool-versions` pin `make test-browser` refuses unless the host
-  // matches, `--python 3.12.3` on the uv invocation, and the inline
-  // `requires-python` pin) may run it. The check gate's audit lookup takes the
-  // same explicit registry as `make install`, so BUN_CONFIG_REGISTRY cannot
-  // redirect the advisory fetch the frozen install was pinned against.
+  // uv itself is pinned to 0.14.0 and may use only the system's python 3.12.3,
+  // never one it downloads. The audit takes the registry explicitly, as
+  // `make install` does, so BUN_CONFIG_REGISTRY cannot redirect it.
   expect(read("Makefile")).toContain('test "$$(uv --version | cut -d\' \' -f1-2)" = "uv $(PINNED_UV)"');
   expect(read("Makefile")).toContain("need uv $(PINNED_UV)");
   expect(read("Makefile")).toContain("PINNED_PYTHON");
@@ -1123,56 +919,34 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   const browser = read("tests/browser/run.py");
   expect(make).toContain("export LC_ALL := C");
   expect(make).toContain("export TZ := UTC");
-  // NODE_ENV/BUN_ENV pinned per test recipe and in package.json scripts, never exported:
-  // an export would force `make run`/`make demo` onto .env.test* (test env leak).
+  // Set per recipe and never exported: an export would put `make run` and `make demo` on
+  // .env.test*.
   expect(make).not.toContain("export NODE_ENV");
   expect(make).not.toContain("export BUN_ENV");
   expect(make).toContain("NODE_ENV=test BUN_ENV=test bun --no-env-file test");
-  // The browser-harness resolve carries the same locale/TZ/epoch base (its
-  // screenshots and fixture timestamps must not depend on the host clock).
+  // Screenshots and fixture times of the browser suite must not depend on the
+  // host.
   expect(make).toContain("LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR=\"$(CURDIR)/.scratch/uv-cache\" PLAYWRIGHT_BROWSERS_PATH=\"$(CURDIR)/.scratch/ms-playwright\" SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run");
   expect(make).toContain("SOURCE_DATE_EPOCH");
-  // The shell-lint legs (Makefile `shellcheck`, package.json `check`) carry
-  // the same locale/TZ/epoch base as every sibling leg: an unpinned
-  // shellcheck run under a hostile locale can localize diagnostics and
-  // sort findings differently on one host than another.
+  // Under another locale shellcheck can translate and sort its findings
+  // differently.
   expect(make).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} shellcheck $(SHELL_SCRIPTS)");
   expect((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "").toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} shellcheck scripts/demo-sortie");
   expect((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "").toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bash -n scripts/demo-sortie");
-  // Hash randomization + $HOME caches float the harness resolve: a host
-  // PYTHONHASHSEED varies set/dict iteration order per run, and ambient
-  // UV_CACHE_DIR / PLAYWRIGHT_BROWSERS_PATH read or poison whatever
-  // $HOME cache a prior uv/playwright left behind. Pin seed 0 and both
-  // caches under the checkout's gitignored .scratch/.
+  // A host PYTHONHASHSEED changes the order of sets on each run, and the uv and
+  // playwright caches in $HOME may hold what another project left there.
   expect(make).toContain('PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright"');
   expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=<checkout>/.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=<checkout>/.scratch/ms-playwright");
-  // The Makefile gate wrappers (`check`/`typecheck`/`validate`) delegate via
-  // `bun run <script>` under `bun --no-env-file run`, sealing the outer wrapper
-  // like every other gate process (the inner package.json scripts carry their
-  // own `--no-env-file` seals on the load-bearing invocations).
-  // The browser fixture server inherits the same timestamp base the harness
-  // resolve carries: without it a host SOURCE_DATE_EPOCH leaks into the demo
-  // fleet page the walkthrough screenshots.
+  // The wrappers pass `--no-env-file` to the outer `bun run` too.
   expect(make).toContain("bun --no-env-file run check");
   expect(make).toContain("bun --no-env-file run typecheck");
   expect(make).toContain("bun --no-env-file run validate");
-  // `make test-browser` installs the bundled Chromium itself on a clean
-  // clone (CHROMIUM unset and no complete copy under
-  // .scratch/ms-playwright): the driver pin alone left the first run to
-  // die at launch naming a manual uvx command the contributor had to run
-  // by hand. The install arm runs only when neither the env nor a prior
-  // install covers it (a set CHROMIUM, even to a bad path the harness
-  // then names, or both a `chrome` and a `headless_shell` binary, skips
-  // it): the gate needs each binary on its own probe,
-  // because the earlier any-match `find … -o … | head -n 1` accepted a
-  // partial or failed prior install (one binary present) as complete
-  // and then died at launch. Each probe is `-print | head -n 1`, not
-  // `-print -quit`: `-quit` is GNU-only (absent on BSD/macOS find), so
-  // the probe errored on macOS, read a complete install as missing,
-  // and re-ran the ~150 MB install every time; `head -n 1` stops the
-  // walk at the first hit on every find. Same hermetic flags and
-  // checkout-local caches as the `uv run` below; an unpinned or
-  // unfenced form here floats the browser the suite launches.
+  // On a clean clone `make test-browser` installs the pinned Chromium itself,
+  // unless CHROMIUM is set. It probes for `chrome` and `headless_shell`
+  // separately: one search for either took a partial install for a complete
+  // one, and the launch failed. The probe is `-print | head -n 1` because
+  // `-print -quit` is GNU only: on macOS it failed, and the ~150 MB install ran
+  // every time.
   expect(make).toContain("test-browser: no complete Chromium under .scratch/ms-playwright and CHROMIUM unset");
   expect(make).toContain("find \"$(CURDIR)/.scratch/ms-playwright\" -name 'chrome' -print 2>/dev/null | head -n 1 | grep -q .");
   expect(make).toContain("find \"$(CURDIR)/.scratch/ms-playwright\" -name 'headless_shell' -print 2>/dev/null | head -n 1 | grep -q .");
@@ -1181,37 +955,32 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("uvx --no-sources --no-config --isolated --no-managed-python --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(make).toContain("test-browser: bundled Chromium install failed");
   expect(make).not.toContain("uvx playwright install");
+  // The demo fleet of the fixture server must not show the host's epoch in the screenshots.
   expect(read("tests/browser/run.py")).toContain('"SOURCE_DATE_EPOCH": "0"');
-  // The fixture server is torn down as a process group: it spawns the demo
-  // fleet children, and a bare `terminate()`/`kill()` on the leader alone
-  // leaves them running (holding the port, profiles and fleet state) past
-  // a failed harness run.
+  // The fixture server spawns the demo fleet, so its whole process group is
+  // stopped: killing the leader alone left the children running and holding the
+  // port.
   expect(browser).toContain("start_new_session=True");
   expect(browser).toContain("os.killpg(server.pid, 15)");
   expect(browser).toContain("os.killpg(server.pid, 9)");
   expect(browser).not.toContain("server.terminate()");
-  // One timestamp base everywhere: Makefile defaults SOURCE_DATE_EPOCH to 0,
-  // matching the `${SOURCE_DATE_EPOCH:-0}` package.json default. A git-derived
-  // make default made `make test`/`make run` differ from `bun run test`/`bun start`.
-  // An empty env value counts as unset in package.json's `:-0` but as defined for
-  // make's `?=`, so the Makefile normalizes empty to 0 explicitly.
+  // make and package.json use the same base: 0 when unset, and an empty value counts
+  // as unset in both.
   expect(make).toContain("ifeq ($(strip $(SOURCE_DATE_EPOCH)),)");
   expect(make).toContain("export SOURCE_DATE_EPOCH := 0");
   expect(read("src/page.ts")).toContain('sourcemap: "none"');
-  // Chunk-reference canonicalization replaces longest names first (like
-  // rewrite): a shorter name inside a longer one must not depend on Bun
-  // output order for the content-hash name.
+  // Longest names first: when one name contains another, the content hash must
+  // not depend on Bun's output order.
   expect(read("src/page.ts")).toContain("[...raw.keys()].sort((a, b) => b.length - a.length || codepoint(a, b))");
-  // Ordering is load-bearing: plain prerequisites carry no order under -j, so
+  // Plain prerequisites have no order under -j, so the gates are chained.
   expect(make).toContain("verify: check-bun check-deps check-tools\n\t$(MAKE) check && $(MAKE) validate && $(MAKE) sbom");
-  // test-one names a no-match name pattern itself instead of Bun's filter dump,
-  // and warns before install that page-building suites need node_modules.
+  // A pattern without a match is named, and page-building suites ask for an
+  // install first.
   expect(make).toContain("test-one: no test file matches FILE=");
   expect(make).toContain("node_modules missing; run 'make install' first");
   expect(make).toContain("page-building suites need it");
-  // Bare-basename FILE resolves under tests/ instead of a no-match refusal;
-  // make clean removes generated gate artifacts (SBOM, browser dirs, gate
-  // `.scratch` state), never node_modules.
+  // A bare name resolves under tests/. `make clean` removes what the gates
+  // generated, never node_modules.
   expect(make).toContain('test -f "tests/$$f.test.ts"');
   expect(make).toContain("rm -f sbom.cdx.json dist/sortie-manager\n");
   // Everything that describes clean names the compiled binary it deletes.
@@ -1223,10 +992,8 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   ] as const) {
     expect(line, name).toContain("dist/sortie-manager");
   }
-  // Clean removes the whole gate `.scratch/` glob set (suites add shards
-  // under names the old name-list never covered: collector-*, scrape-*,
-  // test-*, native-telemetry-*, the harness bytecode cache), so a stale
-  // shard from a dead suite cannot survive a documented reset.
+  // Globs, so that the directory of a suite that is gone does not survive a
+  // clean.
   expect(make).toContain(".scratch/collector-* .scratch/copies-*");
   expect(make).toContain(".scratch/pycache .scratch/collector-*");
   expect(make).toContain(".scratch/native-telemetry-*");
@@ -1246,32 +1013,21 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   }
   expect(pkg.scripts?.test).toContain("NODE_ENV=test BUN_ENV=test");
   expect(pkg.scripts?.check).toContain("NODE_ENV=test BUN_ENV=test");
-  // Standalone gate legs print their own gate-step time like CI's named
-  // steps: a grown `bun run test`/`make test` otherwise shows only inside
-  // a CI aggregate line, never in the bare local log that named it.
+  // Every leg prints its own time, so a grown one shows in the log of a single
+  // command.
   expect(pkg.scripts?.typecheck, "typecheck times itself").toContain("gate-step: typecheck");
   expect(pkg.scripts?.test, "test times itself").toContain("gate-step: test");
   expect(make, "make test times itself").toContain("gate-step: test");
-  // Every local gate leg that runs a command prints its own gate-step time,
-  // so a grown install/test-one/browser/sbom/shell-lint leg shows in the bare
-  // log that named it instead of hiding inside a CI aggregate or untimed recipe.
   for (const leg of ["install", "test-one", "test-browser", "sbom", "shell lint"] as const) {
     expect(make, `make ${leg} times itself`).toContain(`gate-step: ${leg}`);
   }
-  // Runtime entry points build and serve the page too, so they carry the
-  // pinned-bun refusal like check-bun instead of floating on whatever `bun`
-  // a bare `bun start`/`bun run demo` resolves.
+  // start and demo refuse another bun too, as check-bun does.
   for (const name of ["start", "demo"] as const) {
     const script = pkg.scripts?.[name] ?? "";
     expect(script, `${name} refuses a floating bun`).toContain("need bun $p (.bun-version)");
     expect(script, `${name} guards the pin file`).toContain(".bun-version missing or empty; refusing to float the bun version");
   }
-  // The gate scripts carried the same float: `make check` refuses a
-  // non-pinned bun via check-bun, but a bare `bun run check` (the
-  // AGENTS.md pre-commit gate) ran tsc/tests/audit under whatever bun was
-  // on PATH, so a wrong-version local pass could still fail CI. Every
-  // package.json gate script now carries the start/demo guard, and the
-  // test-bearing ones name missing bash like check-tools does.
+  // So do the gate scripts: a pass under another bun could still fail in CI.
   for (const name of ["typecheck", "test", "check", "validate", "sbom"] as const) {
     const gate = pkg.scripts?.[name] ?? "";
     expect(gate, `${name} refuses a floating bun`).toContain("need bun $p (.bun-version)");
@@ -1281,56 +1037,36 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
     expect(pkg.scripts?.[name], `${name} names missing bash`).toContain("bash not found on PATH; install bash");
   }
   expect(pkg.scripts?.validate).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0}");
-  // Bare-clone bun run scripts name make install instead of Script not found.
+  // On a clean clone each script names `make install`.
   expect(pkg.scripts?.typecheck).toContain("run 'make install' first");
   expect(pkg.scripts?.check).toContain("run 'make install' first");
   expect(pkg.scripts?.validate).toContain("run 'make install' first");
-  // `bun run test` is the same bare-clone trap: without the guard it ran the
-  // suites anyway and failed 23 page-build/vendored suites with resolve noise
-  // instead of naming the missing install like check/typecheck/validate do.
   expect(pkg.scripts?.test).toContain("run 'make install' first");
-  // bun-run mirrors for the make-only targets: verify chains the guarded
-  // check/validate/sbom scripts, sbom/demo name a bare clone like the rest.
-  // Each leg carries its own prefix: a leading `LC_ALL=C ... cmd && cmd2`
-  // binds the assignments to the first command only, so validate/sbom
-  // floated on the host locale/TZ/epoch under a bare `bun run verify`
-  // (their own scripts re-pin internally, but the chain must state it).
-  // The chain now ends in the `_verify` call so Bun-appended arguments
-  // (`bun run verify --help`) attach to the call, not to a closing paren.
+  // Assignments before `a && b` apply to `a` only, so each leg of verify has
+  // its own. The script ends in a call, so that arguments Bun appends reach the
+  // function.
   expect(pkg.scripts?.verify).toContain("bun --no-env-file run check &&");
   expect(pkg.scripts?.verify).toContain("bun --no-env-file run validate");
   expect(pkg.scripts?.verify).toContain("bun --no-env-file run sbom");
   expect(pkg.scripts?.verify).toContain('_verify "$@"');
   expect(pkg.scripts?.sbom).toContain("run 'make install' first");
   expect(pkg.scripts?.sbom).toContain("rm -f sbom.cdx.json; LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts \"$@\"");
-  // The SBOM leg is the one artifact-producing build step the epoch pin missed:
-  // bare `bun run sbom` (and `make sbom` outside the exported default) floated on
-  // the host epoch, so the uploaded inventory differed per runner clock. Both
-  // wrappers now carry the same `${SOURCE_DATE_EPOCH:-0}` base as start/test/check;
-  // the generator itself stamps no wall time, so the pin is belt-and-braces.
+  // Both wrappers pin the epoch, which becomes the mtime of the uploaded inventory.
   expect(make).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts");
   expect(pkg.scripts?.sbom).toContain("SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0}");
-  // `make install` is frozen-only: a frozen failure (lock/`package.json`
-  // mismatch or registry error) fails naming the deliberate regen instead
-  // of retrying unfrozen, which would exit 0 on drifted packages, rewrite
-  // bun.lock unreviewed, and poison CI's install cache (saved under the
-  // committed lock's key, filled with the drifted tarballs).
+  // A retry without the frozen lockfile would exit 0 on drifted packages,
+  // rewrite bun.lock unreviewed and store them in CI's cache under the
+  // committed lock's key.
   expect(make).toContain("bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org");
   expect(make).toContain("refusing to drift from bun.lock");
   expect(make).not.toContain("retrying once without --frozen-lockfile");
-  // The install rebuilds the tree from empty: a frozen install over an
-  // existing `node_modules` never prunes undeclared extras (a stray
-  // `@webgpu/types` survived both `--frozen-lockfile` and `--force` in
-  // a scratch copy), so without the rm the tree ships a package the
-  // lock never named and only the installed-set test above notices.
+  // A frozen install over an existing tree keeps undeclared extras.
   expect(make).toContain("\t@rm -rf node_modules\n\t@_t0=$$(date +%s); bun --no-env-file install --frozen-lockfile");
   expect(make).toContain("never prunes undeclared extras");
   expect(pkg.scripts?.sbom).toContain("bun --no-env-file scripts/sbom.ts");
   expect(pkg.scripts?.demo).toContain("run 'make install' first");
   expect(pkg.scripts?.demo).toContain('SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie"');
-  // check/test name the check-tools hosts like `make check` does, instead of
-  // python3/curl/openssl/git surfacing as a parse 127 or a bare premise failure
-  // (git-less: the release guards below SKIP green locally, block in CI).
+  // check and test name a missing host tool, as `make check` does.
   for (const name of ["check", "test"] as const) {
     const script = pkg.scripts?.[name] ?? "";
     expect(script, `${name} names python3`).toContain("python3 not found on PATH");
@@ -1338,30 +1074,23 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
     expect(script, `${name} names openssl`).toContain("openssl not found on PATH");
     expect(script, `${name} names git`).toContain("git not found on PATH");
   }
-  // `bun run start` is the bare-clone trap `demo` already guarded: without
-  // node_modules it started and answered every page 503 Bundle failed
-  // naming no install, while `make run` refused via check-deps.
+  // Without node_modules the server would start and answer every page with 503.
   expect(pkg.scripts?.start).toContain("start: node_modules missing; run 'make install' first");
-  // Every package script is a bash command line Bun runs verbatim: an
-  // unbalanced brace in `start` shipped green (no gate runs it) and made
-  // `bun start`/`make run`/`make demo` die with a bash syntax error, exit 2,
-  // before any server code ran. Parse every script, not only the three
-  // SHELL_SCRIPTS files the shellcheck leg already covers.
+  // Bun hands these lines to a shell, and no gate runs `start`: an unbalanced
+  // brace there once stopped `bun start`, `make run` and `make demo` with a
+  // syntax error.
   for (const [name, script] of Object.entries(pkg.scripts ?? {})) {
     const parsed = spawnSync("bash", ["-n"], { input: script, encoding: "utf8" });
     expect(parsed.status, `package.json script ${name} parses under bash -n: ${parsed.stderr}`).toBe(0);
   }
-  // `bun start [OPTIONS]` is documented as the same entry point, so it must
-  // forward its arguments (`"$@"`): without it `--help`/`--version` and the
-  // history modes are silently swallowed and the server serves instead.
+  // Without `"$@"` the shell would drop `--help`, `--version` and the history
+  // modes, and the server would serve.
   for (const name of ["start", "demo"] as const) {
     expect(pkg.scripts?.[name], `${name} forwards its arguments`).toContain('bun src/server.ts "$@"');
   }
-  // The gate scripts share the tail-append hazard: Bun appends
-  // `bun run <gate> <arg>` verbatim, so an argument after a closing subshell
-  // was a bash syntax error (exit 2) instead of help, and after a plain
-  // command it was silently swallowed. Each gate must end in a plain command
-  // or a function call with `"$@"` forwarded to the tool owning the flag.
+  // Bun appends the arguments of `bun run <gate>` to the end of the line: after
+  // a closing subshell that is a syntax error, and after a plain command they
+  // are lost. So each gate ends in a call that forwards "$@".
   expect(pkg.scripts?.test, "test forwards its arguments").toContain('bun --no-env-file test --timeout 60000 "$@"');
   // One limit for every documented way to run the suite, long enough for a busy host.
   expect(pkg.scripts?.check).toContain("bun --no-env-file test --timeout 60000;");
@@ -1377,57 +1106,43 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
     expect(run.status, `bun run ${name} <arg>: ${run.stderr}`).toBe(2);
     expect(run.stderr).toStartWith(`${name}: takes no arguments`);
   }
-  // make-only targets mirrored for the `bun run` instinct: test-one and
-  // shellcheck delegate to the Makefile (FILE=/TEST_ARGS= normalization and
-  // the SHELL_SCRIPTS list stay single-sourced there), not Script not found.
+  // These two call make, so that the FILE= handling and SHELL_SCRIPTS exist
+  // once.
   expect(pkg.scripts?.["test-one"]).toBe("FILE=$" + "{FILE:-} TEST_ARGS=$" + "{TEST_ARGS:-} make test-one");
   expect(pkg.scripts?.shellcheck).toBe("make shellcheck");
-  // test-one forwards TEST_ARGS into its single file, so the fastest loop
-  // (one file, one test name) is one command instead of loading all 66 files.
+  // TEST_ARGS reaches the single file, so one test of one file is one command.
   expect(make).toContain("bun --no-env-file test --timeout 60000 $$f $(TEST_ARGS)");
-  // test-one normalizes tests/text and tests/text.test to the .test.ts file,
-  // resolves a bare exact basename (FILE=time) to that one file, and refuses
-  // a name matching several files (FILE=fuzz/server-cache substring) naming them.
+  // tests/text, tests/text.test and a bare basename mean the .test.ts file; a
+  // name that matches several files is refused with the list.
   expect(make).toContain('tests/*.test) f="$$f.ts"');
-  // Bare `FILE=text.test` (no slash, no .ts) normalizes like tests/text.test:
-  // `bun test tests/text.test` resolves it, so the documented single-file loop
-  // must not refuse the same shorthand as a no-match.
+  // FILE=text.test, without a slash, is completed the same way.
   expect(make).toContain('*.test) f="$$f.ts"');
   expect(make).toContain("matches several test files");
   expect(make).toContain("name one exactly");
-  // Bare-clone single-file loop admits the other pure suites before install
-  // (verified: frames/session/childenv/termargv pass with no node_modules);
-  // page-building suites still refuse naming make install (tested by hand,
-  // pinned by the whitelist literal below).
+  // The pure suites run before an install; page-building ones ask for it.
   for (const pure of ["tests/text.test.ts", "tests/frames.test.ts", "tests/session.test.ts", "tests/childenv.test.ts", "tests/termargv.test.ts"]) {
     expect(make, `test-one pre-install whitelist admits ${pure}`).toContain(pure);
   }
   expect(make).toContain("page-building suites need it");
 });
 
-// Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but
-// 2026-12-11 in UTC; the changelog records the UTC date the tag was cut.
+// Dates are in UTC: v0.3.0 was tagged on 2026-12-12 +0800, which is 2026-12-11
+// in UTC.
 test("changelog release dates descend with the versions (same-day releases share a date)", () => {
   const dates = [...read("CHANGELOG.md").matchAll(/^## \[(?!Unreleased)[^\]]+\] - (\d{4}-\d{2}-\d{2})$/gm)].map((m) => m[1]);
   expect(dates.length).toBeGreaterThanOrEqual(3);
   expect([...dates].sort().reverse()).toEqual(dates);
 });
 
-// CI is the merge gate, so its own pins are part of the release contract: the
-// runner label must not float (ubuntu-latest moves to the next LTS and
-// macos-latest moved OS majors under the gate with no commit here), the checkout token must
-// not persist into steps that download and run third-party code, a wedged
-// job must fail in minutes and a superseded push must cancel. Cancellation
-// must not swallow a release-tag run (the tag is the version record the
-// git-describe tests assert), and the checkout must carry full history or
-// the `git log`/`git tag` walks below silently skip in CI.
+// The runner labels must not float, the checkout token must not reach steps that run
+// third-party code, a hung job must end in minutes, and a newer push cancels an older run,
+// except a tag's, which proves the release. Without the full history the `git log` and
+// `git tag` tests would only print SKIP in CI.
 test("CI pins its runner, bounds its job, and never persists the checkout token", () => {
   const ci = read(".github/workflows/ci.yml");
   const make = read("Makefile");
-  // The matrix `os` value is the runner label (`runs-on: ${{ matrix.os }}`):
-  // a separate hand-synced `runs-on` field per leg named the SBOM artifact
-  // for one OS while the leg ran on another. Pin the one-field form and
-  // refuse the duplicate `include:`/`matrix.runs-on` pair returning.
+  // One field names the runner and the artifact. A separate `runs-on` per leg
+  // once labelled the SBOM with an OS the leg did not run on.
   expect(ci).toContain("os: [ubuntu-24.04, macos-26]");
   expect(ci).toContain("runs-on: $" + "{{ matrix.os }}");
   expect(ci).not.toContain("matrix.runs-on");
@@ -1440,169 +1155,119 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("cancel-in-progress: $" + "{{ github.ref_type != 'tag' }}");
   expect(ci).not.toContain("cancel-in-progress: true");
   expect(ci).toContain("permissions:\n  contents: read");
-  // Push scoped to the default branch (and release tags): an unscoped
-  // push also fires for every PR-branch push, duplicating the
-  // pull_request run for the same commit. Tags stay ungated by branch
-  // filters so a release tag still runs the gate `git describe` asserts.
+  // Only main and release tags: a push to a PR branch would run the gate twice
+  // for one commit.
   expect(ci).toContain("push:\n    branches: [main]\n    tags:");
   expect(ci).toContain('tags: ["v*"]');
   expect(ci).toContain("pull_request:");
-  // Step timeouts bounded, bun cache keyed on lockfile and scoped by arch.
   expect(ci).toContain("timeout-minutes: 5");
   expect(ci).toContain("timeout-minutes: 10");
   expect(ci).toContain("~/.bun/install/cache");
-  // Cache key hashes .bun-version too: a Bun bump changes the cache layout
-  // while bun.lock may stay identical, and the old key restored a cache
-  // written by the previous Bun.
+  // A Bun bump can change the cache layout while bun.lock stays the same, and
+  // the Makefile names the registry.
   expect(ci).toContain("hashFiles('bun.lock', '.bun-version', 'Makefile')");
   expect(ci).not.toContain("hashFiles('bun.lock') }}");
   expect(ci).not.toContain("hashFiles('bun.lock', '.bun-version') }}");
-  // No restore-keys fallback: a prefix restore on the bun-version hash key
-  // would match the previous Bun's cache after a `.bun-version` bump,
-  // restoring the old layout under the new Bun — the misread the hash
-  // exists to prevent. A lockfile-only change re-downloads once instead.
+  // A fallback to a partly matching key would restore the old Bun's cache after
+  // a bump.
   expect(ci).not.toContain("restore-keys:");
   expect(ci).toContain("$" + "{{ runner.arch }}-");
   expect(ci).toContain("bun-$" + "{{ runner.os }}-$" + "{{ runner.arch }}-");
-  // The install cache saves mid-job via `actions/cache/save`, not the
-  // combined action's post-job step (`post-if: success()`): a red gate on a
-  // lockfile bump would discard the freshly installed tarballs, so every
-  // retry re-downloaded them. The save runs after a successful install
-  // (install-deps exit-code output), guarded on the restore's cache-hit
-  // and keyed on its primary key; going back to the combined
-  // `actions/cache` uses-step (or dropping the save) must fail here. A
-  // failed (frozen) install must not save: its blobs include any tarball
-  // a mismatch fetch touched, and saving them under the frozen key would
-  // poison later exact hits with tarballs the lock never pinned.
+  // The cache has its own save step: the combined action saves only after a
+  // green job, so every retry after a lockfile bump downloaded the tarballs
+  // again. A failed install is not saved, or tarballs the lock never pinned
+  // would sit under its key.
   expect(ci).toContain("- name: Save Bun install cache");
   expect(ci).toContain("id: bun-cache-restore");
   expect(ci).toContain("id: install-deps");
   expect(ci).toContain("actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0");
   expect(ci).toContain("steps.install-deps.outputs.exit-code == '0'");
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-hit != 'true'");
-  // CI installs frozen-only (the single frozen recipe below): a
-  // package.json/bun.lock mismatch must fail the leg, never self-repair
-  // inside it and discard the regenerated lock, leaving a green gate on
-  // an unreviewed tree. The step sets MAKE_INSTALL_FROZEN_ONLY and records
-  // its exit code; any other value refuses in the Makefile guard.
+  // A mismatch of package.json and bun.lock must fail the leg. An install that
+  // repaired it would leave a green gate on a tree nobody reviewed.
   expect(ci).toContain('MAKE_INSTALL_FROZEN_ONLY: "1"');
   expect(ci).toContain('echo "exit-code=$' + "{_rc:-0}\" >> \"$GITHUB_OUTPUT\"");
-  // The frozen-only guard is one case, not a duplicated recipe: unset/"1"
-  // proceed to the single frozen install, any other value refuses instead
-  // of silently reading as unfrozen (a typo'd CI value must not reopen drift).
+  // Any value but unset or 1 is refused, so a typo cannot read as unfrozen.
   expect(make).toContain('case "$$MAKE_INSTALL_FROZEN_ONLY" in ""|1)');
   expect(make).toContain("refusing to guess unfrozen");
   expect(make).not.toContain('test "$$MAKE_INSTALL_FROZEN_ONLY" != "1" || { bun --no-env-file install');
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-primary-key");
   expect(ci).not.toContain("uses: actions/cache@");
-  // The cache outcome is named in the gate-step vocabulary, key included:
-  // the restore action's own line shows no key or wall time, so a cache
-  // that never hits reads as cache work beside the Install timing line.
-  // Dropping the report step (or its exact/partial/cold distinction) fails.
+  // The restore action prints no key, so a cache that never hits would look
+  // like one that works.
   expect(ci).toContain("- name: Report Bun install cache outcome");
   expect(ci).toContain("gate-step: bun install cache");
   expect(ci).toContain("exact hit");
   expect(ci).toContain("cold miss");
   expect(ci).toContain("cache-matched-key");
-  // A skipped cache save names itself too: the save step's `if:` guard
-  // (exact hit) otherwise vanishes from the log, so a cache that never
-  // needs saving reads the same as one that never hits.
+  // The save step leaves no line in the log when its `if:` skips it.
   expect(ci).toContain("- name: Name the cache-save outcome");
   expect(ci).toContain("SKIP bun install cache save: exact cache hit restored");
-  // The gate itself must still be what CI runs: same commands as `make verify`,
-  // through make so check-bun/check-deps cannot be skipped by drift.
+  // CI runs the gates through make, so check-bun and check-deps cannot be
+  // skipped.
   expect(ci).toContain("make install");
   expect(ci).toContain("make check");
   expect(ci).toContain("make validate");
   expect(ci).not.toMatch(/- run: bun (?:run|install)\b/);
-  // Shellcheck 0.10.0 is one sha256-pinned tarball on both legs: the noble
-  // apt pin (0.10.0-2) vanished when its pocket rotated, and the Homebrew
-  // install floated, so the legs linted different versions and either could
-  // break with no commit here. Relaxing to apt/brew again must fail here.
-  // The tarball names are built by the step's OS/arch expressions, so pin its
-  // platform fragments and (load-bearing) both sha256 digests: swapping a
-  // hash or a platform asset fails here, not at download-verify time. The
-  // pairing must be fail-closed — both OS and `runner.arch` named, empty
-  // otherwise — or the chained expression hands an unknown arch the x86_64
-  // tarball (a changed macOS arch would silently fetch the arm64 one).
+  // shellcheck is one tarball pinned by sha256 on both legs: the noble apt pin
+  // vanished when its pocket rotated, and Homebrew floated. OS and architecture
+  // are both named and any other pair is empty, or an unknown architecture
+  // would get the wrong tarball.
   expect(ci).toContain("shellcheck-v0.10.0.$SHELLCHECK_PLATFORM.tar.xz");
   expect(ci).toContain("runner.os == 'Linux' && runner.arch == 'X64' && 'linux.x86_64'");
   expect(ci).toContain("runner.os == 'macOS' && runner.arch == 'ARM64' && 'darwin.aarch64'");
   expect(ci).not.toContain("SHELLCHECK_ARCH");
   expect(ci).not.toContain("SHELLCHECK_HOSTOS");
-  // The install step runs on every non-Windows leg (explicit `${{ }}` form,
-  // like every sibling step): a bare `if: runner.os != 'Windows'` is parsed
-  // as a command-or-action string by YAML/GitHub and can silently skip this
-  // blocking lint. Dropping the expression wrapper (or gating to one OS)
-  // must fail here, so the unsupported-runner exit below stays reachable.
+  // Only Windows may skip this step. With a condition for one OS, the
+  // unsupported-runner exit below could not be reached.
   expect(ci).toMatch(/- name: Install shellcheck\n\s+#.*\n\s+#.*\n\s+#.*\n\s+#.*\n\s+if: \$\{\{ runner\.os != 'Windows' \}\}/);
   expect(ci).not.toMatch(/^\s+if: runner\.os != 'Windows'\s*$/m);
-  // The install step's own version print must name the just-installed
-  // binary by full path: GITHUB_PATH takes effect in later steps only, so
-  // a bare `shellcheck --version` there resolves the runner image's own
-  // unpinned (possibly absent) shellcheck, not the pinned 0.10.0 — the
-  // version line that proves the pin would fail or lie about which binary
-  // ships. Later steps keep the bare name on the GITHUB_PATH entry.
+  // GITHUB_PATH applies to later steps only: a bare `shellcheck --version` here
+  // would run the runner image's own, if any.
   expect(ci).toContain('"$RUNNER_TEMP/bin/shellcheck" --version');
   expect(ci).not.toMatch(/(^|\n)[ \t]*shellcheck --version/);
   expect(ci).toContain("6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87");
   expect(ci).toContain("bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81");
   expect(ci).toContain("releases/download/v0.10.0/");
-  // The pinned-tarball fetch stays on HTTPS/TLS 1.2+ even if a redirect or a
-  // future mirror tries to downgrade it: `--proto` gates the first fetch only,
-  // `--proto-redir` gates every redirect hop (a 302 to plain HTTP otherwise
-  // passes the first-hop check; without it a redirect to http/file would
-  // still follow under `-L`); the sha256 check below then only has to
-  // prove integrity, not transport.
+  // `--proto` covers the first request only; without `--proto-redir` a redirect
+  // could lead to plain HTTP.
   expect(ci).toContain("--proto '=https' --proto-redir '=https' --tlsv1.2");
   expect(ci).toContain("sha256sum -c -");
   expect(ci).toContain("shasum -a 256 -c -");
   expect(ci).not.toContain("apt-get");
   expect(ci).not.toContain("brew install");
   expect(ci).not.toContain("shellcheck=0.10.0-2");
-  // The timed gate steps carry names (GitHub step history keys on name), and
-  // every install/check/validate step prints its wall time so a slow step is
-  // visible in the log itself, not only in the hosted UI.
+  // The step history keys on the name, and each step prints its wall time.
   expect(ci).toContain("- name: Install dependencies");
   expect(ci).toContain("- name: Check (typecheck, test, audit, shell lint)");
   expect(ci).toContain("- name: Validate (Bun lint)");
   expect(ci).toContain("gate-step: install dependencies");
   expect(ci).toContain("gate-step: make check");
   expect(ci).toContain("gate-step: make validate");
-  // Every step is named (step history keys on name; an unnamed `uses:`
-  // step shows only as its action slug), and the shellcheck install — the
-  // one timed-fetch step before the gate steps — prints its wall time via
-  // an EXIT trap, so a slow or retrying curl shows in the log on failure
-  // too, like the gate-step lines below.
+  // Every step has a name, and the download prints its time from an EXIT trap,
+  // so also when it fails.
   expect(ci).toContain("- name: Checkout");
   expect(ci).toContain("- name: Set up Bun");
   expect(ci).toContain("- name: Restore Bun install cache");
   expect(ci).toContain("- name: Upload SBOM artifact");
   expect(ci).toContain("trap 'echo \"gate-step: install shellcheck");
-  // Timing must fire on failure too: GitHub `run:` steps execute under
-  // `bash -e`, so a bare `make check; _rc=$?` exits at the failing make and
-  // the gate-step line never prints exactly when it matters. The `|| _rc=$?`
-  // guard plus `${_rc:-0}` keeps both the timing line and the failure code.
+  // `run:` steps execute under `bash -e`: after a bare `make check; _rc=$?` the
+  // time would be missing exactly when a gate fails.
   expect(ci).toContain("make install || _rc=$?");
   expect(ci).toContain("make check || _rc=$?");
   expect(ci).toContain("make validate || _rc=$?");
   expect(ci).not.toContain("; _rc=$?; echo");
-  // Workflow env pins the local gate's locale/timezone/timestamp base, so a
-  // runner image default cannot flake the reproducibility suites. The SBOM
-  // step runs the generator in CI (see the playwright-pin test above).
+  // The locale, time zone and epoch of the local gate, so a runner image cannot
+  // break the reproducibility suites.
   expect(ci).toContain("LC_ALL: C");
   expect(ci).toContain("TZ: UTC");
   expect(ci).toContain('SOURCE_DATE_EPOCH: "0"');
   expect(ci).toContain("- name: SBOM (CycloneDX inventory from the frozen lockfile)");
   expect(ci).toContain("make sbom || _rc=$?");
-  // The generated SBOM is uploaded per leg (not discarded with the runner),
-  // so a license/inventory drift survives past the job. The `!cancelled()`
-  // condition keeps a cancelled run from uploading; `if-no-files-found:
-  // error` refuses to pose as a success when the generator wrote nothing.
-  // Both steps carry `!cancelled()`: the generator carried only the
-  // implicit `success()`, so after a failed gate it was skipped while the
-  // upload still ran and errored on the absent file, masking the gate
-  // failure behind a misleading upload failure.
+  // The SBOM is uploaded per leg and outlives the runner. The generator and the
+  // upload both run after a failed gate, but not in a cancelled run: with the
+  // generator skipped, the upload failed on the missing file and hid the gate's
+  // own failure.
   expect(ci).toContain("gate-step: verify bun");
   expect(ci).toContain("_rc=1; }; echo \"gate-step: verify bun");
   expect(ci).toMatch(/- name: SBOM \(CycloneDX inventory from the frozen lockfile\)\n\s+if: \$\{\{ !cancelled\(\) \}\}/);
@@ -1611,19 +1276,13 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("if: $" + "{{ !cancelled() }}");
   expect(ci).toContain("sbom-$" + "{{ matrix.os }}");
   expect(ci).toContain("if-no-files-found: error");
-  // Re-running a failed leg re-uploads the same per-leg artifact name in
-  // the same run; v4 artifacts are immutable, so without `overwrite: true`
-  // the evidence upload fails on the re-run path itself. The SBOM is
-  // regenerated from the frozen lockfile each attempt, so replacing it
-  // cannot mix legs.
+  // A re-run uploads the same name again, and v4 artifacts are immutable.
   expect(ci).toContain("overwrite: true");
 });
 
-// No gate test may pass by silently doing nothing: every early return that
-// skips a premise names the skip on stderr, and every prerequisite the suite
-// needs (python3/sh/curl/openssl) fails naming the tool. Dropping a SKIP line or
-// turning a prerequisite throw back into a bare return fails here.
-test("gate skips name themselves; missing prerequisites fail instead of passing silently", () => {
+// A test that returns early must say so on stderr, and a missing prerequisite
+// (python3, sh, curl, openssl) must fail with its name.
+test("a skipped test says so, and a missing prerequisite fails with its name", () => {
   const named = [
     ["tests/desktop.test.ts", "SKIP desktop python3-fallback: no /proc"],
     ["tests/desktop.test.ts", "test prerequisite missing from PATH:"],
@@ -1653,24 +1312,15 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
     ["tests/fixtures/fuzz-harness.ts", "FUZZ_ITERS must be a positive integer"],
   ] as const;
   for (const [file, needle] of named) expect(read(file), `${file} names its skip/prerequisite`).toContain(needle);
-  // Every fuzz suite draws its iteration count through fuzzIters, never the
-  // raw fuzzEnv spelling: FUZZ_ITERS=0 through fuzzEnv runs zero loops and
-  // passes every test in the file having checked nothing (15 of 20 fuzz
-  // files did; CI never sets the variable, so the defaults hid it). A new
-  // fuzz file reverting to fuzzEnv("FUZZ_ITERS", …) fails here.
+  // fuzzEnv accepts FUZZ_ITERS=0, which runs no loop and passes every test of
+  // the file.
   for (const name of readdirSync(join(root, "tests")).filter((n) => /^fuzz-.*\.test\.ts$/.test(n))) {
     const text = readFileSync(join(root, "tests", name), "utf8");
     expect(text, `${name} draws ITERS through fuzzIters`).toContain("fuzzIters(");
     expect(text, `${name} never draws ITERS through fuzzEnv`).not.toContain('fuzzEnv("FUZZ_ITERS"');
   }
-  // No non-fuzz test may guard its only assertion behind a nullable
-  // logQuery check: a null query then passes having checked nothing (the
-  // fuzz files' conditional asserts are oracles over arbitrary inputs,
-  // where a null parse is a legitimate outcome; a named query in a unit
-  // test is not). `defined(logQuery(…))` fails loudly instead. Sweep every
-  // test file so a new guard fails here, not in a green run that asserted
-  // nothing. Patterns are built by concatenation so this file's own pin
-  // text does not match itself.
+  // An expect that runs only when a nullable logQuery is set passes without a check when it is null;
+  // `defined(logQuery(…))` fails. The patterns are concatenated so that this file does not match itself.
   for (const guard of ["q", "bg", "req" + "Only"]) {
     const needle = `if (${guard}) expect(`;
     for (const name of readdirSync(join(root, "tests")).filter((n) => n.endsWith(".test.ts"))) {
@@ -1680,7 +1330,7 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
   }
 });
 
-test("browser harness refuses a typoed TEST_FULL_GRAPHICS and demo-sortie refuses wrapping numerics", () => {
+test("browser harness refuses a typoed TEST_FULL_GRAPHICS and demo-sortie refuses numbers that would wrap", () => {
   const browser = read("tests/browser/run.py");
   expect(browser).toContain("TEST_FULL_GRAPHICS={os.environ.get('TEST_FULL_GRAPHICS')!r} is not 1");
   expect(browser).toContain("chromium = os.environ.get(\"CHROMIUM\") or None");
@@ -1712,10 +1362,8 @@ test("fuzzIters refuses FUZZ_ITERS=0 instead of passing every fuzz test vacuousl
   }
 });
 
-// A floating action tag can be retargeted upstream without a commit here.
-// Every `uses:` must pin a
-// full commit SHA with the version it implements named beside it. Relaxing
-// to `@v4`/`@v2` again must fail here, not silently at the next retag.
+// An action tag can move upstream without a commit here, so every `uses:` names
+// a full commit SHA with the version beside it.
 test("CI pins every action to a full commit SHA", () => {
   const ci = read(".github/workflows/ci.yml");
   const uses = [...ci.matchAll(/uses:\s*(\S+)/g)].map((m) => m[1] ?? "");
@@ -1727,10 +1375,8 @@ test("CI pins every action to a full commit SHA", () => {
   // The actions this workflow uses, at the versions the comments name.
   expect(ci).toContain("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1");
   expect(ci).toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0");
-  // setup-bun reads `.bun-version` verbatim, so `latest`/`canary` there
-  // would float the gate to upstream's current build with no commit
-  // here; the verify step refuses any installed version but the exact
-  // pin `check-bun` enforces, before `make install` runs.
+  // setup-bun would follow a `latest` or `canary` in .bun-version; this step
+  // refuses all but the exact pin.
   expect(ci).toContain("test \"$(bun --version)\" = \"$(cat .bun-version)\"");
   expect(ci).toContain("- name: Verify pinned Bun version");
   expect(read(".bun-version").trim()).toMatch(/^\d+\.\d+\.\d+$/);
@@ -1739,34 +1385,30 @@ test("CI pins every action to a full commit SHA", () => {
   expect(ci).toContain("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2");
 });
 
-// The dotenv ignore must cover every Bun env-file variant while exempting the
-// one template the repo actually commits (config.example). Exempting a
-// non-existent .env.example leaves that filename committable with real values
-// in it and tells contributors to copy a file that is not in the tree.
+// Every Bun env file is ignored except the one template that is committed. An
+// exemption for .env.example, which does not exist here, would let one with
+// real values be committed.
 test(".gitignore covers .env variants and exempts the committed config template", () => {
   const ignore = read(".gitignore");
   expect(ignore).toContain(".env*");
   expect(ignore).toContain("!config.example");
   expect(ignore).not.toContain(".env.example");
-  // No stray-file ignore entries: `rejected.` (and its sibling `n`) were
-  // empty files created by accident in caa715d, and ignoring the name hid
-  // a repeat instead of surfacing the typo that made it. A new ignore line
-  // must name a tool's known output (cf. `sbom.cdx.json`), never a bare
-  // one-off filename.
+  // An ignored name must be the known output of a tool, as `sbom.cdx.json` is.
+  // `rejected.` and `n` were empty files made by accident; ignoring them would
+  // hide the next one.
   expect(ignore).not.toContain("rejected.");
   expect(ignore).not.toMatch(/^n$/m);
-  // Redirected server stderr holds the sign-in link: ask git, since the pattern
-  // shipped as `_.log` under a `# logs` heading and matched no log file.
+  // Redirected server stderr holds the sign-in link. git answers here, because
+  // a pattern can match nothing: `_.log` under a `# logs` heading matched no
+  // log file.
   for (const name of ["server.log", "report.20261223.120000.1234.0.json"]) {
     expect(spawnSync("git", ["check-ignore", "-q", name], { cwd: root, timeout: 60_000 }).status, `${name} ignored`).toBe(0);
   }
   expect(read("config.example")).toContain("SORTIE_MANAGER_PORT=");
 });
 
-// config.example is a copy-the-lines template, so its values must be loadable
-// verbatim (placeholders for paths aside) and must state the code defaults:
-// a template value the validator rejects, or one README and the code disagree
-// on, leaves the operator configuring from memory instead of the file.
+// Operators copy these lines, so every value must load as it stands
+// (placeholders for paths aside) and equal the default in the code.
 test("config.example matches the documented defaults and loads", async () => {
   const template = read("config.example");
   const env: Record<string, string> = {};
@@ -1779,17 +1421,12 @@ test("config.example matches the documented defaults and loads", async () => {
   expect(cfg.port).toBe(7777);
   expect(cfg.sortie).toBe("sortie");
   expect(cfg.intervalS).toBe(2);
-  // The profiles-dir placeholder stays commented: copying config.example
-  // verbatim must load the homedir default, never create and use the
-  // placeholder path under another user's home.
+  // The profiles folder stays commented out: copied as it is, the placeholder
+  // would create and use a path under another user's home.
   expect(template).not.toMatch(/^SORTIE_MANAGER_PROFILES_DIR=/m);
   expect(cfg.profilesDir).toBe(join(homedir(), ".config", "sortie-manager", "profiles"));
-  // The template names every runtime key loadConfig accepts, and no other
-  // SORTIE_MANAGER_* key: a key added to the validator without the template
-  // (or the reverse) is exactly the drift the README table guards against.
-  // Assert the full set the validator accepts (the five active lines above plus
-  // the commented optional block), not a subset: the previous check listed only
-  // the always-on keys, so dropping an optional key from either side passed.
+  // The full set of keys loadConfig accepts, the optional ones too, so a key
+  // cannot be added or dropped on one side only.
   for (const key of [
     "SORTIE_MANAGER_PORT=", "SORTIE_MANAGER_SORTIE=", "SORTIE_MANAGER_INTERVAL=",
     "SORTIE_MANAGER_PROFILES_DIR=", "#XDG_CONFIG_HOME=",
@@ -1797,13 +1434,10 @@ test("config.example matches the documented defaults and loads", async () => {
     "SORTIE_MANAGER_HISTORY_WATCH=", "SORTIE_MANAGER_ALERT_ROUTES=",
     "SORTIE_MANAGER_MAX_MACHINES=", "SORTIE_MANAGER_MAX_TTL_SECONDS=",
   ]) expect(template, `config.example names ${key}`).toContain(key);
-  // XDG_CONFIG_HOME stays commented while PROFILES_DIR is set above it:
-  // an active XDG line beside an active PROFILES_DIR is ignored, so an
-  // operator editing only the XDG path silently keeps the old profiles
-  // dir (the template's own comment names that precondition).
+  // An active XDG_CONFIG_HOME beside an active PROFILES_DIR is ignored: an
+  // operator who edits only the XDG path would keep the old profiles folder.
   expect(template).not.toMatch(/^XDG_CONFIG_HOME=/m);
-  // No other SORTIE_MANAGER_* key is named: a retired key left in the template
-  // would be silently ignored by loadConfig only until startup aborts on it.
+  // Startup aborts on a retired key, so none may stay in the template.
   const named = new Set([...template.matchAll(/SORTIE_MANAGER_[A-Z_]+/g)].map((m) => m[0]));
   expect([...named].sort()).toEqual([
     "SORTIE_MANAGER_ALERT_ROUTES", "SORTIE_MANAGER_HISTORY", "SORTIE_MANAGER_HISTORY_WATCH",
@@ -1813,11 +1447,9 @@ test("config.example matches the documented defaults and loads", async () => {
   ]);
 });
 
-// The OTLP ingest secret is the one runtime secret with no stated source:
-// docs/agents.md must name how to generate and rotate it (plus config.example),
-// and must never carry a real-looking value. A secret whose generation is
-// undocumented gets set from memory (short, reused across environments).
-test("OTLP token docs name generation and rotation, template names the placeholder only", () => {
+// Without a documented way to make the OTLP token it would be typed from
+// memory, short and reused. The template must not hold a value that looks real.
+test("the docs say how to make and rotate the OTLP token, and the template holds only a placeholder", () => {
   const agents = read("docs/agents.md");
   expect(agents).toContain("SORTIE_MANAGER_OTLP_TOKEN");
   expect(agents).toContain("openssl rand -base64 32");
@@ -1827,23 +1459,16 @@ test("OTLP token docs name generation and rotation, template names the placehold
   expect(template).toContain("SORTIE_MANAGER_OTLP_TOKEN=<43-to-128-base64url-characters>");
 });
 
-// Reproducibility: Bun's chunk hash is path-dependent (same source from a
-// different checkout gets different chunk names and a different bare-hash
-// preload table), so buildPage renames every chunk to a content hash over
-// canonical text. Prove it end to end through the real server: build the
-// page in a child process from a foreign cwd under a hostile locale/TZ/
-// timestamp/env, and again from the repo under pinned values, and require
-// byte-identical HTML, assets and compressed wire variants. Vary the
-// checkout path itself too (a copy under a different-length tmp path,
-// buildPage imported from there), or an absolute-path leak into the bundle
-// passes unseen when only cwd changes. A regression here (a path, timestamp
-// or ambient env leaking into the bundle, or a compressor embedding the
-// wall clock) fails the check gate instead of silently shipping a
-// different page per host.
+// Bun's chunk hash depends on the path of the checkout, so buildPage renames
+// every chunk to a hash of its content. The page is built through the real
+// server from two directories under different locales, time zones, timestamps
+// and envs, and once more from a copy of the checkout under a path of another
+// length, because an absolute path in the bundle does not show when only the
+// cwd changes. HTML, assets and compressed bodies must be identical.
 test("page build is reproducible across cwd, locale, timezone and timestamp base", () => {
-  // Serialized into the child: boot a server on an ephemeral port, fetch the
-  // document and every chunk it references, print them base64. The schema doc
-  // is the fake sortie's, spelled out so the child needs no spawn of its own.
+  // Runs in a child: starts a server on a free port, fetches the document and
+  // every chunk it refers to, and prints them in base64. The schema is the fake
+  // sortie's, written out so that the child need not spawn it.
   const child = `
     const { startServer } = await import(${JSON.stringify(join(root, "src/server.ts"))});
     const { parseSchema } = await import(${JSON.stringify(join(root, "src/sortie.ts"))});
@@ -1851,8 +1476,8 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       { name: "run", args: [{ name: "--backend", enum: ["grok", "ssh"] }] },
       { name: "doctor", args: [{ name: "--profile", enum: ["gauntlet", "shell"] }] },
     ]});
-    // Port 0 picks a free port, but the Host allow-list is built from cfg.port,
-    // so probe once, stop, and rebind the concrete port (as tests/server.test.ts).
+    // The Host allow-list is built from cfg.port: probe for a free port, stop, and
+    // bind that one (as tests/server.test.ts does).
     const probe = startServer({ port: 0, sortie: "sortie", intervalS: 2, profilesDir: ${JSON.stringify(join(root, ".scratch", "repro-profiles"))} }, schema, "tok");
     const p = probe.port;
     await probe.stop(true);
@@ -1860,14 +1485,9 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
     const h = { cookie: "sortie_manager=tok" };
     const html = await (await fetch("http://127.0.0.1:" + p + "/", { headers: { ...h, "accept-encoding": "identity" } })).text();
     const refs = [...new Set([...html.matchAll(/\\/(chunk-[A-Za-z0-9_-]+\\.(?:js|css))/g)].map((m) => m[1]))].sort();
-    // Fetch the wire bytes, not fetch().text()/arrayBuffer(): Bun's fetch
-    // transparently decompresses gzip/zstd/br, so an Accept-Encoding fetch
-    // would compare decompressed identity bytes and a timestamp embedded
-    // in the gzip header (or any compressor drift) would pass unseen.
-    // curl sends the header verbatim and returns the encoded body. Async
-    // spawn, not spawnSync: the server runs in this same process, and a
-    // synchronous child wait would stall its event loop until the child
-    // times out (curl never gets a reply).
+    // curl, because Bun's fetch decompresses and a time in the gzip header
+    // would not show. An async spawn, because the server runs in this process
+    // and could not answer during a spawnSync.
     const { spawn: sp } = await import("node:child_process");
     const wire = (r: string, enc: string): Promise<string> => new Promise((resolve, reject) => {
       const c = sp("curl", ["-sS", "-H", "Cookie: sortie_manager=tok", "-H", "Accept-Encoding: " + enc, "-D", "-", "http://127.0.0.1:" + p + "/" + r]);
@@ -1903,17 +1523,13 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
   expect(Object.keys(pinned.assets).length).toBeGreaterThan(0);
   expect(hostile.html).toBe(pinned.html);
   expect(hostile.assets).toEqual(pinned.assets);
-  // The wire comparison is vacuous unless each encoding was really served:
-  // require the named content-encoding and a body shorter than identity,
-  // and pin the gzip header mtime (bytes 4-7) to zero so a compressor that
-  // starts embedding the wall clock fails instead of passing on identity.
+  // Identity bodies alone would pass the comparison: each encoding must be
+  // served and be shorter, and the gzip header must hold no time (bytes 4 to
+  // 7).
   for (const [name, byEnc] of Object.entries(pinned.assets)) {
     const identity = Buffer.from(defined(byEnc.identity).split("|")[1] ?? "", "base64");
-    // Above COMPRESS_MIN_BYTES (1024, src/assets.ts) variants must exist and
-    // shrink the body; at or below it assetResponse serves identity bytes for
-    // every encoding, and the byte-identical comparison above still pins them.
-    // (The document now also refs sub-1 KB shared chunks via the insights deps
-    // modulepreloads, so size alone no longer implies compressible.)
+    // Up to COMPRESS_MIN_BYTES (1024, src/assets.ts) every encoding gets the
+    // identity body.
     if (identity.length > 1024) {
       for (const enc of ["gzip", "zstd", "br"]) {
         const [ce, b64] = (byEnc[enc] ?? "").split("|");
@@ -1927,10 +1543,9 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
     }
     expect(defined(byEnc.identity).split("|")[0]).toBe("");
   }
-  // Checkout-path leg: the same src/+web/ copied under a different-length
-  // tmp path (node_modules symlinked, as in a second clone pointing at one
-  // install) must build byte-identical output. cwd alone does not exercise
-  // `import.meta.dir`-relative entrypoints, which is where Bun embeds them.
+  // The same src/ and web/ under a path of another length, with node_modules
+  // linked, as in a second clone. The cwd alone does not vary the entry points
+  // relative to `import.meta.dir`, where Bun embeds the path.
   const alt = mkdtempSync(join(tmpdir(), "sortie-manager-alt-checkout-"));
   try {
     cpSync(join(root, "codepoint.ts"), join(alt, "codepoint.ts"));
@@ -1955,19 +1570,18 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
     });
     expect(res.status, res.stderr.slice(0, 2000)).toBe(0);
     const altBuilt = JSON.parse(res.stdout.trim().split("\n").pop() ?? "{}") as { html: string; assets: Record<string, string>; fonts: Record<string, string> };
-    // buildPage emits `./chunk-…` refs; the server rewrites them absolute
-    // (pageHtml in src/server.ts). Apply the same rewrite before comparing,
-    // or the alt leg differs from the served document by prefix alone.
+    // buildPage writes `./chunk-…`, and the server makes the references
+    // absolute (pageHtml in src/server.ts). Do the same before comparing.
     const altServed = altBuilt.html
       .replaceAll('href="./chunk-', 'href="/chunk-')
       .replaceAll('src="./chunk-', 'src="/chunk-')
       .replaceAll('href="./fonts/', 'href="/fonts/')
       .replaceAll('href="./b612-', 'href="/b612-');
     const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(altServed)?.[1];
-    // Mirror pageHtml's insertions: entry at high priority; the lanes chunk (the lazy
-    // import whose bytes carry the #map-view panel) and the insights chunk (whose bytes
-    // carry the "Needs attention" card, plus its full static closure — from- and
-    // side-effect imports, transitively) beside it at low priority.
+    // Repeat what pageHtml inserts: the entry at high priority, and beside it at low
+    // priority the lazy chunks of the first screen, each found by a string in its
+    // bytes. The insights chunk ("Needs attention") brings its static imports along,
+    // transitively.
     let hints = "";
     if (entryChunk) {
       const textOf = (name: string): string => {
@@ -1980,8 +1594,8 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
         if (altBuilt.assets[lazy]) lazyTexts.set(lazy, textOf(lazy));
       }
       const preloadLow = (name: string): string => `<link rel="modulepreload" href="/${name}" fetchpriority="low">`;
-      // Mirror src/server.ts: hints are emitted in codepoint order, not
-      // Bun.build chunk-discovery order (see the server comment).
+      // Codepoint order as in src/server.ts, not the order in which Bun.build
+      // finds the chunks.
       const hintNames: string[] = [];
       const hint = (name: string): void => { hintNames.push(name); };
       for (const [lazy, text] of lazyTexts) if (text.includes("#map-view")) hint(lazy);
@@ -2011,17 +1625,15 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       ? altServed.replace(/<script type="module"[^>]*>/, `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${hints}$&`)
       : altServed;
     expect(altNormalized).toBe(pinned.html);
-    // pinned.assets holds only chunks the served HTML references; buildPage
-    // also emits lazily-loaded chunks. Require every referenced chunk present
-    // byte-identical in the alt build, and every alt chunk content-named.
+    // pinned.assets holds only the chunks the document refers to; buildPage
+    // also returns those loaded later.
     for (const name of Object.keys(pinned.assets)) {
       const identity = Buffer.from(defined(defined(pinned.assets[name]).identity).split("|")[1] ?? "", "base64");
       expect(altBuilt.assets[name], `alt-checkout ${name}`).toBe(identity.toString("base64"));
     }
     for (const name of Object.keys(altBuilt.assets)) expect(name, `alt chunk ${name}`).toMatch(/^chunk-[0-9a-f]{8}\.(js|css)$/);
-    // No absolute checkout path may leak into any built byte: decode every
-    // asset and font and scan the bytes (a hash-shape check over the base64
-    // would pass any content). Latin-1 keeps binary fonts byte-aligned.
+    // Decode before the scan: a path never matches in base64. Latin-1 keeps
+    // every byte of a font.
     for (const [name, b64] of Object.entries(altBuilt.assets)) {
       const text = Buffer.from(b64, "base64").toString("latin1");
       expect(text, `alt asset ${name}`).not.toContain(alt);
@@ -2039,18 +1651,13 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
   }
 }, 60_000);
 
-// Pin every passing tsconfig boolean strictness flag (false where stricter) plus
-// useDefineForClassFields to prevent silent regressions like non-strict JS emit or catch
-// variables widening to any. The strict sub-flags are pinned individually too, so
-// dropping `strict` cannot silently reopen them (each verified passing; the tree
-// passes all of them). Pin isolatedDeclarations with declaration and noErrorTruncation
-// to catch implicit export types and truncated errors. Exclude
-// noPropertyAccessFromIndexSignature (463 errors, mostly index-signature env/fixture
-// reads) and checkJs/allowJs (TS5053: allowJs cannot combine with isolatedDeclarations).
-// skipLibCheck is pinned false (the tree passes full lib checking since the
-// duplicate GPU declarations went; AGENTS.md: never loosen it back on).
-// Leave emit-only and non-strict flags unpinned
-// (declarationMap, emitBOM, preserveConstEnums, …).
+// Every strict flag the tree passes is pinned on its own, so that dropping `strict`
+// cannot open its parts, together with useDefineForClassFields, isolatedDeclarations
+// with declaration, and noErrorTruncation. Not pinned:
+// noPropertyAccessFromIndexSignature (463 errors, mostly env and fixture reads through
+// an index signature), checkJs and allowJs (TS5053: allowJs cannot be combined with
+// isolatedDeclarations) and flags that only affect emit (declarationMap, emitBOM,
+// preserveConstEnums). skipLibCheck stays false: the tree passes the full check.
 test("tsconfig holds the strict flags the tree passes", () => {
   const tsconfig = JSON.parse(read("tsconfig.json")) as { compilerOptions?: Record<string, unknown> };
   const opts = tsconfig.compilerOptions ?? {};
@@ -2089,8 +1696,8 @@ test("tsconfig holds the strict flags the tree passes", () => {
   expect(opts.allowUnusedLabels, "compilerOptions.allowUnusedLabels").toBe(false);
   expect(opts.skipLibCheck, "compilerOptions.skipLibCheck").toBe(false);
   expect(opts.noPropertyAccessFromIndexSignature).not.toBe(true);
-  // `scripts/sbom.ts` is a shipped entry point (`make sbom`): typecheck it
-  // under the same strict flags instead of leaving it unchecked.
+  // scripts/ is shipped too (`make sbom`), so it is checked under the same
+  // flags.
   expect((tsconfig as { include?: unknown }).include, "tsconfig include covers scripts").toEqual(["src", "web", "tests", "scripts"]);
 });
 

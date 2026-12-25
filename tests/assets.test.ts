@@ -3,13 +3,10 @@ import { expect, test } from "bun:test";
 import { assetResponse, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "../src/assets.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 
-// Goal: pin content negotiation and revalidation that server.test.ts can only
-// sample (gzip on the document, ETag on a chunk). The bugs that matter here
-// are silent wrong-encoding and stale-forever responses, so every assertion
-// checks the encoding actually chosen and that bytes round-trip.
-// Method: call assetResponse(cache, req, ...) directly with crafted
-// Accept-Encoding / If-None-Match headers; bodies are decompressed and
-// compared byte-for-byte.
+// Content negotiation and revalidation in full; server.test.ts only samples
+// them (gzip on the document, ETag on a chunk). A wrong encoding or a response
+// that is stale for ever makes no error, so each test checks the encoding that
+// was chosen and compares the decompressed body byte for byte.
 
 const enc = new TextEncoder();
 const big = enc.encode("sortie-manager asset payload ".repeat(200)); // > COMPRESS_MIN_BYTES
@@ -17,9 +14,9 @@ const CT = "text/javascript; charset=utf-8";
 const CC = "public, max-age=31536000, immutable";
 let n = 0;
 const cache: AssetCache = new Map();
-// Counter only: a seeded run names the same keys twice, so a failure replay's cache keys match the first run's.
+// A counter, so that a seeded run uses the same cache keys again.
 const key = () => `assets-test-${n++}`;
-// assetResponse(cache, req, bytes, ...) — shared cache so ETag/identity across calls is exercised.
+// One cache for all calls, as in the server.
 const call = (req: Request, bytes: Uint8Array, ct: string, cc: string, level: number, k: string) => assetResponse(cache, req, bytes, ct, cc, level, k);
 
 async function decompress(b: Uint8Array, format: CompressionFormat): Promise<string> {
@@ -31,9 +28,8 @@ const gunzip = (b: Uint8Array) => decompress(b, "gzip");
 const unbrotli = (b: Uint8Array) => decompress(b, "brotli" as CompressionFormat);
 
 test("assetResponse never serves one payload's bytes or ETag for different bytes under the same URL key", async () => {
-  // URL keys outlive their bytes across an upgrade (unhashed URLs, fonts, xterm.css):
-  // a second payload under the same key must not inherit the first payload's cached
-  // compressed variant or answer a revalidation with the first payload's ETag.
+  // A URL without a hash (fonts, xterm.css) outlives its bytes across an upgrade: the
+  // second payload must not get the cached variant or the ETag of the first.
   const k = key();
   const other = enc.encode("a different payload entirely ".repeat(200));
   const first = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), big, CT, CC, 9, k);
@@ -46,8 +42,8 @@ test("assetResponse never serves one payload's bytes or ETag for different bytes
 });
 
 test("assetResponse evicts superseded bytes for one key instead of accumulating variants", async () => {
-  // A long-lived server serving changed bytes under one unhashed URL must not
-  // keep every generation's compressed variants for its life.
+  // A long-lived server must not keep the compressed variants of every
+  // generation of bytes under one URL.
   const local: AssetCache = new Map();
   const k = "assets-evict-test";
   for (let i = 0; i < 5; i++) {
@@ -72,32 +68,32 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   expect(etag).toMatch(/^"[0-9a-f]{16}"$/);
   expect(await gunzip(new Uint8Array(await gz.arrayBuffer()))).toBe(new TextDecoder().decode(big));
 
-  // q=0 excludes gzip; with nothing else offered the identity body is served (no encoding header).
+  // q=0 excludes gzip, and with nothing else offered the identity body is served, without the
+  // header.
   const q0 = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip;q=0" } }), big, CT, CC, 9, k);
   expect(q0.headers.get("content-encoding")).toBeNull();
   expect(new Uint8Array(await q0.arrayBuffer())).toEqual(big);
 
-  // Equal q: zstd outranks gzip by rank (br 3 > zstd 2 > gzip 1 in acceptedEncodings).
-  // Pin the winner: accepting either would let a broken rank table (gzip served to a
-  // zstd-capable client) pass, and the body must still round-trip under that encoding.
+  // Equal q: zstd outranks gzip (br 3 > zstd 2 > gzip 1 in acceptedEncodings).
+  // Accepting either here would let a broken rank table pass.
   const tie = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip, zstd" } }), big, CT, CC, 9, k);
   expect(tie.headers.get("content-encoding")).toBe("zstd");
   const z = new Uint8Array(await tie.arrayBuffer());
   expect(new TextDecoder().decode(Bun.zstdDecompressSync(Buffer.from(z)))).toBe(new TextDecoder().decode(big));
-  // Equal q: br outranks gzip, and a lone br offer is served as br (not skipped to identity).
+  // Equal q: br outranks gzip, and br offered alone is served.
   const brTie = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip, br" } }), big, CT, CC, 9, k);
   expect(brTie.headers.get("content-encoding")).toBe("br");
   expect(await unbrotli(new Uint8Array(await brTie.arrayBuffer()))).toBe(new TextDecoder().decode(big));
   const brOnly = await call(new Request("http://x/", { headers: { "accept-encoding": "br" } }), big, CT, CC, 9, k);
   expect(brOnly.headers.get("content-encoding")).toBe("br");
   expect(await unbrotli(new Uint8Array(await brOnly.arrayBuffer()))).toBe(new TextDecoder().decode(big));
-  // Equal q: br outranks zstd (measured smaller on every built asset, src/assets.ts), and
-  // the body still round-trips under br. A zstd-first rank would serve ~7% more entry bytes.
+  // Equal q: br outranks zstd, because it is smaller on every built asset (measured in
+  // src/assets.ts).
   const brZstdTie = await call(new Request("http://x/", { headers: { "accept-encoding": "zstd, br" } }), big, CT, CC, 9, k);
   expect(brZstdTie.headers.get("content-encoding")).toBe("br");
   expect(await unbrotli(new Uint8Array(await brZstdTie.arrayBuffer()))).toBe(new TextDecoder().decode(big));
-  // RFC 9110 qvalues are 0..1: q=2 against gzip;q=1: clamped to a tie at 1, br rank still wins;
-  // unclamped, q=2 would win by magnitude over every legitimate q=1 offer.
+  // RFC 9110 qvalues are 0 to 1: q=2 is clamped to a tie with gzip;q=1, and the rank decides.
+  // Unclamped it would win over every legitimate offer.
   const clamped = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip;q=1, br;q=2" } }), big, CT, CC, 9, k);
   expect(clamped.headers.get("content-encoding")).toBe("br");
   await clamped.arrayBuffer();
@@ -126,17 +122,11 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   await listMiss.arrayBuffer();
 });
 
-// Unhashed URLs must revalidate on every use: a long max-age would make
-// must-revalidate dormant while fresh, serving stale bytes for up to a year
-// after an upgrade changes the file under the same URL (webperf §4). The
-// canonical font names are the exception: their bytes are pinned to the
-// checked-in woff2 files, so a day in the cache is safe.
-// RFC 9110 §12.5.3: `*` matches any coding not explicitly listed, so a bare
-// `Accept-Encoding: *` must compress instead of serving identity;
-// an explicit `q=0` still refuses its coding under the wildcard, and `*;q=0`
-// with one explicit offer serves only that offer. Assets rank br first (built
-// once, cached); per-request JSON demotes br behind the sync codecs (see
-// `negotiateJson`), so the two arms pin different winners for `*`.
+// RFC 9110 §12.5.3: `*` stands for any coding that is not listed, so a bare
+// `Accept-Encoding: *` must compress. An explicit `q=0` still refuses its
+// coding, and `*;q=0` with one offer serves only that offer. Assets rank br
+// first; per-request JSON ranks it last (see `negotiateJson`), so `*` has two
+// winners.
 test("a wildcard Accept-Encoding offers the unlisted codings; an explicit refusal still wins", async () => {
   const star = await call(new Request("http://x/", { headers: { "accept-encoding": "*" } }), big, CT, CC, 9, key());
   expect(star.headers.get("content-encoding")).toBe("br");
@@ -150,9 +140,9 @@ test("a wildcard Accept-Encoding offers the unlisted codings; an explicit refusa
   const starZero = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip;q=0.5, *;q=0" } }), big, CT, CC, 9, key());
   expect(starZero.headers.get("content-encoding")).toBe("gzip");
   await starZero.arrayBuffer();
-  // A repeated coding keeps its first entry: a proxy merging two Accept-Encoding
-  // headers (`gzip;q=0, gzip`) must not resurrect bytes the client refused, and
-  // a repeated wildcard keeps its first q the same way.
+  // A repeated coding keeps its first entry, and so does a repeated wildcard: a
+  // proxy that merges two headers into `gzip;q=0, gzip` must not bring back what
+  // the client refused.
   const dupRefused = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip;q=0, gzip" } }), big, CT, CC, 9, key());
   expect(dupRefused.headers.get("content-encoding")).toBeNull();
   await dupRefused.arrayBuffer();
@@ -164,6 +154,9 @@ test("a wildcard Accept-Encoding offers the unlisted codings; an explicit refusa
   await dupFirst.arrayBuffer();
 });
 
+// A URL without a hash revalidates on every use: under a long max-age the old bytes would be served
+// for up to a year after an upgrade. The canonical font names are the exception, a day, because
+// their bytes are pinned to the checked-in woff2 files.
 test("unhashed-URL cache policy revalidates every use; hashed chunks stay immutable, fonts refresh behind the page", () => {
   expect(REVALIDATE_CC).toBe("public, max-age=0, must-revalidate");
   expect(IMMUTABLE_CC).toContain("immutable");
@@ -189,20 +182,19 @@ test("negotiateJson compresses polled JSON at/above the floor and leaves small, 
   expect((await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "identity" } }), body)).encoding).toBeNull();
   expect((await negotiateJson(new Request("http://x/api/sessions", { method: "POST", headers: { "accept-encoding": "gzip" } }), body)).encoding).toBeNull();
   expect((await negotiateJson(new Request("http://x/api/sessions"), body)).encoding).toBeNull();
-  // Equal q: per-request JSON prefers the sync zstd over the async brotli
-  // (measured ~500x slower via CompressionStream; see `negotiateJson`), even
-  // though br is 23 B smaller on this body. Cached assets keep br first.
+  // Equal q: per-request JSON prefers the sync zstd to the async brotli, which
+  // is ~500x slower through CompressionStream (see `negotiateJson`), although
+  // br is 23 B smaller here.
   const both = await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "zstd, br" } }), body);
   expect(both.encoding).toBe("zstd");
   expect(new Uint8Array(Bun.zstdDecompressSync(Buffer.from(both.body)))).toEqual(body);
 });
 
-// A brotli writer that rejects must fail the read, not hang it: `Response(cs.readable)`
-// locks the readable, so cancelling it fails (ERR_INVALID_STATE) and the old fallback
-// awaited forever — one asset request wedged per cold variant. The writer abort errors
-// the stream, so negotiation falls through to the next encoding. Real CompressionStream
-// with only its writer's write forced to reject (fake stream shapes cannot model the
-// lock/abort pair).
+// `Response(cs.readable)` locks the readable, so cancelling it fails
+// (ERR_INVALID_STATE), and the earlier fallback waited for ever: one hung request per
+// variant not yet cached. Aborting the writer errors the stream, and negotiation goes
+// on to the next encoding. The CompressionStream is real and only its write rejects,
+// because a fake stream cannot model the lock.
 test("a rejecting brotli write falls back instead of hanging the request", async () => {
   const orig = globalThis.CompressionStream;
   globalThis.CompressionStream = class extends orig {
@@ -225,9 +217,8 @@ test("a rejecting brotli write falls back instead of hanging the request", async
 });
 
 test("every zstd level the server sends round-trips byte-identically", async () => {
-  // The level-9 path (cached assets and the document, src/server.ts) compresses at zstd 19:
-  // whichever level a caller passes, the served bytes must decode to the input exactly.
-  // A level that silently truncated or corrupted would pass a size-only check.
+  // Cached assets and the document are compressed at zstd 19. A level that truncated or
+  // corrupted the body would pass a check of the size alone.
   for (const level of [6, 9]) {
     const res = await assetResponse(new Map(), new Request("http://x/", { headers: { "accept-encoding": "zstd" } }), big, CT, CC, level, key());
     expect(res.status).toBe(200);
@@ -259,17 +250,10 @@ test("assetResponse serves small and font bodies identity (no encoding, no Vary)
   expect(fontHit.status).toBe(304);
 });
 
-// First-load wire budget (webperf §9): the entry route forces HTML + CSS + entry JS
-// before anything can run, so its gzipped size is the number a regression must not
-// silently grow. Measured 2026-12-12 (zstd 19 / gzip, Bun.gzipSync level 9):
-// HTML 5605 B, CSS 6261 B, entry 32242 B (gz) / 30354 B (zstd) with the
-// selected-machine telemetry chunk deferred; fonts 53452 B total on disk, but only
-// the 400 face (21160 B, swap, preloaded) is in the built fonts map — the other
-// faces load through the CSS. Budgets sit ~12% above the measured gz figures
-// (zstd ~13–15% above): enough for dependency churn, tight enough that an
-// accidental eager import of a lazy chunk (xterm ~125 KB gz, GPU ~259 KB gz)
-// fails here instead of shipping. Lazy chunks stay out of this budget by design; the assertions below
-// pin their markup to a lazy chunk instead of counting their bytes.
+// HTML, CSS and entry JS must arrive before anything runs. Measured 2026-12-25 with gzip 9: HTML 4298
+// B, CSS 6344 B, entry 25637 B (zstd 19: 24575 B). The budgets leave room for ordinary growth, but an
+// eager import of a lazy chunk (xterm ~126 KB, GPU ~225 KB) fails here. Lazy chunks are not counted;
+// the loop below checks that their markup stays in one.
 test("first-load bytes stay inside the wire budget", async () => {
   const { buildPage } = await import("../src/page.ts");
   const built = await buildPage();
@@ -297,31 +281,31 @@ test("first-load bytes stay inside the wire budget", async () => {
     expect(entryText).not.toContain(markup);
     expect(lazy.some((chunk) => chunk.includes(markup)), `lazy markup for #${id}`).toBe(true);
   }
-  // Only the preloaded 400 face is in the built fonts map; the 700/mono faces on
-  // disk are font-display:swap and ride the CSS at paint, so none gates text.
+  // Only the preloaded 400 face is in the built font map (21160 B). The bold and
+  // mono faces are font-display:swap and come with the CSS when needed, so no
+  // text waits for them.
   let fontBytes = 0;
   for (const f of built.fonts.values()) fontBytes += f.byteLength;
   expect(fontBytes).toBeLessThan(60_000);
   expect(built.fonts.has("b612-latin-400-normal.woff2")).toBe(true);
   expect(built.html).not.toContain("b612-latin-700-normal.woff2");
   expect(built.html).not.toContain("b612-mono-latin-400-normal.woff2");
-  // The document itself carries the critical-path hints: entry modulepreload is
-  // inserted by src/server.ts at serve time, so pin the source-side facts here.
+  // The server inserts the modulepreload of the entry when it serves the
+  // document; this checks what the build itself puts there.
   expect(built.html).not.toContain("biome-ignore");
-  // The one render-blocking stylesheet names high priority (buildPage stamps it,
-  // src/page.ts): Bun emits the link at default priority, so without the stamp it
-  // can queue behind the low meta preload and lazy modulepreloads on a slow link.
-  // Match the whole tag, not a substring, so a second unprioritised stylesheet or a
-  // dropped stamp fails here instead of shipping default-priority CSS.
+  // Bun emits the stylesheet link at default priority, where on a slow link it can
+  // queue behind the low meta preload and the lazy modulepreloads; buildPage
+  // (src/page.ts) stamps it high. The whole tag is matched, so a second stylesheet
+  // without the stamp fails too.
   expect(built.html).toMatch(/<link rel="stylesheet"[^>]*fetchpriority="high"[^>]*>/);
   expect(built.html).not.toMatch(/<link[^>]*rel="stylesheet"(?![^>]*fetchpriority="high")[^>]*>/);
   expect(built.html).toContain('<link rel="preload" href="./fonts/b612-latin-400-normal.woff2" as="font"');
   expect(built.html).not.toMatch(/<img[\s>]/);
 });
 
-// Chunks are served `immutable` under their name, so one name must never carry two
-// byte strings: a chunk that only imports a changed chunk has to be renamed too, or a
-// browser keeps running the cached importer, which asks for the old dependency (404).
+// Chunks are served `immutable`, so one name must never stand for two byte strings. A
+// chunk that only imports a changed chunk needs a new name too, or a browser keeps
+// the cached importer, which asks for the old dependency (404).
 test("a chunk that keeps its name across a source change keeps its bytes", async () => {
   const { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -356,12 +340,6 @@ test("a chunk that keeps its name across a source change keeps its bytes", async
   }
 });
 
-// The head preloads /api/meta so boot's first fetch can reuse it instead of waiting on a
-// second round trip. Reuse only happens when the fetch matches the preload (URL, mode,
-// credentials, headers): a content-type on a bodyless GET makes every meta fetch a fresh
-// download and the preload pure waste. Pin the shape in the entry source: bodyless GETs
-// send no headers, while body/mutating requests still default to the JSON content type
-// the routes expect.
 test("a failed distro chunk names the missing mark instead of losing it silently", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../web/machine.ts", import.meta.url), "utf8");
@@ -370,6 +348,9 @@ test("a failed distro chunk names the missing mark instead of losing it silently
   expect(src).toContain('if (os.isConnected) os.append(el("span", { className: "unit" }, ", mark unavailable"));');
 });
 
+// The head preloads /api/meta, and the first fetch reuses it only when URL, mode, credentials and
+// headers match: a content-type on a GET without a body would download it twice. Requests with a
+// body still default to the JSON content type that the routes expect.
 test("bodyless api GETs carry no headers, so the meta preload is reused", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
@@ -379,8 +360,8 @@ test("bodyless api GETs carry no headers, so the meta preload is reused", async 
   expect(src).toContain('method === "DELETE"');
   const { buildPage } = await import("../src/page.ts");
   const built = await buildPage();
-  // Meta preloads low: boot's first paint waits only on the fleet poll, entry and CSS,
-  // so a high-priority meta fetch must not compete with them on a slow link.
+  // Meta is preloaded at low priority: the first paint waits for the fleet poll, the
+  // entry and the CSS, and must not compete with it on a slow link.
   expect(built.html).toContain('<link rel="preload" href="/api/meta" as="fetch" crossorigin fetchpriority="low">');
 });
 
@@ -401,11 +382,9 @@ test("the ETag follows the bytes, not the buffer: equal bytes in a fresh buffer 
   expect(await gunzip(new Uint8Array(await reval.arrayBuffer()))).toBe(new TextDecoder().decode(other));
 });
 
-// The fleet list is the first useful paint, so the head preloads /api/sessions beside
-// meta: boot first poll reuses it instead of waiting for the entry chunk to parse before
-// the request starts. Reuse needs the bodyless-GET shape pinned above, and the server
-// answers concurrent asks from one 15 s ls flight, so preload + first poll never run
-// sortie twice. Pin those facts.
+// The fleet list is the first useful paint, so the head preloads /api/sessions too and
+// boot's first poll reuses it. The server answers concurrent requests from one `ls` run
+// (15 s cache), so preload and poll never run sortie twice.
 test("the head preloads the first fleet poll, reusing the bodyless-GET shape", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
@@ -415,10 +394,9 @@ test("the head preloads the first fleet poll, reusing the bodyless-GET shape", a
   expect(built.html).toContain(`<link rel="preload" href="/api/sessions" as="fetch" crossorigin fetchpriority="high">`);
 });
 
-// Regression budget for the eager preloads: the font + both fetch preloads are
-// fetched before the entry parses, so they ride the first-paint path on every
-// load. Pin the head preload hrefs to exactly the three known URLs, so a new
-// preload is judged against the entry/CSS/fleet poll it competes with.
+// Preloads are fetched before the entry is parsed, on every load. A new one
+// competes with the entry, the CSS and the fleet poll, so it has to be added
+// here deliberately.
 test("the head preloads exactly the font and first-poll fetches, no more", async () => {
   const { buildPage } = await import("../src/page.ts");
   const built = await buildPage();
@@ -426,10 +404,9 @@ test("the head preloads exactly the font and first-poll fetches, no more", async
   expect(hrefs).toEqual(["./fonts/b612-latin-400-normal.woff2", "/api/meta", "/api/sessions"]);
 });
 
-// Telemetry samples keep arriving over the stats stream while the tab is hidden, but
-// rebuilding cores/tables/charts per sample unseen is main-thread waste. Defer the
-// visible redraw to the newest pending sample on return; trouble notices still fire
-// per sample while hidden. Pin the deferral wiring in the entry.
+// While the tab is hidden, samples keep arriving and trouble notices still fire, but
+// cores, tables and charts are redrawn once, from the newest sample, when it is
+// shown again.
 test("hidden-tab telemetry defers the redraw, not the samples or notices", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
@@ -438,11 +415,10 @@ test("hidden-tab telemetry defers the redraw, not the samples or notices", async
   expect(src).toContain("if (pendingSample) {");
 });
 
-// The dashboard cards are first paint; the desktops-wall card behind them is
-// semi-optional. Painting must not await the wall chunk: the cards land in
-// replaceChildren first and the wall appends when its load resolves, with a
-// hidden-dashboard guard so a superseded paint cannot orphan the singleton
-// wall card. Pin the wiring in the entry.
+// The dashboard cards are the first paint and must not wait for the chunk of
+// the desktops card. The cards land first and the wall is appended when its
+// chunk has loaded, unless the dashboard is hidden by then: a superseded paint
+// must not take the only wall card with it.
 test("the dashboard paints without awaiting the wall chunk", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
@@ -451,10 +427,9 @@ test("the dashboard paints without awaiting the wall chunk", async () => {
   expect(src).toContain("box.append(wall);");
 });
 
-// A codec that throws (here a missing CompressionStream constructor, so the
-// writer catch in brotliCompress never runs) fell back to identity with no
-// operator trace: every reply degraded silently. Both the asset variant and
-// negotiateJson must log encoding and cause before falling back.
+// Without CompressionStream the constructor throws, which the writer's catch in
+// brotliCompress never sees, and every reply fell back to identity without a
+// trace. Assets and JSON both log encoding and cause first.
 test("a throwing codec logs before the identity fallback, assets and JSON alike", async () => {
   const orig = globalThis.CompressionStream;
   globalThis.CompressionStream = class { constructor() { throw new Error("codec wedged"); } } as never;

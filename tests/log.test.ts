@@ -43,7 +43,7 @@ test("Registry counts unhandled escapes by kind and folds unknown kinds", () => 
   const r = new Registry();
   r.unhandledEscape("unhandledRejection");
   r.unhandledEscape("uncaughtException");
-  r.unhandledEscape("other-kind" as never); // hostile wire spelling folds to `other`
+  r.unhandledEscape("other-kind" as never); // an unknown kind counts as unhandledRejection
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
@@ -81,18 +81,18 @@ test("logLine writes one JSON object with ts, level, msg and fields", () => {
   expect(String(o.ts)).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 });
 
-test("logLine stamps an injected instant verbatim, so a fixed clock replays byte-for-byte", () => {
+test("logLine stamps an injected instant as given", () => {
   const lines: string[] = [];
   const at = Date.parse("2026-12-11T13:40:00Z");
   logLine("warn", "ssh probe failed", { id: "20261211-122115" }, (l) => lines.push(l), () => at);
   logLine("warn", "ssh probe failed", { id: "20261211-122115" }, (l) => lines.push(l), () => at);
   expect(lines[0]).toBe(lines[1]);
   expect((JSON.parse(lines[0] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T13:40:00.000Z");
-  // No clock passed: the production default is still the wall clock.
+  // The default is the wall clock.
   const live: string[] = [];
   logLine("info", "ready", {}, (l) => live.push(l));
   expect(String((JSON.parse(live[0] ?? "{}") as Record<string, unknown>).ts)).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-  // An unnameable instant (past the last `Date`, or non-finite) reads as no instant, not a dropped line.
+  // An instant past the last `Date`, or not finite, is no instant; the line is still written.
   const odd: string[] = [];
   logLine("info", "x", {}, (l) => odd.push(l), () => Infinity);
   logLine("info", "y", {}, (l) => odd.push(l), () => 8640000000000001);
@@ -102,19 +102,19 @@ test("logLine stamps an injected instant verbatim, so a fixed clock replays byte
 });
 
 test("errFields keeps only the redacted message for errors, stringifies the rest", () => {
-  // No stack field: the log rows also feed the /api/logs ring served to the page, and a
-  // stack carries absolute install paths (and any value the Error captured) past the
-  // redactor's credential shapes.
+  // No stack: these rows also go to the page through /api/logs, and a stack has
+  // absolute install paths and any value that the Error captured, which the redactor
+  // does not know.
   const f = errFields(new Error("boom"));
   expect(f.error).toBe("boom");
   expect("stack" in f).toBe(false);
   expect(errFields("plain").error).toBe("plain");
-  // A lone surrogate from parsed JSON text ("\\ud800") takes the sink's clean here too: the
-  // same rows feed the /api/logs ring (Response.json), which never passes the logLine clean.
+  // A lone surrogate from parsed JSON ("\\ud800") is replaced here too: /api/logs
+  // (Response.json) does not go through logLine.
   expect(errFields(new Error("\ud800 boom")).error).toBe("\ufffd boom");
   expect(errFields("\ud800x").error).toBe("\ufffdx");
-  // A non-Error whose String() throws reads as an unnameable error instead of propagating
-  // out of errFields (logUnhandled's catch would drop the escape line whole).
+  // A value whose String() throws would leave errFields, and the catch in logUnhandled
+  // would drop the whole line.
   expect(errFields({ toString() { throw new Error("hostile"); } }).error).toBe("unnameable error");
 });
 
@@ -125,10 +125,9 @@ test("errMessage renders Errors by message and everything else by String()", () 
   expect(errMessage(null)).toBe("null");
   expect(errMessage(undefined)).toBe("undefined");
   expect(errMessage({ toString: () => "custom" })).toBe("custom");
-  // A hostile non-Error (throwing toString/Symbol.toPrimitive) or an Error with a
-  // throwing message getter reads as the unnameable error errFields names, never a
-  // throw: provisioning's worker catch formats its cause through errMessage, and a
-  // throw there leaked the copy's slot and stranded the job running.
+  // A value with a throwing toString or Symbol.toPrimitive, or an Error with a
+  // throwing message getter, must not throw here: in provisioning's worker catch
+  // that leaked the copy's slot and left the job running.
   expect(errMessage({ toString() { throw new Error("hostile"); } })).toBe("unnameable error");
   expect(errMessage({ [Symbol.toPrimitive]() { throw new Error("hostile"); } })).toBe("unnameable error");
   const evil = new Error("x");
@@ -140,9 +139,8 @@ test("errMessage renders Errors by message and everything else by String()", () 
 test("requestId accepts a bounded inbound id and mints otherwise", () => {
   expect(requestId(new Headers({ "x-request-id": "abc-123" }))).toBe("abc-123");
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-  // The default mint is crypto.randomUUID: a bare length>8 check passed for
-  // any string (e.g. "x" padded, a timestamp, the echoed invalid inbound),
-  // letting a broken mint that echoes header bytes through unnoticed.
+  // A length check would pass for any string, also for an invalid inbound id
+  // that the mint echoes.
   expect(requestId(new Headers({ "x-request-id": "has spaces and/slashes" }))).toMatch(uuidRe);
   expect(requestId(new Headers())).toMatch(uuidRe);
 });
@@ -152,10 +150,9 @@ test("requestId mints from the injected source when given one, else crypto", () 
   const mint = () => `rid-${++n}`;
   expect(requestId(new Headers(), mint)).toBe("rid-1");
   expect(requestId(new Headers({ "x-request-id": "has spaces/and slashes" }), mint)).toBe("rid-2");
-  // A valid inbound id wins and does not consume the counter.
+  // A valid inbound id does not use up the counter.
   expect(requestId(new Headers({ "x-request-id": "abc-123" }), mint)).toBe("abc-123");
   expect(requestId(new Headers(), mint)).toBe("rid-3");
-  // Default stays a crypto UUID (log pivot only; never a credential).
   expect(requestId(new Headers())).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 });
 
@@ -170,8 +167,8 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   expect(routeOf("/api/doctor")).toBe("/api/doctor");
   expect(routeOf("/api/launch")).toBe("/api/launch");
   expect(routeOf("/api/profiles")).toBe("/api/profiles");
-  // Every FIXED_ROUTES member is pinned here: a new fixed route fails until it is
-  // named, so it cannot ship outside the deny-side matrix in tests/server.test.ts.
+  // With the lines above, every entry of FIXED_ROUTES. A new one belongs here and
+  // in the deny matrix of tests/server.test.ts.
   expect(routeOf("/api/history")).toBe("/api/history");
   expect(routeOf("/api/logs")).toBe("/api/logs");
   expect(routeOf("/api/nomad")).toBe("/api/nomad");
@@ -181,16 +178,16 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   expect(routeOf("/api/sessions/20261211-122115/artifacts")).toBe("/api/sessions/:id/artifacts");
   expect(routeOf("/api/sessions/20261211-122115/timeline")).toBe("/api/sessions/:id/timeline");
   expect(routeOf("/api/provisioning/3f9a1b2c-1234-4abc-8def-0123456789ab")).toBe("/api/provisioning/:id");
-  // Legacy session ids collapse too; a trailing slash or unknown sub-action is no route.
+  // Ids of the older form collapse too. A trailing slash or an unknown action is no route.
   expect(routeOf("/api/sessions/1211-122115/components")).toBe("/api/sessions/:id/components");
   expect(routeOf("/api/sessions/20261211-122115/")).toBe("other");
   expect(routeOf("/api/sessions/20261211-122115/evil")).toBe("other");
   expect(routeOf("/api/profiles/demo")).toBe("/api/profiles/:name");
-  // Profile names are 1-40 chars (PROFILE_NAME in profiles.ts); a 41-char name is a
-  // validation failure the server still answers on this route, so it labels the same.
+  // Profile names have 1 to 40 characters (PROFILE_NAME in profiles.ts). A name of 41
+  // is answered on this route with a validation error, so it gets the same label.
   expect(routeOf(`/api/profiles/${"a".repeat(41)}`)).toBe("/api/profiles/:name");
-  // Any over-long name labels the same, not only up to a length cap: a 65-char name is
-  // answered by the same validation failure, and "other" would hide it from the series.
+  // A name of any length does: "other" would hide a name of 65 characters from the
+  // series.
   expect(routeOf(`/api/profiles/${"a".repeat(65)}`)).toBe("/api/profiles/:name");
   expect(routeOf(`/api/profiles/${"a".repeat(5000)}`)).toBe("/api/profiles/:name");
   expect(routeOf("/metrics")).toBe("/metrics");
@@ -201,7 +198,6 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   expect(routeOf("/ws/desktop")).toBe("/ws/desktop");
   expect(routeOf("/ws/evil")).toBe("other");
   expect(routeOf("/")).toBe("other");
-  // Malformed or hostile paths never mint a series.
   expect(routeOf("/api/sessions/not-an-id")).toBe("other");
   expect(routeOf("/api/sessions/x;reboot/components")).toBe("other");
   expect(routeOf("/api/profiles/..%2Fx")).toBe("other");
@@ -216,7 +212,7 @@ test("Registry buckets statuses by hundred, folding out-of-range to 0xx", () => 
   expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="2xx"} 1');
   expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="4xx"} 1');
   expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="5xx"} 1');
-  // Out-of-range statuses fold to the unknown bucket instead of minting labels like "1e+306xx" or "-1xx".
+  // Not labels like "1e+306xx" or "-1xx".
   expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="0xx"} 5');
 });
 
@@ -255,7 +251,7 @@ test("Registry renders RED counters, latency histograms and SSH series, gauge al
   expect(text2).toContain('sortie_manager_otlp_spans_total{outcome="deduped"} 1');
   expect(text2).toContain('sortie_manager_telemetry_alerts_total{kind="disk-full"} 1');
   expect(text2).toContain('sortie_manager_telemetry_alerts_total{kind="disconnect"} 1');
-  // No fleet label leaks onto this process's own series.
+  // The fleet's label must not appear on the manager's own series.
   expect(text).not.toContain('machine="');
 });
 
@@ -274,7 +270,6 @@ test("Registry ssh outcomes stay a bounded label set: an unlisted outcome folds 
   expect(text).toContain('sortie_manager_ssh_probes_total{kind="scrape",outcome="error"} 1');
   expect(text).toContain('sortie_manager_ssh_probes_total{kind="other",outcome="error"} 1');
   expect(text).not.toContain("20261211-122115");
-  // Every allowlisted kind keeps its own label; anything else folds to other.
   const kinds = new Registry();
   for (const k of ["journal", "scrape", "probe", "components", "kill", "artifacts", "paseo", "machine-20261211-122115", ""]) {
     kinds.sshEnd("ok", 0.1, k);
@@ -297,8 +292,8 @@ test("Registry histogram sums stay finite for NaN, negative and infinite duratio
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
-  // Invalid durations are no samples: the histogram series is absent, not zeroed.
-  // The request counter still counts the requests.
+  // An invalid duration is no sample, so there is no histogram series; the
+  // request counter still counts.
   expect(text).not.toContain("sortie_manager_http_request_duration_seconds");
   expect(text).not.toContain("sortie_manager_ssh_probe_duration_seconds");
   expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="2xx"} 3');
@@ -323,7 +318,7 @@ test("ssh in-flight splits by kind while running, and the total stays", () => {
   r.renderInto(after);
   const afterText = after.join("\n");
   expect(afterText).not.toContain('sortie_manager_ssh_probes_in_flight_by_kind{kind="journal"} 2');
-  // An end for a kind with nothing running clamps at zero instead of going negative.
+  // An end without a start stays at zero.
   r.sshEnd("ok", 0.1, "journal");
   r.sshEnd("ok", 0.1, "journal");
   const settled: string[] = [];
@@ -342,7 +337,7 @@ test("process uptime is always present", () => {
   expect(Number(m?.[1])).toBeLessThan(60);
 });
 
-test("Registry constructed without a clock takes the server clock on bindClock, and only once", () => {
+test("a Registry without a clock takes the server's on bindClock, once", () => {
   let t = 1_000_000;
   const r = new Registry();
   r.bindClock(() => t);
@@ -354,12 +349,11 @@ test("Registry constructed without a clock takes the server clock on bindClock, 
   expect(uptime()).toBe(0);
   t += 90_000;
   expect(uptime()).toBe(90);
-  // A second bind is a no-op: the first bound clock (the server's) keeps ownership.
   let other = 5_000_000;
   r.bindClock(() => other);
   other += 90_000;
   expect(uptime()).toBe(90);
-  // An explicit constructor clock is already bound and also wins over a later bind.
+  // A clock given to the constructor counts as bound.
   let own = 2_000_000;
   const owned = new Registry(() => own);
   owned.bindClock(() => t);
@@ -372,7 +366,7 @@ test("Registry constructed without a clock takes the server clock on bindClock, 
   expect(ownUptime()).toBe(30);
 });
 
-test("Registry uptime follows an injected clock, and reset re-bases it on that clock", () => {
+test("Registry uptime follows an injected clock, and reset starts it again", () => {
   let t = 1_000;
   const r = new Registry(() => t);
   t += 5_000;
@@ -380,7 +374,7 @@ test("Registry uptime follows an injected clock, and reset re-bases it on that c
   r.renderInto(lines);
   expect(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(lines.join("\n"))?.[1]).toBe("5");
   t += 3_600_000;
-  r.reset(); // re-bases startedAt on the injected clock
+  r.reset(); // sets startedAt from the injected clock
   const later: string[] = [];
   r.renderInto(later);
   expect(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(later.join("\n"))?.[1]).toBe("0");
@@ -394,9 +388,9 @@ test("Registry uptime never goes negative or NaN when the clock steps backwards"
     r.renderInto(lines);
     return /^sortie_manager_process_uptime_seconds (\S+)$/m.exec(lines.join("\n"))?.[1];
   };
-  t = 5_000; // stepped backwards: no negative gauge
+  t = 5_000; // stepped back
   expect(up()).toBe("0");
-  t = Number.NaN; // faulty clock: no NaN series Prometheus would reject
+  t = Number.NaN; // Prometheus rejects NaN
   expect(up()).toBe("0");
 });
 
@@ -411,9 +405,8 @@ test("logLine replaces lone surrogates but keeps valid astral pairs", () => {
 });
 
 test("histogram buckets match the per-bucket scan at every bound and between them", () => {
-  // The binary-search suffix bump (45cd2b2) claims the same counts as scanning every
-  // bound. Pin it against that scan, at each bound's exact value and just either side:
-  // an off-by-one search (`<` for `<=`) only shows at exact bounds.
+  // The bucket is found by binary search and must match a scan of every bound, at each
+  // bound and just beside it: `<` for `<=` differs only at an exact bound.
   const BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
   const samples = [0, ...BUCKETS.flatMap((b) => [b * 0.999999, b, b * 1.000001]), 31, 1e6];
   const ref = BUCKETS.map((bound) => samples.filter((s) => s <= bound).length);
@@ -434,17 +427,16 @@ test("histogram buckets match the per-bucket scan at every bound and between the
   expect(text).toContain(`sortie_manager_ssh_probe_duration_seconds_sum{kind="journal"} ${Number(samples.reduce((a, b) => a + b, 0).toFixed(6))}`);
 });
 
-test("a refused probe counts once under its kind and never touches in-flight", () => {
+test("a refused probe counts once under its kind and leaves in-flight alone", () => {
   const r = new Registry();
   r.sshStart("journal");
-  // The queue-full refusal in sshProbe: no start, so no in-flight decrement, and
-  // the outcome lands under the probe's kind, not a minted "other" series.
+  // sshProbe refuses when its queue is full. Nothing started, so in-flight does
+  // not go down.
   r.sshRefused("journal");
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
-  // A refusal is no duration sample: 0 s would read as an instant probe in the
-  // fastest bucket, so a queue-full storm would mask itself in the histogram.
+  // As 0 s, refusals would fill the fastest bucket and hide a full queue.
   expect(text).not.toContain("sortie_manager_ssh_probe_duration_seconds");
   expect(text).toContain(`sortie_manager_ssh_probes_total{kind="journal",outcome="error"} 1`);
   expect(text).not.toContain(`kind="other"`);
@@ -454,8 +446,7 @@ test("a refused probe counts once under its kind and never touches in-flight", (
 
 test("runInRequest binds rid and registry for one async handling, and nothing outside it", async () => {
   const reg = new Registry();
-  // A process default from an earlier file's live server (shared process) must not
-  // masquerade as this lane's context: clear it for the assertions below.
+  // An earlier file's server in this process may have left a process default.
   clearProcessContext();
   expect(currentRequestId()).toBeNull();
   expect(currentRegistry()).toBeNull();
@@ -465,7 +456,7 @@ test("runInRequest binds rid and registry for one async handling, and nothing ou
   });
   expect(seen).toEqual({ rid: "rid-1", same: true });
   expect(currentRequestId()).toBeNull();
-  // Concurrent requests keep their own ids: no cross-request bleed through the shared store.
+  // Concurrent requests keep their own ids.
   const both = await Promise.all([
     runInRequest("slow", reg, async () => { await new Promise((r) => setTimeout(r, 15)); return currentRequestId(); }),
     runInRequest("fast", reg, async () => currentRequestId()),
@@ -488,9 +479,8 @@ test("enterRequest binds rid and registry for the handler's async lane", async (
     return { rid: currentRequestId(), same: currentRegistry() === reg };
   })();
   expect(seen).toEqual({ rid: "rid-fetch", same: true });
-  // enterWith has no scoped exit: the binding lingers for this async lane (which is
-  // the fetch handler's design). Re-enter with an empty store so later tests in
-  // this file start clean.
+  // enterWith has no end: the store stays for this async lane, as the fetch handler
+  // wants it. An empty store lets the later tests start clean.
   enterRequest("", null);
   expect(currentRequestId()).toBe("");
   expect(currentRegistry()).toBeNull();
@@ -500,7 +490,7 @@ test("enterRequest binds rid and registry for the handler's async lane", async (
   });
 });
 
-test("enterRequest's captureLog feeds logLine to the log ring, and runInRequest carries none", async () => {
+test("enterRequest's captureLog feeds the log ring, and runInRequest has none", async () => {
   const reg = new Registry();
   const captured: Array<Record<string, unknown>> = [];
   const sink: string[] = [];
@@ -513,14 +503,15 @@ test("enterRequest's captureLog feeds logLine to the log ring, and runInRequest 
     await new Promise((r) => setTimeout(r, 1));
     logLine("info", "still bound", {}, (l) => sink.push(l));
   })();
-  // The /api/logs pivot: the same entry reaches both stderr and the ring. Dropping
-  // the captureLog bind (or the currentLogCapture call in logLine) silently breaks it.
+  // The entry reaches stderr and the ring behind /api/logs. Without the captureLog
+  // binding, or the currentLogCapture call in logLine, the ring stays empty and
+  // nothing says so.
   expect(captured).toHaveLength(2);
   expect(captured[0]).toMatchObject({ level: "warn", msg: "probe failed", rid: "rid-ring-1" });
   expect(captured[1]).toMatchObject({ level: "info", msg: "still bound" });
   expect(sink).toHaveLength(2);
   expect(JSON.parse(defined(sink[0])).msg).toBe("probe failed");
-  // runInRequest binds no capture: nested request work never double-appends to the ring.
+  // Nested request work must not write a line to the ring twice.
   await runInRequest("rid-ring-2", reg, async () => {
     expect(currentLogCapture()).toBeUndefined();
     logLine("info", "uncaptured", {}, () => {});
@@ -530,10 +521,10 @@ test("enterRequest's captureLog feeds logLine to the log ring, and runInRequest 
 });
 
 test("currentLogClock is the bound request clock only inside a request that bound one", async () => {
-  // logLine stamps through currentLogClock when no explicit now is passed
-  // (src/log.ts): a replayed request must stamp its injected instant on every
-  // deep call, and a request that bound no clock must fall back to wall time,
-  // never to another request's clock (or the previous test's lingering store).
+  // Without an explicit now, logLine takes the time from currentLogClock
+  // (src/log.ts). A replayed request must have its injected instant on every
+  // line, and a request without a clock the wall time, never the clock of
+  // another request.
   const at = Date.parse("2026-12-11T13:40:00Z");
   const clock = () => at;
   const reg = new Registry();
@@ -545,12 +536,12 @@ test("currentLogClock is the bound request clock only inside a request that boun
     const lines: string[] = [];
     logLine("info", "deep call", {}, (l) => lines.push(l), undefined);
     expect((JSON.parse(lines[0] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T13:40:00.000Z");
-    // An explicit now still wins over the bound clock.
+    // An explicit now wins.
     const other = Date.parse("2026-12-11T14:00:00Z");
     logLine("info", "explicit", {}, (l) => lines.push(l), () => other);
     expect((JSON.parse(lines[1] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T14:00:00.000Z");
   }, clock);
-  // enterRequest's clock (the fetch-handler lane) binds the same way.
+  // enterRequest binds the clock the same way.
   await (async () => {
     enterRequest("clock-3", null, undefined, clock);
     expect(currentLogClock()).toBe(clock);
@@ -573,11 +564,11 @@ test("Registry counts local sortie calls by command and outcome, labels stay bou
   r.sortieEnd("rm", "remote", 0.2);
   r.sortieEnd("run", "spawn", 0.001);
   r.sortieEnd("ls", "timeout", 60);
-  // A machine id or a hostile outcome in command position folds, never mints a series.
+  // A machine id or an unknown outcome in place of the command folds to `other`.
   r.sortieEnd("machine-20261211-122115", "ok", 0.1);
   r.sortieEnd("ls", "machine-20261211-122115", 0.1);
   r.sortieEnd("ls", `exit_${"9".repeat(40)}`, 0.1);
-  // A no-sample outcome still moves the counter, not the histogram.
+  // Without a duration the counter moves and the histogram does not.
   r.sortieEnd("prune", "error", NaN);
   r.sortieEnd("info", "ok", 0.01);
   r.sortieEnd("history", "cancelled", 0.01);
@@ -607,14 +598,14 @@ test("Registry streams gauge tracks live claims and refusals by bounded kind", (
   const r = new Registry();
   const lines: string[] = [];
   r.renderInto(lines);
-  // Always present, like the ssh gauges: a dead process must read as a missing series.
+  // Always present, like the ssh gauges: a missing series means a dead process.
   expect(lines.join("\n")).toContain("sortie_manager_streams_live 0");
   r.streamStart();
   r.streamStart();
   r.streamEnd("terminal");
   r.streamRefused("terminal");
   r.streamRefused("stats");
-  r.streamRefused("machine-20261211-122115" as never); // hostile wire spelling folds to `other`
+  r.streamRefused("machine-20261211-122115" as never); // an unknown kind folds to `other`
   const after: string[] = [];
   r.renderInto(after);
   const text = after.join("\n");
@@ -623,7 +614,7 @@ test("Registry streams gauge tracks live claims and refusals by bounded kind", (
   expect(text).toContain("sortie_manager_streams_refused_total{kind=\"stats\"} 1");
   expect(text).toContain("sortie_manager_streams_refused_total{kind=\"other\"} 1");
   expect(text).not.toContain("20261211-122115");
-  // Ends clamp at zero; reset drops every new series too.
+  // Ends stop at zero, and reset drops the series.
   r.streamEnd("terminal");
   r.streamEnd("terminal");
   r.reset();
@@ -654,8 +645,8 @@ test("Registry counts sortie calls, streams and page failures under bounded labe
   r.streamRefused("desktop");
   r.streamStart();
   r.streamEnd("terminal", "ok");
-  // A spawn failure never started a stream, so it counts without ending a live gauge:
-  // pairing it with a start would silently spend that start's decrement.
+  // A spawn that failed never started a stream. An end for it would take one from a
+  // stream that is live.
   r.streamEnd("telemetry", "spawn");
   r.pageFailure("page_build");
   r.pageFailure("caller-minted-label");
@@ -673,7 +664,7 @@ test("Registry counts sortie calls, streams and page failures under bounded labe
   expect(text).toContain('sortie_manager_page_failures_total{label="other"} 1');
   expect(text).not.toContain("20261211-122115");
   expect(text).not.toContain("caller-minted-label");
-  // A refused stream never started, so the live gauge returns to zero once the terminal ends.
+  // The refused stream never started, so the gauge is at zero when the terminal ends.
   expect(text).toContain("sortie_manager_streams_live 0");
   r.reset();
   const after: string[] = [];
@@ -692,13 +683,11 @@ test("the streams_live gauge is always present, like uptime", () => {
   expect(lines.join("\n")).toContain("sortie_manager_streams_live 0");
 });
 
-test("a throwing log sink never masks the operation it reports", () => {
+test("a log sink that throws does not break the operation it reports", () => {
   expect(() => logLine("error", "probe failed", { id: "x" }, () => { throw new Error("sink boom"); })).not.toThrow();
 });
 
-test("a throwing ring capture never drops the stderr line", () => {
-  // The capture and the stderr sink are independent sinks: a full/broken ring
-  // append must not swallow the operator line the handler just reported.
+test("a ring capture that throws does not cost the stderr line", () => {
   const lines: string[] = [];
   bindProcessContext(null, () => { throw new Error("ring boom"); });
   try {
@@ -711,8 +700,8 @@ test("a throwing ring capture never drops the stderr line", () => {
 });
 
 test("logLine and errFields redact credential-shaped remote text in fields", () => {
-  // Remote stderr tails reach log fields verbatim from probe and collector failures;
-  // a credential-shaped value there must not persist into the stderr log.
+  // The stderr of probes and collectors goes into log fields as it came, and must
+  // not leave a credential in the log.
   const secret = "hunter2-secret";
   const lines: string[] = [];
   logLine("warn", "ssh probe failed", { stderr: `ssh: --token ${secret} failed https://user:${secret}@host/` }, (l) => lines.push(l));
@@ -724,18 +713,18 @@ test("logLine and errFields redact credential-shaped remote text in fields", () 
   expect(errFields(`Bearer ${secret}`).error).not.toContain(secret);
 });
 
-test("a null-ts log row (unnameable instant) still reaches the ring instead of being dropped whole", () => {
+test("a null-ts log row (unnameable instant) still reaches the ring", () => {
   const ring = new LogSearch();
   ring.append({ ts: null, level: "warn", msg: "odd-clock failure" });
   const q = defined(logQuery(new URLSearchParams("q=odd-clock")));
   expect(ring.search(q).items).toMatchObject([{ ts: null, msg: "odd-clock failure" }]);
 });
 
-test("background work with no request context counts and rings through the process default; an ALS store suppresses it", () => {
-  // Collector timers, stream callbacks and the global escape handlers run with no ALS
-  // store (`fetch` is the only bind in production). Before the process default they
-  // counted on no registry and reached no ring: `sortie_manager_unhandled_total` and
-  // every background failure line existed only on stderr, unpivoted.
+test("background work without a request counts and logs through the process default, and a request's own store wins", () => {
+  // Collector timers, stream callbacks and the global error handlers run outside
+  // every request. Without the process default they counted in no registry and
+  // reached no ring: `sortie_manager_unhandled_total` stayed at zero, and the lines
+  // were only on stderr.
   const reg = new Registry();
   const ring = new LogSearch();
   const { lines: seen, restore: restoreStderr } = captureStderr();
@@ -744,12 +733,12 @@ test("background work with no request context counts and rings through the proce
     try {
       logUnhandled("unhandledRejection", new Error("background boom"));
       logLine("warn", "telemetry stream ended", { id: "m1", kind: "telemetry" }, () => {});
-      // Inside a request the ALS store wins (here: no ring, explicit null registry).
+      // Inside a request its store wins (here no ring and a null registry).
       runInRequest("rid-bg-1", null, () => logLine("info", "request-only line", {}, () => {}));
     } finally {
       clearProcessContext(reg, ring.append);
     }
-    // After the clear (server stop), background work counts nowhere again.
+    // After the server stopped, background work counts nowhere.
     logUnhandled("unhandledRejection", new Error("after stop"));
   } finally { restoreStderr(); }
   const lines: string[] = [];
@@ -762,7 +751,7 @@ test("background work with no request context counts and rings through the proce
   expect(seen.length).toBeGreaterThanOrEqual(2);
 });
 
-test("logUnhandled stamps the injected instant, so an escape line replays byte-for-byte", () => {
+test("logUnhandled stamps the injected instant", () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const at = Date.parse("2026-12-11T13:40:00Z");
@@ -775,7 +764,7 @@ test("logUnhandled stamps the injected instant, so an escape line replays byte-f
   expect((JSON.parse(seen[0] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T13:40:00.000Z");
 });
 
-test("a bare logLine inside a request stamps the bound clock, so deep failures replay byte-for-byte", () => {
+test("logLine inside a request stamps the bound clock", () => {
   const at = Date.parse("2026-12-11T13:40:00Z");
   const lines: string[] = [];
   runInRequest("rid-clock-1", null, () => {
@@ -813,7 +802,7 @@ test("debug is a first-class log level for low-value samples", () => {
   expect(o.rid).toBe("r1");
 });
 
-test("a bare logLine inside a request carries the bound rid; outside or explicitly suppressed it does not", () => {
+test("logLine inside a request carries its rid, and does not outside one or when suppressed", () => {
   const lines: string[] = [];
   runInRequest("rid-auto-1", null, () => {
     logLine("warn", "no rid spread", { id: "x" }, (l) => lines.push(l));

@@ -15,12 +15,10 @@ const session = "20261212-123456";
 const job = { ID: "example" };
 const cfg = { port: 4646, token: "local-test-credential", jobs: [job] };
 const task = "worker";
-// `readNomad` validation refusals are message-less by design (src/nomad.ts:
-// "no catalog content rides the error"), but fs/decoder failures under them
-// (ENOENT/ELOOP on a credential path, fatal UTF-8) name only the path/codec,
-// never catalog bytes. A bare toThrow() would pass for a refusal naming the
-// token itself; pin refusal + no token-shaped content in the message while
-// accepting those two legitimate shapes (blank, or path/codec only).
+// readNomad refuses without a message, so that nothing from the catalog leaks.
+// Failures of the filesystem or the decoder (ENOENT or ELOOP on a credential
+// path, invalid UTF-8) name the path or the codec only. A bare toThrow() would
+// also pass for a message with the token in it.
 const blankThrow = (fn: () => unknown): void => {
   let e: unknown;
   try { fn(); } catch (err) { e = err; }
@@ -36,35 +34,33 @@ test("a BOM-led catalog parses, an unknown key or a world-readable inline token 
   const dir = mkdtempSync(join(tmpdir(), "manager-nomad-bom-"));
   const catalog = join(dir, "nomad.json");
   try {
-    // The fixture carries an inline token, so (like every token-bearing sibling file:
-    // tokenFile, the CLI key, the history DB) the catalog must be 0600 to load; the
-    // 0644 form below proves a hand-edited `jobs.json` left world-readable no longer
-    // rides an ACL token into every local user's reach behind a working panel.
+    // The catalog holds an inline token, so it must be 0600 like the token file, the
+    // CLI key and the history database. At 0644 every local user could read the
+    // token.
     writeFileSync(catalog, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(cfg))]), { mode: 0o600 });
     expect(readNomad(catalog)).toMatchObject(cfg);
     chmodSync(catalog, 0o644);
     blankThrow(() => readNomad(catalog));
     chmodSync(catalog, 0o600);
-    // A misspelled top-level key (`tlsdir`/`managd`/`por`) is a typo, not an extension:
-    // it used to load as absent — plaintext HTTP where the operator configured TLS,
-    // external mode where they configured managed — with no startup word.
+    // A misspelled key loaded as absent: plain HTTP where TLS was configured, external
+    // mode where managed was, and no word at startup.
     for (const typo of [{ tlsdir: "/abs/tls" }, { managd: true }, { por: 9999 }]) {
       writeFileSync(catalog, JSON.stringify({ ...cfg, ...typo }), { mode: 0o600 });
       blankThrow(() => readNomad(catalog));
     }
-    // The typo rejections above are the key check, not the file: the same path,
-    // path bytes and 0600 mode parse again once the catalog is well-formed.
+    // The same path loads once the catalog is well-formed, so the key was
+    // refused and not the file.
     writeFileSync(catalog, JSON.stringify(cfg), { mode: 0o600 });
     expect(readNomad(catalog)).toMatchObject(cfg);
     writeFileSync(catalog, Buffer.from([0x7b, 0xff, 0x7d]));
     blankThrow(() => readNomad(catalog));
-    // And the invalid-UTF-8 rejection is the bytes, not a poisoned path.
+    // The bytes were refused, not the path.
     writeFileSync(catalog, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(cfg))]), { mode: 0o600 });
     expect(readNomad(catalog)).toMatchObject(cfg);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a symlinked catalog refuses, like every credential file it names", () => {
+test("a symlinked catalog is refused, like every credential file it names", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-nomad-symlink-"));
   const real = join(dir, "real.json");
   const link = join(dir, "nomad.json");
@@ -72,7 +68,7 @@ test("a symlinked catalog refuses, like every credential file it names", () => {
     writeFileSync(real, JSON.stringify(cfg), { mode: 0o600 });
     symlinkSync(real, link);
     blankThrow(() => readNomad(link));
-    // The real file under its own path still loads (refusal is the link, not the bytes).
+    // The file loads under its own path.
     expect(readNomad(real)).toMatchObject(cfg);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -81,8 +77,8 @@ test("a lone surrogate anywhere in the catalog (value, key, or nested) is refuse
   const dir = mkdtempSync(join(tmpdir(), "manager-nomad-surrogate-"));
   const catalog = join(dir, "nomad.json");
   try {
-    // A lone surrogate parses as a JS string but no UTF-8 encoder accepts it as-is: the run body
-    // would reach Nomad carrying U+FFFD where the operator wrote a character.
+    // JSON can hold a lone surrogate, but it cannot be encoded as UTF-8: Nomad would get U+FFFD
+    // where the operator wrote something else.
     for (const bad of [
       { port: 4646, jobs: [{ ID: "job1", Name: "\uD800bad" }] },
       { port: 4646, jobs: [{ ID: "job1", "bad\uD800key": "x" }] },
@@ -91,7 +87,6 @@ test("a lone surrogate anywhere in the catalog (value, key, or nested) is refuse
       writeFileSync(catalog, JSON.stringify(bad), { mode: 0o600 });
       blankThrow(() => readNomad(catalog));
     }
-    // The same path parses again once well-formed, astral pair included.
     writeFileSync(catalog, JSON.stringify({ port: 4646, jobs: [{ ID: "job1", Name: "caf\u00E9 \u{1F600}" }] }), { mode: 0o600 });
     expect(readNomad(catalog).jobs[0]).toMatchObject({ ID: "job1", Name: "caf\u00E9 \u{1F600}" });
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -123,9 +118,9 @@ describe("Nomad job inspection", () => {
     } finally { get.mockRestore(); }
   });
 
-  test("non-finite CreateIndex sorts oldest, not newest", async () => {
-    // 1e999 in JSON text parses to Infinity: the old subtraction comparator ranked it
-    // newest (and two Infinities compared NaN), so a malformed reply put stale rows first.
+  test("a CreateIndex that is not finite sorts oldest", async () => {
+    // 1e999 parses to Infinity. Compared by subtraction it was newest, and two of them
+    // gave NaN, so a malformed reply put old rows first.
     const bad = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
     const mid = "cccccccc-dddd-eeee-ffff-000000000000";
     const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
@@ -144,7 +139,7 @@ describe("Nomad job inspection", () => {
     } finally { get.mockRestore(); }
   });
 
-  test("status lists tasks and placement failures in name order, not JSON key order", async () => {
+  test("status lists tasks and placement failures in name order", async () => {
     async function run(taskStates: Record<string, unknown>, failed: unknown) {
       const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
         const path = new URL(String(input)).pathname;
@@ -174,7 +169,7 @@ describe("Nomad job inspection", () => {
 
   test("scopes logs to the job and task and shows the redacted end of a long one", async () => {
     let cancelled = false;
-    // Longer than what is read even though only its end was asked for: it grew meanwhile.
+    // The log is longer than its reported end: it grew meanwhile.
     let body = `${"line of output\n".repeat(3000)}TOKEN=hidden\n${cfg.token}\nfinished\n${"unfinished".repeat(3000)}`;
     const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
       const url = new URL(String(input));
@@ -208,7 +203,7 @@ describe("Nomad job inspection", () => {
       expect(line).toMatchObject({ truncated: true });
       expect(line.text).toMatch(/^(tick )+$/);
       expect(line.text.length).toBeGreaterThan(16_000);
-      // The oversized reply's unread tail is cancelled, not left to pin its socket.
+      // The unread rest of the reply is cancelled, or it would pin its socket.
       expect(cancelled).toBe(true);
       expect(get).toHaveBeenCalledTimes(5);
     } finally { get.mockRestore(); }
@@ -219,22 +214,22 @@ describe("Nomad job inspection", () => {
     const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) =>
       new URL(String(input)).pathname.endsWith("/allocations") ? Response.json(list) : new Response(body), { preconnect: fetch.preconnect }));
     const read = async (text: string) => {
-      body = text.slice(-32_768); // what Nomad answers for this offset
+      body = text.slice(-32_768); // Nomad's answer for this offset
       return await nomad(cfg, job, { allocation, task, stream: "stdout" }) as { text: string; truncated: boolean };
     };
     try {
-      // Its BEGIN line is not in what was read, so nothing marks these lines as a key. Most of the rest is masked, which draws them near.
+      // Its BEGIN line was not read, so nothing marks these lines as a key. Most of the rest is masked.
       const key = `${"c2VjcmV0a2V5bWF0ZXJpYWw=\n".repeat(150)}-----END PRIVATE KEY-----\n`;
       const masked = await read(`-----BEGIN PRIVATE KEY-----\n${key}${`PASSWORD=${"x".repeat(80)}\n`.repeat(325)}`);
       expect(masked.truncated).toBe(true);
       expect(masked.text).not.toContain("c2VjcmV0");
       expect(masked.text).toMatch(/^(PASSWORD=\[redacted\]\n)+$/);
-      // Text of several bytes per character is cut between two lines as well.
+      // Text with several bytes per character is cut between two lines too.
       const wide = await read("größer\n".repeat(6000));
       expect(wide.text).toMatch(/^(größer\n)+$/);
       expect(Buffer.byteLength(wide.text)).toBeLessThanOrEqual(16_384);
       expect(await read("short\n")).toEqual({ text: "short\n", truncated: false });
-      // One very long line at the end, closed by a newline: its end is shown, not nothing.
+      // One very long line at the end, closed by a newline: its end is shown.
       const json = await read(`${"line\n".repeat(9000)}{"rows":[${"1, ".repeat(7000)}2]}\n`);
       expect(json.truncated).toBe(true);
       expect(json.text).toMatch(/^(1, )+2\]\}\n$/);
@@ -252,18 +247,18 @@ describe("Nomad job inspection", () => {
     };
     try {
       expect(await read("one\n\x1b]0;title\ntwo\n\x1b[31mthree\x1b[0m\n")).toEqual({ text: "one\n\ntwo\nthree\n", truncated: false });
-      // A closing quote and a Cyrillic letter encoded twice hold U+009D and U+0090, the 8-bit openers of a title and a device string.
+      // A closing quote and a Cyrillic letter, encoded twice, contain U+009D and U+0090, which open a title and a
+      // device string.
       expect(await read("\u00e2\u0080\u009dsaid\ntwo \u00d0\u0090b\nthree\n")).toEqual({ text: "\u00e2said\ntwo \u00d0b\nthree\n", truncated: false });
-      // Escape sequences still go before redaction.
+      // Escape sequences are removed before the redaction.
       expect(await read("password\x1b[0m=hunter2 \x1b]0;t\x07end\nlocal-\x1b[1mtest-credential\n")).toEqual({ text: "password=[redacted] end\n[redacted]\n", truncated: false });
     } finally { get.mockRestore(); }
   });
 });
 
 function tlsFixture(dir: string) {
-  // openssl is a gate prerequisite (`check-tools` in the Makefile), not an optional
-  // extra: name it here too so a bare `bun test` (test-one, no make gate) fails
-  // naming the tool instead of a bare "Could not generate local Nomad TLS fixture".
+  // `make check` tests for openssl. A bare `bun test` does not, so the missing tool
+  // is named here too.
   if (!Bun.which("openssl")) throw new Error("test prerequisite missing from PATH: openssl (install openssl; see README)");
   const openssl = (args: string[]) => {
     const result = Bun.spawnSync(["openssl", ...args], { cwd: dir, timeout: 60_000, ...GROUP_SPAWN });
@@ -284,11 +279,10 @@ function tlsFixture(dir: string) {
   }
 }
 
-test("an inline token no header can carry is refused at load, not at the first fetch", () => {
-  // A lone surrogate (JSON "\ud800") and control characters passed the old non-empty
-  // check, then every Nomad fetch threw TypeError from the Headers constructor with
-  // the catalog already accepted. A torn token file (invalid UTF-8) fails on its
-  // bytes, not through U+FFFD replacements.
+test("an inline token that no header can carry is refused at load", () => {
+  // With a lone surrogate or a control character in it, the catalog loaded and every
+  // fetch then threw a TypeError from the Headers constructor. A token file with
+  // invalid UTF-8 fails on its bytes; they are not replaced by U+FFFD.
   for (const token of ["\ud800token", "abc\ndef", "abc\u007fdef"]) {
     const dir = mkdtempSync(join(tmpdir(), "sm-nomad-"));
     const catalog = join(dir, "nomad.json");
@@ -345,9 +339,8 @@ test("secure managed catalog requires private local credentials and verifies mut
       writeCatalog(invalid);
       blankThrow(() => readNomad(catalog));
     }
-    // Each refusal above names its own field: restoring the documented shape
-    // parses again on the same path, so a blanket refusal (every managed
-    // catalog failing) cannot pass the throws above.
+    // The restored catalog loads on the same path, so each refusal above was
+    // about its own field.
     writeCatalog();
     expect(readNomad(catalog)).toMatchObject({ port: 4646, managed: true, jobs: [job], token });
     const linked = join(dir, "linked-token");
@@ -397,16 +390,16 @@ test("secure managed catalog requires private local credentials and verifies mut
   }
 }, 60_000);
 
-test("Nomad reads mint a fresh timeout signal per fetch instead of sharing one deadline", async () => {
+test("every Nomad read has its own timeout", async () => {
   const signals: AbortSignal[] = [];
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_input: URL | RequestInfo, init?: RequestInit) => {
     signals.push(defined(init?.signal));
     return Response.json([]);
   }, { preconnect: fetch.preconnect }));
   try {
-    // Status runs a primary list read plus optional node/evaluation/stats reads;
-    // a single shared per-call deadline would abort reads started after 8 s
-    // from the first fetch even when each read is fast on its own.
+    // A status reads the list, then nodes, evaluations and stats. With one
+    // shared deadline, a read that started 8 s after the first was aborted
+    // however fast it was.
     await nomad(cfg, job, "status", new Set([session])).catch(() => {});
     expect(signals.length).toBeGreaterThan(1);
     expect(new Set(signals).size).toBe(signals.length);
@@ -415,17 +408,15 @@ test("Nomad reads mint a fresh timeout signal per fetch instead of sharing one d
   }
 });
 
-// Flush microtasks until `cond` holds (bounded), instead of a fixed sleep:
-// a 20-50ms sleep only proves the microtask queue drained on the machine
-// that wrote it, and flakes when CI starves the loop past the deadline.
+// Runs microtasks until `cond` holds, with a limit. A fixed sleep of 20 to 50
+// ms failed on a busy CI runner.
 const until = async (cond: () => boolean): Promise<void> => {
   for (let i = 0; i < 200 && !cond(); i++) await Bun.sleep(1);
 };
 
-test("a stalled Nomad read times out off the injected timers, so one seed replays it", async () => {
-  // Simulated queue: advancing it fires the per-read deadline without real
-  // time passing. A bare real-clock timeout signal could never fire off a
-  // simulated advance (the leak this pins).
+test("a stalled Nomad read times out on the injected timers", async () => {
+  // The test moves the timers forward. A timeout on the real clock would never
+  // fire here.
   const fake = fakeTimers();
   const { advance } = fake;
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_input: URL | RequestInfo, init?: RequestInit) => {
@@ -447,17 +438,16 @@ test("a stalled Nomad read times out off the injected timers, so one seed replay
   }
 });
 
-test("a Nomad body that stalls after headers times out on the idle deadline instead of pinning its socket", async () => {
-  // Headers arrive, then no byte ever does: a deadline cleared at headers
-  // leaves this read (and its socket) parked forever, one per poll. The
-  // injected queue advances the idle deadline; the abort must reject the read.
+test("a Nomad body that stalls after the headers times out", async () => {
+  // With a deadline that ends at the headers, such a read and its socket stayed
+  // open for ever, one per poll.
   const fake = fakeTimers();
   const { advance } = fake;
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_input: URL | RequestInfo, init?: RequestInit) => {
     const signal = defined(init?.signal);
-    // A body that never yields: pull never enqueues, so only the abort ends it.
-    // A real fetch errors the body stream on abort; mirror that with `error()`
-    // (a bare cancel would leave the pending reader read unresolved in Bun).
+    // The body never yields. A real fetch errors the body on abort, so the fake
+    // calls `error()`: after a bare cancel, Bun leaves the pending read
+    // unresolved.
     let failBody: (e: unknown) => void = () => {};
     const body = new ReadableStream<Uint8Array>({
       pull() { /* stall: headers sent, no chunk ever arrives */ },
@@ -469,8 +459,8 @@ test("a Nomad body that stalls after headers times out on the idle deadline inst
   try {
     let settled = false;
     const pending = nomad(cfg, job, "status", new Set(), undefined, fake).then((r) => { settled = true; return r; }, (e) => { settled = true; throw e; });
-    // Wait until the fetch resolved headers and parked on the first read:
-    // the idle deadline is armed only after headers land.
+    // The idle deadline is armed when the headers have arrived, so wait until
+    // the first read is pending.
     await until(() => fake.timers.some((t) => !t.cleared));
     advance(7999);
     await until(() => settled);
@@ -484,8 +474,8 @@ test("a Nomad body that stalls after headers times out on the idle deadline inst
 });
 
 test("a worker that stopped answering costs a status one read deadline, however many allocations it runs", async () => {
-  // A machine that ended or froze keeps its allocations "running" until Nomad misses its
-  // heartbeat, and until then the stats read of each hangs.
+  // The allocations of a machine that ended or froze stay "running" until Nomad misses
+  // its heartbeat, and until then every stats read hangs.
   const fake = fakeTimers();
   const list = Array.from({ length: 32 }, (_, i) => ({ ID: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, ClientStatus: "running" }));
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo, init?: RequestInit) => {
@@ -508,7 +498,7 @@ test("a worker that stopped answering costs a status one read deadline, however 
   }
 });
 
-test("Nomad optional status reads log their failure instead of vanishing silently", async () => {
+test("a failed optional read of a Nomad status is logged", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
     const path = new URL(String(input)).pathname;
@@ -516,7 +506,8 @@ test("Nomad optional status reads log their failure instead of vanishing silentl
     throw Error(`nomad endpoint down: ${path}`);
   }, { preconnect: fetch.preconnect }));
   try {
-    // Optional reads degrade (null session/cpu, null scheduling) but each failure is logged.
+    // The status comes without the optional parts (null session, cpu and scheduling), and each
+    // failure is logged.
     const status = await nomad(cfg, job, "status", new Set([session]));
     expect(status).toMatchObject({ allocations: [{ session: null, cpu: null }], scheduling: null });
     const lines = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {}; } }).filter((o) => o.msg === "nomad optional read failed");
@@ -529,7 +520,7 @@ test("Nomad optional status reads log their failure instead of vanishing silentl
   }
 });
 
-test("Nomad allocations endpoint accepts replies past 2 MiB (up to 64 MiB) while other JSON reads keep the 2 MiB cap", async () => {
+test("the Nomad allocations read takes up to 64 MiB, other JSON reads 2 MiB", async () => {
   const pad = "x".repeat(3000);
   // 800 allocations × ~3.1 KiB ≈ 2.5 MiB: above the 2 MiB general cap, within the 64 MiB allocations cap.
   const large = Array.from({ length: 800 }, (_, i) => ({
@@ -559,7 +550,7 @@ test("Nomad allocations endpoint accepts replies past 2 MiB (up to 64 MiB) while
   }
 });
 
-test("a second spelling of ID in a job is refused: Nomad would register the job under it", () => {
+test("a second spelling of ID in a job is refused, because Nomad would register the job under it", () => {
   // Go's decoder matches keys in any case and keeps the last one, so `id` replaced the checked `ID`.
   const dir = mkdtempSync(join(tmpdir(), "manager-nomad-id-"));
   const catalog = join(dir, "nomad.json");

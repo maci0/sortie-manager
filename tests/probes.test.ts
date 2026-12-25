@@ -13,17 +13,17 @@ import { redact, redactDeep, redactLines } from "../src/redact.ts";
 import { parseSortieError } from "../src/sortie.ts";
 import { hasLoneSurrogate } from "../src/text.ts";
 
-test("probe scripts splice only a valid session id", () => {
+test("probe scripts take only a valid session id", () => {
   expect(() => probeScript("bench", "x; rm -rf ~")).toThrow("invalid session id");
-  // Every profile splices the id (run-log profiles) or is refused before dispatch:
-  // the guard precedes the shell null case, so a bad id never slips through as "no panel".
+  // The id is checked before the shell profile answers null, so a bad id never reads as
+  // "no panel".
   for (const profile of ["bench", "gauntlet", "k0s", "nomad", "blender", "shell", "unknown-profile"]) {
     expect(() => probeScript(profile, "x; rm -rf ~"), profile).toThrow("invalid session id");
     expect(() => probeScript(profile, "$(reboot)"), profile).toThrow("invalid session id");
   }
   expect(probeScript("shell", "20261211-122115")).toBeNull();
   expect(probeScript("bench", "20261211-122115")).toContain("~/.sortie/20261211-122115/run.log");
-  // The legacy MMDD id form splices as-is.
+  // The older form of the id, without the year.
   expect(probeScript("bench", "1211-122115")).toContain("~/.sortie/1211-122115/run.log");
 });
 
@@ -72,7 +72,7 @@ test("blender progress comes from the frame range and the last Fra: line", () =>
 });
 
 test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
-  // What a Nomad 2.1.1 client answers: `member` describes servers, so its name is empty here.
+  // The answer of a Nomad 2.1.1 client. `member` describes servers, so its name is empty here.
   const agent = (NodeName: string) => JSON.stringify({ member: { Name: "", Status: "none" }, config: { NodeName, Datacenter: "dc1", Client: { NodeClass: "" } }, stats: { client: { node_id: "4c9c3d92-a5a2-27ff-f3c1-17bce1153ed6", known_servers: "10.0.0.1:4647", num_allocations: "3" } } });
   const client = (name: string) => parseProbe("nomad", `@@health\n{"client":{"ok":true}}\n@@agent\n${agent(name)}\n@@exit\n@@result\n@@runlog\n@@end\n`).find((c) => c.title === "Nomad client");
   expect(client("")).toMatchObject({ rows: expect.arrayContaining([["Node", "4c9c3d92-a5a2-27ff-f3c1-17bce1153ed6"]]) });
@@ -83,7 +83,7 @@ test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
   });
 });
 
-test("a non-object agent/tailscale JSON document falls back to its raw-text card, never a cast", () => {
+test("a non-object agent/tailscale JSON document falls back to its raw-text card", () => {
   for (const doc of ["null", '"x"', "[1]", "42"]) {
     const nomad = parseProbe("nomad", `@@agent\n${doc}\n@@end\n`).find((c) => c.title === "Nomad client");
     expect(nomad).toEqual({ kind: "lines", title: "Nomad client", lines: [doc] });
@@ -104,16 +104,16 @@ test("error tails and card cuts never end in a lone surrogate", () => {
   expect([...line].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp >= 0xd800 && cp <= 0xdfff; })).toBe(false);
 });
 
-test("a process line cut by the remote byte cut is re-cut without a split cluster or lone surrogate", () => {
+test("a process line that the remote cut by bytes is cut again without a split cluster or lone surrogate", () => {
   const smile = "\u{1f600}";
-  // 199 ASCII + emoji + tail: the 200-grapheme re-cut keeps the emoji whole as the 200th
-  // character (a UTF-16-unit cut dropped or split it) and drops the tail past the cap.
+  // 199 ASCII characters, an emoji and a tail: the emoji is character 200 and stays
+  // whole, and the tail is dropped.
   const cards = parseProbe("gauntlet", `@@processes\n${"a".repeat(199)}${smile}tail\n@@end\n`);
   const line = cards.find((c) => c.title === "Agents");
   const text = line && line.kind === "lines" ? defined(line.lines[0]) : "";
   expect([...text].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp >= 0xd800 && cp <= 0xdfff; })).toBe(false);
   expect(text).toBe("a".repeat(199) + smile);
-  // 200 combining-mark characters are 200 characters, not 100: all fit the cap.
+  // 200 characters with a combining mark each are 200 characters.
   const marks = parseProbe("gauntlet", `@@processes\n${"e\u0301".repeat(200)}tail\n@@end\n`);
   const marksLine = marks.find((c) => c.title === "Agents");
   const marksText = marksLine && marksLine.kind === "lines" ? defined(marksLine.lines[0]) : "";
@@ -128,7 +128,7 @@ test("process lists name their columns and write ages, and an empty one says so"
   for (const profile of ["gauntlet", "k0s"]) expect(probeScript(profile, "20261211-122110")).toContain("command -v ps >/dev/null 2>&1 || echo @@nops;");
 });
 
-test("an incomplete answer is named, not rendered as empty cards", () => {
+test("an incomplete answer is named and shows no empty cards", () => {
   expect(parseProbe("bench", "@@exit\n0\n")).toEqual([{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }]);
 });
 
@@ -139,34 +139,31 @@ test("process lines never show a credential flag's value", () => {
 });
 
 test("the gauntlet probe lists agents by command name, with bounded command lines", () => {
-  // Portable ps: BSD/BusyBox ps have no procps `-C`; the filter is awk on the
-  // basename of the command word, so it runs wherever `ps -eo pid,etimes,args` does.
+  // BSD and BusyBox ps have no `-C`, so awk filters `ps -eo pid,etimes,args` by the
+  // basename of the command.
   expect(probeScript("gauntlet", "20261211-122115")).toContain("ps -eo pid,etimes,args");
   expect(probeScript("gauntlet", "20261211-122115")).not.toContain("-C gauntlet");
 });
 
-test("pslist awk legs pin LC_ALL=C (collation range + substr byte/char)", () => {
-  // Every pslist fallback leg rides the Tailscale socket grep's pin: the
-  // `/^[0-9]+$/` header test is a collation range under a UTF-8 login locale,
-  // and `substr` counts characters under a multibyte gawk but bytes under
-  // mawk/BusyBox, so the args start would otherwise depend on the remote
-  // awk+locale. All three legs (etimes, pid+args, bare ps) pin it.
+test("every awk of the process list runs with LC_ALL=C", () => {
+  // In a UTF-8 locale `[0-9]` is a collation range, and `substr` counts
+  // characters in gawk but bytes in mawk and BusyBox, so the start of the
+  // arguments would depend on the machine. There are three forms: etimes, pid
+  // and args, bare ps.
   for (const profile of ["gauntlet", "k0s", "blender"]) {
     const script = defined(probeScript(profile, "20261211-122115"));
     expect(script.match(/LC_ALL=C awk '\$1 ~ /g), profile).toHaveLength(3);
   }
-  // The gauntlet process-match awk and the Tailscale daemon-pick awk ride the
-  // same pin: field splitting and basename/word tests must not depend on the
-  // remote login locale (the tailscale section already pins its socket grep).
+  // The gauntlet match and the search for the tailscaled split fields and test
+  // words, so they need it too.
   expect(defined(probeScript("gauntlet", "20261211-122115"))).toContain("LC_ALL=C awk '{n=split($3,a,\"/\");");
   expect(defined(probeScript("k0s", "20261211-122115"))).toContain("| LC_ALL=C awk '{for(i=1;i<=NF;i++) if($i ~ /tailscaled/) {print $i; exit}}')");
 });
 
 test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox machines)", async () => {
-  // A minimal musl image ships wget without curl; without the probe fallback the card
-  // would show the login shell's `curl: not found` in place of the API's own answer.
-  // Stub wget (real CLI shape: URL last, body to stdout) over the real curl, run the
-  // kubelet/agent sections under sh with PATH excluding curl's directory.
+  // A small musl image has wget and no curl, and the card would show the shell's
+  // `curl: not found`. The stub takes wget's options (URL last, body to stdout) and
+  // fetches with the real curl; the PATH of the sections leaves out curl's folder.
   const curlBin = Bun.which("curl");
   const sh = Bun.which("sh");
   if (!curlBin || !sh) throw new Error(`test prerequisite missing from PATH: ${!curlBin ? "curl" : "sh"}`);
@@ -179,10 +176,8 @@ test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox 
       if (!real) throw new Error(`test prerequisite missing from PATH: ${tool}`);
       await Bun.spawn(["ln", "-s", real, join(bin, tool)]).exited;
     }
-    // The stub rejects the combined `-qO-` spelling and reads only the
-    // separate `-O -` form: the one spelling every wget (GNU and BusyBox)
-    // documents, so a re-combining regression fails here instead of on a
-    // musl machine whose wget parses only the separate form.
+    // GNU and BusyBox both document `-O -`. The stub accepts no combined
+    // `-qO-`, which some wgets do not parse.
     const stub = ["#!/bin/sh", 'for a in "$@"; do case "$a" in -qO-*) echo "combined -O refused" >&2; exit 2;; esac; last=$a; done', `exec "${curlBin}" -fsS "$last"`, ""].join("\n");
     writeFileSync(join(bin, "wget"), stub);
     await Bun.spawn(["chmod", "+x", join(bin, "wget")]).exited;
@@ -193,11 +188,11 @@ test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox 
       const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
       return { code, out };
     };
-    // Neither tool: one plain line where the answer would have been (not a shell 127).
+    // With neither tool, one plain line stands where the answer would be.
     const k0s = defined(probeScript("k0s", "20261211-122115"));
     const neither = await run(k0s.slice(k0s.indexOf("echo @@kubelet"), k0s.indexOf("echo @@datadir")), emptyBin);
     expect(neither.out).toBe("@@kubelet\ncurl or wget required\n");
-    // wget stub against a refused loopback port: the fetch fails, the card still answers.
+    // The port refuses: the fetch fails and there is still a card.
     const refused = await run(k0s.slice(k0s.indexOf("echo @@kubelet"), k0s.indexOf("echo @@datadir")), bin);
     expect(refused.out.startsWith("@@kubelet\n")).toBe(true);
     const nomad = defined(probeScript("nomad", "20261211-122115"));
@@ -209,12 +204,9 @@ test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox 
 });
 
 test("process panels still list agents where ps has no etimes (BusyBox/musl ps)", async () => {
-  // BusyBox ps (a musl/Alpine machine's ps) rejects the procps `etimes` keyword
-  // and exits non-zero; its listing arrives headered as pid+args only. The probe
-  // must fall back to that shape (no age) instead of answering an empty
-  // Processes panel, and must not let the empty first leg's awk exit 0 mask the
-  // fallback (POSIX sh has no pipefail). A stub ps that rejects etimes but
-  // lists pid+args, run under sh, pins both.
+  // BusyBox ps does not know `etimes` and exits nonzero. The probe must then ask
+  // for pid and args (without the age), and the exit 0 of the first awk on no
+  // input must not hide that: POSIX sh has no pipefail.
   const sh = Bun.which("sh");
   if (!sh) throw new Error("test prerequisite missing from PATH: sh");
   const root = join(import.meta.dir, "..", ".scratch", `ps-fallback-${Bun.randomUUIDv7()}`);
@@ -249,7 +241,7 @@ test("process panels still list agents where ps has no etimes (BusyBox/musl ps)"
     const blender = defined(probeScript("blender", "20261211-122115"));
     const b = await run(blender.slice(blender.indexOf("echo @@processes"), blender.indexOf("echo @@exit")));
     expect(b.out).toContain("blender -b -f 1..9");
-    // Header row never leaks into a panel.
+    // The header row is no process.
     expect(g.out).not.toContain("COMMAND");
   } finally {
     rmSync(root, { recursive: true });
@@ -258,11 +250,9 @@ test("process panels still list agents where ps has no etimes (BusyBox/musl ps)"
 
 
 test("process panels still list agents where ps rejects -o entirely (bare-ps BusyBox)", async () => {
-  // BusyBox `ps` on common builds rejects every `-o` form (not just `etimes`):
-  // the pid+args leg then also answers empty, so PSLIST needs the bare-`ps` leg
-  // (`PID USER TIME COMMAND`, no age) or every process panel is empty forever
-  // on such a machine. A stub ps that refuses any option but lists bare columns
-  // pins that third leg under sh, for all three process panels.
+  // Common builds of BusyBox refuse every `-o`, so the second form is empty
+  // too. The bare `ps` (`PID USER TIME COMMAND`, no age) is the third, for all
+  // three process panels.
   const sh = Bun.which("sh");
   if (!sh) throw new Error("test prerequisite missing from PATH: sh");
   const root = join(import.meta.dir, "..", ".scratch", `ps-bare-${Bun.randomUUIDv7()}`);
@@ -322,14 +312,14 @@ test("k0s: tailscale peers show their path, a peer relay ahead of a direct addre
   });
   expect(card("@@processes\n@@kubelet\nok\n@@datadir\n@@tailscale\n@@exit\n@@result\n@@runlog\n@@end\n")).toBeUndefined(); // no tailscaled: no card
   expect(card("@@processes\n@@kubelet\n@@datadir\n@@tailscale\nfailed to connect to local tailscaled\n@@exit\n@@result\n@@runlog\n@@end\n")).toEqual({ kind: "lines", title: "Tailscale paths", lines: ["failed to connect to local tailscaled"] });
-  // Codepoint order, not host-locale order: "Zebra" precedes "apple" on every host.
+  // Sorted by code point: "Zebra" comes before "apple" on every host.
   const mixed = JSON.stringify({ Peer: { a: { HostName: "apple", Online: true }, b: { HostName: "Zebra", Online: true } } });
   const mixedCard = card(`@@tailscale\n${mixed}\n@@end\n`);
   expect(mixedCard?.kind === "kv" ? mixedCard.rows.map((r) => r[0]) : []).toEqual(["Zebra", "apple"]);
 });
 
 test("k0s: a tailscaled that is stopped or logged out is not connected, not idle", () => {
-  // After `tailscale down` or once the node key has expired, tailscaled 1.106 still lists its peers.
+  // tailscaled 1.106 still lists its peers after `tailscale down` or once the node key has expired.
   const lines = (BackendState: string, Peer: object | null) =>
     parseProbe("k0s", `@@tailscale\n${JSON.stringify({ BackendState, Peer })}\n@@end\n`).find((c) => c.title === "Tailscale paths");
   const peers = { "nodekey:a": { HostName: "worker-two", Online: true, Active: false, CurAddr: "", Relay: "lab", PeerRelay: "" } };
@@ -344,7 +334,7 @@ test("the tailscale probe calls the client beside the running tailscaled with it
   const section = script.slice(script.indexOf("echo @@tailscale"), script.indexOf("echo @@exit"));
   const dir = join(import.meta.dir, "..", ".scratch", "ts-probe");
   mkdirSync(dir, { recursive: true });
-  // Stub ps first on PATH to exclude the host's tailscaled.
+  // The stub ps comes first in PATH, or the host's tailscaled would be found.
   const run = async (psLines: string) => {
     writeFileSync(join(dir, "ps"), `#!/bin/sh\nprintf '%s\\n' "bash -c other" ${psLines}\n`, { mode: 0o755 });
     const proc = Bun.spawn(["bash", "-c", section], { stdout: "pipe", stderr: "ignore", env: { PATH: `${dir}:${process.env.PATH}` } });
@@ -355,12 +345,13 @@ test("the tailscale probe calls the client beside the running tailscaled with it
     expect(await run(`"${dir}/tailscaled --state=/x/s --socket=/x/ts.sock --tun=ts0"`)).toBe('@@tailscale\n{"args":"--socket=/x/ts.sock status --json"}\n');
     expect(await run(`"/bin/sh ${dir}/tailscaled"`)).toBe('@@tailscale\n{"args":"status --json"}\n'); // default socket
     expect(await run("")).toBe("@@tailscale\n");
-    // The `cut` of macOS prints a last line without a newline as it came; the next header must not join it.
+    // The `cut` of macOS prints a last line without a newline as it came, and the next header must not join
+    // it.
     writeFileSync(join(dir, "cut"), "#!/bin/sh\nx=$(cat; echo .)\nprintf '%s' \"${x%.}\"\n", { mode: 0o755 });
     expect(await run(`"/bin/sh ${dir}/tailscaled"`)).toBe('@@tailscale\n{"args":"status --json"}\n');
     rmSync(join(dir, "cut"));
-    // BusyBox ps has no `-o` on common builds: the first form prints nothing
-    // matching and the bare-`ps` fallback must still find the daemon.
+    // Without `-o` in BusyBox ps the first form finds nothing, and the bare
+    // `ps` must find the daemon.
     const busy = async (psLines: string) => {
       writeFileSync(join(dir, "ps"), `#!/bin/sh\ncase "$1" in -e*) exit 1;; esac\nprintf '%s\\n' "bash -c other" ${psLines}\n`, { mode: 0o755 });
       const proc = Bun.spawn(["bash", "-c", section], { stdout: "pipe", stderr: "ignore", env: { PATH: `${dir}:${process.env.PATH}` } });
@@ -373,7 +364,7 @@ test("the tailscale probe calls the client beside the running tailscaled with it
     writeFileSync(join(dir, "tailscale"), `#!/bin/sh\ncat "${dir}/status.json"\n`, { mode: 0o755 });
     const card = parseProbe("k0s", `${await run(`"${dir}/tailscaled"`)}@@end\n`).find((c) => c.title === "Tailscale paths");
     expect(card?.kind === "kv" && card.rows.length).toBe(400);
-    // `head -c N` is absent from POSIX head: `cut` and `dd bs=1 count=N` count the bytes.
+    // POSIX head has no `-c`: `cut` and `dd bs=1 count=N` count the bytes.
     expect(script).not.toContain("head -c");
     const nomadScript = defined(probeScript("nomad", "20261211-122115"));
     expect(nomadScript).toContain("dd bs=1 count=");
@@ -397,20 +388,19 @@ test("blender progress counts the frame in progress, from the first frame to the
   expect(at(99)).toMatchObject({ done: 10, total: 10 });
 });
 
-test("the tailscale probe trusts a beside-daemon client only when owned by this user or root", async () => {
+test("the tailscale probe trusts the client beside the daemon only when this user or root owns it", async () => {
   const script = defined(probeScript("k0s", "20261211-122115"));
   const section = script.slice(script.indexOf("echo @@tailscale"), script.indexOf("echo @@exit"));
   expect(section).toContain("stat -L -c %u");
   expect(section).toContain('cown" = "$me"');
   expect(section).toContain('cown" = "0"');
   expect(section).toContain("grep -Eq");
-  // Daemon pick is a POSIX awk word scan: `grep -o` is absent from stripped
-  // BusyBox grep (musl remotes), where it would silently empty the pick.
+  // A stripped BusyBox grep has no `-o` and would find no daemon, so awk scans
+  // the words.
   expect(section).not.toContain("grep -o");
   expect(section).toContain("for(i=1;i<=NF;i++)");
-  // The socket-shape grep rides `LC_ALL=C` like the Paseo build grep: under
-  // a UTF-8 collation `[A-Za-z]` widens past ASCII, so the validated set
-  // must not depend on the remote login locale.
+  // In a UTF-8 collation `[A-Za-z]` is wider than ASCII, so the check of the
+  // socket path needs `LC_ALL=C`.
   expect(section).toContain("LC_ALL=C grep -Eq '^/[A-Za-z0-9_./-]+$'");
   const dir = join(import.meta.dir, "..", ".scratch", "ts-probe-owner");
   mkdirSync(dir, { recursive: true });
@@ -433,13 +423,13 @@ test("run-log lines never show a credential flag's value", () => {
   expect(JSON.stringify(cards)).not.toContain("abc123");
 });
 
-test("a lone surrogate in remote text is replacement-char data, never a wire half-pair", () => {
-  const out = "@@runlog\nline with \ud800 lone\n@@end\n"; // actual lone surrogate code unit in the line
+test("a lone surrogate in remote text becomes U+FFFD", () => {
+  const out = "@@runlog\nline with \ud800 lone\n@@end\n"; // a real lone surrogate in the line
   const cards = parseProbe("gauntlet", out);
   expect(JSON.stringify(cards)).not.toContain("\\ud800");
   const runlog = cards.find((c) => c.title === "Run log");
   expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual(["line with \uFFFD lone"]);
-  // The processes section is grapheme-cut here, not just cleaned: an unpaired half must not survive the cut either.
+  // The processes section is cut by graphemes as well, and the cut must not leave a half.
   const proc = parseProbe("gauntlet", "@@commits\n@@worktree\n@@processes\n442 x\ud800y\n@@end\n");
   const agents = proc.find((c) => c.title === "Agents");
   expect(agents).toEqual({ kind: "lines", title: "Agents", lines: ["442 x\uFFFDy"] });
@@ -479,9 +469,9 @@ test("bare bearer, colon headers, URL and curl-user passwords are redacted; ordi
   expect(redact("password: hunter2 rest")).toBe("password: [redacted] rest");
   expect(redact("x-api-key: secret123")).toBe("x-api-key: [redacted]");
   expect(redact("curl -u admin:hunter2 https://internal/")).toBe("curl -u admin:[redacted] https://internal/");
-  // The attached and long spellings of the same curl credential carry the same password.
+  // The attached and the long spelling of the same curl option.
   expect(redact("curl -uadmin:hunter2 https://internal/")).toBe("curl -uadmin:[redacted] https://internal/");
-  // The attached spelling at line start (not after a space) takes the same path.
+  // The attached spelling at the start of a line.
   expect(redact("-uadmin:hunter2 run")).toBe("-uadmin:[redacted] run");
   expect(redact("curl --user admin:hunter2 https://internal/")).toBe("curl --user admin:[redacted] https://internal/");
   expect(redact("curl --user=admin:hunter2 https://internal/")).toBe("curl --user=admin:[redacted] https://internal/");
@@ -491,12 +481,13 @@ test("bare bearer, colon headers, URL and curl-user passwords are redacted; ordi
   expect(redact("time: 12:30 meeting")).toBe("time: 12:30 meeting");
 });
 
-// Spaced assignment, bare provider tokens and a PEM header print alone (no credential name in
-// front), so the name-based patterns above cannot see them; each is redacted whole.
+// These stand alone, without a credential's name before them, so the patterns by name do not
+// see them.
 test("spaced assignments and bare credential values are redacted", () => {
   expect(redact("SOME_TOKEN = 'spaced-secret'")).toBe("SOME_TOKEN = [redacted]");
   expect(redact("ghp_1234567890abcdefghij")).toBe("[redacted]");
-  // Every GitHub prefix SECRET_BARE names must reach the scans: the hint subsumes the patterns.
+  // A line is scanned only when the hint matches, so the hint must cover every GitHub prefix in
+  // SECRET_BARE.
   expect(redact("gho_1234567890abcdefghij")).toBe("[redacted]");
   expect(redact("ghu_1234567890abcdefghij")).toBe("[redacted]");
   expect(redact("ghs_1234567890abcdefghij")).toBe("[redacted]");
@@ -515,7 +506,7 @@ test("a private key is hidden however its lines were joined, prefixed or cut", (
   const log = ["app | start", `app | ${begin}`, `app | ${body}`, "app | aZ9=", `app | ${end}`, "app | done"];
   expect(redactLines(log)).toEqual(["app | start", "app | [redacted]", "[redacted]", "[redacted]", "[redacted]", "app | done"]);
   expect(redactLines(log.slice(1, 3))).toEqual(["app | [redacted]", "[redacted]"]);
-  // A tail that starts within the key: its END line tells what stands above it.
+  // A tail that starts inside the key: its END line tells what stands above.
   expect(redactLines([body, body, "aZ9=", end, "done"])).toEqual(["[redacted]", "[redacted]", "[redacted]", "[redacted]", "done"]);
   expect(redactLines(["ok", ...log.slice(2)])).toEqual(["ok", "[redacted]", "[redacted]", "[redacted]", "app | done"]);
   expect(redact(`${begin} not found in file`)).toBe("[redacted] not found in file");
@@ -523,7 +514,7 @@ test("a private key is hidden however its lines were joined, prefixed or cut", (
 
 test("a URL password at the end of what a process card shows is redacted", () => {
   const row = `  30912    130 microagent --task ${"x".repeat(135)} --remote https://deploy:s3cr3tpassw0rdvalue@git.example.com/acme/ledger.git`;
-  // The machine must send the whole word: its shape is known by the `@` behind it.
+  // The machine must send the whole word, because only the `@` behind it shows what it is.
   const cut = Number(/processes; .*?\| cut -c1-(\d+)/.exec(probeScript("gauntlet", "20261211-122115") ?? "")?.[1]);
   const card = parseProbe("gauntlet", `@@commits\n@@worktree\n@@processes\n${row.slice(0, cut)}\n@@end\n`).at(-1);
   expect(JSON.stringify(card)).toContain("https://deploy:[red");
@@ -538,32 +529,31 @@ test("counts, answers and directories under a name like a password's stay, provi
   }
 });
 
-test("a quoted word full of backslashes costs no time", () => {
+test("a quoted word full of backslashes is scanned in linear time", () => {
   const start = performance.now();
   expect(redact(`["TOKEN=${"\\a".repeat(4000)}"x`)).not.toContain("\\a\\a");
   expect(performance.now() - start).toBeLessThan(1000);
 });
 
 test("JSON-shaped credential fields are redacted whole, quotes and comma included", () => {
-  // Serialized JSON is the shape `result` cards and run logs most often carry: a quoted
-  // key with a quoted value must not slip past the name-based patterns above.
+  // `result` cards and run logs mostly carry JSON: a quoted key with a quoted value.
   expect(redact('{"password":"hunter2"}')).toBe('{"password":[redacted]}');
   expect(redact('{"password": "hunter2", "token": "abc def"}')).toBe('{"password": [redacted], "token": [redacted]}');
   expect(redact('{"api_key":"xyz","ok":1}')).toBe('{"api_key":[redacted],"ok":1}');
   expect(redact('{"Authorization":"Bearer abc123"}')).toBe('{"Authorization":"[redacted]"}');
   expect(redact('{"client_secret":"s3cr3t"}')).toBe('{"client_secret":[redacted]}');
   expect(redact('{"note":"hello","password":"hunter2"}')).toBe('{"note":"hello","password":[redacted]}');
-  // A non-string credential value is redacted by the colon pattern too (its token is the value).
+  // A number or another bare value after the colon is redacted too.
 });
 
-test("spaced and compact credential separators redact the value, not the separator", () => {
-  // A bare separator matched the `=`/`:` itself as the value, emitting
-  // `api-key [redacted] hunter2` and leaving the secret on screen.
+test("spaced and compact credential separators redact the value and keep the separator", () => {
+  // With the separator itself taken for the value, the line read
+  // `api-key [redacted] hunter2`.
   expect(redact("api-key = hunter2 rest")).toBe("api-key = [redacted] rest");
   expect(redact("TOKEN = hunter2 rest")).toBe("TOKEN = [redacted] rest");
   expect(redact("x-api-key : hunter2 rest")).toBe("x-api-key : [redacted] rest");
   expect(redact("--api-key : hunter2 rest")).toBe("--api-key : [redacted] rest");
-  // No space after the colon (header/JSON shapes) is still a credential pair.
+  // Headers and JSON have no space after the colon.
   expect(redact("password:hunter2 rest")).toBe("password:[redacted] rest");
   expect(redact("x-api-key:hunter2 rest")).toBe("x-api-key:[redacted] rest");
   expect(redact('"password":"hunter2"')).toBe('"password":[redacted]');
@@ -579,33 +569,29 @@ test("quoted credential values are redacted whole, not just their first word", (
   expect(JSON.stringify(cards)).not.toContain("x y z");
 });
 
-test("redactDeep redacts every string in a parsed value, keys included, scalars passed through", () => {
-  // The browser path this guards: sortieJSON successes (ls/status/doctor/launch copies)
-  // are walked by redactDeep before serving (server.ts fromSortie/doctor, copies.ts).
-  // A walk that only redacted top-level values, or only values and not keys, would let
-  // a credential printed by a failed check ride to the browser in a nested field/key.
+test("redactDeep redacts every string in a parsed value, keys included, and leaves other values alone", () => {
+  // The server sends the answers of sortie (ls, status, doctor, launch copies) through
+  // redactDeep. A failed check can print a credential in a nested field or key.
   expect(redactDeep({ checks: [{ message: "aws_secret_access_key=AKIAIOSFODNN7EXAMPLE token=ghp_1234567890abcdefghijklmnopqrstuv" }] })).toEqual({
     checks: [{ message: "aws_secret_access_key=[redacted] token=[redacted]" }],
   });
   expect(redactDeep(["--token abc123", { nested: ["Bearer abc.def", 42, true, null] }])).toEqual(["--token [redacted]", { nested: ["Bearer [redacted]", 42, true, null] }]);
-  // Keys are remote text too: a credential-shaped key is redacted like a value.
+  // Keys are remote text too.
   expect(redactDeep({ "token=abc123": "ok", "aws_secret_access_key=AKIAIOSFODNN7EXAMPLE": 1 })).toEqual({ "token=[redacted]": "ok", "aws_secret_access_key=[redacted]": 1 });
   expect(redactDeep("Bearer abc.def")).toBe("Bearer [redacted]");
-  // Non-string scalars and empty containers keep their shape exactly.
   expect(redactDeep(42)).toBe(42);
   expect(redactDeep(null)).toBeNull();
   expect(redactDeep([])).toEqual([]);
   expect(redactDeep({})).toEqual({});
-  // Boundary, pinned so it is a decision and not an accident: a bare value with no
-  // credential shape (no name, prefix or assignment) is ordinary text to redactDeep,
-  // exactly as to redact — callers must not expect {"password":"hunter2"} alone to hide.
+  // By intent: a value without a name, prefix or assignment is ordinary text, as in
+  // redact. `{"password":"hunter2"}` alone is not hidden.
   expect(redactDeep({ password: "hunter2" })).toEqual({ password: "hunter2" });
 });
 
 test("nested JSON lone surrogates cannot reach a card field", () => {
-  // A "\ud800" escape inside a JSON string is six ASCII chars at the line level, so the
-  // line clean sees nothing; the parsed value carries the unpaired half. Every field
-  // parsed out of remote JSON (result, nomad, tailscale) is cleaned at parse time.
+  // In a line, the escape "\ud800" is six ASCII characters; the lone half appears only
+  // after JSON.parse. Every field from remote JSON (result, nomad, tailscale) is
+  // cleaned then.
   const result = parseProbe("shell", '@@result\n{"k\\ud800x":"a\\ud800b","n":2}\n@@end\n');
   expect(JSON.stringify(result)).toContain("a\uFFFDb");
   expect(hasLoneSurrogate(JSON.stringify(result))).toBe(false);
@@ -617,14 +603,14 @@ test("nested JSON lone surrogates cannot reach a card field", () => {
   expect(JSON.stringify(ts)).toContain("a\uFFFDb");
   expect(JSON.stringify(ts)).toContain("direct c\uFFFDd");
   expect(hasLoneSurrogate(JSON.stringify(ts))).toBe(false);
-  // Same result object in any key order replays byte-for-byte.
+  // The order of the keys does not matter.
   expect(parseProbe("x", '@@result\n{"b":1,"a":2}\n@@end\n')).toEqual(parseProbe("x", '@@result\n{"a":2,"b":1}\n@@end\n'));
 });
 
-test("JSON-escaped credential shapes are redacted after parse, not only as line text", () => {
-  // A `\uXXXX` escape hides the shape from the line-level redact in parseProbe; JSON.parse
-  // restores it, so result keys/values, the Nomad agent Name and the Tailscale HostName
-  // are redacted again on their parsed values.
+test("credentials escaped in JSON are redacted after the parse", () => {
+  // A `\uXXXX` escape hides the credential from the redaction of the line. Result keys and
+  // values, the Nomad agent's Name and the Tailscale HostName are redacted again after
+  // JSON.parse.
   expect(parseProbe("bench", '@@result\n{"note":"Bearer\\u0020USECRETVALUE1"}\n@@end\n'))
     .toEqual([{ kind: "kv", title: "Result", rows: [["note", "Bearer [redacted]"]] }]);
   const nomad = parseProbe("nomad", '@@agent\n{"config":{"NodeName":"Bearer\\u0020NSECRETVALUE1"}}\n@@end\n');
@@ -635,21 +621,17 @@ test("JSON-escaped credential shapes are redacted after parse, not only as line 
 });
 
 test("every finite remote script runs under POSIX sh, not only under bash", async () => {
-  // probeScript/journalScript/paseoProbe/componentsScript/DESKTOP_SCRIPT run in the watched
-  // machine's login shell, which may be dash (or BusyBox sh on a musl image): the scripts are
-  // written POSIX, but only scrapeScript was executed under sh and the collector under
-  // bash/zsh, so a bashism in the rest would pass this suite and fail silently on those
-  // machines (empty cards, never an error). Execute each finite script under the sh on PATH
-  // (dash where present; bash in POSIX mode is the macOS /bin/sh) against a stub HOME and
-  // pin the shell-level outcome: no syntax error, framed answers where the script answers.
+  // These scripts run in the login shell of the machine, which can be dash or BusyBox sh. A
+  // bashism would fail there without an error, as empty cards. Each script that ends runs
+  // here under the sh on PATH, with a stub HOME (on macOS, /bin/sh is bash in POSIX mode).
   const sh = Bun.which("sh") ?? Bun.which("dash");
   if (!sh) throw new Error("test prerequisite missing from PATH: sh (POSIX-shell leg)");
   const id = "20261211-122115";
   const home = join(tmpdir(), `manager-posix-sh-${Bun.randomUUIDv7()}`);
   const bin = join(home, ".sortie", id, "bin");
   mkdirSync(bin, { recursive: true });
-  // componentsScript runs both updaters and propagates the first one's failure: stub
-  // gauntlet to fail and microagent to pass, so the exit code pins `$?` plumbing under sh.
+  // componentsScript runs both updaters and exits with the first failure: here gauntlet
+  // fails and microagent passes.
   writeFileSync(join(bin, "gauntlet"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
   writeFileSync(join(bin, "microagent"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const run = async (script: string) => {
@@ -670,16 +652,14 @@ test("every finite remote script runs under POSIX sh, not only under bash", asyn
     expect(journal.err).toBe("");
     const components = await run(componentsScript(id, true));
     expect(components.code).toBe(3);
-    // No profile.pid under the stub HOME: the probe refuses at its first read, under sh
-    // exactly as under bash — the pin is that it parses and exits 1, not a syntax error.
+    // There is no profile.pid, so the probe ends at its first read with exit 1.
     for (const agents of [false, true]) {
       const paseo = await run(paseoProbe(id, agents));
       expect(paseo.code).toBe(1);
       expect(paseo.err).not.toContain("Syntax error");
     }
-    // The desktop connector's outer script must at least PARSE and run under sh: the
-    // /dev/tcp pump is an inner bash -c (verified where bash exists), so under sh the
-    // outcome is the connector's own, never a parser error from the outer shell.
+    // Only the outer script must parse here. The /dev/tcp pump runs in a bash of its
+    // own.
     const desktop = await run(DESKTOP_SCRIPT);
     expect(desktop.err).not.toContain("Syntax error");
   } finally {
@@ -687,7 +667,10 @@ test("every finite remote script runs under POSIX sh, not only under bash", asyn
   }
 });
 
-/** Runs a profile's probe under sh with stub commands first on PATH and files under a stub session directory, and parses what it prints. */
+/**
+ * Runs a profile's probe under sh, with stub commands first on PATH and the given files in a stub session directory,
+ * and parses what it prints.
+ */
 async function runProbe(profile: string, opts: { bin?: Record<string, string>; files?: Record<string, string>; edit?: (script: string) => string }) {
   const id = "20261211-122115";
   const root = join(import.meta.dir, "..", ".scratch", `probe-${Bun.randomUUIDv7()}`);
@@ -711,8 +694,8 @@ async function runProbe(profile: string, opts: { bin?: Record<string, string>; f
 const cardOf = (cards: ReturnType<typeof parseProbe>, title: string) => cards.find((c) => c.title === title);
 
 test("answers and logs without a final newline keep the next section and the frame end", async () => {
-  // The kubelet answers a bare `ok` and Nomad compact JSON, neither newline-terminated, and a
-  // running job can leave run.log mid-line: `echo @@next` then landed on the end of that line.
+  // The kubelet's `ok` and Nomad's compact JSON have no final newline, and a run.log can end
+  // inside a line: the next `@@` header was then printed onto that line.
   const curl = 'for a; do u=$a; done; case "$u" in *10248*) printf ok;; *health*) printf \'{"client":{"ok":true}}\';; *) printf \'{"config":{"NodeName":"vm-1"}}\';; esac';
   const files = { "run.log": "step 1\nstep 2: 42%" };
   const log = { kind: "lines", title: "Run log", lines: ["step 1", "step 2: 42%"] };
@@ -745,7 +728,7 @@ test("a Nomad worker with TLS is asked over HTTPS with its own certificate and t
 });
 
 test("a run without an exit status is still running only while its tmux session exists", async () => {
-  // A reboot ends the run and leaves no exit-code; sortie calls that run gone.
+  // A reboot ends the run without an exit-code file. sortie calls that run gone.
   const tmux = (code: number) => `[ "$*" = "has-session -t =sortie-20261211-122115" ] && exit ${code}; exit 0`;
   const status = async (code: number, files: Record<string, string>) => cardOf(await runProbe("bench", { bin: { tmux: tmux(code) }, files }), "Profile");
   expect(await status(1, { "run.log": "x\n" })).toMatchObject({ rows: [["Exit status", "n/a (no tmux session)"]] });
@@ -754,14 +737,14 @@ test("a run without an exit status is still running only while its tmux session 
 });
 
 test("a run log holding diff hunks or a literal @@end is shown whole", async () => {
-  // `@@ -1,3 +1,4 @@` at a line start read as a section header, so the log stopped there.
+  // `@@ -1,3 +1,4 @@` at the start of a line read as a section header, and the log stopped there.
   const cards = await runProbe("bench", { files: { "run.log": "before\n@@ -1,3 +1,4 @@ func main\n+added\n@@end\nafter\n" } });
   expect(cardOf(cards, "Run log")).toEqual({ kind: "lines", title: "Run log", lines: ["before", " @@ -1,3 +1,4 @@ func main", "+added", " @@end", "after"] });
 });
 
 test("remote JSON is parsed before it is redacted, so credential-named fields cannot break a card", () => {
-  // The shapes real services print. Redacting the text first turned `"PublicKey": "nodekey:…",`
-  // and `"TokenTTL":30000000000}` into invalid JSON, and the card fell back to raw text.
+  // As real services print it. Redacted first, `"PublicKey": "nodekey:…",` and
+  // `"TokenTTL":30000000000}` became invalid JSON, and the card showed raw text.
   const peer = { ID: "n2", PublicKey: "nodekey:bbbb", HostName: "worker", Online: true, Active: true, CurAddr: "198.51.100.7:41641", Relay: "iad" };
   const status = JSON.stringify({ Version: "1.80.0", HaveNodeKey: true, Self: { PublicKey: "nodekey:aaaa", HostName: "me" }, Peer: { "nodekey:bbbb": peer } }, null, 2).replaceAll("\n", "");
   expect(cardOf(parseProbe("k0s", `@@tailscale\n${status}\n@@end\n`), "Tailscale paths")).toEqual({
@@ -784,19 +767,20 @@ test("a result field named like a credential hides its value", () => {
   expect(parseProbe("bench", `@@result\n${JSON.stringify({ "\x1b[36mscore\x1b[0m": "fast", "\x1b[36mtoken\x1b[0m": "abc123" })}\n@@end\n`)).toEqual([{
     kind: "kv", title: "Result", rows: [["score", "fast"], ["token", "[redacted]"]],
   }]);
-  // A plural in the name excuses a count, not a second credential word: `keystore` holds `keys`.
+  // A plural in the name excuses a count and not a second credential word: `keystore` holds `keys`.
   expect(parseProbe("bench", '@@result\n{"input_tokens": 512, "keystore_password": 123456}\n@@end\n')).toEqual([{
     kind: "kv", title: "Result", rows: [["input_tokens", "512"], ["keystore_password", "[redacted]"]],
   }]);
-  // Text that is not JSON is still redacted before it is cut for display.
+  // Text that is not JSON is redacted before it is cut for display.
   const raw = JSON.stringify(parseProbe("nomad", "@@agent\nPermission denied: token=abc123\n@@end\n"));
   expect(raw).toContain("token=[redacted]");
   expect(raw).not.toContain("abc123");
 });
 
-test("the k0s probe does not list its own shell or take it for a tailscaled", async () => {
-  // sshd runs the probe as `$SHELL -c SCRIPT`, so ps shows the script text, which names both
-  // `kubelet` and `tailscaled`: three rows of it per panel, and a `tailscale: not found` card.
+test("the k0s probe does not list its own shell or take it for tailscaled", async () => {
+  // sshd runs the probe as `$SHELL -c SCRIPT`, so ps shows the text of the script, which names
+  // `kubelet` and `tailscaled`: three false rows in each panel, and a `tailscale: not found`
+  // card.
   const id = "20261211-122115";
   const script = defined(probeScript("k0s", id));
   const ps = `cat <<'ROWS'\n  PID ELAPSED COMMAND\n  700    5000 /usr/bin/kubelet --node-ip=10.0.0.2\n  900       0 bash -c ${script}\nROWS`;
@@ -806,8 +790,8 @@ test("the k0s probe does not list its own shell or take it for a tailscaled", as
   expect(cardOf(cards, "Tailscale paths")).toBeUndefined();
 });
 
-test("an unreadable k0s data directory reads n/a, never as one entry", async () => {
-  // The `ls: cannot access …` line was counted as an entry while k0s was still installing.
+test("an unreadable k0s data directory reads n/a", async () => {
+  // While k0s was still installing, the line `ls: cannot access …` counted as an entry.
   const entries = async (make: string | null) => {
     const dir = join(import.meta.dir, "..", ".scratch", `k0s-data-${Bun.randomUUIDv7()}`);
     if (make !== null) mkdirSync(join(dir, make), { recursive: true });
@@ -824,8 +808,8 @@ test("an unreadable k0s data directory reads n/a, never as one entry", async () 
 });
 
 test("process panels read BusyBox ps built without -o, whose columns are PID USER VSZ STAT COMMAND", async () => {
-  // BusyBox prints these columns exactly on the builds that reject `-o` (procps/ps.c without
-  // ENABLE_DESKTOP); taking field 4 as the command read STAT and matched no agent.
+  // The builds that refuse `-o` print these columns (procps/ps.c without ENABLE_DESKTOP).
+  // With field 4 as the command, STAT was read and no agent matched.
   const ps = [
     'case "$*" in *-*) echo "ps: invalid option" >&2; exit 1;; esac',
     "cat <<'ROWS'",
@@ -837,17 +821,20 @@ test("process panels read BusyBox ps built without -o, whose columns are PID USE
     "ROWS",
   ].join("\n");
   const rows = cardOf(await runProbe("gauntlet", { bin: { ps } }), "Agents");
-  // That ps tells no age: n/a, not a process of zero minutes.
+  // This ps gives no age: n/a, not zero minutes.
   expect(rows).toMatchObject({ lines: ["   PID  AGE  COMMAND", "   123  n/a  /bin/gauntlet -j 6", "   124  n/a  /usr/bin/microagent review", "123456  n/a  /bin/gauntlet -j 7"] });
 });
 
-/** A checkout with one commit, for the gauntlet probe to run in, and the environment that keeps git off the host's configuration. */
+/**
+ * A checkout with one commit for the gauntlet probe, and an environment that keeps git away from the host's
+ * configuration.
+ */
 function checkout(): { dir: string; env: Record<string, string>; git: (...args: string[]) => string } {
   const dir = join(import.meta.dir, "..", ".scratch", `checkout-${Bun.randomUUIDv7()}`);
   mkdirSync(dir, { recursive: true });
   const env = { PATH: process.env.PATH ?? "", HOME: dir, GIT_CEILING_DIRECTORIES: join(dir, ".."), GIT_CONFIG_NOSYSTEM: "1" };
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
-  git("init", "-q", "--template="); // without the sample hooks: a dozen files, seconds on a busy host
+  git("init", "-q", "--template="); // without the sample hooks, a dozen files that take seconds on a busy host
   writeFileSync(join(dir, "a.txt"), "one\n");
   git("add", "a.txt");
   git("commit", "-q", "-m", "first");
@@ -857,8 +844,9 @@ const probeIn = (at: { dir: string; env: Record<string, string> }) =>
   parseProbe("gauntlet", execFileSync("sh", ["-c", defined(probeScript("gauntlet", "20261211-122115"))], { cwd: at.dir, env: at.env, encoding: "utf8", timeout: 60_000 }));
 
 test("the gauntlet probe leaves the checkout's index alone", () => {
-  // A plain `git status` rewrites the index under index.lock when a file's times changed, and an
-  // agent's `git commit` in that moment fails with "Unable to create index.lock: File exists".
+  // A plain `git status` writes the index again, under index.lock, when the times of a file
+  // changed. An agent's `git commit` in that moment fails with "Unable to create index.lock:
+  // File exists".
   const repo = checkout();
   try {
     const index = join(repo.dir, ".git", "index");
@@ -867,13 +855,13 @@ test("the gauntlet probe leaves the checkout's index alone", () => {
     expect(cardOf(probeIn(repo), "Uncommitted work")).toEqual({ kind: "lines", title: "Uncommitted work", lines: ["clean"] });
     expect(readFileSync(index).equals(before)).toBe(true);
     repo.git("status", "--short");
-    expect(readFileSync(index).equals(before), "premise: a plain status rewrites it").toBe(false);
+    expect(readFileSync(index).equals(before), "a plain status should write it again").toBe(false);
   } finally {
     rmSync(repo.dir, { recursive: true });
   }
 });
 
-test("uncommitted work reads n/a when git cannot tell, never clean", () => {
+test("uncommitted work reads n/a when git cannot tell", () => {
   const repo = checkout();
   const work = () => cardOf(probeIn(repo), "Uncommitted work");
   try {
@@ -892,14 +880,15 @@ test("uncommitted work reads n/a when git cannot tell, never clean", () => {
 });
 
 test("a progress bar in the run log shows its last state, as a terminal does", async () => {
-  // Hours of updates are one line of many megabytes: past the probe's output cap the frame end was lost, and every card with it.
+  // Hours of updates are one line of many megabytes. Past the output cap the end of the frame was lost, and every card
+  // with it.
   const bar = Array.from({ length: 200 }, (_, i) => `\rEpoch 1/3: ${i}/200`).join("");
   const cards = await runProbe("bench", { files: { "run.log": `loading\r\n${bar}\n10%\r@@ 20%\r\n${bar}` } });
   expect(cardOf(cards, "Run log")).toEqual({ kind: "lines", title: "Run log", lines: ["loading", "Epoch 1/3: 199/200", " @@ 20%", "Epoch 1/3: 199/200"] });
 });
 
-test("the kubelet and Nomad APIs are asked directly, not through the login's proxy", async () => {
-  // A proxy refuses loopback addresses, so a healthy worker read "403" wherever http_proxy was set without no_proxy.
+test("the kubelet and Nomad APIs are asked directly and not through the login's proxy", async () => {
+  // A proxy refuses loopback addresses, so a healthy worker read "403" where http_proxy was set without no_proxy.
   using api = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
   using proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("denied", { status: 403 }) });
   const via = `http://127.0.0.1:${proxy.port}`;
@@ -913,7 +902,7 @@ test("the kubelet and Nomad APIs are asked directly, not through the login's pro
 });
 
 test("tailscale paths survive the client's version warning", () => {
-  // The client writes it to stderr, ahead of the JSON, while a tailscaled from before an upgrade still runs.
+  // The client writes it to stderr, before the JSON, while a tailscaled from before an upgrade still runs.
   const warning = 'Warning: client version "1.90.1" != tailscaled server version "1.88.0"';
   const status = '{  "Peer": {"p": {"HostName": "worker", "Online": true, "Active": true, "CurAddr": "198.51.100.7:41641"}}}';
   expect(cardOf(parseProbe("k0s", `@@tailscale\n${warning}${status}\n@@end\n`), "Tailscale paths")).toMatchObject({ kind: "kv", rows: [["worker", "direct 198.51.100.7:41641"]] });
@@ -921,13 +910,13 @@ test("tailscale paths survive the client's version warning", () => {
 });
 
 test("blender progress takes the frame range of this session's own render", async () => {
-  // Two sessions on one server: the first process listed is the other one's.
+  // Two sessions on one server: the first process listed is the other session's.
   const line = (pid: number, range: string) => `echo "  ${pid} 60 blender --background /s.blend -F PNG -x 1 -f ${range}"`;
   const others = [101, 102, 103, 104, 105].map((pid) => line(pid, "1..100"));
   const progress = async (ps: string[], files: Record<string, string>) => cardOf(await runProbe("blender", { bin: { ps: ps.join("\n") }, files: { "run.log": "Fra: 550 | Mem: 9M\n", ...files } }), "Render");
   const own = { kind: "progress", title: "Render", done: 50, total: 100, label: "frame 550 of 501 to 600" };
   expect(await progress([...others, line(777, "501..600")], { "profile.pid": "777\n" })).toEqual(own as never);
-  // Once it ended, the other render's range says nothing about this log.
+  // After it ended, the range of the other render says nothing about this log.
   expect(await progress(others, { "profile.pid": "777\n", "exit-code": "0\n" })).toBeUndefined();
   // In a container (--image) sortie writes no pid.
   expect(await progress([line(777, "501..600")], {})).toEqual(own as never);

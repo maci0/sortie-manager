@@ -8,10 +8,9 @@ import { fakeTimers } from "./fixtures/fake-timers.ts";
 const sh = (script: string) =>
   Bun.spawn(["sh", "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
 
-test("endStdin ends the pipe once and swallows an already-closed one", () => {
-  // The terminal/desktop teardown paths call this on children that may have
-  // exited already: a throw here would mask the exit it reports. Pin both
-  // halves: a live stdin is ended exactly once, a closed one never throws.
+test("endStdin ends the pipe once and accepts one that is already closed", () => {
+  // Terminals and desktops call it for a child that may have exited already; an
+  // error here would hide that exit.
   let ends = 0;
   endStdin({ stdin: { end: () => { ends++; } } });
   expect(ends).toBe(1);
@@ -19,10 +18,8 @@ test("endStdin ends the pipe once and swallows an already-closed one", () => {
 });
 
 test("cancelReader releases the lock even when the cancel rejects, naming the cause", async () => {
-  // The old bare teardown discarded a cancel rejection and left the lock held
-  // (stream pinned for its life) whenever the cancel path itself failed. The
-  // helper frees the lock on either settle and hands the rejection to the
-  // caller's handler.
+  // With the lock still held after a failed cancel, the stream stayed pinned
+  // for its life. The caller's handler gets the rejection.
   let released = 0;
   const named: unknown[] = [];
   cancelReader({ cancel: () => Promise.reject(new Error("cancel-boom")), releaseLock: () => { released++; } }, (e) => { named.push(e); });
@@ -34,8 +31,7 @@ test("cancelReader releases the lock even when the cancel rejects, naming the ca
   cancelReader({ cancel: () => Promise.resolve(), releaseLock: () => { releasedOk++; } });
   await Bun.sleep(0);
   expect(releasedOk).toBe(1);
-  // releaseReader itself: releases once, and a second (already-released) call
-  // never throws — the teardown paths that depend on it call it unconditionally.
+  // releaseReader is called without a check, so a second call must not throw.
   let rel = 0;
   const throwing = { releaseLock: () => { rel++; throw new Error("already released"); } };
   expect(() => releaseReader(throwing)).not.toThrow();
@@ -45,11 +41,10 @@ test("cancelReader releases the lock even when the cancel rejects, naming the ca
   expect(rel2).toBe(1);
 });
 
-test("everyMs repeats on the seam it armed, disarms through the same seam, and stops after disarm", () => {
-  // everyMs heartbeats the components dedup claim (src/server.ts) over the
-  // injected timer seam: a seam with no setInterval (the committed simulated
-  // queues) must still repeat, and a NativeInterval seam must clear through
-  // clearInterval, never clearTimeout (a mismatched clear leaks the heartbeat).
+test("everyMs repeats and stops on the timers it was given", () => {
+  // It keeps the components claim alive (src/server.ts). Injected timers may
+  // have no setInterval and must repeat all the same. An interval must be
+  // cleared with clearInterval: clearTimeout would leave it running.
   type Timer = { at: number; fn: () => void; cleared: boolean };
   const makeFake = (withInterval: boolean) => {
     const timers: Timer[] = [];
@@ -70,7 +65,7 @@ test("everyMs repeats on the seam it armed, disarms through the same seam, and s
     }
     return fake;
   };
-  // Timeout-only seam: self-re-arming; disarm stops future ticks and clears the armed handle.
+  // With setTimeout alone it arms itself again after each tick.
   const timeoutOnly = makeFake(false);
   let ticks = 0;
   const stopTimeout = everyMs(timeoutOnly, () => { ticks++; }, 100);
@@ -82,7 +77,7 @@ test("everyMs repeats on the seam it armed, disarms through the same seam, and s
   expect(timeoutOnly.clearedBy).toEqual(["timeout"]);
   timeoutOnly.advance(500);
   expect(ticks).toBe(2);
-  // Disarming from inside the tick must not re-arm.
+  // Stopped from inside the tick, it must not arm again.
   const selfStop = makeFake(false);
   let selfTicks = 0;
   let stopSelf: () => void = () => {};
@@ -90,7 +85,7 @@ test("everyMs repeats on the seam it armed, disarms through the same seam, and s
   selfStop.advance(100);
   selfStop.advance(500);
   expect(selfTicks).toBe(1);
-  // Interval seam: one native interval, disarmed through clearInterval only.
+  // With setInterval there is one interval, cleared with clearInterval.
   const interval = makeFake(true);
   let intervalTicks = 0;
   const stopInterval = everyMs(interval, () => { intervalTicks++; }, 100);
@@ -101,18 +96,18 @@ test("everyMs repeats on the seam it armed, disarms through the same seam, and s
   expect(interval.clearedBy).toEqual(["interval"]);
 });
 
-test("everyMs refuses a delay the runtime would clamp to a 1 ms busy loop", () => {
-  // A heartbeat past MAX_TIMER_MS (or NaN/negative/fractional) arms a 1 ms timer in
-  // Bun/Node, re-firing `fn` every millisecond instead of at the chosen cadence.
+test("everyMs refuses a delay that the runtime would turn into 1 ms", () => {
+  // Bun and Node turn a delay past MAX_TIMER_MS, NaN or a negative number into 1
+  // ms, and `fn` would run every millisecond.
   const fake: CollectTimers = { setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout>, clearTimeout: () => {} };
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648]) {
     expect(() => everyMs(fake, () => {}, bad), String(bad)).toThrow("interval must be a positive integer");
   }
 });
 
-test("collectOutput never arms a 1 ms clamp for a NaN/negative deadline", async () => {
-  // Regression pin: `Math.min(NaN, MAX_TIMER_MS)` is NaN and a negative wait arms
-  // at once, either timing out a healthy child. A refused deadline settles on exit.
+test("collectOutput does not time out a healthy child for a NaN or negative deadline", async () => {
+  // `Math.min(NaN, MAX_TIMER_MS)` is NaN, and a negative delay fires at once. With
+  // such a deadline the call ends when the child exits.
   for (const bad of [Number.NaN, -5]) {
     const r = await collectOutput(sh("echo done"), { timeoutMs: bad, maxBytes: 1024 });
     expect(r.out, String(bad)).toBe("done\n");
@@ -120,7 +115,7 @@ test("collectOutput never arms a 1 ms clamp for a NaN/negative deadline", async 
   }
 });
 
-test("bounded validates count and parallel instead of hanging or running unbounded", async () => {
+test("bounded refuses a count or a limit that is no count", async () => {
   await expect(bounded(-1, 1, async (): Promise<number> => 0)).rejects.toThrow("count must be a non-negative integer");
   await expect(bounded(1.5, 1, async (): Promise<number> => 0)).rejects.toThrow("count must be a non-negative integer");
   await expect(bounded(1, 0, async (): Promise<number> => 0)).rejects.toThrow("parallel must be a positive integer");
@@ -151,9 +146,9 @@ test("bounded caps concurrency, keeps index order, and starts no new item after 
   expect(started).toEqual([0, 1]);
 });
 
-test("collectOutput arms a deadline past the 32-bit timer ceiling in chunks, not as a 1 ms clamp", async () => {
-  // Regression pin: one `setTimeout` past 2^31-1 ms is clamped by the runtime to 1 ms, so a
-  // 3e9 ms deadline timed out a healthy child before its echo (timedOut, empty out).
+test("collectOutput keeps a deadline past the 32-bit limit of timers", async () => {
+  // The runtime turns a setTimeout past 2^31-1 ms into 1 ms, which timed out a healthy
+  // child before its echo. Such a deadline is armed in parts.
   const r = await collectOutput(sh("echo done"), { timeoutMs: 3_000_000_000, maxBytes: 1024 });
   expect(r.out).toBe("done\n");
   expect(r.timedOut).toBe(false);
@@ -170,15 +165,15 @@ test("collectOutput caps kept bytes but drains the rest", async () => {
   expect(r.code).toBe(0);
 });
 
-test("collectOutput cap inside a multi-byte sequence drops it whole, no manufactured U+FFFD", async () => {
-  // printf emits raw UTF-8 bytes: 10 x's, then five 2-byte é. A byte cap of 11 lands
-  // inside the first é; the cut sequence is dropped, not decoded as a replacement char.
+test("collectOutput drops a character that its cap cuts", async () => {
+  // Ten x and five é of two bytes each: a cap of 11 lands inside the first é, which
+  // must not become a U+FFFD.
   const r = await collectOutput(sh("printf 'xxxxxxxxxx\\303\\251\\303\\251\\303\\251\\303\\251\\303\\251'"), { timeoutMs: 5_000, maxBytes: 11 });
   expect(r.out).toBe("x".repeat(10));
-  // An astral character (4-byte emoji sequence) cut by the cap drops the same way.
+  // An emoji of four bytes too.
   const e = await collectOutput(sh("printf 'xxxx\\360\\237\\230\\200\\360\\237\\230\\200'"), { timeoutMs: 5_000, maxBytes: 6 });
   expect(e.out).toBe("xxxx");
-  // Below the cap the same bytes decode intact.
+  // With a cap that fits, the same bytes come out whole.
   const full = await collectOutput(sh("printf '\\303\\251\\303\\251\\303\\251'"), { timeoutMs: 5_000, maxBytes: 1024 });
   expect(full.out).toBe("ééé");
 });
@@ -189,7 +184,7 @@ test("collectOutput settles when a grandchild holds the pipes past the child's e
   expect(r.out).toBe("MAIN\n");
   expect(r.code).toBe(5);
   expect(r.timedOut).toBe(false);
-  expect(Date.now() - t0).toBeLessThan(20_000); // the grace, not the grandchild's lifetime
+  expect(Date.now() - t0).toBeLessThan(20_000); // the grace, not the life of the grandchild
 });
 
 test("collectOutput kills the whole group at the deadline", async () => {
@@ -211,12 +206,10 @@ test("collectOutput kills the whole group at the deadline", async () => {
 });
 
 test("collectOutput keeps read output when a detached grandchild holds the pipes past the grace", async () => {
-  // A grandchild outside the child's process group, so the group kill cannot
-  // close its pipe: the grace expiry must settle with what was read, not
-  // discard it (the old settle returned empty strings here). setsid(1) does
-  // this on Linux but macOS has no setsid command, so go through perl (POSIX
-  // setsid) when it is there, else skip: the macOS host claim needs this test
-  // to pass there too, not to fail on a missing util-linux binary.
+  // The grandchild has left the process group, so the group kill does not close
+  // its pipe. When the grace ends, what was read must come back (it was an
+  // empty string). Linux has setsid(1), macOS does not, so perl's setsid is
+  // used; without perl the test is skipped.
   if (!Bun.which("setsid") && !Bun.which("perl")) {
     console.error("SKIP collectOutput grandchild: neither setsid nor perl on PATH (pinned on the Linux CI leg)");
     return;
@@ -236,8 +229,8 @@ test("killGroup on an already-exited child does not throw", async () => {
   const p = sh("exit 0");
   await p.exited;
   expect(() => killGroup(p)).not.toThrow();
-  // Both fallbacks tolerate a dead child: the group kill fails (ESRCH) and the
-  // lone-child kill must also be swallowed, never rethrown to a timer.
+  // The kill of the group fails with ESRCH and so does the kill of the child;
+  // neither may throw into a timer.
   const dead = {
     pid: 4194304,
     kill: () => {
@@ -247,21 +240,20 @@ test("killGroup on an already-exited child does not throw", async () => {
   expect(() => killGroup(dead)).not.toThrow();
 });
 
-test("killGroup actually kills a live child's whole group", async () => {
-  // The not.toThrow() above passes even if killGroup does nothing; this pins
-  // the observable effect: a sleeping child dies by SIGKILL promptly.
+test("killGroup kills a live child", async () => {
+  // The test above would pass if killGroup did nothing.
   const p = sh("sleep 30");
   const t0 = Date.now();
   killGroup(p);
   const code = await p.exited;
   expect(Date.now() - t0).toBeLessThan(20_000);
-  expect(code).toBe(137); // 128 + SIGKILL(9): the group was signalled, not left running
+  expect(code).toBe(137); // 128 + SIGKILL (9)
   expect((p as unknown as { signalCode?: string }).signalCode).toBe("SIGKILL");
 });
 
-test("collectOutput releases its pipe readers when the grace settles without them", async () => {
-  // A grandchild holding the pipes past the child's exit: the grace kill settles
-  // the collect, and the readers must not stay locked pending on those pipes.
+test("collectOutput releases its readers when the grace ends before the pipes close", async () => {
+  // A grandchild holds the pipes after the child has exited; the readers must
+  // not stay locked on them.
   const proc = sh("(sleep 30) & echo MAIN; exit 5");
   const r = await collectOutput(proc, { timeoutMs: 60_000, maxBytes: 1 << 20 });
   expect(r.out).toBe("MAIN\n");
@@ -271,10 +263,10 @@ test("collectOutput releases its pipe readers when the grace settles without the
   expect(proc.stderr.locked).toBe(false);
 });
 
-test("drainStderr flushes a sequence truncated at EOF as U+FFFD instead of dropping it", async () => {
-  // The streaming decode holds an incomplete sequence for a next chunk; a child that
-  // dies mid-character never sends one, so the held bytes must flush on EOF like
-  // collectOutput's truncated tail, not vanish from the stderr tail.
+test("drainStderr shows a character cut off at the end of the stream as U+FFFD", async () => {
+  // The decoder holds an incomplete sequence for the next chunk. A child that dies
+  // in the middle of a character sends none, so the held bytes come out at the end,
+  // as in collectOutput.
   const proc = sh("printf 'tail \\303' >&2");
   const drained = drainStderr(proc.stderr, () => true, () => {});
   await proc.exited;
@@ -283,7 +275,7 @@ test("drainStderr flushes a sequence truncated at EOF as U+FFFD instead of dropp
   drained.cancel();
 });
 
-/** A stderr pipe fed by hand: `push` resolves once the drain has read the chunk. */
+/** A stderr pipe fed by hand: `push` resolves when the drain has read the chunk. */
 function fedStderr(): { drained: ReturnType<typeof drainStderr>; push(text: string): Promise<void>; end(): Promise<void> } {
   let ctl!: ReadableStreamDefaultController<Uint8Array>;
   const stream = new ReadableStream<Uint8Array>({ start(c) { ctl = c; } });
@@ -296,12 +288,13 @@ function fedStderr(): { drained: ReturnType<typeof drainStderr>; push(text: stri
 }
 
 test("drainStderr hides a value whose name its cut drops", async () => {
-  // The kept tail starts right after the flag, so no caller could tell the value from other text.
+  // The kept tail starts right after the flag, so a caller could not tell the value from other
+  // text.
   const fed = fedStderr();
   await fed.push(`ssh failed --token hunter2secret ${"x".repeat(STDERR_KEEP)}`.slice(0, "ssh failed --token ".length + STDERR_KEEP));
   await fed.end();
   expect(fed.drained.text()).toStartWith("en [redacted] xxx");
-  // Nor when the value is longer than everything held.
+  // Also when the value is longer than everything that is held.
   const long = fedStderr();
   await long.push("run --token ");
   for (let i = 0; i < 10; i++) await long.push("hunter2".repeat(1000));
@@ -312,7 +305,8 @@ test("drainStderr hides a value whose name its cut drops", async () => {
 });
 
 test("drainStderr hides a value whose name it dropped when little but escape sequences follows", async () => {
-  // Stripped, the text held is short, but it still lost its start: it must not pass for whole text.
+  // Without the escape sequences the held text is short, but its start is lost all the same: it
+  // must not pass for the whole text.
   for (let at = 0; at <= 24; at++) {
     const fed = fedStderr();
     await fed.push(`run \x1b[36m--token\x1b[0m hunter2secret${"\x1b[0m".repeat(6000)}`.slice(0, STDERR_KEEP + REDACT_MARGIN + at));
@@ -335,7 +329,7 @@ test("drainStderr hides a value split across chunks, also while the rest is stil
       const fed = fedStderr();
       await fed.push(shape.slice(0, at));
       expect(fed.drained.text(), `${shape} split at ${at}`).not.toMatch(/hunt|secret|\[\d/);
-      expect(fed.drained.text(), `${shape} split at ${at}`).not.toContain("\x1b"); // nor half of an escape sequence
+      expect(fed.drained.text(), `${shape} split at ${at}`).not.toContain("\x1b"); // and no half escape sequence
       await fed.push(shape.slice(at));
       await fed.end();
       expect(fed.drained.text(), `${shape} split at ${at}`).toBe(clean);

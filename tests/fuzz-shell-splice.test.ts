@@ -1,20 +1,19 @@
 /**
- * Seeded structure-aware fuzzing for the remote-shell splice boundary.
+ * Seeded fuzzing for the session id and the commit id that the server puts into
+ * remote shell commands: `termArgv` (`src/termargv.ts`), `componentsScript`
+ * (`src/components.ts`), `probeScript` (`src/probes.ts`, with `scriptRunLog`),
+ * `scrapeScript` (`src/metrics.ts`), `journalScript` (`src/gauntlet.ts`) and
+ * `paseoProbe` (`src/paseo.ts`).
  *
- * Every builder in `src/termargv.ts` (`termArgv`), `src/components.ts`
- * (`componentsScript`), `src/probes.ts` (`probeScript`/`scriptRunLog`),
- * `src/metrics.ts` (`scrapeScript`), `src/gauntlet.ts` (`journalScript`) and
- * `src/paseo.ts` (`paseoProbe`) splices a browser-supplied session id (and,
- * for `show`, a commit id) into a string the remote login shell later runs.
- * The invariant under fuzz: a builder either refuses (null / throws
- * "invalid session id") or produces argv/script in which the only
- * browser-derived substrings are the validated id/commit — never the
- * caller's kind/mode tail, never a shell metacharacter, never a flag-shaped
- * element. Each generated kind/mode/id is paired with an independent model
- * (the documented shapes) so a relaxed guard (wider regex, mode accepted
- * verbatim, kind defaulting to ssh) fails even while every fixed case in
- * `tests/termargv.test.ts`/`tests/session.test.ts` still passes. Set
- * FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print the inputs.
+ * A builder must refuse (null, or the error "invalid session id") or give a
+ * command in which the checked id or commit is the only text from the browser:
+ * nothing else of the kind or mode, no shell metacharacter, no element shaped
+ * like a flag.
+ *
+ * A second implementation of `termArgv` catches a looser guard (a wider regex,
+ * a mode taken as it is, an unknown kind treated as ssh) that the fixed cases
+ * of `tests/termargv.test.ts` and `tests/session.test.ts` would miss. Set
+ * FUZZ_SEED / FUZZ_ITERS to replay or extend. A failure prints the inputs.
  */
 import { expect, test } from "bun:test";
 import { componentsScript } from "../src/components.ts";
@@ -48,7 +47,7 @@ function fuzzId(rand: () => number): string {
   const roll = rand();
   if (roll < 0.35) return pick(rand, VALID_IDS);
   if (roll < 0.5) {
-    // digit-window mutations around a valid id: catches a widened SESSION_ID
+    // A valid id with one character replaced, which a wider SESSION_ID would accept.
     const base = pick(rand, VALID_IDS);
     const at = Math.floor(rand() * base.length);
     const ch = pick(rand, ["-", "x", ";", " ", "\n", "0", "9", "/", "_"] as const);
@@ -61,7 +60,7 @@ function fuzzMode(rand: () => number): string | null {
   const roll = rand();
   if (roll < 0.25) return null;
   if (roll < 0.5) {
-    // hex-window mutations: lengths straddling 7..40 with one hostile byte spliced in
+    // Lengths around the limits of 7 and 40, half of them with a hostile byte put in.
     const n = pick(rand, [6, 7, 8, 16, 39, 40, 41] as const);
     let m = "a".repeat(n);
     if (rand() < 0.5) {
@@ -73,7 +72,7 @@ function fuzzMode(rand: () => number): string | null {
   return pick(rand, HOSTILE);
 }
 
-/** The exact argv a kind must build for a valid id (model side; `show`/`components` splice the validated mode). */
+/** The argv that termArgv must build, written a second time. */
 function modelArgv(kind: string, id: string, mode: string | null): string[] | null {
   if (!SESSION_ID.test(id)) return null;
   switch (kind) {
@@ -88,7 +87,7 @@ function modelArgv(kind: string, id: string, mode: string | null): string[] | nu
   }
 }
 
-test("fuzz: termArgv builds exactly the model argv, and no accepted argv carries hostile text", () => {
+test("fuzz: termArgv builds the argv of its model and lets no hostile text in", () => {
   const rand = rng(SEED ^ 0x51ce);
   let accepted = 0;
   for (let i = 0; i < ITERS; i++) {
@@ -105,9 +104,8 @@ test("fuzz: termArgv builds exactly the model argv, and no accepted argv carries
     expect(got, where).toEqual(modelArgv(kind, id, mode));
     if (got !== null) {
       accepted++;
-      // Pair across the trust boundary: reading the built argv back, the only
-      // caller text present is the validated id (once) and, for show, the
-      // validated commit at the script tail — the kind/mode strings never widen it.
+      // Of the caller's text the argv holds the checked id and, for `show`, the
+      // checked commit at the end.
       expect(SESSION_ID.test(id), `${where} accepted id shape`).toBe(true);
       expect(got.includes(id), `${where} id element`).toBe(true);
       if (kind === "show") {
@@ -122,11 +120,11 @@ test("fuzz: termArgv builds exactly the model argv, and no accepted argv carries
       }
     }
   }
-  // Guard against a generator collapse that only ever produces refusals.
+  // The generator must reach accepted argv.
   expect(accepted, "accepted argv exercised").toBeGreaterThan(ITERS / 20);
 });
 
-test("fuzz: every remote-script builder refuses non-session ids and splices valid ids exactly once as the session dir", () => {
+test("fuzz: every builder of a remote script refuses an invalid session id and uses a valid one unchanged", () => {
   const rand = rng(SEED ^ 0x9a1);
   let valid = 0;
   let refused = 0;
@@ -152,12 +150,11 @@ test("fuzz: every remote-script builder refuses non-session ids and splices vali
         }
         if (script !== null) {
           expect(script, `${where} ${name} carries the session dir`).toContain(`.sortie/${id}`);
-          // At least once (componentsScript splices it for both binaries); never a
-          // neighbouring spelling: every `.sortie/` segment in the script is this id.
+          // At least once: componentsScript names two binaries.
           const splices = script.split(`.sortie/${id}`).length - 1;
           expect(splices, `${where} ${name} splices id`).toBeGreaterThanOrEqual(1);
-          // `paseoProbe` also names the constant `paseo-bun` build dir; every other
-          // spliced segment must be exactly this id (a neighbouring spelling fails here).
+          // Every path under `.sortie/` must be this id, apart from the fixed `paseo-bun`
+          // folder of `paseoProbe`.
           for (const m of script.matchAll(/\.sortie\/([^\s/'"`;|&]+)/g)) {
             if (m[1] === "paseo-bun") continue;
             expect(m[1], `${where} ${name} spliced segment`).toBe(id);

@@ -10,13 +10,13 @@ const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
 const scratch = join(import.meta.dir, "..", ".scratch", "server-clock");
 mkdirSync(scratch, { recursive: true });
-// A counting wrapper around the fake: every sortie call's argv lands in the log.
+// Logs the arguments of every sortie call, then runs the fake.
 const log = join(scratch, "calls.log");
 writeFileSync(log, "");
 const wrapper = join(scratch, "fake-sortie-counting");
 writeFileSync(wrapper, `#!/bin/sh\necho "$@" >> "${log}"\nexec "${fake}" "$@"\n`, { mode: 0o755 });
 
-// The server's cache clock: a test-held instant the server reads as "now", in ms.
+// The time that the server's caches read, in ms, held by the test.
 let nowMs = Date.parse("2026-12-11T13:40:00Z");
 const cfg = {
   port: 0,
@@ -29,7 +29,8 @@ const schemaDoc = await sortieJSON(cfg, ["schema"]);
 if (!schemaDoc.ok) throw new Error(schemaDoc.message);
 const schema = parseSchema(schemaDoc.data);
 const token = "test-token";
-// Port 0 picks a free port; the Host allow-list is built from cfg.port, so rebind it.
+// Port 0 picks a free port. The Host allowlist is built from cfg.port, so the server starts again
+// on that port.
 const probe = startServer(cfg, schema, token);
 const port = probe.port;
 if (port === undefined) throw new Error("test server has no port");
@@ -44,24 +45,18 @@ const probes = (needle: string) =>
 const journalProbes = () => probes("@@journal");
 const scrapeProbes = () => probes("/metrics");
 
-test("a token reading is stamped when its scrape answers, not when the scrape started", async () => {
-  // A wrapper whose /metrics answer takes real time, so the test can move the
-  // injected clock while a scrape is in flight (the queue-plus-probe latency a
-  // live fleet scrape waits through). The live rate divides the counter gain by
-  // the span between reading stamps, so a start stamp misstates that span by the
-  // latency. Timeline on the injected clock (scrape TTL 10 s from completion,
-  // rate span 60 s): scrape 1 starts at T and answers at T+9 s; scrape 2 starts
-  // at T+19 s (10 s after scrape 1 landed, at the completion TTL) and answers
-  // at T+79 s. Completion stamps span 70 s, so the constant counter reads a 0
-  // live rate; start stamps span only 19 s (< the 60 s rate span) and would
-  // read no rate at all.
+test("a token reading is stamped when its scrape answers", async () => {
+  // The live rate is the tokens gained over the time between two stamps, so
+  // stamps from the start of a scrape would be wrong by its duration. The first
+  // scrape starts at T and answers at T+9 s. The second starts at T+19 s, when
+  // the 10 s TTL ends, and answers at T+79 s. 70 s lie between the answers, more
+  // than the 60 s a rate needs, and the constant counter gives 0. Between the
+  // starts lie 19 s, which would give no rate.
   const slowLog = join(scratch, "slow-calls.log");
   writeFileSync(slowLog, "");
-  // Gate the wrapper's /metrics sleep on this file: the test moves the injected
-  // clock while a scrape is in flight, so it must know the scrape actually
-  // entered the wrapper, not hope a fixed wall sleep covered spawn+queue lag
-  // (clock moved before the probe read it, or after it answered — both silently
-  // changed the stamps the rate divides by).
+  // The wrapper holds the /metrics scrape while this file exists. The clock may
+  // move only while a scrape is running: moved before it starts or after it
+  // answered, the stamps would differ.
   const slowGate = join(scratch, "slow-gate");
   writeFileSync(slowGate, "held\n");
   const slowWrapper = join(scratch, "fake-sortie-slow");
@@ -82,11 +77,11 @@ test("a token reading is stamped when its scrape answers, not when the scrape st
     const scrapeEntered = (n: number) =>
       until(() => (existsSync(slowLog) ? readFileSync(slowLog, "utf8").split("\n") : []).filter((l) => l.includes("/metrics")).length >= n);
     const first = fetch(slowUrl, { headers: authed });
-    await scrapeEntered(1); // the /metrics probe is gated inside the wrapper
+    await scrapeEntered(1); // the scrape is held inside the wrapper
     slowNow += 9_000;
     rmSync(slowGate, { force: true });
     expect((await first).status).toBe(200);
-    slowNow += 10_000; // at the 10 s scrape TTL from the first scrape's completion (T+9 s): it probes again
+    slowNow += 10_000; // the 10 s TTL from the first answer has passed, so it scrapes again
     writeFileSync(slowGate, "held\n");
     const second = fetch(slowUrl, { headers: authed });
     await scrapeEntered(2);
@@ -102,11 +97,10 @@ test("a token reading is stamped when its scrape answers, not when the scrape st
   }
 });
 
-test("a supplied registry with no clock of its own, and minted request ids, follow cfg", async () => {
-  // The two seams a caller-held Registry and the fetch wrapper used to miss:
-  // uptime ran on the registry's own performance.now() while TTLs ran on
-  // cfg.now, and a minted x-request-id was a fresh crypto UUID per request.
-  // A replay with a fixed clock and mint must read identically twice.
+test("a supplied registry without a clock, and new request ids, follow cfg", async () => {
+  // With a fixed clock and id source two runs must read the same: the uptime
+  // comes from cfg.now, not performance.now(), and the request id from cfg, not
+  // from crypto.
   const run = async () => {
     let clock = Date.parse("2026-12-11T13:40:00Z");
     let seq = 0;
@@ -139,9 +133,9 @@ test("a supplied registry with no clock of its own, and minted request ids, foll
   expect(a).toEqual(b);
 });
 
-test("caches work on the default (monotonic) clock with no injected now", async () => {
-  // No `now` in cfg: server.ts falls back to `performance.now()`, which an NTP
-  // step cannot move backwards to stretch a TTL (Date.now() could).
+test("caches work on the default clock", async () => {
+  // Without cfg.now the server uses `performance.now()`. A step back of the
+  // wall clock would stretch a TTL on Date.now().
   const defCfg = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(scratch, "profiles") };
   const probeServer = startServer(defCfg, schema, token);
   const defPort = probeServer.port;
@@ -153,18 +147,16 @@ test("caches work on the default (monotonic) clock with no injected now", async 
     const url = `http://127.0.0.1:${defPort}/api/gauntlet?ids=20261211-122115`;
     expect((await fetch(url, { headers: authed })).status).toBe(200);
     expect((await fetch(url, { headers: authed })).status).toBe(200);
-    expect(journalProbes()).toBe(before + 1); // second ask inside the TTL reuses the one probe
+    expect(journalProbes()).toBe(before + 1); // the second request is within the TTL
   } finally {
     await defServer.stop(true);
   }
 });
 
-test("journal and scrape caches expire on the injected clock, not the wall clock", async () => {
+test("journal and scrape caches expire on the injected clock", async () => {
   const gauntlet = () => fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed });
-  // Baseline first: the log accumulates across this file's tests, so a bare >0 after
-  // the call passes even if this call probed nothing (a cache that never probes would
-  // then read identically below). Exactly one journal and one scrape delta for one
-  // ids= call to one machine is the fan-out the TTL assertions below depend on.
+  // The log has the calls of earlier tests too, so the counts are taken before. One
+  // request for one machine is one journal and one scrape.
   const baseJournal = journalProbes();
   const baseScrape = scrapeProbes();
   expect((await gauntlet()).status).toBe(200);
@@ -173,27 +165,26 @@ test("journal and scrape caches expire on the injected clock, not the wall clock
   expect(firstJournal - baseJournal).toBe(1);
   expect(firstScrape - baseScrape).toBe(1);
 
-  // 1 ms of simulated time later both TTLs (45 s journal, 10 s scrape) still hold: no new probe.
+  // 1 ms later both TTLs hold (45 s for the journal, 10 s for the scrape).
   nowMs += 1;
   expect((await gauntlet()).status).toBe(200);
   expect(journalProbes()).toBe(firstJournal);
   expect(scrapeProbes()).toBe(firstScrape);
 
-  // Past both TTLs on the simulated clock, journal and scrape are probed again even
-  // though almost no wall-clock time passed.
+  // Past both TTLs on the simulated clock, both are read again.
   nowMs += 46_000;
   expect((await gauntlet()).status).toBe(200);
   expect(journalProbes()).toBe(firstJournal + 1);
   expect(scrapeProbes()).toBe(firstScrape + 1);
 });
 
-test("uptime and HTTP/SSH durations follow the injected clock, not the wall clock", async () => {
+test("uptime and HTTP/SSH durations follow the injected clock", async () => {
   const metrics = async () => (await (await fetch(`${base}/metrics`)).text());
   const uptime = (text: string) => Number(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(text)?.[1]);
   const before = uptime(await metrics());
   nowMs += 3_600_000;
   expect(uptime(await metrics()) - before).toBe(3600);
-  // A request measured on a frozen clock records a 0 s sample, not elapsed wall time.
+  // On a clock that stands still a request takes 0 s.
   const frozen = await metrics();
   const httpSum = (text: string) => Number(/sortie_manager_http_request_duration_seconds_sum\{route="\/api\/gauntlet"\} (\d+(?:\.\d+)?)/.exec(text)?.[1]);
   expect(httpSum(frozen)).toBe(0);
@@ -201,13 +192,13 @@ test("uptime and HTTP/SSH durations follow the injected clock, not the wall cloc
   expect(httpSum(await metrics())).toBe(0);
 });
 
-test("a session cookie stops working a week after start, on the injected clock alone", async () => {
+test("a session cookie stops working a week after the start", async () => {
   expect((await fetch(`${base}/api/meta`, { headers: authed })).status).toBe(200);
-  nowMs += 604_800_000; // SESSION_MAX_MS: 7 days of injected time, no wall time
+  nowMs += 604_800_000; // SESSION_MAX_MS, 7 days
   expect((await fetch(`${base}/api/meta`, { headers: authed })).status).toBe(401);
-  // Back inside the bound the same cookie works again (the production clock is
-  // monotonic and never steps back; `ageOf` separately floors a backward step
-  // at age 0, so it can neither extend nor void a session).
+  // Back within the week the cookie works. (The production clock is monotonic.
+  // `ageOf` stops at age 0 when a clock steps back, so a step neither extends
+  // nor ends a session.)
   nowMs -= 604_800_000 - 1000;
   expect((await fetch(`${base}/api/meta`, { headers: authed })).status).toBe(200);
 });

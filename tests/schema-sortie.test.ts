@@ -1,18 +1,17 @@
 import { expect, test } from "bun:test";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 
-test("parseSchema rejects a malformed document with a schema error, not a TypeError", () => {
+test("parseSchema rejects a malformed document with a schema error", () => {
   expect(() => parseSchema(null)).toThrow("sortie schema: no version");
   expect(() => parseSchema({ version: "1", commands: {} })).toThrow("sortie schema: no run command");
-  // Every non-object / non-string-version shape is the same schema error, never a TypeError
-  // from dereferencing: a sortie upgrade changing its JSON must fail at startup with a name.
+  // A sortie whose JSON changed must fail at startup with a named error, not with a
+  // TypeError.
   for (const bad of [undefined, "1", 42, [], { commands: [] }, { version: 1, commands: [] }, { version: null }]) {
     expect(() => parseSchema(bad)).toThrow("sortie schema: no version");
   }
   expect(() => parseSchema({ version: "1", commands: "run" })).toThrow("sortie schema: no run command");
   expect(() => parseSchema({ version: "1", commands: [{ name: "doctor" }] })).toThrow("sortie schema: no run command");
-  // Non-array `args` on the matched command is the same named schema error, never a
-  // TypeError from calling `.find` on a string/object.
+  // The same when `args` is no array, where `.find` would throw.
   const doctorOk = { name: "doctor", args: [{ name: "--profile", enum: ["shell"] }] };
   for (const badArgs of ["--backend", 42, {}, true]) {
     expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: badArgs }, doctorOk] })).toThrow("sortie schema: run has no --backend enum");
@@ -36,10 +35,10 @@ test("parseSchema reads run and rejects pre-run schemas and malformed enums", ()
   expect(parseSchema(runDoc)).toEqual({ version: "1", profiles: ["shell", "gauntlet"], backends: ["ssh", "grok"] });
   const upDoc = { version: "2", commands: [{ name: "up", args: [{ name: "--profile", enum: ["shell"] }, { name: "--backend", enum: ["grok"] }] }] };
   expect(() => parseSchema(upDoc)).toThrow("sortie schema: no run command");
-  // A null command entry is skipped when scanning for run.
+  // A null entry among the commands is skipped.
   const withNull = { version: "3", commands: [null, ...runDoc.commands] };
   expect(parseSchema(withNull)).toEqual({ version: "3", profiles: ["shell", "gauntlet"], backends: ["ssh", "grok"] });
-  // A missing or non-string enum is a named schema error, not a crash or a silent [].
+  // A missing enum, or one that is no list of strings, is named.
   expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: [{ name: "--backend", enum: ["ssh"] }] }] })).toThrow("sortie schema: doctor has no --profile enum");
   expect(() =>
     parseSchema({
@@ -50,7 +49,7 @@ test("parseSchema reads run and rejects pre-run schemas and malformed enums", ()
       ],
     }),
   ).toThrow("sortie schema: run has no --backend enum");
-  // An empty enum offers no launchable profile/backend: fail at startup naming the enum, not in the form.
+  // An empty enum offers nothing to launch: fail at startup, not in the form.
   expect(() =>
     parseSchema({
       version: "1",
@@ -60,7 +59,7 @@ test("parseSchema reads run and rejects pre-run schemas and malformed enums", ()
       ],
     }),
   ).toThrow("sortie schema: doctor has no --profile enum");
-  // A blank member is read as absent by launch validation, so it would silently default the launch.
+  // Launch validation reads a blank value as absent, so it would launch the default instead.
   expect(() =>
     parseSchema({
       version: "1",
@@ -70,10 +69,9 @@ test("parseSchema reads run and rejects pre-run schemas and malformed enums", ()
       ],
     }),
   ).toThrow("sortie schema: run has no --backend enum");
-  // Launchability is the same rule at the schema boundary: a member launch `text()`
-  // refuses outright (invisible character, past its 4096-grapheme ceiling) would be
-  // offered as an option no launch can ever submit, and a space-padded member would
-  // launch as its own backend beside the trimmed twin (`--backend= bench`).
+  // What `text()` in the launch refuses (an invisible character, more than 4096
+  // graphemes) would be an option that nobody can launch, and a member with a space
+  // would be launched as a backend of its own (`--backend= bench`).
   expect(() =>
     parseSchema({
       version: "1",
@@ -101,8 +99,8 @@ test("parseSchema reads run and rejects pre-run schemas and malformed enums", ()
       ],
     }),
   ).toThrow("sortie schema: doctor has no --profile enum");
-  // Two members that NFC-fold to one identity are one profile/backend twice: launch
-  // resolves every spelling to the first, so the second could never name another kind.
+  // Two members with one NFC form are one profile twice: a launch takes the first for
+  // both.
   expect(() =>
     parseSchema({
       version: "1",
@@ -125,7 +123,7 @@ test("parseSchema reads run and rejects pre-run schemas and malformed enums", ()
 
 test("sortieJSON returns an error result when the binary cannot be spawned", async () => {
   const r = await sortieJSON({ sortie: "/nonexistent/sortie-xyz-123" } as never, ["ls"]);
-  // Unconditional: a conditional `if (!r.ok)` would silently pass if a future
-  // change made a missing binary report success instead of spawn.
+  // Checked without `if (!r.ok)`, which would pass when a missing binary
+  // reports success.
   expect(r).toEqual({ ok: false, kind: "spawn", message: expect.stringContaining("/nonexistent/sortie-xyz-123"), exitCode: -1 });
 });

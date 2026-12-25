@@ -1,11 +1,10 @@
 import { defined } from "../defined.ts";
 /**
- * Seeded structure-aware fuzzing for the view-only RFB filter (`src/desktop.ts`).
- *
- * Prevent thumbnail clients from injecting keys, pointer, clipboard or control messages into
- * VNC. WebSocket chunks can split anywhere. Server framing must match whole input, forward
- * only complete display messages and never expose payload bytes as message boundaries. Set
- * FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print seed and input hex.
+ * Seeded fuzzing for the view-only RFB filter (`src/desktop.ts`), which keeps keys, pointer,
+ * clipboard and control messages of a thumbnail away from the VNC server. However the
+ * WebSocket splits the bytes, the filter must find the same messages as in the whole input,
+ * forward complete display messages only, and never read payload as the start of a message.
+ * Set FUZZ_SEED / FUZZ_ITERS to replay or extend. A failure prints seed and input in hex.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -13,12 +12,12 @@ import { viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(600);
-/** Mirrors VIEW_ONLY_MAX_MESSAGE_BYTES in src/desktop.ts (not exported). */
+/** VIEW_ONLY_MAX_MESSAGE_BYTES of src/desktop.ts, which is not exported. */
 const MAX_MESSAGE_BYTES = 8 + 255 * 16 + 8;
 /** The display messages a view-only socket may forward (src/desktop.ts). */
 const ALLOWED = new Set([0, 2, 3, 248, 150, 251]);
 
-/** One RFB client message (often truncated or byte-mutated), as the wire would carry it. */
+/** One RFB client message as sent, often cut or with a changed byte. */
 function fuzzMessage(rand: () => number): number[] {
   const type = pick(rand, [0, 2, 3, 4, 5, 6, 248, 250, 251, 150, 255, 1, 7, 99, 200] as const);
   const rnd = () => Math.floor(rand() * 256);
@@ -42,7 +41,7 @@ function fuzzMessage(rand: () => number): number[] {
       break;
     }
     case 6: {
-      // Signed length: negative values name the extended-clipboard form.
+      // The length is signed: a negative one means the extended clipboard.
       const len = pick(rand, [0, 2, 5, -1, -2, 0x7fffffff, -2147483648, 100, 5000] as const);
       const u = len >>> 0;
       m = [6, 0, 0, 0, (u >>> 24) & 255, (u >>> 16) & 255, (u >>> 8) & 255, u & 255];
@@ -83,7 +82,7 @@ function fuzzStream(rand: () => number): Uint8Array {
   return Uint8Array.from(bytes);
 }
 
-/** Feeds `data` through the filter in random chunkings; the final carry is returned too. */
+/** Feeds `data` through the filter in random chunks and returns the last carry too. */
 function runChunked(data: Uint8Array, rand: () => number): { fwd: Uint8Array; carry: Uint8Array } {
   let carry: Uint8Array = new Uint8Array(0);
   const parts: Uint8Array[] = [];
@@ -104,7 +103,7 @@ function runChunked(data: Uint8Array, rand: () => number): { fwd: Uint8Array; ca
   return { fwd, carry };
 }
 
-/** Parses forwarded bytes as the VNC server would: every message framed, every type allowed. */
+/** Reads the forwarded bytes as the VNC server would: only whole messages of allowed types. */
 function assertForwardIsDisplayOnly(fwd: Uint8Array, where: string): void {
   let off = 0;
   while (off < fwd.length) {
@@ -117,7 +116,7 @@ function assertForwardIsDisplayOnly(fwd: Uint8Array, where: string): void {
   expect(off, `${where} forwarded bytes end on a message boundary`).toBe(fwd.length);
 }
 
-test("fuzz: view-only filter frames identically whole or chunked and forwards only whole display messages", () => {
+test("fuzz: the view-only filter forwards the same whole display messages however the input is split", () => {
   const rand = rng(SEED);
   for (let i = 0; i < ITERS; i++) {
     const data = fuzzStream(rand);
@@ -126,8 +125,7 @@ test("fuzz: view-only filter frames identically whole or chunked and forwards on
       const whole = viewOnlyFilter(data, new Uint8Array(0));
       expect(whole.carry.length, `${where} carry bounded`).toBeLessThanOrEqual(MAX_MESSAGE_BYTES);
       const chunked = runChunked(data, rand);
-      // Pair assertion across the chunking boundary: reassembly must not change framing,
-      // forward payload bytes, or turn held payload into a new message at the server.
+      // Split input must forward no payload bytes and start no new message.
       expect([...chunked.fwd], `${where} chunked forwards what whole forwards`).toEqual([...whole.fwd]);
       expect([...chunked.carry], `${where} chunked holds what whole holds`).toEqual([...whole.carry]);
       assertForwardIsDisplayOnly(whole.fwd, where);
@@ -145,7 +143,7 @@ test("fuzz: a handshake passes once at any chunking and leaves the filtering beh
   for (let i = 0; i < ITERS; i++) {
     const opening = pick(rand, greetings);
     const data = fuzzStream(rand);
-    if (data[0] === 0x52) continue; // alone, this stream would open a handshake of its own
+    if (data[0] === 0x52) continue; // this stream would start a handshake of its own
     const where = `iter ${i} seed ${SEED} data ${Buffer.from(data).toString("hex")}`;
     const alone = viewOnlyFilter(data, new Uint8Array(0));
     const joined = runChunked(Uint8Array.from([...opening, ...data]), rand);
@@ -160,8 +158,8 @@ test("fuzz: viewOnlyMessageLen is 0 until the whole message is present, at every
     const m = Uint8Array.from(fuzzMessage(rand));
     const type = defined(m[0]);
     const full = viewOnlyMessageLen(m, type);
-    // Every proper prefix must ask for more bytes (never a shorter framing that
-    // would let the tail bytes be read as the next message type by the server).
+    // Every shorter prefix must ask for more. A length that is too short would
+    // let the server read the rest as the next message.
     for (let n = 0; n < m.length; n++) {
       if (full > 0 && n < full) expect(viewOnlyMessageLen(m.subarray(0, n), type), `iter ${i} prefix ${n} type ${type}`).toBe(0);
     }
@@ -172,7 +170,7 @@ test("fuzz: viewOnlyMessageLen is 0 until the whole message is present, at every
   }
 });
 
-test("fuzz: view-only filter terminates promptly and holds at most the cap on hostile heads", () => {
+test("fuzz: the view-only filter ends quickly and holds no more than its cap for a false length", () => {
   const rand = rng(SEED ^ 0xf17);
   for (let i = 0; i < 50; i++) {
     const head = Uint8Array.from([

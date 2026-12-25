@@ -1,18 +1,14 @@
 import { defined } from "../defined.ts";
 /**
- * Seeded structure-aware fuzzing for startup configuration (`src/config.ts`)
- * and the bounded route labels (`src/route.ts`).
+ * Seeded fuzzing for the startup configuration (`src/config.ts`) and the route labels (`src/route.ts`).
  *
- * Go beyond unit samples of untrusted .env strings (case variants, Turkish İ, padded names,
- * invisible-infested names and values, huge numerics) and request paths (mutated session IDs, overlong profile segments).
- * `loadConfig` must match an independent model of documented acceptance and values,
- * rejecting with its own `ConfigError` naming the expected variable. `sessionEnv` strips
- * exactly keys folding to the manager prefix, keeping rejected
- * spellings out of terminal children; invisible/control characters in free-text
- * path/sortie values are rejected by name in both model and code. `routeOf` must
- * return only enumerated labels even for
- * malformed paths to bound metric cardinality. Set FUZZ_SEED / FUZZ_ITERS to replay or
- * extend. Failures print seed and input.
+ * The strings are like those of a hand-written .env: other case, a Turkish İ, padded names, invisible characters in
+ * names and values, huge numbers. `loadConfig` must accept what a second version of its rules accepts, with the same
+ * values, and otherwise throw a `ConfigError` that names the variable. `sessionEnv` must strip exactly the keys that
+ * fold to the manager's prefix, so that no refused spelling reaches a terminal.
+ *
+ * `routeOf` gets mutated session ids and overlong names, and must return a label from the list. Set FUZZ_SEED /
+ * FUZZ_ITERS to replay or extend. A failure prints seed and input.
  */
 import { expect, test } from "bun:test";
 import { isAbsolute, join } from "node:path";
@@ -24,12 +20,11 @@ import { routeOf } from "../src/route.ts";
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(600);
 
-// Independent model of loadConfig's rules (config.test.ts states them in
-// prose; this re-derives them so a drift in either direction fails here).
+// The rules of loadConfig written a second time; tests/config.test.ts has them
+// as examples.
 
 const KNOWN_KEYS = new Set(["SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR", "XDG_CONFIG_HOME", "HOME"]);
-// Independent model of hasInvisible (invisible.ts) for single code points: invisible.ts
-// feeds the fold one code point at a time, so this predicate mirrors its ranges.
+// hasInvisible (invisible.ts) for one character. The fold calls it for one at a time.
 const cpInvisible = (cp: number): boolean =>
   cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f) || (cp >= 0xd800 && cp <= 0xdfff) ||
   ((cp >= 0x200b && cp <= 0x200f && cp !== 0x200c && cp !== 0x200d) ||
@@ -78,8 +73,8 @@ function modelLoadConfig(env: Record<string, string>): ModelLoad {
     if ("err" in r) return { ok: false, name: r.err };
     configHome = join(r.v, ".config");
   } else {
-    // Generation forbids this branch (it would consult the host homedir());
-    // reaching it means the generator, not the model, is wrong.
+    // The generator never gets here, because this case would read the host's
+    // homedir().
     throw new Error("generation invariant violated: no profiles-dir source");
   }
   const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
@@ -94,9 +89,8 @@ function modelLoadConfig(env: Record<string, string>): ModelLoad {
   } else {
     profilesDir = join(configHome, "sortie-manager", "profiles");
   }
-  // ensureUsableDir rejects only an existing non-directory; generation names
-  // nonexistent paths or existing directories only (its file case is
-  // unit-tested in config.test.ts), so it never fires here.
+  // ensureUsableDir refuses a path that is a file. The generator gives only
+  // folders and paths that do not exist; tests/config.test.ts has the file.
   const intIn = (name: string, raw: string | undefined, fallback: number, min: number, max: number): { err: string } | { v: number } => {
     const v = trimmed(raw);
     if (v === undefined) return { v: fallback };
@@ -120,13 +114,13 @@ function mutateKey(rand: () => number, key: string): string {
     const r = rand();
     if (r < 0.1) out += pick(rand, ["i", "\u0131", "\u0130", "s", "\u017f", "o", "a", "e", "_", " "] as const);
     else if (r < 0.2) out += ch.toLowerCase();
-    else if (r < 0.24) out += `${ch}\u0307`; // precomposed-vs-combining İ spellings
+    else if (r < 0.24) out += `${ch}\u0307`; // İ as one character or two
     else out += ch;
   }
   if (rand() < 0.15) out = pick(rand, [" ", "\t", ""] as const) + out;
   if (rand() < 0.2) {
-    // Invisible insertions anywhere in the name (incl. a leading BOM): the fold drops
-    // them, so an infested spelling of a known key is rejected as unknown and stripped.
+    // Invisible characters anywhere in the name, also a BOM at its start. The fold
+    // drops them, so the name is refused as unknown and stripped.
     const ch = pick(rand, ["\u200b", "\ufeff", "\u00ad", "\u202e", "\u200e", "\u2060", "\u0007", "\u200c", "\u200d"] as const);
     const at = Math.floor(rand() * (out.length + 1));
     out = out.slice(0, at) + ch + out.slice(at);
@@ -141,13 +135,13 @@ function fuzzConfigEnv(rand: () => number): Record<string, string> {
     const base = pick(rand, BASE_KEYS);
     env[rand() < 0.4 ? mutateKey(rand, base) : base] = pick(rand, VALUES);
   }
-  // Generation invariant (see the model): keep one profiles-dir source so
-  // loadConfig never takes its host-homedir fallback branch.
+  // Always a source for the profiles folder, so that loadConfig does not take
+  // the host's home.
   if (trimmed(env.SORTIE_MANAGER_PROFILES_DIR) === undefined && trimmed(env.XDG_CONFIG_HOME) === undefined && trimmed(env.HOME) === undefined) env.XDG_CONFIG_HOME = "/xdg-fuzz";
   return env;
 }
 
-test("fuzz: loadConfig matches an independent model and sessionEnv strips exactly the folded manager keys", () => {
+test("fuzz: loadConfig follows its rules, and sessionEnv strips exactly the keys that fold to the manager's", () => {
   const rand = rng(SEED);
   for (let i = 0; i < ITERS; i++) {
     const env = fuzzConfigEnv(rand);
@@ -158,8 +152,8 @@ test("fuzz: loadConfig matches an independent model and sessionEnv strips exactl
       try {
         cfg = loadConfig(env);
       } catch (e) {
-        // `ensureUsableDir` judges an existing dir on disk (group/other refusal);
-        // the value-only model cannot see it, so that one refusal is in-contract.
+        // The rules here see only values. `ensureUsableDir` also refuses a folder
+        // on disk that others can use.
         if (e instanceof ConfigError && e.message.includes("is not a private directory")) continue;
         throw new Error(`${where} model accepts but loadConfig threw: ${e}`, { cause: e });
       }
@@ -173,17 +167,16 @@ test("fuzz: loadConfig matches an independent model and sessionEnv strips exactl
       }
       expect(err, `${where} rejected`).toBeInstanceOf(ConfigError);
       const msg = (err as Error).message;
-      // The profiles-dir privacy gate judges the dir on disk before later
-      // variable checks, so it can name SORTIE_MANAGER_PROFILES_DIR ahead of
-      // the model's first failing variable; that refusal is in-contract.
+      // That check comes before the ones of later variables, so it can name
+      // SORTIE_MANAGER_PROFILES_DIR first.
       expect(msg.includes("is not a private directory") || msg.includes(want.name), `${where} names the variable: ${msg}`).toBe(true);
       if (want.unknownKey !== undefined) expect(msg, `${where} unknown-key wording`).toContain("is not a known configuration variable");
     }
-    // Pair across the terminal boundary: a spelling startup rejects by the
-    // fold must be stripped from the child environment by the same fold.
+    // A spelling that startup refuses must not reach a child process: both use
+    // the same fold.
     const childEnv: Record<string, string | undefined> = { ...env };
-    // ZWJ/ZWNJ are kept by hasInvisible, so they survive the fold and stay off the
-    // manager prefix: a near-miss operator variable rides along untouched in both.
+    // hasInvisible keeps ZWJ and ZWNJ, so this name does not fold to the prefix
+    // and is passed on.
     if (rand() < 0.3) childEnv["SORTIE\u200d_MANAGER_PORT"] = "1";
     if (rand() < 0.3) childEnv.PATH = undefined;
     if (rand() < 0.3) childEnv[mutateKey(rand, "SORTIE_MANAGER_TOKEN")] = "x";
@@ -245,7 +238,7 @@ function fuzzPath(rand: () => number): string {
   return (rand() < 0.85 ? "/" : "") + segs.join("/");
 }
 
-test("fuzz: routeOf returns only its enumerated labels on mutated and hostile paths, promptly", () => {
+test("fuzz: routeOf returns a label from its list for mutated paths", () => {
   const rand = rng(SEED ^ 0x207e);
   for (let i = 0; i < ITERS; i++) {
     const p = fuzzPath(rand);

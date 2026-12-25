@@ -14,7 +14,7 @@ const demo = join(import.meta.dir, "..", "scripts", "demo-sortie");
 const OLD = "export FAKE_SORTIE_RELEASE=0.31\n";
 const NEW = "unset FAKE_SORTIE_RELEASE\n";
 
-/** A stand-in on its own path, so a test can replace it under a running server like an upgrade does. */
+/** A copy on its own path, so that a test can replace it under a running server, as an upgrade does. */
 function binary(release: string, script = fake): { path: string; replace: (next: string) => void } {
   const path = join(mkdtempSync(join(resolve(tmpdir()), "sortie-prune-")), "sortie");
   const replace = (next: string) => {
@@ -66,7 +66,7 @@ test("a sortie replaced under a running server never reports a prune that did no
     const preview = await prune("held-key");
     expect(preview.status).toBe(502);
     expect(preview.body).toEqual({ error: { kind: "protocol", message: expect.stringMatching(/only previewed.*removed nothing.*restart sortie-manager/) as unknown as string } });
-    // The refusal frees its key: the same submit runs again once sortie answers.
+    // The refusal frees its key, so the same submit runs again.
     upgraded.replace(OLD);
     expect((await prune("held-key")).status).toBe(200);
   });

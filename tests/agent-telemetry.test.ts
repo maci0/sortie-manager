@@ -66,8 +66,8 @@ test("OTLP colliding span id with a different kind/parent is dropped, never dedu
   traces.ingest(exportTrace(session, "microagent", root), 3);
   expect({ accepted: traces.accepted, dropped: traces.dropped, deduped: traces.deduped }).toEqual({ accepted: 2, dropped: 1, deduped: 1 });
   expect(traces.summary([session], 3)[session]).toEqual({ reviews: 1, microagentRuns: 1, linkedRuns: 1 });
-  // Child-first order: the child wins, the colliding review is dropped, and a replay of the
-  // winning child still dedups -- running the same payload twice matches running it once.
+  // With the child first, the child wins, the colliding review is dropped and a replay of
+  // the child still dedups: ingesting the payload twice equals ingesting it once.
   const reversed = new AgentTraces();
   reversed.ingest(exportTrace(session, "microagent", { ...root, spanId: parent, parentSpanId: "d".repeat(16) }), 0);
   reversed.ingest(exportTrace(session, "gauntlet", review), 1);
@@ -88,9 +88,8 @@ test("OTLP roots link only to a review in the same session and trace, regardless
 });
 
 test("OTLP summary is read-only: a later read cannot erase a span an earlier read counts", () => {
-  // summary() used to delete expired spans in place, so a read at t+retention
-  // erased the span even for a later read at a stepped-back `now`. It now skips
-  // expired spans without mutating, and a backwards reading still dedups.
+  // A summary() that deleted expired spans in place lost them for a later read
+  // with a stepped-back `now`. It skips them without a change.
   const traces = new AgentTraces();
   traces.ingest(exportTrace(session, "gauntlet", review), 100_000);
   expect(traces.summary([session], 100_000 + 30 * 60 * 1000)[session]).toEqual({ reviews: null, microagentRuns: null, linkedRuns: null });
@@ -100,11 +99,10 @@ test("OTLP summary is read-only: a later read cannot erase a span an earlier rea
 });
 
 test("OTLP ingest sweeps expired spans from the head, so the store does not pin at its cap", () => {
-  // Without the ingest sweep the 8,192-entry map stayed full of expired spans
-  // forever (summary skipped them read-only), and FIFO eviction at the cap
-  // dropped live spans ahead of expired ones refreshed past them. One
-  // post-retention ingest releases the expired head; a backwards-stepped
-  // ingest sweeps nothing a later read could still count.
+  // Without the sweep, the 8,192-entry map stayed full of expired spans, and
+  // FIFO eviction at the cap dropped live spans first. One ingest after the
+  // retention releases the expired head; an ingest with a stepped-back clock
+  // sweeps nothing that a later read could still count.
   const traces = new AgentTraces();
   for (let i = 0; i < 9000; i++) traces.ingest(exportTrace(session, "gauntlet", { ...review, spanId: (i + 1).toString(16).padStart(16, "0") }), 0);
   const size = () => (traces as unknown as { spans: Map<unknown, unknown> }).spans.size;
@@ -177,18 +175,17 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
     expect((await fetch(`${base}/api/gauntlet?ids=${session}`, { headers: ingest })).status).toBe(401);
     expect((await fetch(`${base}/api/logs`, { headers: ingest })).status).toBe(401);
     expect((await fetch(`${base}/api/sessions/${session}/timeline`, { headers: ingest })).status).toBe(401);
-    // The two credentials are not interchangeable in either direction: the OTLP
-    // bearer is trace-submission only (cookied as a session it authorises nothing,
-    // and /metrics with it serves only self series, never the fleet page), and the
-    // session token ("fixture" here) does not mint trace submission.
+    // Neither credential stands in for the other: the OTLP bearer only submits
+    // traces (as a session cookie it authorises nothing, and /metrics serves it
+    // the self series only), and the session token ("fixture" here) does not
+    // submit traces.
     expect((await fetch(`${base}/api/sessions`, { headers: { cookie: `sortie_manager=${cfg.otlpToken}` } })).status).toBe(401);
     expect((await post(exportTrace(session, "gauntlet", review), { ...headers, authorization: "Bearer fixture" })).status).toBe(401);
     const otlpMetrics = await (await fetch(`${base}/metrics`, { headers: { cookie: `sortie_manager=${cfg.otlpToken}` } })).text();
     expect(otlpMetrics).not.toContain("sortie_manager_machine_info");
-    // Function-level deny side for the narrower principal, across verb classes the
-    // happy-path checks above do not cover: the OTLP bearer (as cookie or Bearer)
-    // authorises no mutation, no privileged read, and no WebSocket upgrade; a
-    // truncated/prefixed session token is likewise no session.
+    // The OTLP bearer, as cookie or as Bearer, also authorises no mutation, no
+    // privileged read and no WebSocket upgrade, and a truncated or prefixed
+    // session token is no session.
     const otlpCookie = `sortie_manager=${cfg.otlpToken}`;
     expect((await fetch(`${base}/api/prune`, { method: "POST", headers: { cookie: otlpCookie, origin: base, "content-type": "application/json" }, body: "{}" })).status).toBe(401);
     expect((await fetch(`${base}/api/sessions/${session}/kill`, { method: "POST", headers: { cookie: otlpCookie, origin: base, "content-type": "application/json" }, body: JSON.stringify({ pid: 2 }) })).status).toBe(401);
@@ -202,7 +199,7 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
     expect(paddedRid.headers.get("x-request-id") ?? "").not.toContain("fixture");
     const metrics = await (await fetch(`${base}/metrics`)).text();
     expect(metrics).toContain('sortie_manager_http_requests_total{route="/api/otlp/v1/traces",status="2xx"} 2');
-    // Dropped-span visibility: valid envelope + zeroed trace id answers 200 but warns and counts.
+    // A valid envelope with a zeroed trace id answers 200, but warns and counts the dropped span.
     {
       const { lines: seen, restore } = captureStderr();
       try {
@@ -218,8 +215,8 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
         const malformed = await fetch(`${base}/api/otlp/v1/traces`, { method: "POST", headers: { ...ingest, "x-request-id": "rid-otlp-malformed" }, body: "{not json" });
         expect(malformed.status).toBe(400);
         await malformed.text();
-        // A parsed envelope with no `resourceSpans` array is invalid the same way, but
-        // never reaches the malformed-body arm: it too names its 400.
+        // A parsed envelope without a `resourceSpans` array never reaches the
+        // malformed-body branch; it names its 400 too.
         const badEnvelope = await post({ notResourceSpans: true }, { ...ingest, "x-request-id": "rid-otlp-bad-envelope" });
         expect(badEnvelope.status).toBe(400);
         await badEnvelope.text();
@@ -232,8 +229,8 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
       expect(objs.find((o) => o.rid === "rid-otlp-host")?.msg).toBe("request denied");
       expect(objs.find((o) => o.rid === "rid-otlp-host")?.route).toBe("/api/otlp/v1/traces");
       expect(objs.find((o) => o.rid === "rid-otlp-bearer")?.reason).toBe("bad OTLP bearer");
-      // A malformed JSON body never reaches ingest, so no dropped-count warn fires for it:
-      // the refusal logs its own `OTLP body invalid` line (rid+route+cause, body unlogged).
+      // A malformed JSON body never reaches ingest, so there is no dropped-count warning.
+      // The refusal logs `OTLP body invalid` with rid, route and cause, not the body.
       const badBody = objs.find((o) => o.rid === "rid-otlp-malformed" && o.msg === "OTLP body invalid");
       expect(badBody?.route).toBe("/api/otlp/v1/traces");
       expect(typeof badBody?.error).toBe("string");
@@ -255,11 +252,10 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
   }
 });
 
-test("OTLP ingest still serves when the ingest bearer equals the session token string", async () => {
-  // The two credentials are distinct principals (bearer: trace submission only,
-  // cookie: full cockpit). Setting the same string for both must not collapse
-  // the ingest digest to null: ingest stays on, a cookie-only POST still 401s,
-  // and the shared string still authorises the cockpit as a session.
+test("OTLP ingest still works when the ingest bearer equals the session token", async () => {
+  // The two credentials are separate principals. With one string for both,
+  // ingest stays on, a POST with only the cookie is still 401, and the string
+  // still works as a session.
   const shared = "e".repeat(43);
   const cfg = { otlpToken: shared, port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
   const schema = await sortieJSON(cfg, ["schema"]);
@@ -281,9 +277,8 @@ test("OTLP ingest still serves when the ingest bearer equals the session token s
 });
 
 test("OTLP bearer guesses are throttled like login (10 failures / 60 s)", async () => {
-  // An uncapped bearer probe must slow to the window rate: after 10 bad
-  // bearers the right bearer is refused with the same 401, and a success
-  // inside the window clears the counter for the next burst.
+  // After 10 bad bearers even the right one gets the same 401, and a success
+  // inside the window clears the counter.
   const cfg = { otlpToken: "f".repeat(43), port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
   const schema = await sortieJSON(cfg, ["schema"]);
   if (!schema.ok) throw new Error(schema.message);
@@ -302,8 +297,7 @@ test("OTLP bearer guesses are throttled like login (10 failures / 60 s)", async 
     const foreign = [{ origin: "https://evil.example" }, { origin: "null" }, { "sec-fetch-site": "cross-site" }, { origin: `http://localhost:${port + 1}`, "sec-fetch-site": "same-site" }];
     for (let i = 0; i < 12; i++) expect((await post({ "content-type": "text/plain", ...foreign[i % foreign.length] })).status).toBe(403);
     expect((await post({ ...good, origin: "https://evil.example" })).status).toBe(403);
-    // A success inside the window clears the counter: 9 bad, 1 good, 9 bad
-    // more must not trip the cap.
+    // 9 bad, 1 good and 9 more bad must not reach the cap.
     for (let i = 0; i < 9; i++) expect((await post(badGuess)).status).toBe(401);
     expect((await post(good)).status).toBe(200);
     for (let i = 0; i < 10; i++) expect((await post(badGuess)).status).toBe(401);
@@ -315,11 +309,11 @@ test("OTLP bearer guesses are throttled like login (10 failures / 60 s)", async 
 });
 
 test("concurrent OTLP exports attribute dropped deltas to their own request only", async () => {
-  // The dropped-span warn's delta is snapshotted around ingest; with the snapshot
-  // taken before `await body(req)`, a fast exporter's drops land in a slow peer's
-  // window and are misattributed to its rid (firing a warn for a clean export).
-  // The slow peer's body arrives on a delayed stream so the fast drop ingest
-  // provably lands while it is still reading.
+  // The dropped-span warning takes the difference of a counter around ingest.
+  // With the first reading before `await body(req)`, the drops of a fast exporter
+  // were logged under the rid of a slow one whose own export was clean. The slow
+  // body arrives on a delayed stream, so the fast ingest surely lands while it is
+  // read.
   const cfg = { otlpToken: "d".repeat(43), port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
   const schema = await sortieJSON(cfg, ["schema"]);
   if (!schema.ok) throw new Error(schema.message);
@@ -365,9 +359,9 @@ test("concurrent OTLP exports attribute dropped deltas to their own request only
 });
 
 test("OTLP spans past the resource/scope caps count dropped, like spans past the span cap", () => {
-  // THREAT_MODEL T5: the walk is capped at 64 resources / 64 scopes / 1,024 spans and
-  // over-cap spans count dropped. Spans are the counted unit: a skipped resource or
-  // scope drops every span it carries, not one per container.
+  // The walk is capped at 64 resources, 64 scopes and 1,024 spans (THREAT_MODEL T5).
+  // Spans are the unit: a skipped resource or scope counts every span in it as
+  // dropped.
   const spanAt = (i: number) => ({ name: "invoke_agent microagent", traceId: trace, spanId: (i + 1).toString(16).padStart(16, "0") });
   const resourceWith = (spans: unknown[]) => ({
     resource: { attributes: [{ key: "sortie.session.id", value: { stringValue: session } }] },
@@ -389,9 +383,9 @@ test("OTLP spans past the resource/scope caps count dropped, like spans past the
   expect(scopes.dropped).toBe(12);
 });
 
-test("OTLP spans in a resource with no valid session id count dropped, not silently skipped", () => {
-  // Missing, malformed, and duplicated `sortie.session.id` resources drop every
-  // span they carry, like over-cap containers and bad spans.
+test("OTLP spans in a resource with no valid session id count dropped", () => {
+  // A missing, malformed or duplicated `sortie.session.id` drops every span of
+  // its resource.
   const span = { name: "invoke_agent microagent", traceId: trace, spanId: "0000000000000001" };
   const withAttrs = (attributes: unknown) => ({
     resourceSpans: [{ resource: { attributes }, scopeSpans: [{ scope: { name: "microagent" }, spans: [span] }] }],
@@ -431,10 +425,10 @@ test("OTLP ingest caps the per-request walk: excess spans count dropped, not acc
 });
 
 test("OTLP ingest caps accepted spans per minute: a flood counts dropped instead of evicting stored spans", () => {
-  // The per-request cap alone let a bearer refill the 8,192-span store in seconds and
-  // FIFO-evict legitimate spans (30x1,024 in one minute accepted 30,720 and erased the
-  // first 8,000). Past 8,192 accepted spans in a minute, new spans count dropped; the
-  // window rolls after a minute, so a later rebuild still lands.
+  // With only the per-request cap, 30 exports of 1,024 spans in one minute refilled
+  // the 8,192-span store and evicted the 8,000 legitimate spans in it. Past 8,192
+  // accepted spans in a minute, new ones count dropped. The window rolls after a
+  // minute, so a later rebuild still lands.
   const spanAt = (i: number) => ({ name: "invoke_agent microagent", traceId: trace, spanId: `f${i.toString(16).padStart(15, "0")}` });
   const batch = (from: number, n: number) => exportTrace(session, "microagent", ...Array.from({ length: n }, (_, j) => spanAt(from + j)));
   const traces = new AgentTraces();

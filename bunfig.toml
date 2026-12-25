@@ -1,19 +1,15 @@
-# Pin registry over user/global bunfig and .npmrc. BUN_CONFIG_REGISTRY / --registry still
-# override (unset in CI). bun.lock integrity hashes detect tarball mismatches from any
-# source. minimumReleaseAge (7 days, seconds) gates new resolves only: a freshly
-# published tarball cannot enter the tree until it has aged a week, so a same-day
-# compromised release cannot land via a lockfile regen; the frozen locked set is
-# unaffected (verified: huge-age frozen dry-run still resolves the locked tree).
-# No ignoreScripts here: `trustedDependencies: []` in package.json already blocks
-# every dependency lifecycle script, and this package declares no root lifecycle
-# script, so the flag adds no coverage. Verified in a scratch copy: with the flag
-# a root postinstall is skipped; without it, it runs — the trusted list is the gate.
+# The registry is pinned here over a user or global bunfig and .npmrc. BUN_CONFIG_REGISTRY (unset in CI)
+# and --registry still override it. The integrity hashes in bun.lock detect a changed tarball from any
+# source. minimumReleaseAge (7 days, in seconds) applies to new resolves only: a compromised
+# release published today cannot enter through a regenerated lockfile, and the locked set installs as before.
+# There is no ignoreScripts: `trustedDependencies: []` in package.json already blocks every lifecycle
+# script of a dependency, and this package declares none of its own (that one would run).
 [install]
 registry = "https://registry.npmjs.org"
 minimumReleaseAge = 604800
 
-# Bare bun test preload: names make install on a clean clone before the
-# page suites fail with Cannot find module (gated make/bun run refuse earlier).
+# `bun test` without make on a clean clone: the preload names `make install` before the page suites
+# fail with "Cannot find module". `make` and `bun run` refuse earlier.
 [test]
 preload = ["./tests/preload.ts"]
 

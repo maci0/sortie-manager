@@ -46,27 +46,26 @@ process.exit(await child.exited);
     expect(await (await get("preview", name)).json()).toEqual({ text: "TOKEN=[redacted]\n", truncated: true });
     for (const bad of ["../env", "/etc/passwd", "nested/../blob"]) expect((await get("download", bad)).status).toBe(400);
     for (const missing of ["symlink", "escape/env", "hardlink"]) expect((await get("download", missing)).status).toBe(404);
-    // A lone surrogate in the requested path never reaches the remote reader as a half:
-    // URLSearchParams mangles it to U+FFFD on the wire, so over HTTP it resolves as the
-    // literal replacement-character filename (missing here, hence 404 — a genuine file
-    // with that name would open, like the python reader admits). The unpaired half itself
-    // is still refused before any probe when a caller hands it over in-process.
+    // URLSearchParams turns a lone surrogate into U+FFFD, so over HTTP the path names the
+    // file with that literal character (missing here, hence 404; a real file of that name
+    // would open). A caller in the process that passes the unpaired half is refused
+    // before any probe.
     expect((await get("download", "bad\udcff-name")).status).toBe(404);
     expect((await get("preview", "blob")).status).toBe(415);
     expect((await get("download", "large")).status).toBe(413);
     const raw = await get("download", "blob");
     expect(raw.headers.get("content-disposition")).toBe("attachment; filename=\"blob\"; filename*=UTF-8''blob");
-    // An astral filename whose 100-unit display cap would split its surrogate pair:
-    // `slice(0, 100)` left a lone high surrogate and `encodeURIComponent` then threw
-    // URIError, 500-ing the download. The cut drops the split pair (headChars).
+    // The display cap of 100 units would split the surrogate pair of this name:
+    // `encodeURIComponent` throws on a lone half, and the download answered 500.
+    // headChars drops the pair.
     const astral = `${"a".repeat(99)}\u{1F600}\u{1F600}`;
     writeFileSync(join(root, astral), new Uint8Array([1, 2]));
     const rawAstral = await get("download", astral);
     expect(rawAstral.status).toBe(200);
     expect(rawAstral.headers.get("content-disposition")).toBe(`attachment; filename="${"a".repeat(99)}"; filename*=UTF-8''${"a".repeat(99)}`);
     expect(new Uint8Array(await rawAstral.arrayBuffer())).toEqual(new Uint8Array([1, 2]));
-    // Downloads ride the page CSP otherwise (secHeaders): `default-src 'none'` keeps a
-    // downloaded HTML/SVG artifact inert even if a browser ignores the disposition.
+    // Downloads carry the page's CSP too: `default-src 'none'` keeps an HTML or SVG
+    // file inert even in a browser that ignores the disposition.
     expect(raw.headers.get("content-security-policy")).toBe("default-src 'none'");
     expect(raw.headers.get("cache-control")).toBe("no-store");
     expect(raw.headers.get("content-type")).toBe("application/octet-stream");
@@ -78,23 +77,20 @@ process.exit(await child.exited);
 });
 
 test("a truncated preview with no newline in the first chunk still shows its head, not empty text", async () => {
-  // The real reader returns the first 32 KiB with `truncated: true`; the preview cut
-  // backs off to the last newline so a split line never shows half — but a file whose
-  // first chunk holds no newline at all (one long line: a minified asset, a JSON blob)
-  // backed off to byte 0 and previewed as empty text, hiding a file the panel exists to
-  // show. With no newline to back off to, the UTF-8-safe head of the chunk is the preview.
+  // The reader returns the first 32 KiB with `truncated: true`, and the preview ends at
+  // the last newline so that no split line shows. A chunk that is one long line (a
+  // minified file, a JSON blob) has no newline and once previewed as empty text; now it
+  // shows the head, cut at a UTF-8 boundary.
   const longLine = async () => ({ out: JSON.stringify({ data: Buffer.from("x".repeat(32 * 1024)).toString("base64"), truncated: true }), code: 0 });
   const result = await readArtifacts("20261212-120000", new URLSearchParams("mode=preview&path=big.txt"), longLine);
   expect(result).toEqual({ text: "x".repeat(32 * 1024), truncated: true });
 });
 
 test("a bad session id is refused before any probe runs, never spliced into the reader script", async () => {
-  // `readArtifacts` splices `id` into the remote python reader argv. The
-  // SESSION_ID gate is the only thing between a caller-supplied id and that
-  // splice: a gate that stopped refusing would pass every listing test above
-  // (they all use a valid id) while putting `$(...)`/`;` text into the remote
-  // shell. Pin the refusal shape (400, same as any invalid selection) and
-  // that the probe — the SSH spawn — is never reached.
+  // `readArtifacts` puts `id` into the argv of the remote python reader, and
+  // only the SESSION_ID check stands between a caller's id and that shell. The
+  // other tests all use a valid id and would pass without it. Checked are the
+  // refusal (400) and that no probe, so no SSH, runs.
   let calls = 0;
   const probe = async () => {
     calls++;
@@ -105,7 +101,7 @@ test("a bad session id is refused before any probe runs, never spliced into the 
     expect(await readArtifacts(bad, new URLSearchParams("mode=preview&path=ok.txt"), probe), JSON.stringify(bad)).toEqual({ error: "Invalid artifact selection", status: 400 });
   }
   expect(calls).toBe(0);
-  // The valid twin reaches the probe exactly once.
+  // The valid id reaches the probe exactly once.
   expect(await readArtifacts("20261212-120000", new URLSearchParams("mode=list"), probe)).toEqual({ entries: [], truncated: false });
   expect(calls).toBe(1);
 });
@@ -123,9 +119,9 @@ test("an artifact preview shows every line after a terminal title that never end
 });
 
 test("artifact listings keep a literal U+FFFD filename: a genuine character, not a mangled byte", async () => {
-  // Bytes EF BF BD on disk decode to U+FFFD and round-trip through the reader's fsencode;
-  // only the surrogateescape halves for invalid bytes are unrepresentable. Dropping the
-  // literal hid a legal file from the list and 400ed its preview/download.
+  // Bytes EF BF BD on disk decode to U+FFFD and survive the reader's fsencode; only the
+  // surrogateescape halves of invalid bytes cannot be represented. Dropping the character
+  // hid a legal file and refused its preview and download.
   const probe = async () => ({ out: JSON.stringify({ entries: [
     { path: "repl\ufffd.txt", size: 3 }, { path: "good.txt", size: 3 },
   ], truncated: false }), code: 0 });
@@ -135,8 +131,8 @@ test("artifact listings keep a literal U+FFFD filename: a genuine character, not
 });
 
 test("artifact listings drop lone-surrogate paths instead of echoing them to the wire", async () => {
-  // A `\udcXX` JSON escape (a non-UTF-8 filename byte via surrogateescape) is not U+FFFD, so
-  // the control-character filter alone let it through; `validPath` now rejects unpaired halves.
+  // A `\udcXX` escape (a byte of a file name that is not UTF-8) is not U+FFFD and passed the
+  // control-character filter; `validPath` rejects unpaired halves.
   const probe = async () => ({ out: JSON.stringify({ entries: [
     { path: "good.txt", size: 3 }, { path: "bad\udcff-name.txt", size: 3 },
   ], truncated: false }), code: 0 });
@@ -198,9 +194,9 @@ test("artifact probe failures carry the bound rid so the response pivots to the 
 });
 
 test("artifact preview/download resolve the other normalization spelling on a byte-exact filesystem", async () => {
-  // The browser sends the path NFC (or as typed); a Linux remote holding the NFD
-  // spelling answered 404 for a listed file, and vice versa. The reader tries the
-  // given spelling, then NFC, then NFD per component, so either on-disk form opens.
+  // The browser sends the path as typed or in NFC, and a Linux machine that holds
+  // the NFD spelling answered 404 for a listed file. The reader tries each
+  // component as given, then NFC, then NFD, so either form on disk opens.
   const id = "20261212-120000";
   const home = mkdtempSync(join(tmpdir(), "sortie-artifacts-nfd-"));
   const root = join(home, ".sortie", id, "artifacts");
@@ -224,17 +220,16 @@ process.exit(await child.exited);
   const get = (mode: string, path: string) => fetch(`${base}?${new URLSearchParams({ mode, path })}`,
     { headers: { cookie: "sortie_manager=test-token" } });
   try {
-    // NFC request for the NFD-on-disk nested file (dir and file spellings both flip).
+    // An NFC request for a nested file whose folder and name are NFD on disk.
     const nestedNfc = `${dirNfd.normalize("NFC")}/${nfdFile.normalize("NFC")}`;
     expect(await (await get("preview", nestedNfc)).json()).toEqual({ text: "bonjour\n", truncated: false });
-    // NFD request for the NFC-on-disk file.
+    // An NFD request for the file that is NFC on disk.
     const nfdRequest = "caf\u00e9.txt".normalize("NFD");
     expect(await (await get("preview", nfdRequest)).json()).toEqual({ text: "nfc-file\n", truncated: false });
-    // A name missing under every spelling is still missing, never invented.
+    // A name missing in every spelling stays missing.
     expect((await get("preview", "café-absent.txt")).status).toBe(404);
-    // Downloading a long name whose 100th UTF-16 unit is the lead half of an
-    // astral character still downloads: the cap drops the split cluster whole
-    // instead of leaving a lone surrogate for `encodeURIComponent` to throw on.
+    // Unit 100 of this name is the first half of an astral character. The cap
+    // drops the whole cluster; `encodeURIComponent` would throw on a lone half.
     const longName = `${"a".repeat(99)}\u{1f600}.txt`;
     writeFileSync(join(root, longName), "emoji\n");
     const down = await get("download", longName);
@@ -265,8 +260,8 @@ test("an invalid artifact answer is redacted before its logged tail is cut", asy
   expect(tail).toBeString();
   expect(tail).not.toContain("hunter2");
   expect(String(tail).length).toBeLessThanOrEqual(500);
-  // A torn answer is megabytes on one line. Only its end is scanned, so a value that runs past
-  // the scan has no name left to match and is left out whole.
+  // A torn answer can be megabytes on one line. Only its end is scanned, so a value that
+  // starts before the scan has no name left to match and is left out whole.
   expect(await tailOf(`{"token":"${"hunter2".repeat(200_000)}`)).toBeNull();
   // Short output still shows as it came.
   expect(await tailOf("sh: python3: not found")).toBe("sh: python3: not found");

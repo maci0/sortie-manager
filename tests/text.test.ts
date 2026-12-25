@@ -5,9 +5,9 @@ import { hasLoneSurrogate, headChars, headGraphemes, lastLines, replaceLoneSurro
 
 const SMILE = "\u{1f600}"; // one code point, two UTF-16 units, four UTF-8 bytes
 
-test("codepoint orders by code point, not UTF-16 code unit (astral meets U+E000-U+FFFF)", () => {
-  // `<` is code-unit order: every astral lead surrogate (U+D800-U+DBFF) sorts before
-  // U+E000-U+FFFF, so U+10000 precedes U+E000 by units but follows it by code points.
+test("codepoint orders by code point, not by UTF-16 unit", () => {
+  // `<` compares units: the lead surrogates (U+D800 to U+DBFF) sort before U+E000 to
+  // U+FFFF, so U+10000 comes before U+E000, and by code point after it.
   expect(codepoint("\uE000", "\u{10000}")).toBe(-1);
   expect(codepoint("\u{10000}", "\uE000")).toBe(1);
   expect(codepoint("\uFFFF", "\u{10000}")).toBe(-1);
@@ -17,7 +17,7 @@ test("codepoint orders by code point, not UTF-16 code unit (astral meets U+E000-
   expect(["\u{10000}", "\uE000", "z", "\uFFFF"].sort(codepoint)).toEqual(["z", "\uE000", "\uFFFF", "\u{10000}"]);
 });
 
-test("headGraphemes counts characters (graphemes), not UTF-16 units or code points", () => {
+test("headGraphemes counts graphemes", () => {
   const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"; // 1 grapheme, 5 code points, 8 units
   expect(headGraphemes(`${family.repeat(200)}x`, 128)).toBe(family.repeat(128));
   expect(headGraphemes(`${"e\u0301".repeat(200)}x`, 128)).toBe("e\u0301".repeat(128)); // not 64 (units)
@@ -27,14 +27,14 @@ test("headGraphemes counts characters (graphemes), not UTF-16 units or code poin
   expect(headGraphemes("hello", 0)).toBe("");
   expect(headGraphemes("hello", -1)).toBe("");
   expect(headGraphemes("hello", NaN)).toBe("");
-  // One grapheme longer than the cap window is kept whole, never sliced inside it.
+  // A grapheme longer than the window is kept whole.
   const huge = `e${"\u0301".repeat(10000)}x`;
   expect(headGraphemes(huge, 1)).toBe(`e${"\u0301".repeat(10000)}`);
   expect(headGraphemes(huge, 2)).toBe(huge);
 });
 
 test("tails and heads never split a surrogate pair", () => {
-  expect(tailChars(`ab${SMILE}cd`, 3)).toBe("cd"); // the cut lands between the pair's halves
+  expect(tailChars(`ab${SMILE}cd`, 3)).toBe("cd"); // the cut falls between the halves
   expect(tailChars(`ab${SMILE}cd`, 4)).toBe(`${SMILE}cd`);
   expect(tailChars(`ab${SMILE}cd`, 6)).toBe(`ab${SMILE}cd`);
   expect(headChars(`ab${SMILE}cd`, 3)).toBe("ab");
@@ -42,13 +42,13 @@ test("tails and heads never split a surrogate pair", () => {
   expect(headChars(`ab${SMILE}cd`, 6)).toBe(`ab${SMILE}cd`);
 });
 
-test("cuts never split a grapheme cluster, only drop the partial cluster whole", () => {
+test("cuts never split a grapheme cluster and drop a partial one", () => {
   const flag = "\u{1F1FA}\u{1F1F8}"; // regional pair: 2 code points, 4 UTF-16 units, one grapheme
   expect(headChars(`${flag}x`, 2)).toBe("");
   expect(headChars(`${flag}x`, 4)).toBe(flag);
   expect(tailChars(`x${flag}`, 2)).toBe("");
   expect(tailChars("e\u0301x", 1)).toBe("x");
-  expect(tailChars("ae\u0301", 1)).toBe(""); // the combining cluster is dropped whole, never left bare
+  expect(tailChars("ae\u0301", 1)).toBe(""); // dropped whole
   expect(headChars("e\u0301x", 1)).toBe("");
   const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
   expect(headChars(`${family}x`, 2)).toBe("");
@@ -60,29 +60,29 @@ test("cuts never split a grapheme cluster, only drop the partial cluster whole",
 });
 
 test("cuts never split a cluster longer than the scan window", () => {
-  // One grapheme of 6001 units: a 4096-unit window starting inside it must not
-  // mistake the window's remainder for a whole cluster at the cut.
+  // One grapheme of 6001 units. A window of 4096 that starts inside it must not
+  // take the rest of the window for a whole cluster.
   const huge = `a${"\u0301".repeat(6000)}`;
-  expect(headChars(`${huge}hello`, 6000)).toBe(""); // inside the cluster: dropped whole
+  expect(headChars(`${huge}hello`, 6000)).toBe(""); // the cut is inside the cluster
   expect(headChars(`${huge}hello`, 6001)).toBe(huge);
   expect(headChars(`${huge}hello`, 6002)).toBe(`${huge}h`);
-  expect(tailChars(`hello${huge}`, 6000)).toBe(""); // cut inside the cluster
+  expect(tailChars(`hello${huge}`, 6000)).toBe(""); // the cut is inside the cluster
   expect(tailChars(`hello${huge}`, 6001)).toBe(huge);
   expect(tailChars(`hello${huge}`, 6002)).toBe(`o${huge}`);
-  // A ZWJ chain longer than the window, with astral characters before it:
-  // the window can start mid-chain (on a ZWJ fragment), still one cluster.
+  // A ZWJ chain longer than the window with an emoji before it: the window can
+  // start on a ZWJ in the chain, which is still one cluster.
   const chain = `${"\u{1F468}\u200D".repeat(3000)}\u{1F469}`;
   expect(headChars(`${chain}tail`, 5000)).toBe("");
   expect(headChars(`${chain}tail`, chain.length)).toBe(chain);
   expect(tailChars(`tail${chain}`, 5000)).toBe("");
   expect(tailChars(`tail${chain}`, chain.length)).toBe(chain);
-  // Astral run before a huge cluster: the cut lands among the astral pairs.
+  // Emoji before a huge cluster: the cut falls among the emoji.
   const astral = `${"\u{1F600}".repeat(3000) + huge}hello`;
-  expect(headChars(astral, 4134).length).toBe(4134); // even boundary between pairs
-  expect(headChars(astral, 4133).length).toBe(4132); // odd cut drops the split pair
+  expect(headChars(astral, 4134).length).toBe(4134); // between two pairs
+  expect(headChars(astral, 4133).length).toBe(4132); // inside a pair, which is dropped
 });
 
-test("lone surrogates are detected and replaced, never passed through a cut unchanged", () => {
+test("lone surrogates are detected and replaced", () => {
   expect(hasLoneSurrogate("\ud800")).toBe(true);
   expect(hasLoneSurrogate("\udc00")).toBe(true);
   expect(hasLoneSurrogate("\u{1f600}")).toBe(false);
@@ -90,7 +90,7 @@ test("lone surrogates are detected and replaced, never passed through a cut unch
   expect(truncateUtf8("\ud800x", 10)).toBe("\uFFFDx");
 });
 
-test("utf8 truncation drops an incomplete sequence instead of emitting replacement characters", () => {
+test("utf8 truncation drops an incomplete sequence", () => {
   const long = `${"x".repeat(122)}${SMILE}tail`;
   const cut = truncateUtf8(long, 123); // 122 ASCII bytes + 1 byte of the emoji's 4
   expect(cut).toBe("x".repeat(122));
@@ -100,7 +100,7 @@ test("utf8 truncation drops an incomplete sequence instead of emitting replaceme
   expect(truncateUtf8("short", 123)).toBe("short");
 });
 
-test("negative and NaN limits cut to nothing, not a slice from the end", () => {
+test("negative and NaN limits cut to nothing", () => {
   expect(truncateUtf8("hello", -1)).toBe("");
   expect(headChars("hello", -1)).toBe("");
   expect(tailChars("hello", -1)).toBe("");
@@ -118,7 +118,7 @@ test("lastLines trims and keeps only the trailing lines", () => {
   expect(tailChars(big, 5)).toBe(" here");
 });
 
-test("lastLines with zero/negative/non-finite count is empty (slice(-0) bug)", () => {
+test("lastLines with a zero, negative, NaN or infinite count is empty", () => {
   expect(lastLines("a\nb", 0)).toBe("");
   expect(lastLines("a\nb", -1)).toBe("");
   expect(lastLines("a\nb", NaN)).toBe("");
@@ -126,21 +126,21 @@ test("lastLines with zero/negative/non-finite count is empty (slice(-0) bug)", (
   expect(lastLines("a\nb\nc", 1.9)).toBe("c");
 });
 
-test("a grapheme cluster longer than the head window still drops whole instead of returning its in-window remainder", () => {
+test("a grapheme cluster longer than the head window is dropped whole", () => {
   const mega = `e${"\u0301".repeat(10000)}x`; // one cluster of 10001 UTF-16 units
   expect(headChars(mega, 6000)).toBe("");
   expect(headChars(mega, 10001)).toBe(`e${"\u0301".repeat(10000)}`);
   expect(headChars(mega, 10002)).toBe(mega);
-  // A cut landing in a small cluster after a long run of small ones keeps the whole run.
+  // A cut in one of many small clusters keeps those before it.
   const many = `${"a".repeat(5000)}e\u0301${"z".repeat(100)}`;
   expect(headChars(many, 5001)).toBe("a".repeat(5000));
   expect(headChars(many, 5002)).toBe(`${"a".repeat(5000)}e\u0301`);
 });
 
 test("utf8ByteLengthCapped matches the encoded length at the cap boundary, lone surrogates included", () => {
-  // The count stops at the first code point past the cap, so only the over/under verdict at
-  // every cap is pinned (plus exact counts below it): a lone surrogate counts as the 3-byte
-  // U+FFFD an encoder emits for it, a pair as its 4-byte sequence.
+  // The count stops after the cap, so above it only "too long" is compared, and below it
+  // the number. A lone surrogate counts 3 bytes, as the U+FFFD that an encoder writes, and
+  // a pair 4.
   const cases = ["", "a", "hello", "\u00e9\u00e9", `${SMILE}x`, "\ud800x", "x\udc00", "\ud800\udc00", "e\u0301", "\u00df".repeat(200), "a".repeat(5000)];
   const enc = new TextEncoder();
   for (const s of cases) {
@@ -168,19 +168,18 @@ test("utf8 truncation stays within the byte cap at every cap, over multi-byte an
 
 test("utf8 truncation never leaves a partial grapheme at the byte cut", () => {
   const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"; // ZWJ sequence, 18 UTF-8 bytes
-  expect(truncateUtf8(`${family}x`, 5)).toBe(""); // 4-byte man alone would be a different person
+  expect(truncateUtf8(`${family}x`, 5)).toBe(""); // the man alone (4 bytes) would be another person
   expect(truncateUtf8(`${family}x`, 18)).toBe(family);
-  expect(truncateUtf8("e\u0301x", 2)).toBe(""); // bare "e" would read as a different character
+  expect(truncateUtf8("e\u0301x", 2)).toBe(""); // "e" alone would be another character
   expect(truncateUtf8("e\u0301x", 3)).toBe("e\u0301");
   const flag = "\u{1F1FA}\u{1F1F8}";
   expect(truncateUtf8(`${flag}x`, 4)).toBe(""); // one regional indicator alone is not a flag
 });
 
-test("windowed cuts match full segmentation on regional-indicator runs past the window", () => {
-  // RI pairing counts parity from the run start: a window starting mid-run flips
-  // every later pairing, so a cut deep in the window can land on a phantom flag
-  // boundary (a bare regional indicator) or drop a real one. Both cuts must agree
-  // with segmenting the whole string, at every cut in a long run.
+test("cuts in a run of flags longer than the window match the segmentation of the whole text", () => {
+  // Flags are pairs counted from the start of the run. A window that starts at an
+  // odd place pairs them wrongly, and a cut would leave half a flag or drop a
+  // whole one.
   const flag = "\u{1F1FA}\u{1F1F8}";
   const run = flag.repeat(3000);
   expect(tailChars(run, 2)).toBe("");
@@ -192,22 +191,21 @@ test("windowed cuts match full segmentation on regional-indicator runs past the 
   expect(headChars(run, 11998)).toBe(flag.repeat(2999));
   expect(headChars(run, 11999)).toBe(flag.repeat(2999));
   expect(headChars(run, 12000)).toBe(run);
-  // A run offset by one code point flips the pairing parity the window must respect.
+  // One character before the run moves every pair by one.
   const odd = `x${run}`;
   expect(tailChars(odd, 2)).toBe("");
   expect(tailChars(odd, 6)).toBe(flag);
 });
 
 test("tail cuts never start with a lone low surrogate or a bare combining mark", () => {
-  const splitPair = `x\u{1f600}${"y".repeat(499)}`; // a raw slice(-500) starts at the low half
+  const splitPair = `x\u{1f600}${"y".repeat(499)}`; // slice(-500) would start at the low half
   expect(tailChars(splitPair, 500)).toBe("y".repeat(499));
-  const bareMark = `xe\u0301${"z".repeat(499)}`; // a raw slice(-500) starts with U+0301
+  const bareMark = `xe\u0301${"z".repeat(499)}`; // slice(-500) would start with U+0301
   expect(tailChars(bareMark, 500)).toBe("z".repeat(499));
 });
 
-test("defined passes values through untouched (including falsy non-null) and names missing ones", () => {
-  // defined() guards every map/array lookup in src/ and web/; a version that
-  // treated falsy values as missing would throw on 0, "" and false entries.
+test("defined returns every value that is not null or undefined, and throws for those", () => {
+  // 0, "" and false are values.
   expect(defined(0)).toBe(0);
   expect(defined("")).toBe("");
   expect(defined(false)).toBe(false);

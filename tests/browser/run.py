@@ -261,10 +261,10 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     assert page.locator("#machine").evaluate("el => el.clientWidth > innerWidth * 0.9")
     machine_toggle.click()
     map_toggle.click()
-    for mode, heading in (("profile", "gauntlet"), ("repo", "acme/docs"), ("state", "Running"), ("backend", "grok")):
+    for mode, heading in (("profile", "gauntlet"), ("repo", "docs"), ("state", "Running"), ("backend", "grok")):
         topology.select_option(mode)
         expect(tiles).to_have_count(6)
-        expect(page.locator("#lanes strong").filter(has_text=heading).first).to_be_visible()
+        expect(page.locator("#lanes .station strong").filter(has_text=heading).first).to_be_visible()
     topology.select_option("links")
     expect(page.locator("#topology canvas").first).to_be_visible()
     if os.environ.get("TEST_FULL_GRAPHICS") != "1":

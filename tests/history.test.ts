@@ -56,19 +56,18 @@ test("history persists downsampled host and workload data across restarts and ex
     expect(store.read(query({ metric: "gpuMemory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 50], [a, 50], [b, null]]);
     expect(store.read(query({ metric: "gpu" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [a, null], [b, 0]]);
     expect(store.read(query({ metric: "gpuTemperature" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 63], [a, 63], [b, 50]]);
-    // 80+40 for the one `worker` name in the bucket's frame: the t+3000
-    // same-bucket sample replaces the t+2000 frame, never adds to it.
+    // 80+40 for the one name `worker` in the frame. The sample at t+3000 falls
+    // in the same bucket and replaces the one at t+2000.
     expect(defined(store.read(query({ metric: "workloadCpu", workload: "worker" }), t + 40_000).points[0]).value).toBe(120);
     expect(defined(store.read(query({ metric: "workloadMemory", workload: "worker" }), t + 40_000).points[0]).value).toBe(10);
-    // Replaying the identical frame in the same bucket is a no-op for the
-    // stored row (idempotent re-delivery), not a second accumulation.
+    // The same frame again in the same bucket changes nothing.
     store.sample(a, t + 3000, { ...m, cpuPct: 99 });
     expect(defined(store.read(query({ metric: "workloadCpu", workload: "worker" }), t + 40_000).points[0]).value).toBe(120);
-    // Stored names are NFC (`label()`); an NFD lookup term folds to the same NFC row.
+    // Stored names are NFC (`label()`), and the lookup term is folded the same way.
     store.sample(a, t + 60_000, { ...m, top: [{ pid: 4, started: 1, comm: "café", cpu: 7, mem: 1, elapsedS: 1 }] });
     expect(defined(store.read(query({ metric: "workloadCpu", workload: "cafe\u0301" }), t + 90_000).points[0]).value).toBe(7);
-    // The sessions list merges each session's newest host/alert stamp within retention,
-    // newest first: `a` was last sampled at t+60_000 (the café sample above), `b` only at t.
+    // Sessions are ordered by their newest host or alert stamp within retention: `a` was
+    // last sampled at t+60_000 (the café sample above), `b` only at t.
     expect(store.read(query({ range: "7d", alerts: "1" }), t + 90_000).sessions).toEqual([
       { id: a, at: t + 60_000 },
       { id: b, at: t },
@@ -77,7 +76,7 @@ test("history persists downsampled host and workload data across restarts and ex
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("history retention resumes promptly after a wall-clock step back, instead of freezing until real time repasses the stepped future", () => {
+test("history retention goes on after the wall clock steps back", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-step-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, undefined));
   const store = new MetricHistory(cfg, () => {});
@@ -85,32 +84,30 @@ test("history retention resumes promptly after a wall-clock step back, instead o
     const m = metrics();
     const stepped = t + 30 * 86400000;
     store.sample(a, t, m);
-    // A forward step (bad NTP, a future-dated snapshot) reads as elapsed time to
-    // the wall-clock retention: rows past the window expire on the stepped reading.
+    // After a step forward (bad NTP, a snapshot dated in the future) retention
+    // reads the step as elapsed time and drops the rows outside the window.
     store.sample(a, stepped, m);
     expect(store.read(query({ range: "7d" }), stepped + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 40]]);
-    // Stepped back: the next sweep schedules from the current reading, not from
-    // stepped-future + 1 h, so a sample an hour later (and its read) already
-    // reaps at the stepped-back now instead of waiting out the old pin.
+    // The next sweep is scheduled from the current reading. From the stepped
+    // future plus 1 h it would wait until real time got there.
     store.sample(a, t + 3600000, m);
     store.sample(b, t + 8 * 86400000, m);
     const read = store.read(query({ range: "7d" }), t + 8 * 86400000 + 40_000);
     expect(read.points.map(({ id, value }) => [id, value])).toEqual([[b, 40]]);
-    // `a`'s stepped-future stamp is still inside its retention window, so the
-    // session lists (at its future stamp) with no points in range yet.
+    // The future stamp of `a` is still inside the retention window, so the
+    // session is listed, with no points in the range yet.
     expect(read.sessions).toEqual([{ id: a, at: stepped }, { id: b, at: t + 8 * 86400000 }]);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("history stores a non-finite memory or GPU-memory ratio as missing, never an infinite REAL", () => {
+test("history stores a non-finite memory or GPU-memory ratio as missing", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-finite-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, undefined));
   const store = new MetricHistory(cfg, () => {});
   try {
     const m = metrics();
-    // `percent()` is the one `sample()` input not routed through `finiteOrNull`: NaN bound as
-    // NULL (silently defeating the conflict guard) and Infinity as an infinite REAL that read
-    // back as a non-finite point, in-process and past the JSON boundary.
+    // `percent()` does not go through `finiteOrNull`: NaN was bound as NULL, which defeated
+    // the conflict guard, and Infinity became an infinite REAL and came back as a point.
     store.sample(a, t, { ...m, memUsedKiB: Number.NaN, memTotalKiB: 100, gpuMemoryUsedMiB: Number.POSITIVE_INFINITY, gpuMemoryTotalMiB: 100 });
     store.sample(b, t, { ...m, memUsedKiB: 50, memTotalKiB: Number.POSITIVE_INFINITY, gpuMemoryUsedMiB: 8, gpuMemoryTotalMiB: Number.NaN });
     expect(store.read(query({ metric: "memory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [b, null]]);
@@ -118,24 +115,23 @@ test("history stores a non-finite memory or GPU-memory ratio as missing, never a
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("history stores a negative used counter as missing, never a clamped 0%", () => {
+test("history stores a negative used counter as missing, not as 0%", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-neg-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, undefined));
   const store = new MetricHistory(cfg, () => {});
   try {
     const m = metrics();
-    // Clamping a negative used counter to 0 persisted a false "0% used" (and a 0 in
-    // AVG buckets); missing telemetry is null end to end. Over-full still clamps to 100.
+    // Clamped to 0, it stored a false "0% used" and pulled down the averages. A value
+    // above the total still clamps to 100.
     store.sample(a, t, { ...m, memUsedKiB: -50, memTotalKiB: 100, gpuMemoryUsedMiB: -8, gpuMemoryTotalMiB: 16, fs: [{ mount: "/", type: "ext4", usedKiB: -1, sizeKiB: 100 }] });
     store.sample(b, t, { ...m, memUsedKiB: 150, memTotalKiB: 100 });
     expect(store.read(query({ metric: "memory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [b, 100]]);
     expect(store.read(query({ metric: "gpuMemory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [b, 50]]);
-    // Disk fill is alert-only in history (no stored disk column); its percent()
-    // gate is pinned by the memory/gpuMemory assertions above.
+    // History stores no disk column; the disk only raises alerts.
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("history backup() snapshots a restorable copy and refuses to clobber", () => {
+test("history backup() writes a copy that can be restored, and refuses an existing file", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-backup-"));
   const file = join(dir, "metrics.db");
   const cfg = defined(historyConfig(file, undefined, undefined));
@@ -145,14 +141,13 @@ test("history backup() snapshots a restorable copy and refuses to clobber", () =
     const copy = join(dir, "metrics-backup.db");
     store.backup(copy);
     expect(statSync(copy).mode & 0o777).toBe(0o600);
-    // wx: never clobber an existing snapshot. The refusal must surface the verbatim
-    // EEXIST (not an ENOENT-style failure) so a scheduler can tell "already taken"
-    // apart; the bare toThrow() it replaces passed for any error at all.
+    // EEXIST itself must reach the caller, so that a scheduler can tell "already
+    // taken" from a failure.
     let clobber: unknown;
     try { store.backup(copy); } catch (e) { clobber = e; }
     expect((clobber as { code?: string }).code).toBe("EEXIST");
     expect(() => store.backup("relative.db")).toThrow(/absolute/);
-    // Restore proof: the snapshot alone opens and answers, with no -wal beside it.
+    // The snapshot opens and answers alone, with no -wal beside it.
     const restored = new MetricHistory({ ...cfg, file: copy }, () => {});
     try {
       const points = restored.read(query(), t + 40_000).points;
@@ -161,23 +156,21 @@ test("history backup() snapshots a restorable copy and refuses to clobber", () =
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("history backup() leaves no partial destination on failure, and a corrupted snapshot fails to open", () => {
+test("a failed history backup() leaves no file, and a corrupted snapshot does not open", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-backupfail-"));
   const file = join(dir, "metrics.db");
   const cfg = defined(historyConfig(file, undefined, undefined));
   const store = new MetricHistory(cfg, () => {});
   try {
     store.sample(a, t, metrics());
-    // A destination whose parent does not exist never creates a file: no
-    // torn snapshot can masquerade as a good backup to an age/size check.
+    // A torn file would look like a good backup to a check of age or size.
     const missing = join(dir, "nope", "snap.db");
-    // ENOENT, not a blanket refusal: the directory does not exist, so this
-    // failure cannot be the clobber path above wearing a different cause.
+    // ENOENT tells this failure from the refusal of an existing file above.
     let gone: unknown;
     try { store.backup(missing); } catch (e) { gone = e; }
     expect((gone as { code?: string }).code).toBe("ENOENT");
     expect(existsSync(missing)).toBe(false);
-    // A corrupted snapshot is refused at open, not silently appended to.
+    // A corrupted snapshot must not be appended to.
     const copy = join(dir, "corrupt.db");
     store.backup(copy);
     const bytes = Buffer.from(readFileSync(copy));
@@ -188,21 +181,17 @@ test("history backup() leaves no partial destination on failure, and a corrupted
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("history verification: foreign-key orphans refuse at open, backup, and verify — and verify never opens for write", () => {
+test("a history file with foreign-key orphans is refused at open, backup and verify, and verify never writes", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-fk-"));
   const file = join(dir, "metrics.db");
   const cfg = defined(historyConfig(file, undefined, undefined));
   try {
     const store = new MetricHistory(cfg, () => {});
     store.sample(a, t, metrics());
-    // An orphan workload row (FKs off, as a partial restore or a stray
-    // writer would leave) passes quick_check but must refuse everywhere:
-    // at open, inside backup()'s snapshot verification (unlinking the
-    // partial destination), and in the read-only verify path. Insert it
-    // through a second connection while the healthy store stays open:
-    // backup() serializes the live DB, orphan included, so its verify
-    // leg — not the open leg — is what must refuse, and the partial
-    // destination must be gone afterwards.
+    // An orphan workload row passes quick_check. A partial restore or another
+    // writer with foreign keys off leaves one. It is inserted through a second
+    // connection while the healthy store is open, so backup() copies it, its
+    // own check must refuse, and the partial destination must be gone.
     const { Database: Sqlite } = require("bun:sqlite") as typeof import("bun:sqlite");
     const raw = new Sqlite(file);
     raw.exec("PRAGMA foreign_keys = OFF; PRAGMA busy_timeout = 5000");
@@ -221,7 +210,7 @@ test("history verification: foreign-key orphans refuse at open, backup, and veri
     healthy.backup(snap);
     healthy.close();
     expect(() => verifyHistoryFile(snap)).not.toThrow();
-    // Wrong schema pin still refuses in verify mode, naming the versions.
+    // Verify refuses another schema version too, and names both.
     const wrong = join(dir, "wrong.db");
     const w = new MetricHistory({ ...cfg, file: wrong }, () => {});
     w.close();
@@ -229,14 +218,12 @@ test("history verification: foreign-key orphans refuse at open, backup, and veri
     wdb.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION + 1}`);
     wdb.close();
     expect(() => verifyHistoryFile(wrong)).toThrow(/schema version/);
-    // Verify is read-only in effect: a passing file's bytes are unchanged
-    // and a missing path is refused without being created.
+    // Verify leaves the bytes as they are and does not create a missing path.
     const before = readFileSync(snap);
     verifyHistoryFile(snap);
     expect(readFileSync(snap).equals(before)).toBe(true);
     const absent = join(dir, "absent.db");
     expect(() => verifyHistoryFile(absent)).toThrow(/ENOENT/);
-    // A real open writes.
     chmodSync(snap, 0o400);
     expect(() => verifyHistoryFile(snap)).toThrow(/read-only/);
     chmodSync(snap, 0o600);
@@ -245,27 +232,24 @@ test("history verification: foreign-key orphans refuse at open, backup, and veri
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("history schema pin: a wrong-version file refuses to open, and a fresh file adopts the pin", () => {
+test("a history file with another schema version does not open, and a fresh one gets the current version", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-schema-"));
   const file = join(dir, "metrics.db");
   const cfg = defined(historyConfig(file, undefined, undefined));
   try {
-    // A fresh database adopts the current schema version and reopens cleanly.
     const store = new MetricHistory(cfg, () => {});
     store.sample(a, t, metrics());
     store.close();
     new MetricHistory(cfg, () => {}).close();
-    // Simulate a file from another build (future/incompatible schema):
-    // restamp the version and confirm the open refuses loudly, naming the pin.
+    // A file from another build.
     const { Database } = require("bun:sqlite");
     const db = new Database(file);
     db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION + 1}`);
     db.close();
     expect(() => new MetricHistory(cfg, () => {})).toThrow(new RegExp(`schema version ${HISTORY_SCHEMA_VERSION + 1} does not match expected ${HISTORY_SCHEMA_VERSION}`));
-    // Compat window: a pre-pin 0.10.0 file (user_version 0, this build's
-    // exact tables) is adopted and restamped instead of refused, so a
-    // routine upgrade needs no manual migration; restamping to 0 with an
-    // extra table is not a 0.10.0 shape and still refuses.
+    // A 0.10.0 file has user_version 0 and exactly these tables. It is adopted
+    // and stamped, so that an upgrade needs no migration. Version 0 with an
+    // extra table is something else and is refused.
     const db2 = new Database(file);
     db2.exec(`PRAGMA user_version = 0; CREATE TABLE stray (x TEXT)`);
     db2.close();
@@ -273,7 +257,7 @@ test("history schema pin: a wrong-version file refuses to open, and a fresh file
     const db3 = new Database(file);
     db3.exec(`DROP TABLE stray; PRAGMA user_version = 0`);
     db3.close();
-    // The adoption line stamps the injected wall clock, not the real one, so a seeded run replays byte-for-byte.
+    // The line has the injected wall clock, so a seeded run replays it byte for byte.
     const seeded = Date.parse("2027-01-01T00:00:00.000Z");
     const { lines, restore } = captureStderr();
     try {
@@ -290,18 +274,18 @@ test("history schema pin: a wrong-version file refuses to open, and a fresh file
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("history grid anchors at the range start, so a stepped clock cannot push a bucket past the end", () => {
+test("the history grid starts at the start of the range, so a stepped clock cannot push a bucket past the end", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-step-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, undefined));
   const store = new MetricHistory(cfg, () => {});
   try {
     const m = metrics();
-    // Fall-back 01:30 EDT and 01:30 EST are one hour apart in epoch ms: distinct buckets.
+    // When summer time ends, 01:30 EDT and 01:30 EST are one hour apart: two buckets.
     const first = Date.parse("2026-11-01T05:30:00Z");
     const second = Date.parse("2026-11-01T06:30:00Z");
     store.sample(a, first, { ...m, cpuPct: 40 });
     store.sample(a, second, { ...m, cpuPct: 80 });
-    // A wall-clock step back writes an earlier stamp; it must land inside the grid.
+    // After the clock steps back, the earlier stamp must still land inside the grid.
     store.sample(a, second - 2 * 3600000, { ...m, cpuPct: 99 });
     const result = store.read(query({ range: "24h" }), second + 1000);
     expect(result.start).toBe(second + 1000 - 86400000);
@@ -350,8 +334,8 @@ test("alert destinations receive deduplicated incidents and recover on fresh sam
     store.sample(a, t, m);
     store.sample(a, t + 1000, { ...m, psi: { memory: 20 }, oomKills: 1 });
     store.sample(a, t + 2000, { ...m, psi: { memory: 20 }, oomKills: 1 });
-    // A missing PSI read (null) between pressured samples is unknown, not a
-    // clear: the incident does not re-alert when pressure is measured again.
+    // A missing PSI reading between two high ones clears nothing, so the
+    // incident does not alert again.
     store.sample(a, t + 2500, { ...m, psi: { memory: null }, oomKills: 1 });
     store.sample(a, t + 2600, { ...m, psi: { memory: 20 }, oomKills: 1 });
     expect(logged).toEqual(["disk-full", "memory-pressure", "oom"]);
@@ -369,7 +353,8 @@ test("alert destinations receive deduplicated incidents and recover on fresh sam
 });
 
 test("the open database keeps SQLite's lock on its file", () => {
-  // Without it, an older SQLite that opened and closed the file deleted the live write-ahead log: the readings after that were in no file.
+  // Without it, an older SQLite that opened and closed the file deleted the live write-ahead log, and later readings
+  // were in no file.
   if (process.platform !== "linux") return;
   const dir = mkdtempSync(join(tmpdir(), "manager-history-lock-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "history"));
@@ -385,7 +370,7 @@ test("the open database keeps SQLite's lock on its file", () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("malformed incident readings are missing telemetry, never a cleared guard or a reboot", () => {
+test("malformed incident readings count as missing: they clear no guard and are no reboot", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-alerts-malformed-"));
   const logged: string[] = [];
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
@@ -395,12 +380,10 @@ test("malformed incident readings are missing telemetry, never a cleared guard o
     store.sample(a, t, m);
     expect(logged).toEqual(["disk-full", "memory-pressure"]);
     logged.length = 0;
-    // Every malformed spelling of the three incident inputs (`parseSample`
-    // never emits these, a crafted `Metrics` can): NaN/negative PSI read as
-    // below-threshold cleared, Infinity as pressured, a fractional OOM count
-    // as an increase, and a negative/NaN/Infinity uptime as a reboot or a
-    // poisoned reboot baseline. None may alert, clear, or re-baseline: the
-    // next well-formed pressured sample still dedups as the same incident.
+    // `parseSample` never emits these values. NaN and negative PSI read as
+    // cleared, Infinity as pressure, a fractional OOM count as an increase, and
+    // a negative, NaN or infinite uptime as a reboot or a new reboot baseline.
+    // The next proper sample must still belong to the same incident.
     for (const bad of [
       { ...m, psi: { memory: Number.NaN } },
       { ...m, psi: { memory: Number.POSITIVE_INFINITY } },
@@ -416,7 +399,7 @@ test("malformed incident readings are missing telemetry, never a cleared guard o
     expect(logged).toEqual([]);
     store.sample(a, t + 2000, m);
     expect(logged).toEqual([]);
-    // A genuine reboot (a well-formed smaller uptime) still resets the guards.
+    // A smaller valid uptime is a reboot and resets the guards.
     store.sample(a, t + 3000, { ...m, uptimeS: 1 });
     expect(logged).toEqual(["disk-full", "memory-pressure"]);
     expect(store.read(query({ alerts: "1" }), t + 4000).events.map((e) => e.kind)).toEqual([
@@ -432,7 +415,7 @@ test("history alerts are not re-notified when a sample replays after a restart",
   let logged: string[] = [];
   let store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
   try {
-    // One incident of every kind, all still active at the last sample.
+    // One incident of every kind, all active at the last sample.
     store.sample(a, t, m);
     store.sample(a, t + 1000, { ...m, psi: { memory: 20 }, oomKills: 1 });
     store.disconnect(a, t + 2000);
@@ -442,30 +425,28 @@ test("history alerts are not re-notified when a sample replays after a restart",
       "oom:Kernel OOM kills increased to 1",
       "disconnect:Telemetry disconnected",
     ]);
-    // Crash-restart: a fresh store on the same file replays the same active
-    // conditions. The stored ledger primes the incident guards, so nothing
-    // re-notifies and no duplicate alert row lands.
+    // After a crash a new store on the same file gets the same conditions
+    // again. The stored alerts prime the guards.
     store.close();
     logged = [];
     store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
-    // A disconnect replayed before any fresh sample finds the primed `down`.
+    // A disconnect before any fresh sample finds `down` primed.
     store.disconnect(a, t + 3000);
     expect(logged).toEqual([]);
     store.sample(a, t + 4000, { ...m, psi: { memory: 20 }, oomKills: 1 });
     expect(logged).toEqual([]);
     expect(store.read(query({ alerts: "1" }), t + 5000).events).toHaveLength(4);
-    // A genuinely new incident after the primed one clears still fires: the
-    // clear sample (disk emptied, pressure gone) resets the guards. One without
-    // any disk is no reading, and clears nothing.
+    // A clear sample (disk emptied, pressure gone) resets the guards, and the
+    // next incident alerts. A sample without any disk is no reading and clears
+    // nothing.
     store.sample(a, t + 50_000, { ...m, psi: { memory: 20 }, fs: [] });
     store.sample(a, t + 51_000, { ...m, psi: { memory: 20 } });
     expect(logged).toEqual([]);
     store.sample(a, t + 60_000, { ...m, psi: { memory: 0 }, fs: m.fs.map((disk) => ({ ...disk, usedKiB: 0 })) });
     store.sample(a, t + 61_000, { ...m, psi: { memory: 20 } });
     expect(logged).toEqual(["disk-full:/ is 91% full", "memory-pressure:Memory pressure reached 10%"]);
-    // Replaying the primed-then-cleared incident frames again (at-least-once
-    // redelivery) re-fires nothing further: the in-process guard holds the
-    // new incident active.
+    // The same frames once more: the new incident is still active, so nothing
+    // alerts.
     store.sample(a, t + 63_000, { ...m, psi: { memory: 20 } });
     store.sample(a, t + 64_000, { ...m, psi: { memory: 20 } });
     expect(logged).toEqual(["disk-full:/ is 91% full", "memory-pressure:Memory pressure reached 10%"]);
@@ -473,11 +454,9 @@ test("history alerts are not re-notified when a sample replays after a restart",
 });
 
 test("a failed history write neither notifies nor suppresses the alert on redelivery", () => {
-  // Ledger-first ordering: a write failure (here a closed DB standing in for
-  // SQLITE_FULL) must leave no notification and no advanced dedup guard, so
-  // the redelivered frame after restart notifies exactly once. Emitting
-  // before the insert duplicated the notification; advancing the guard
-  // before the insert would lose it.
+  // The alert is written before it is sent, and the guard moves last: sending
+  // first notified twice after a failed write, and moving the guard first lost
+  // the alert. A closed database stands in for SQLITE_FULL.
   const dir = mkdtempSync(join(tmpdir(), "manager-alerts-writefail-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
   const m = metrics();
@@ -493,22 +472,19 @@ test("a failed history write neither notifies nor suppresses the alert on redeli
     store.disconnect(a, t + 1000);
     expect(logged).toEqual(["disk-full:/ is 91% full", "disconnect:Telemetry disconnected"]);
     expect(store.read(query({ alerts: "1" }), t + 2000).events.map((e) => e.kind)).toEqual(["disconnect", "disk-full"]);
-    // Redelivery stays silent while the committed ledger guards the incident:
-    // the sample replay derives no new alert, and the disconnect replay finds
-    // `down` already set. (A sample after the disconnect would legitimately
-    // clear `down` — a flap, not a duplicate.)
+    // The stored alert guards the incident, and `down` is set already. (A
+    // sample after the disconnect would clear `down`, which is a new disconnect
+    // and not a duplicate.)
     store.disconnect(a, t + 1000);
     expect(logged).toHaveLength(2);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("an OOM baseline replayed after restart seeds from the newest alert, not scan order", () => {
-  // The priming query returns the newest row per (session, kind, detail); the
-  // OOM baseline is last-write-wins over those rows, so without ORDER BY seq
-  // the baseline is whichever count the unordered scan reaches last. Counts
-  // 9 -> 10 -> 100 spell in that scan order as 10, 100, 9, seeding 9: a
-  // replayed frame at the true latest count (100) then reads as a fresh
-  // increase and re-notifies a duplicate OOM alert after every restart.
+test("the OOM baseline after a restart comes from the newest alert", () => {
+  // The query returns the newest row per (session, kind, detail) and the last
+  // one wins. Without ORDER BY seq the counts 9, 10, 100 come as 10, 100, 9:
+  // the baseline is 9, and the true count of 100 alerts again after every
+  // restart.
   const dir = mkdtempSync(join(tmpdir(), "manager-history-oom-order-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
   const m = metrics();
@@ -527,19 +503,17 @@ test("an OOM baseline replayed after restart seeds from the newest alert, not sc
     store.close();
     logged = [];
     store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
-    // Replaying the latest frame after restart runs the operation a second
-    // time: it must end in the one-run state — no new emit, no new row.
+    // The latest frame once more: no new alert and no new row.
     store.sample(a, t + 60000, { ...m, fs: [], oomKills: 100 });
     expect(logged).toEqual([]);
     expect(store.read(query({ alerts: "1" }), t + 75000).events.filter((e) => e.kind === "oom")).toHaveLength(3);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a disk-full guard replayed after restart matches a mount whose path contains the text ' is '", () => {
-  // The stored detail is `${mount} is ${pct}% full`: restoring the guard key by
-  // splitting at the FIRST " is " truncated a mount like "/media/My is Disk" to
-  // "/media/My", so the primed key never matched the live key and the alert
-  // re-fired after every restart. The mount is taken at the last " is " instead.
+test("the disk-full guard after a restart matches a mount with ' is ' in its path", () => {
+  // The stored detail is `${mount} is ${pct}% full`, and the guard's key is cut
+  // from it at the last " is ". Cut at the first, "/media/My is Disk" became
+  // "/media/My" and alerted again after every restart.
   const dir = mkdtempSync(join(tmpdir(), "manager-history-disk-is-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
   const mount = "/media/My is Disk";
@@ -557,7 +531,7 @@ test("a disk-full guard replayed after restart matches a mount whose path contai
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a forward wall-clock step does not evict a live incident guard; real elapsed time still orphans it", () => {
+test("a wall-clock step forward keeps the guard of a live incident, and real elapsed time ends it", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-step-"));
   const logged: string[] = [];
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
@@ -567,18 +541,16 @@ test("a forward wall-clock step does not evict a live incident guard; real elaps
     const m = metrics();
     store.sample(a, t, m);
     expect(logged).toEqual(["disk-full"]);
-    // NTP steps the wall clock forward 2 h one real second later: the DB
-    // retention prune runs (its gate reads the absolute wall gap), but the
-    // in-memory orphan sweep measures monotonic elapsed time, so the active
-    // guard survives and the condition does not re-alert.
+    // NTP moves the clock 2 h forward one real second later. The database prune
+    // runs, because its gate reads the wall clock; the sweep of the guards in
+    // memory measures monotonic time.
     const stepped = t + 2 * 3600000;
     mono += 1000;
     store.read(query({}), stepped);
     store.sample(a, stepped + 1000, m);
     expect(logged).toEqual(["disk-full"]);
-    // Ten real minutes later the guard does orphan (read at a wall reading an
-    // hour past the stepped one, so the prune gate opens again) and the
-    // still-active condition alerts afresh.
+    // After ten real minutes the guard is dropped (read an hour past the step,
+    // so that the prune gate opens again) and the condition alerts afresh.
     mono += 10 * 60000;
     store.read(query({}), stepped + 3600000);
     store.sample(a, stepped + 3601000, m);
@@ -596,8 +568,8 @@ test("an actively sampled session keeps its incident guard past the 512 cap", ()
     const m = metrics();
     store.sample(a, t, m);
     expect(logged).toEqual(["disk-full"]);
-    // 600 one-shot sessions flood past the incident cap while `a` keeps sampling:
-    // eviction must drop the least-recently-seen one-shot, never the live guard.
+    // 600 sessions with one sample each exceed the cap while `a` keeps sampling:
+    // the least recently seen go first.
     for (let i = 0; i < 600; i++) {
       mono += 1;
       store.sample(`20261212-${String(120000 + i).padStart(6, "0")}`, t + i, { ...m, fs: [] });
@@ -615,16 +587,15 @@ test("history rejects invalid filters and private file violations", () => {
   try {
     const load = (overrides: Record<string, string>) => loadConfig({ SORTIE_MANAGER_HISTORY: file, ...overrides });
     expect(load({ SORTIE_MANAGER_HISTORY_WATCH: `${a}, ${a}` }).history?.watch).toEqual([a]);
-    // Empty segments (trailing/doubled commas, blank entries) are unset
-    // segments, not invalid ids, and duplicates are deduped before the
-    // 16-id cap: 16 distinct ids plus one repeat of the first still loads,
-    // while a routes list of only separators selects no destination and
-    // fails instead of silently recording alerts nowhere.
+    // Empty segments (a trailing or doubled comma) are no ids, and duplicates
+    // are dropped before the cap of 16, so 16 ids and a repeat of the first
+    // load. A routes list of separators alone selects no destination and fails:
+    // alerts would be recorded nowhere.
     expect(load({ SORTIE_MANAGER_HISTORY_WATCH: `${a},,${b},` }).history?.watch).toEqual([a, b]);
-    // A present watch list naming no session (empty, whitespace-only, or
-    // separators-only) refuses naming the variable like the alert-routes
-    // twin below: a blanked `.env` line used to collect nothing with
-    // history still on. Absent keeps the documented no-watch default.
+    // A watch list that is present and names no session is refused by name,
+    // like the alert routes below: a blanked `.env` line collected nothing
+    // while history was on. An absent one is the documented default without a
+    // watch.
     expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "," })).toThrow(/HISTORY_WATCH must list/);
     expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "" })).toThrow(/HISTORY_WATCH must list/);
     expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "   " })).toThrow(/HISTORY_WATCH must list/);
@@ -634,9 +605,8 @@ test("history rejects invalid filters and private file violations", () => {
     expect(load({ SORTIE_MANAGER_HISTORY_WATCH: [...sixteen, sixteen[0] as string].join(",") }).history?.watch).toEqual(sixteen);
     expect(load({ SORTIE_MANAGER_ALERT_ROUTES: "log,,history," }).history?.routes).toEqual(new Set(["history", "log"]));
     expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "," })).toThrow(/history and log/);
-    // An explicitly present but empty/whitespace-only routes value selects no
-    // destination either: it must refuse like `,`, not silently default to
-    // `history` through loadConfig's trim seam. Absent still defaults.
+    // An empty or whitespace value for the routes is refused like `,`; only an
+    // absent one defaults to `history`.
     expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "   " })).toThrow(/history and log/);
     expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "" })).toThrow(/history and log/);
     expect(load({}).history?.routes).toEqual(new Set(["history"]));
@@ -645,36 +615,34 @@ test("history rejects invalid filters and private file violations", () => {
     expect(() => load({ SORTIE_MANAGER_HISTORY: "relative.db" })).toThrow(/absolute/);
     expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "not-an-id" })).toThrow(/session IDs/);
     expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "remote" })).toThrow(/history and log/);
-    // A directory path or a missing parent directory fails at loadConfig naming
-    // the variable, not later as raw EISDIR/ENOENT when the DB opens after bind.
+    // A directory or a missing parent is named at loadConfig, and not as a bare
+    // EISDIR or ENOENT when the database opens after the bind.
     expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: dir })).toThrow(/SORTIE_MANAGER_HISTORY must name a regular file/);
     expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "nope", "metrics.db") })).toThrow(/SORTIE_MANAGER_HISTORY parent directory does not exist/);
-    // A symlink to a private regular file is refused at loadConfig naming the
-    // variable: `statSync` follows it to the target's file, but the
-    // `O_NOFOLLOW` open would refuse it ELOOP only after `Bun.serve` bound.
+    // `statSync` follows a symlink to the private file behind it, but the open
+    // has `O_NOFOLLOW` and would refuse with ELOOP after `Bun.serve` had bound.
     const linkTarget = join(dir, "linked-target.db");
     writeFileSync(linkTarget, "", { mode: 0o600 });
     symlinkSync(linkTarget, join(dir, "linked.db"));
     expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "linked.db") })).toThrow(/SORTIE_MANAGER_HISTORY must name a regular file, not a symlink/);
-    // A dangling link too: its target is absent to `statSync`, but the open refuses it ELOOP all the same.
+    // A dangling link is absent to `statSync`, and the open refuses it with ELOOP all the same.
     symlinkSync(join(dir, "absent.db"), join(dir, "dangling.db"));
     expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "dangling.db") })).toThrow(/SORTIE_MANAGER_HISTORY must name a regular file, not a symlink/);
     expect(loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "ok.db") }).history?.file).toBe(join(dir, "ok.db"));
     for (const params of [{ metric: "cpu FROM elsewhere" }, { range: "constructor" }, { ids: "invalid" }, { workload: "worker" }]) {
       expect(parseHistoryQuery(new URLSearchParams({ ids: a, ...params }))).toBeNull();
     }
-    // The lookup term folds like the stored side (`label()`): a lone surrogate becomes the
-    // U+FFFD the row was stored under, never a spelling no row can carry.
+    // A lone surrogate in the lookup term becomes the U+FFFD that `label()` stored.
     const loneWorkload = (workload: string) => defined(parseHistoryQuery(new URLSearchParams({ ids: a, metric: "workloadCpu", workload }))).workload;
     expect(loneWorkload("a\ud800b")).toBe("a\uFFFDb");
     expect(loneWorkload("a\ud800b")).toBe(loneWorkload("a\uFFFDb"));
-    // C1 controls strip like `launch.ts` names them: a remote comm/mount carrying
-    // U+0085 (NEL) folds to the stored label with the control gone, never to itself.
+    // A comm or mount with U+0085 (NEL) is stored without it, and the lookup drops
+    // C1 controls too, as `launch.ts` does in names.
     expect(loneWorkload("a\u0085b\u009fc")).toBe("abc");
     writeFileSync(file, "", { mode: 0o600 });
     symlinkSync(file, `${file}.link`);
-    // ELOOP from the O_NOFOLLOW open: a symlink must refuse as not-a-regular-file,
-    // not open through to the target as if it were the private DB itself.
+    // A symlink is refused as "not a regular file" and never opened as the
+    // database.
     let linked: unknown;
     try { new MetricHistory({ ...defined(load({}).history), file: `${file}.link` }, () => {}); } catch (e) { linked = e; }
     expect((linked as { code?: string }).code).toBe("ELOOP");
@@ -718,7 +686,8 @@ test("storing a reading and dropping old ones look workloads up by time, not thr
   const store = new MetricHistory(defined(historyConfig(join(dir, "metrics.db"), undefined, undefined)), () => {});
   try {
     const { db } = store as unknown as { db: Database };
-    // The hourly cleanup runs on the event loop: a scan per dropped reading held it for 11 s of CPU with one machine and seven days.
+    // The cleanup runs on the event loop: with one scan per dropped reading it held it for 11 s of CPU, for one machine
+    // and seven days.
     const steps = Object.values(store).filter((v) => v instanceof Statement).flatMap((s) => {
       using plan = db.prepare<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${s.toString()}`);
       return plan.all().map((r) => r.detail);

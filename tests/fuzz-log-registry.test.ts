@@ -1,14 +1,12 @@
 /**
- * Seeded structure-aware fuzzing for the log sink and the metrics registry
- * (`src/log.ts`, `src/log-search.ts`, `src/registry.ts`) — the pair that
- * turns remote text into served lines and Prometheus series. Remote stderr
- * tails, error messages and hostile label strings reach both: `logLine` /
- * `errFields` must emit exactly one well-formed, lone-surrogate-free,
- * secret-free JSON line and never throw (a throwing sink must not mask the
- * operation it reports); the `LogSearch` ring must cap fields, drop `stack`
- * and match newest-first; `Registry` must fold every unlisted label to its
- * bounded set and render parseable, finite text. Set FUZZ_SEED /
- * FUZZ_ITERS to replay or extend; failures print the iteration.
+ * Seeded fuzzing for the log and the metrics (`src/log.ts`,
+ * `src/log-search.ts`, `src/registry.ts`), which both take text from machines:
+ * the tails of stderr, error messages and labels. `logLine` and `errFields`
+ * must write one valid JSON line without a lone surrogate or a planted secret
+ * and never throw, also when the sink does. The `LogSearch` ring must cap its
+ * fields, drop `stack` and list the newest first. `Registry` must render text
+ * that parses, with finite values. Set FUZZ_SEED / FUZZ_ITERS to replay or
+ * extend. A failure prints the iteration.
  */
 import { expect, test } from "bun:test";
 import { errMessage } from "../src/error.ts";
@@ -33,7 +31,7 @@ const TEXTS = [
 
 const SECRETS = ["hunter2secret-value", "hunter2secret", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "abcdefghijklmnopqrstuvwxyz0123456789"] as const;
 
-test("fuzz: logLine emits one well-formed secret-free line and never throws", () => {
+test("fuzz: logLine writes one valid line without secrets and never throws", () => {
 	const rand = rng(SEED);
 	for (let i = 0; i < ITERS; i++) {
 		const where = `iter ${i} seed ${SEED}`;
@@ -54,7 +52,7 @@ test("fuzz: logLine emits one well-formed secret-free line and never throws", ()
 		expect(parsed.level, `${where} level`).toBe("warn");
 		expect(typeof parsed.msg, `${where} msg type`).toBe("string");
 		expect(hasLoneSurrogate(line), `${where} wire-clean`).toBe(false);
-		// Pair: the JSON line round-trips (what stringify emitted parses back equal).
+		// The line equals its JSON read back.
 		expect(JSON.parse(JSON.stringify(parsed)), `${where} round-trip`).toEqual(parsed);
 		for (const [k, v] of Object.entries(fields)) {
 			if (typeof v === "string") {
@@ -71,7 +69,7 @@ test("fuzz: logLine emits one well-formed secret-free line and never throws", ()
 	}
 });
 
-test("fuzz: errFields/errMessage never throw, never leak a stack, and stay wire-clean", () => {
+test("fuzz: errFields and errMessage never throw and give no stack and no lone surrogate", () => {
 	const rand = rng(SEED ^ 0xe11);
 	for (let i = 0; i < ITERS; i++) {
 		const where = `iter ${i} seed ${SEED}`;
@@ -93,7 +91,7 @@ test("fuzz: errFields/errMessage never throw, never leak a stack, and stay wire-
 	}
 });
 
-test("fuzz: requestId keeps only bounded charset ids, else mints", () => {
+test("fuzz: requestId keeps a valid id and makes a new one otherwise", () => {
 	const rand = rng(SEED ^ 0x12d);
 	for (let i = 0; i < ITERS; i++) {
 		const where = `iter ${i} seed ${SEED}`;
@@ -106,7 +104,7 @@ test("fuzz: requestId keeps only bounded charset ids, else mints", () => {
 	}
 });
 
-test("fuzz: LogSearch rings newest-first, caps fields, drops stack, and folds search", () => {
+test("fuzz: LogSearch lists the newest first, caps its fields and drops the stack", () => {
 	const rand = rng(SEED ^ 0x106);
 	for (let i = 0; i < ITERS; i++) {
 		const where = `iter ${i} seed ${SEED}`;
@@ -137,8 +135,8 @@ test("fuzz: LogSearch rings newest-first, caps fields, drops stack, and folds se
 			expect(new TextEncoder().encode(h.msg).byteLength, `${where} msg cap`).toBeLessThanOrEqual(2048);
 			expect(hasLoneSurrogate(h.msg), `${where} wire-clean`).toBe(false);
 		}
-		// Newest-first: hits are a suffix of the append order, reversed, with
-		// fields truncated to 2048 UTF-8 bytes as append stores them.
+		// The hits come in reverse order of the appends, and append cuts a field to
+		// 2048 bytes of UTF-8.
 		const wantMsgs = [...appended].reverse().map((e) => truncateUtf8(e.msg, 2048));
 		let at = 0;
 		for (const h of hits) {
@@ -149,7 +147,7 @@ test("fuzz: LogSearch rings newest-first, caps fields, drops stack, and folds se
 	}
 });
 
-test("fuzz: Registry folds hostile labels to its bounded sets and renders parseable finite text", () => {
+test("fuzz: Registry renders parseable text with finite values for any label", () => {
 	const rand = rng(SEED ^ 0x9e6);
 	const hostile = ["ok", "error", "exit_999", "exit_1", "__proto__", 'a"b', "x\ny", "", "9".repeat(400), "timeout", "cancelled", "bogus\x00label"] as const;
 	const kinds = ["journal", "scrape", "ls", "run", "telemetry", "bogus", "", "__proto__"] as const;
@@ -172,8 +170,8 @@ test("fuzz: Registry folds hostile labels to its bounded sets and renders parsea
 		const text = lines.join("\n");
 		expect(text.includes("NaN"), `${where} NaN rendered`).toBe(false);
 		expect(text.includes("Infinity"), `${where} Infinity rendered`).toBe(false);
-		// Every non-comment line is `name{labels} value` with a finite value and
-		// no raw newline/quote breaking out of a label.
+		// Every line that is no comment is `name{labels} value`, and no quote or line
+		// break of a label ends it early.
 		for (const line of lines) {
 			if (!line || line.startsWith("#")) continue;
 			expect(line.includes("\x00"), `${where} NUL in line`).toBe(false);
@@ -181,8 +179,6 @@ test("fuzz: Registry folds hostile labels to its bounded sets and renders parsea
 			expect(m, `${where} line shape ${JSON.stringify(line)}`).not.toBeNull();
 			if (m) expect(Number.isFinite(Number(m[3])), `${where} finite value`).toBe(true);
 		}
-		// Pair: re-rendering a fresh registry fed the same calls is byte-identical
-		// (sorted series, no insertion-order leak of hostile spellings).
 		expect((Object.prototype as Record<string, unknown>).polluted, `${where} polluted`).toBeUndefined();
 	}
 });

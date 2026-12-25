@@ -1,23 +1,16 @@
 /**
- * Seeded structure-aware fuzzing for the last unfuzzed untrusted-input
- * boundaries: the server CLI argv parser (`parseCliArgs`/`suggestedFlag`,
- * `src/server.ts` — the only entry point that runs before any config load,
- * so a crash or hang there strands scripts probing garbage), the numeric
- * splice into the remote collector script (`collectorScript`/`stallMsFor`,
- * `src/stats.ts`/`src/collector.ts` — a non-count spelling in `sleep N` or
- * an unsafe watchdog deadline names a number no caller chose), the live
- * token-rate readings (`ratePerS`/`addReading`, `src/metrics.ts` — fed by
- * scraped counters), the launch-copy count/argv pair (`copyCount`/
- * `detachedArgv`, `src/copies.ts`), and the injected-clock age helpers
- * (`ageOf`/`pastMs`, `src/clock.ts`). Every generator is paired with an
- * independent model (documented shapes/messages) or invariant (finite,
- * non-negative rate on counter-shaped readings; spliced sleep names the
- * value; a stepped clock never reads negative age), so a relaxed guard
- * (wider flag set, floor-toward-zero rate, unsafe product admitted,
- * count coerced) fails even while every fixed case in
- * `tests/cli.test.ts`/`tests/metrics.test.ts`/`tests/collector.test.ts`/
- * `tests/copies.test.ts` still passes. Set FUZZ_SEED / FUZZ_ITERS to
- * replay or extend. Failures print the inputs.
+ * Seeded fuzzing for inputs that become options or numbers: the argv of the
+ * server (`parseCliArgs`, `suggestedFlag`, `src/cli.ts`), the interval in the
+ * remote collector script (`collectorScript`, `src/stats.ts`, and `stallMsFor`,
+ * `src/collector.ts`), the token rate from scraped counters (`ratePerS`,
+ * `addReading`, `src/metrics.ts`), the number of launch copies and their argv
+ * (`copyCount`, `detachedArgv`, `src/copies.ts`), and ages on an injected clock
+ * (`ageOf`, `pastMs`, `src/clock.ts`).
+ *
+ * Each result is compared with a second version of the rule or with a limit: a
+ * finite rate that is not negative, a `sleep` with the number that was given,
+ * no negative age. Set FUZZ_SEED / FUZZ_ITERS to replay or extend. A failure
+ * prints the inputs.
  */
 import { expect, test } from "bun:test";
 import { isAbsolute } from "node:path";
@@ -113,8 +106,8 @@ function fuzzArgs(rand: () => number): string[] {
     args.push(pick(rand, ["extra", "--help", "/tmp/x", ""] as const));
   }
   if (args.length > 1 && rand() < 0.25) args.push(pick(rand, EXTRA_POOL) ?? "extra");
-  // Occasional byte-level mutation of a known flag: catches a widened
-  // exact-match set or a dropped `=`-joined branch.
+  // Sometimes a known flag with one more character, for a set that matches too
+  // much and for `=` in a flag.
   if (args.length && rand() < 0.3) {
     const base = pick(rand, FLAG_POOL);
     const at = Math.floor(rand() * (base.length + 1));
@@ -123,7 +116,7 @@ function fuzzArgs(rand: () => number): string[] {
   return args;
 }
 
-test("fuzz: parseCliArgs and suggestedFlag match the independent model on generated argv", () => {
+test("fuzz: parseCliArgs and suggestedFlag follow the rules on generated argv", () => {
   const rand = rng(SEED ^ 0xc11);
   const kinds = new Set<string>();
   let longChecked = 0;
@@ -140,22 +133,21 @@ test("fuzz: parseCliArgs and suggestedFlag match the independent model on genera
     kinds.add(got.kind);
     const firstArg = args[0];
     if (firstArg !== undefined) expect(suggestedFlag(firstArg), `${where} suggestion`).toBe(modelSuggested(firstArg));
-    // A verify-history verdict carries its source verbatim, and only
-    // ever names an absolute, NUL-free path (model and parser agree).
+    // The source of --verify-history comes out as given: absolute and without
+    // NUL.
     if (got.kind === "verify-history") {
       expect(isAbsolute(got.source)).toBe(true);
       expect(got.source.includes("\u0000")).toBe(false);
     }
-    // A backup-history verdict carries its destination verbatim, and only
-    // as the single absolute, NUL-free second argument.
+    // The destination of --backup-history too, and it is the only argument.
     if (got.kind === "backup-history") {
       expect(args.length, `${where} backup arity`).toBe(2);
       expect(got.dest, `${where} backup dest`).toBe(args[1] as string);
       expect(isAbsolute(got.dest), `${where} backup absolute`).toBe(true);
       expect(got.dest.includes("\u0000"), `${where} backup NUL-free`).toBe(false);
     }
-    // Promptness on long hostile spellings: suggestedFlag is O(n * |known|)
-    // edit distance, pinned prompt (generous bound, still catches a hang).
+    // suggestedFlag computes an edit distance to every flag, which must stay
+    // fast for a long argument.
     if (i % 100 === 0) {
       const longArg = `--${"x".repeat(2000 + Math.floor(rand() * 3000))}`;
       const t0 = Date.now();
@@ -165,7 +157,7 @@ test("fuzz: parseCliArgs and suggestedFlag match the independent model on genera
       longChecked++;
     }
   }
-  // Guard against a generator collapse that never reaches the real modes.
+  // The generator must reach every mode.
   expect(longChecked, "long argv exercised").toBeGreaterThan(0);
   for (const k of ["run", "help", "version", "backup-history", "verify-history", "usage"]) expect(kinds.has(k), `kind ${k} exercised`).toBe(true);
 });
@@ -191,15 +183,15 @@ const modelStall = (n: number): number | null => {
   return Number.isSafeInteger(stall) ? stall : null;
 };
 
-test("fuzz: collectorScript splices exactly the safe interval, stallMsFor stays safe, copyCount admits only 1..20", () => {
+test("fuzz: collectorScript and stallMsFor take a positive safe integer, copyCount 1 to 20", () => {
   const rand = rng(SEED ^ 0x5eed);
   let spliced = 0;
   let refused = 0;
   for (let i = 0; i < ITERS; i++) {
     const n = fuzzNum(rand);
     const where = `iter ${i} seed ${SEED} n ${String(n)}`;
-    // collectorScript: a safe positive integer splices its decimal spelling
-    // into `sleep N;` (never another number's rounding); anything else throws.
+    // A positive safe integer appears as `sleep N;` in decimal digits. Anything
+    // else throws.
     if (modelIntervalOk(n)) {
       let script: string;
       try {
@@ -213,8 +205,8 @@ test("fuzz: collectorScript splices exactly the safe interval, stallMsFor stays 
       expect(() => collectorScript(n), `${where} collectorScript refuses`).toThrow("interval must be a positive integer");
       refused++;
     }
-    // stallMsFor: the derived deadline itself must be a safe integer (the
-    // max-safe interval passes the input check but its product rounds past).
+    // The deadline itself must be a safe integer. For the largest safe interval
+    // the product is not.
     const wantStall = modelStall(n);
     if (wantStall === null) {
       expect(() => stallMsFor(n), `${where} stallMsFor refuses`).toThrow("interval must be a positive integer");
@@ -224,8 +216,8 @@ test("fuzz: collectorScript splices exactly the safe interval, stallMsFor stays 
       expect(Number.isSafeInteger(stall), `${where} stall safe`).toBe(true);
       expect(stall, `${where} stall exceeds period`).toBeGreaterThan(n * 1000);
     }
-    // copyCount: the browser-supplied launch count, integers 1..20 only,
-    // with the LaunchError named range on every refusal (incl. non-numbers).
+    // The count comes from the browser. Every refusal is a LaunchError that
+    // names the range.
     const c = rand() < 0.3 ? (pick(rand, [1, 20, 0, 21, 2] as const) as number) : n;
     const whereC = `${where} count ${String(c)}`;
     if (Number.isInteger(c) && c >= 1 && c <= 20) {
@@ -236,8 +228,7 @@ test("fuzz: collectorScript splices exactly the safe interval, stallMsFor stays 
       expect(err, `${whereC} refused as LaunchError`).toBeInstanceOf(LaunchError);
       expect((err as Error).message, `${whereC} names range`).toBe("Machines must be a whole number from 1 to 20");
     }
-    // Non-number counts (JSON bodies carry strings/objects/null): refused,
-    // never coerced.
+    // JSON can carry strings, objects and null. None is converted.
     if (rand() < 0.2) {
       const bogus = pick(rand, ["3", null, undefined, {}, [], true] as unknown[]);
       expect(() => copyCount(bogus), `${where} bogus count ${String(bogus)}`).toThrow("Machines must be a whole number from 1 to 20");
@@ -280,10 +271,10 @@ function fuzzReadings(rand: () => number): Reading[] {
   let at = Math.floor(rand() * 10) * 10_000;
   let tokens = Math.floor(rand() * 1000);
   for (let i = 0; i < n; i++) {
-    at += Math.floor(rand() * 4 - 1) * 15_000; // steps back sometimes: hostile order
+    at += Math.floor(rand() * 4 - 1) * 15_000; // sometimes back in time
     tokens += Math.floor(rand() * 600);
-    // Mostly counter-shaped (the production input), sometimes a hostile
-    // token hostile value (negative/non-finite) the model must null on.
+    // Mostly like a counter, sometimes a negative or infinite value, for which
+    // the rate is null.
     readings.push({ at, tokens: rand() < 0.3 ? pick(rand, TOKENS) : tokens });
     if (rand() < 0.1) tokens = pick(rand, GOOD_TOKENS);
   }
@@ -312,7 +303,7 @@ function modelRate(r: Reading[], spanMs: number): number | null {
   return Number.isFinite(rate) ? rate : null;
 }
 
-test("fuzz: ratePerS matches the counter model and never yields a negative or non-finite rate", () => {
+test("fuzz: ratePerS gives the rate of the counter or null, never a negative or infinite one", () => {
   const rand = rng(SEED ^ 0xa7e);
   let nonNull = 0;
   for (let i = 0; i < ITERS; i++) {
@@ -330,7 +321,7 @@ test("fuzz: ratePerS matches the counter model and never yields a negative or no
   expect(nonNull, "non-null rates exercised").toBeGreaterThan(ITERS / 20);
 });
 
-test("fuzz: addReading keeps readings time-ordered, finite, non-negative, and ratePerS agrees after each step", () => {
+test("fuzz: addReading keeps the readings finite and in time order", () => {
   const rand = rng(SEED ^ 0xadd);
   for (let i = 0; i < ITERS; i++) {
     let readings: Reading[] = [];
@@ -350,20 +341,20 @@ test("fuzz: addReading keeps readings time-ordered, finite, non-negative, and ra
         expect(x.tokens, `${stepWhere} non-negative tokens`).toBeGreaterThanOrEqual(0);
         if (j > 0) expect(x.at, `${stepWhere} strictly increasing`).toBeGreaterThan((readings[j - 1] as Reading).at);
       }
-      // A null/non-finite/negative token total empties the readings (a rate
-      // across a failed scrape gap is unknown); a stale stamp is dropped.
+      // A total that is null, not finite or negative empties the readings,
+      // because nobody knows the rate across a failed scrape. A reading older
+      // than the last is dropped.
       if (tokens === null || !Number.isFinite(at) || !Number.isFinite(tokens) || tokens < 0) {
         expect(readings, `${stepWhere} emptied`).toEqual([]);
       } else if ((prev.at(-1)?.at ?? -Infinity) > at) {
-        // The stale-stamp drop precedes the keepMs branch in the impl: an
-        // out-of-order scrape is dropped even when keepMs would replace.
+        // Also when keepMs would replace the last reading.
         expect(readings, `${stepWhere} stale dropped`).toEqual(prev);
       } else if (!Number.isFinite(keepMs) || keepMs <= 0) {
         expect(readings, `${stepWhere} singleton`).toEqual([{ at, tokens }]);
       } else {
         expect(readings.at(-1), `${stepWhere} appended`).toEqual({ at, tokens });
       }
-      // The maintained series always rates through the same model.
+      // The rate of the kept readings follows the same rule.
       expect(ratePerS(readings, 60_000), `${stepWhere} rate`).toBe(modelRate(readings, 60_000));
     }
   }
@@ -371,7 +362,7 @@ test("fuzz: addReading keeps readings time-ordered, finite, non-negative, and ra
 
 const CLOCK_POOL = [0, 1, -1, 1000, 60_000, 1e12, -1e12, 1e308, -1e308, Number.MAX_SAFE_INTEGER, NaN, Infinity, -Infinity] as const;
 
-test("fuzz: ageOf and pastMs read a stepped-back or hostile clock as no age, never negative", () => {
+test("fuzz: ageOf and pastMs read a clock that stepped back, or is not finite, as no age", () => {
   const rand = rng(SEED ^ 0xc10);
   for (let i = 0; i < ITERS; i++) {
     const now = rand() < 0.4 ? pick(rand, CLOCK_POOL) : Math.floor(rand() * 2e6) * (rand() < 0.5 ? 1 : -1);
@@ -385,8 +376,8 @@ test("fuzz: ageOf and pastMs read a stepped-back or hostile clock as no age, nev
     expect(Number.isFinite(age), `${where} finite`).toBe(true);
     const past = pastMs(now, since, spanMs);
     expect(past, where).toBe(Number.isFinite(span) && span >= 0 && span >= spanMs);
-    // The server's hit-test pairing: ageOf and pastMs agree (a stepped-back
-    // clock is both fresh-looking and not-past) on every finite step.
+    // The server uses both for one question. After a step back the age is 0 and
+    // the time is not past.
     if (Number.isFinite(now) && Number.isFinite(since) && Number.isFinite(spanMs) && spanMs >= 0) {
       expect(past, `${where} pairing`).toBe(age >= spanMs && Number.isFinite(span) && span >= 0 ? age >= spanMs : past);
       if (span < 0) expect([age, past], `${where} stepped back`).toEqual([0, false]);

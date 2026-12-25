@@ -1,22 +1,20 @@
 /**
- * Seeded structure-aware fuzzing for the HTTP negotiation boundary
- * (`src/assets.ts`): `Accept-Encoding` (q-values, ranks, junk) decides both
- * asset variants and per-request JSON bodies, and `If-None-Match` decides
- * 304-vs-200. A wrong winner serves bytes a client cannot decode (or a
- * stale-forever 304); a non-terminating or throwing parse stalls the request
- * path. Inventories before this file: `tests/assets.test.ts` pinned fixed
- * cases (q=0, ties, clamping, one weak/list revalidation) but no generated
- * header soup. The invariants under fuzz, against an independent model of
- * the documented rules (parse offered encodings, `*` offers unlisted codings,
- * clamp finite q into 0..1, drop q<=0/NaN, rank br>zstd>gzip, then serve the best whose compressed
- * form actually round-trips to the input bytes):
- *  - served encoding is the model's winner whenever a compressed variant
- *    exists, else identity with no `content-encoding`;
- *  - decompressing the served body under the served encoding yields the
- *    exact input bytes (pair assertion across the codec boundary);
- *  - 304 only when the `If-None-Match` list weakly names the response ETag
- *    (or `*`); a false 304 here serves stale bytes forever.
- * Set FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print the header.
+ * Seeded fuzzing for the HTTP negotiation in `src/assets.ts`. `Accept-Encoding` chooses the
+ * encoding of assets and JSON answers, and `If-None-Match` decides between 304 and 200. A wrong
+ * encoding sends bytes that the client cannot decode, and a wrong 304 leaves it with old bytes for
+ * good.
+ *
+ * The headers are generated and compared with a second version of the rules: read the offered
+ * encodings, let `*` offer the ones not listed, clamp a finite q to 0..1, drop q<=0 and NaN,
+ * prefer br, then zstd, then gzip, and serve the best one. Checked are
+ *
+ * - the encoding, or no `content-encoding` when nothing was offered;
+ *
+ * - the body, which must decode to the input;
+ *
+ * - the 304, only when `If-None-Match` names the ETag weakly or is `*`.
+ *
+ * Set FUZZ_SEED / FUZZ_ITERS to replay or extend. A failure prints the header.
  */
 import { expect, test } from "bun:test";
 import { assetResponse, ifNoneMatchHits, negotiateJson, type AssetCache } from "../src/assets.ts";
@@ -66,7 +64,10 @@ function fuzzIfNoneMatch(rand: () => number, etag: string): string {
   return pick(rand, NAMES) + (rand() < 0.5 ? `, ${etag}` : "");
 }
 
-/** Independent model of `acceptedEncodings`: best-first offered list under the documented clamp/drop rules, with `*` offering every unlisted coding at its q (explicit entries, incl. `q=0`, win over the wildcard). */
+/**
+ * `acceptedEncodings` written a second time: the offered encodings, best first. `*` offers every encoding that is not
+ * listed at its q, and a listed one, also with `q=0`, wins over it.
+ */
 function modelOffered(header: string): string[] {
   const offered: [string, number][] = [];
   let starQ: number | null = null;
@@ -118,7 +119,7 @@ async function decompressesTo(body: Uint8Array, encoding: string | null, want: U
   return false;
 }
 
-test("fuzz: assetResponse serves the model-ranked encoding, round-trips bytes, and 304s only on a weak list hit", async () => {
+test("fuzz: assetResponse serves the best offered encoding of the same bytes, and 304 only for its own ETag", async () => {
   const rand = rng(SEED ^ 0xacce);
   const cache: AssetCache = new Map();
   let served = 0;
@@ -138,8 +139,7 @@ test("fuzz: assetResponse serves the model-ranked encoding, round-trips bytes, a
     expect(etag, `${where} etag shape`).toMatch(/^"[0-9a-f]{16}"$/);
     const encoding = res.headers.get("content-encoding");
     const offered = compressible ? modelOffered(header) : [];
-    // The served encoding must be the model's winner whenever the model offers
-    // one (every offered codec exists in Bun here); identity otherwise.
+    // Bun has all three codecs, so the best offer is served.
     if (offered.length > 0) {
       expect(encoding, `${where} winner offered=${JSON.stringify(offered)}`).toBe(offered[0] ?? null);
       served++;
@@ -150,7 +150,7 @@ test("fuzz: assetResponse serves the model-ranked encoding, round-trips bytes, a
     expect(res.headers.get("content-length"), `${where} length`).toBe(String(bytes.byteLength));
     expect(await decompressesTo(bytes, encoding, body), `${where} round-trip under ${encoding}`).toBe(true);
 
-    // Revalidation pair: the same bytes under a generated If-None-Match list.
+    // The same bytes with a generated If-None-Match.
     const inm = fuzzIfNoneMatch(rand, etag);
     const hitModel = modelHit(inm, etag);
     expect(ifNoneMatchHits(inm, etag), `${where} ifNoneMatchHits inm=${JSON.stringify(inm)}`).toBe(hitModel);
@@ -166,18 +166,18 @@ test("fuzz: assetResponse serves the model-ranked encoding, round-trips bytes, a
       expect(await decompressesTo(rebytes, reval.headers.get("content-encoding"), body), `${where} reval round-trip`).toBe(true);
     }
   }
-  // Guard against a generator collapse that only ever serves identity / never hits.
+  // The generator must reach both cases.
   expect(served, "compressed serves exercised").toBeGreaterThan(ITERS / 4);
   expect(hits, "304 hits exercised").toBeGreaterThan(0);
 });
 
-/** Per-request JSON winner model: the asset ranking with br demoted behind the sync codecs (`negotiateJson` in `src/assets.ts`). */
+/** The winner for a JSON answer: as for assets, but br comes last (`negotiateJson` in `src/assets.ts`). */
 function modelJsonOffered(header: string): string[] {
   const offered = modelOffered(header);
   return [...offered.filter((e) => e !== "br"), ...offered.filter((e) => e === "br")];
 }
 
-test("fuzz: negotiateJson agrees with the asset winner and never inflates identity", async () => {
+test("fuzz: negotiateJson serves the best offered encoding, and never one that is larger than the body", async () => {
   const rand = rng(SEED ^ 0xb10c);
   for (let i = 0; i < ITERS; i++) {
     const header = fuzzAcceptEncoding(rand);
@@ -192,8 +192,8 @@ test("fuzz: negotiateJson agrees with the asset winner and never inflates identi
     }
     const offered = modelJsonOffered(header);
     if (out.encoding === null) {
-      // Identity is honest only when nothing was offered, or every offered
-      // encoding failed to shrink this body below the input (the documented rule).
+      // The plain body is right only when nothing was offered or no offered
+      // encoding made it smaller.
       expect(out.body, `${where} identity bytes`).toBe(body);
       expect(offered.length === 0 || out.body.byteLength === body.byteLength, `${where} identity justification offered=${JSON.stringify(offered)}`).toBe(true);
     } else {
@@ -204,7 +204,7 @@ test("fuzz: negotiateJson agrees with the asset winner and never inflates identi
   }
 });
 
-test("fuzz: ifNoneMatchHits never throws and matches only the documented weak list", () => {
+test("fuzz: ifNoneMatchHits matches a weak or strong name of the ETag and `*`", () => {
   const rand = rng(SEED ^ 0x304);
   const etag = `"${"a".repeat(16)}"`;
   for (let i = 0; i < ITERS; i++) {

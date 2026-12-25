@@ -39,7 +39,7 @@ test("TTL requires schema support and a detached runnable profile with safe clea
   expect(() => launchArgv(spec, schema, { ttlLimit: 120, terminal: true })).toThrow("through the queue");
 });
 
-test("launch budget failure stamps the injected wall clock, so a seeded run replays it byte-for-byte", async () => {
+test("a launch budget failure is logged with the injected wall clock", async () => {
   const fixed = Date.parse("2026-12-11T13:40:00Z");
   const budget = new LocalLaunchBudget(() => fixed);
   const { lines: seen, restore: restoreStderr } = captureStderr();
@@ -51,15 +51,15 @@ test("launch budget failure stamps the injected wall clock, so a seeded run repl
   expect(failed?.ts).toBe("2026-12-11T13:40:00.000Z");
 });
 
-test("a ttlLimit beyond the global ceiling cannot widen the workload lifetime", () => {
-  // The domain ceiling is MAX_TTL_SECONDS (30d); a configured limit above it (or NaN) clamps
-  // to it instead of letting ttlSeconds — or the default TTL — outrun the documented maximum.
+test("a ttlLimit above MAX_TTL_SECONDS is clamped to it", () => {
+  // The ceiling is 30 days. A limit above it, or NaN, must widen neither ttlSeconds nor the
+  // default TTL.
   expect(() => launchArgv({ ...spec, ttlSeconds: 2_592_001 }, schema, { ttlLimit: 999_999_999 })).toThrow("1 to 2592000");
   expect(launchArgv({ ...spec, ttlSeconds: 30 }, schema, { ttlLimit: NaN }).argv).toEqual(["run", "--ttl=30s", "bench"]);
   expect(launchArgv(spec, schema, { ttlLimit: 999_999_999 }).argv).toEqual(["run", "--ttl=2592000s", "bench"]);
 });
 
-test("machine admission serializes counts, holds reservations and fails closed", async () => {
+test("machine admission counts one launch at a time, holds reservations and refuses when it cannot count", async () => {
   const budget = new LocalLaunchBudget();
   const gate = Promise.withResolvers<number>();
   const first = budget.reserve(1, 2, () => gate.promise);
@@ -80,8 +80,8 @@ test("machine admission serializes counts, holds reservations and fails closed",
   const failed = objs.find((o) => o.msg === "launch budget count failed");
   expect(failed?.level).toBe("warn");
   expect(String(failed?.error)).toContain("info exploded");
-  // The throwing probe also refuses the launch: the refusal line names why (unreadable
-  // count) so the 503 pivots to the budget, not only to the probe error above.
+  // The log line says that the count was unreadable, so that the 503 is found under
+  // the budget and not only as a probe error.
   const refused = objs.find((o) => o.msg === "launch budget refused");
   expect(refused?.level).toBe("warn");
   expect(refused?.reason).toBe("count unreadable");
@@ -90,21 +90,20 @@ test("machine admission serializes counts, holds reservations and fails closed",
   const held = await budget.reserve(1, 2, async () => 1);
   expect(held).toHaveProperty("release");
   if ("release" in held) held.release();
-  // A non-count cannot mint headroom: 0, negative and fractional claims are refused at a
-  // full store (and a negative claim released would credit machines that were never taken).
+  // 0, negative and fractional claims are refused: a negative one, once released, would
+  // give back machines that were never taken.
   for (const count of [0, -100, 0.5, 1.5, NaN]) {
     expect(await budget.reserve(count, 2, async () => 2)).toMatchObject({ status: 429 });
   }
   const claimed = await budget.reserve(1, 2, async () => 1);
   expect(claimed).toHaveProperty("release");
   if ("release" in claimed) claimed.release();
-  // A non-count current fails closed like a null read: a negative or NaN count would otherwise
-  // pass `current + reserved + count > max` at a full store and admit past the cap.
+  // A negative or NaN count is refused like null: it would pass
+  // `current + reserved + count > max` with the store full.
   for (const current of [-1, 0.5, NaN, Infinity, 2 ** 53] as const) {
     expect(await budget.reserve(1, 2, async () => current)).toMatchObject({ status: 503 });
   }
-  // The probe's declared type admits only `number | null`; one that resolves `undefined`
-  // (a coercing probe) is a non-count too, never headroom.
+  // The declared type is `number | null`, but a probe can still resolve to `undefined`.
   expect(await budget.reserve(1, 2, async () => undefined as unknown as number)).toMatchObject({ status: 503 });
   const after = await budget.reserve(1, 2, async () => 1);
   expect(after).toHaveProperty("release");
@@ -275,7 +274,7 @@ test("a failing budget info probe logs sortie command failed once, not twice", a
     rmSync(dir, { recursive: true, force: true });
   }
   const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
-  // `logFailure` on the info call logs once; the caller-side duplicate read as two failures.
+  // The caller logged the failed info call a second time.
   expect(objs.filter((o) => o.msg === "sortie command failed" && o.cmd === "info")).toHaveLength(1);
   expect(objs.filter((o) => o.msg === "launch budget refused").length).toBeGreaterThanOrEqual(1);
 });

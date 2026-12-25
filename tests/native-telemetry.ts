@@ -1,5 +1,5 @@
 import { defined } from "../defined.ts";
-/** Opt-in Linux test with local Gauntlet, microagent and a loopback completion fixture. */
+/** Opt-in Linux test with a local Gauntlet, microagent and a loopback completion fixture. */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readdirSync, existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -43,7 +43,7 @@ const provider = Bun.serve({ hostname, port: 0, maxRequestBodySize: 524288, asyn
     return Response.json({ error: { message: "Reasoning is mandatory for this endpoint and cannot be disabled." } }, { status: 400 });
   }
   if (body.temperature === 0) keptTemperature++;
-  // Scrape after reviews one and two while Gauntlet still serves Prometheus.
+  // Scrape after reviews one and two, while Gauntlet still serves Prometheus.
   if (++calls > 1) {
     now += 60000;
     pages.push(await (await read("/metrics")).text());
@@ -66,7 +66,7 @@ try {
   file("scrape", scrapeScript(id));
   file("summary", collectorScript(1, "watch"));
   file("stats", collectorScript(1));
-  // Only execute known server-built probes. Never evaluate the supplied command.
+  // Run only probes that the server builds, never a command that was handed over.
   file("sortie", [
     "#!/bin/sh", "set -eu", 'HOME=$(dirname "$0"); export HOME',
     'if [ "$1" = -o ] && [ "$3" = ls ]; then',

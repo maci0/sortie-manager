@@ -1,22 +1,19 @@
 /**
- * Seeded fuzzing for remote-JSON answer parsers with no prior fuzz target:
- * OTLP trace ingestion (`AgentTraces`, `src/agent-telemetry.ts`), Paseo agent
- * counts / probe line (`src/paseo.ts`), session timeline items
- * (`src/timeline.ts`), and the bounded query parsers (`parseHistoryQuery`
- * `src/history.ts`, `logQuery` `src/log-search.ts`, `nomadLog`
- * `src/nomad.ts`).
+ * Seeded fuzzing for the parsers of remote JSON and of queries: OTLP traces
+ * (`AgentTraces`, `src/agent-telemetry.ts`), the probe line and agent counts of
+ * Paseo (`src/paseo.ts`), the timeline (`src/timeline.ts`), and the queries of
+ * history, logs and Nomad (`parseHistoryQuery` in `src/history.ts`, `logQuery`
+ * in `src/log-search.ts`, `nomadLog` in `src/nomad.ts`).
  *
- * Shapes come from the committed fixtures that define these wire formats
- * (`tests/fake-sortie` timeline, `tests/agent-telemetry.test.ts` OTLP export,
- * `tests/paseo.test.ts` probe line) — never captured production traffic.
- * Invariants are independent of the implementations: counts recomputed from
- * the generated spans/rows, timeline filtering restated, query acceptance
- * restated from the documented limits. A malformed answer must degrade to
- * null / empty counts / refusal — never throw, pollute, exceed its caps, or
- * lie about a linked run. Byte-cap note: HTTP bodies are capped upstream
- * (`MAX_BODY_BYTES` in `src/httpbody.ts`); the in-process sizes here stay
- * inside what that cap admits once parsed, plus oversized-count shapes the
- * parsers themselves must bound. Set FUZZ_SEED / FUZZ_ITERS to replay.
+ * The shapes come from the fixtures (the timeline of
+ * `tests/fixtures/fake-sortie`, the OTLP export of
+ * `tests/agent-telemetry.test.ts`, the probe line of `tests/paseo.test.ts`),
+ * not from captured traffic. The expected counts, events and refusals are
+ * computed here a second time. A malformed answer gives null, empty counts or a
+ * refusal; it must not throw, exceed a cap or report a wrong link between runs.
+ * HTTP bodies are capped before (`MAX_BODY_BYTES` in `src/httpbody.ts`), so the
+ * inputs stay below that, except for lists that the parsers must cap
+ * themselves. Set FUZZ_SEED / FUZZ_ITERS to replay.
  */
 import { expect, test } from "bun:test";
 import { AgentTraces } from "../src/agent-telemetry.ts";
@@ -36,13 +33,13 @@ const fixedHex = (rand: () => number, len: number): string => {
 	const hex = "0123456789abcdef";
 	let s = "";
 	for (let i = 0; i < len; i++) s += hex[Math.floor(rand() * 16)];
-	// `hex()` in agent-telemetry requires a non-zero digit somewhere.
+	// `hex()` in agent-telemetry wants a digit other than zero.
 	return s === "0".repeat(len) ? `1${s.slice(1)}` : s;
 };
 
 const protoLookup = "__proto__";
 
-test("fuzz: OTLP ingestion counts only model-valid spans and links only surviving parents", () => {
+test("fuzz: OTLP ingestion counts valid spans only, and links a run only to a parent that was counted", () => {
 	const rand = rng(SEED ^ 0x07);
 	for (let i = 0; i < ITERS; i++) {
 		const session = pick(rand, ["20261211-122115", "1211-122115"] as const);
@@ -119,7 +116,7 @@ test("fuzz: OTLP ingestion counts only model-valid spans and links only survivin
 				const key = `${sess}/${traceId}/${spanId}`;
 				if (!seen.has(key)) {
 					seen.add(key);
-					// Parent is whatever the wire actually carried (assignment above is gated).
+					// The parent as it was sent.
 					const wireParent: unknown = span.parentSpanId;
 					stored.push({
 						kind,
@@ -131,7 +128,7 @@ test("fuzz: OTLP ingestion counts only model-valid spans and links only survivin
 				}
 			}
 		}
-		// Random junk payloads must return false, never throw (body() failures are upstream).
+		// Other JSON is refused with false. (A body that is no JSON never gets here.)
 		if (rand() < 0.3) {
 			const junk = pick(rand, [
 				null,
@@ -164,9 +161,8 @@ test("fuzz: OTLP ingestion counts only model-valid spans and links only survivin
 			const got = summary[sess];
 			expect(got, `iter ${i} ${sess} present`).toBeDefined();
 			if (!got) continue;
-			// Empty sessions stay null (never coerced to zero); otherwise exact model counts.
-			// Per-field: a kind with no spans stays null even when the other kind ran.
-			// linkedRuns counts among runs, so it is 0 when runs exist but none link.
+			// A session without spans of a kind has null for that kind, not zero. linkedRuns
+			// counts among the runs, so it is 0 when there are runs and none is linked.
 			expect(got.reviews, `iter ${i} ${sess} reviews`).toBe(
 				reviews === 0 ? null : reviews,
 			);
@@ -189,7 +185,7 @@ test("fuzz: OTLP ingestion counts only model-valid spans and links only survivin
 	}
 });
 
-test("fuzz: Paseo probe line and agent rows degrade to null, never throw or invent a port", () => {
+test("fuzz: a malformed Paseo probe line or agent list gives null", () => {
 	const rand = rng(SEED ^ 0x9a5e);
 	const HEX64 = "a".repeat(64);
 	for (let i = 0; i < ITERS; i++) {
@@ -239,9 +235,8 @@ test("fuzz: Paseo probe line and agent rows degrade to null, never throw or inve
 				`${where} probe refused ${JSON.stringify(line.slice(0, 120))}`,
 			).toBeNull();
 
-		// Agent rows: mixed statuses, hostile rows, torn JSON. Model restates
-		// parsePaseoAgents: null unless the text parses to an array whose every
-		// row has a string status; then exact counts.
+		// parsePaseoAgents gives null unless the text is an array whose rows all have
+		// a string status, and then the counts.
 		const rows: unknown[] = [];
 		let running = 0;
 		for (let j = 0, n = Math.floor(rand() * 6); j < n; j++) {
@@ -294,7 +289,7 @@ test("fuzz: Paseo probe line and agent rows degrade to null, never throw or inve
 				`${where} agents bounds`,
 			).toBe(true);
 	}
-	// validPort boundaries, independent model.
+	// The limits of validPort.
 	for (const v of [
 		0,
 		1,
@@ -325,7 +320,7 @@ const TIMELINE_ACTIONS = [
 	"safe",
 ] as const;
 
-test("fuzz: timeline items keep only matching valid events, redacted and truncated, last 100", () => {
+test("fuzz: the timeline keeps the last 100 valid events of the session, redacted and cut", () => {
 	const rand = rng(SEED ^ 0x71e1);
 	const id = "20261211-122115";
 	for (let i = 0; i < ITERS; i++) {
@@ -354,9 +349,8 @@ test("fuzz: timeline items keep only matching valid events, redacted and truncat
 		expect(got, `${where} present`).not.toBeNull();
 		if (!got) continue;
 		expect(got.length, `${where} cap`).toBeLessThanOrEqual(100);
-		// The documented window is this session's latest events: keep every valid
-		// event for the session, then slice — the raw page is not sliced first, or
-		// other sessions' tail events evict this machine's own latest events.
+		// First the valid events of this session, then the last 100 of them. Cut the
+		// other way round, other sessions' events would push out this one's.
 		const keptModel = items.filter((raw) => {
 			const e = raw as Record<string, unknown>;
 			return (
@@ -371,8 +365,8 @@ test("fuzz: timeline items keep only matching valid events, redacted and truncat
 		}).slice(-100);
 		expect(got.length, `${where} model count`).toBe(keptModel.length);
 		got.forEach((e, k) => {
-			// Timeline stamps canonicalize to UTC (see src/timeline.ts): the kept
-			// instant, not the remote spelling, is what the browser renders.
+			// The browser gets the time in UTC, however the machine wrote it
+			// (src/timeline.ts).
 			const keptAt = parseInstantMs((keptModel[k] as { time: string }).time);
 			if (keptAt !== null) expect(e.time, `${where} time`).toBe(new Date(keptAt).toISOString());
 			expect(e.exit_code, `${where} exit`).toBe(
@@ -387,9 +381,7 @@ test("fuzz: timeline items keep only matching valid events, redacted and truncat
 					e.action.includes("supersecretvalue"),
 				`${where} secret`,
 			).toBe(false);
-			// Re-encoding the action must round-trip: no lone surrogate may
-			// survive to the wire, where UTF-8 encoding would manufacture
-			// U+FFFD. `toBeDefined()` on this boolean passed for false too.
+			// No lone surrogate may be left: encoding it would give U+FFFD.
 			expect(e.action.isWellFormed(), `${where} action re-encoded ${k}`).toBe(true);
 			expect(
 				new TextDecoder("utf-8", { fatal: true }).decode(
@@ -398,7 +390,7 @@ test("fuzz: timeline items keep only matching valid events, redacted and truncat
 				`${where} action wire round-trip ${k}`,
 			).toBe(e.action);
 		});
-		// Non-array items / missing doc degrade to null, never throw.
+		// A document without a list of items gives null.
 		expect(
 			timelineItems(pick(rand, [null, 42, {}, { items: "no" }] as const), id),
 			`${where} junk`,
@@ -410,7 +402,7 @@ test("fuzz: timeline items keep only matching valid events, redacted and truncat
 	}
 });
 
-test("fuzz: history/log/nomad query parsers accept only their documented shapes", () => {
+test("fuzz: the history, log and Nomad queries accept valid parameters only", () => {
 	const rand = rng(SEED ^ 0x9e57);
 	const goodId = "20261211-122115";
 	for (let i = 0; i < ITERS; i++) {

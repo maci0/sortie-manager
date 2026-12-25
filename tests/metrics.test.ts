@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page } from "../src/metrics.ts";
 import { escLabel } from "../src/promlabel.ts";
 
-test("escLabel escapes backslash, quote and LF, spells CR out, and passes everything else through", () => {
-  // Shared by the fleet page merge and this process's registry: an order regression
-  // (escaping backslash after quote/newline) double-escapes the inserted escapes, and
-  // a missing CR/LF escape breaks the exposition line itself. Pin exact output.
+test("escLabel escapes backslash, quote and LF, spells CR out, and leaves everything else as it is", () => {
+  // The fleet page and this process's registry both use it. A backslash pass after
+  // the others would escape the escapes just inserted, and a bare CR or LF breaks the
+  // exposition line.
   expect(escLabel("plain")).toBe("plain");
   expect(escLabel("")).toBe("");
   expect(escLabel("a\\b")).toBe("a\\\\b");
@@ -18,19 +18,16 @@ test("escLabel escapes backslash, quote and LF, spells CR out, and passes everyt
   // The format has no `\r` escape and strict parsers refuse the page over one, so CR becomes the text `\r`.
   expect(escLabel("a\rb")).toBe("a\\\\rb");
   expect(escLabel("a\r\nb")).toBe("a\\\\r\\nb");
-  // All four at once, backslash-adjacent: proves backslash-first ordering (a later
-  // backslash pass would re-escape the \", \n, \r just inserted).
+  // All four at once, next to a backslash.
   expect(escLabel("\\\"\n\r")).toBe('\\\\\\"\\n\\\\r');
-  // A literal backslash-n in the value stays a two-char sequence escaped once, distinct
-  // from a real newline's \n: "\n" (backslash+n) -> "\\n", LF -> "\n".
+  // A backslash and an `n` in the value come out as `\\n`, a newline as `\n`.
   expect(escLabel("\\n")).toBe("\\\\n");
   expect(escLabel("\n")).toBe("\\n");
 });
 
-test("the in-place sample scan decides exactly what the full parse decides", () => {
-  // fastSeries must accept precisely SAMPLE's language and render precisely the slow
-  // path's series: a separator is required, braces always render, and CR/NUL take the
-  // escaping path instead of leaking raw into the fleet page.
+test("the fast sample scan and the full parse give the same result", () => {
+  // fastSeries must accept what SAMPLE accepts and write what the slow path writes: a
+  // separator is required, braces are always written, and CR and NUL are escaped.
   const render1 = (text: string, labels: Record<string, string> = {}) => {
     const page: Page = new Map();
     addPage(page, text, labels);
@@ -43,21 +40,20 @@ test("the in-place sample scan decides exactly what the full parse decides", () 
   expect(render1('x{a="-uuser:hunter2"} 5\n')).not.toContain("hunter2");
   expect(render1('x{a="1",a="2"} 5\n', { machine: "m" })).toBe("");
   expect(render1('x{a="1"} 5 1.5\n', { machine: "m" })).toBe("");
-  // A colon is valid inside a sample name (Prometheus allows it): `x:foo` renders on
-  // both paths, never as a bare `x` with the `:foo` tail dropped by the fast scan.
+  // Prometheus allows a colon in a name. The fast scan must not cut `x:foo` to `x`.
   expect(render1('x:foo{a="1"} 5\n', { machine: "m" })).toContain('x:foo{machine="m",a="1"} 5');
-  // A CRLF page (Windows writer or a rewriting proxy) renders exactly as its LF twin:
-  // the trailing CR is line ending, not part of the value or the TYPE word.
+  // A page with CRLF (from Windows or a proxy) gives the same as with LF: the CR
+  // belongs neither to the value nor to the TYPE word.
   expect(render1("# TYPE x counter\r\nx{a=\"1\"} 5\r\n", { machine: "m" })).toBe(
     render1("# TYPE x counter\nx{a=\"1\"} 5\n", { machine: "m" }),
   );
   expect(counterSum("# TYPE x counter\r\nx{a=\"1\"} 5\r\n", "x", { a: "1" })).toBe(5);
-  // Same label set in any caller key order renders byte-identically (both paths).
+  // The order of the caller's label keys does not matter.
   expect(render1('x{a="1"} 5\n', { machine: "m", repo: "r" })).toBe(render1('x{a="1"} 5\n', { repo: "r", machine: "m" }));
   expect(render1('x{a="a\\nb"} 5\n', { machine: "m", repo: "r" })).toBe(render1('x{a="a\\nb"} 5\n', { repo: "r", machine: "m" }));
 });
 
-test("HELP text folds to NFC, so NFD and NFC spellings of one help render identical bytes in any scrape order", () => {
+test("HELP text is folded to NFC, so its NFD and NFC spellings render the same bytes in any scrape order", () => {
   const nfd = "# TYPE m gauge\n# HELP m cafe\u0301\nm 1\n";
   const nfc = "# TYPE m gauge\n# HELP m café\nm 1\n";
   const render2 = (...pages: string[]) => {
@@ -69,10 +65,9 @@ test("HELP text folds to NFC, so NFD and NFC spellings of one help render identi
   expect(render2(nfd, nfc)).toContain("# HELP m café\n");
 });
 
-test("disagreeing HELP/TYPE keep the smallest spelling in any scrape order, so a replay is byte-identical", () => {
-  // DST leak pin: first-wins HELP/TYPE made the fleet page depend on scrape completion
-  // order (scheduling), so the same sample set replayed two different pages. The canonical
-  // pick is the lexicographically smallest spelling, independent of arrival order.
+test("of several HELP or TYPE texts the smallest is kept, in any scrape order", () => {
+  // With the first one kept, the fleet page depended on which scrape finished first, and
+  // the same samples gave two pages.
   const render2 = (...pairs: [string, string][]) => {
     const page: Page = new Map();
     for (const [machine, p] of pairs) addPage(page, p, { machine });
@@ -101,16 +96,14 @@ const machineB = `# TYPE gauntlet_tokens_total counter
 gauntlet_tokens_total{gen_ai_agent_name="codex",gauntlet_review="perf-review",gauntlet_token_type="output"} 50
 not a sample line
 gauntlet_tokens_total{broken="unterminated} 9
-gauntlet_reviews_in_flight 1`; // last line cut mid-page: dropped
+gauntlet_reviews_in_flight 1`; // the last line is cut off and dropped
 
 test("pages from several machines merge into one family each, labelled by machine and repo", () => {
   const page: Page = new Map();
   addPage(page, machineA, { machine: "20261211-122115", repo: "o/a" });
   addPage(page, machineB, { machine: "20261211-130000", repo: 'o/"b"' });
-  // Families (by owner name) and samples within a family render sorted, not in merge order:
-  // `gauntlet_review_duration_seconds` sorts before `gauntlet_tokens_total` ('r' < 't'), and
-  // `_count` < `_sum` < `_bucket` would be the sample order — but here bucket/le="+Inf" is the
-  // only bucket line, so sorted samples put bucket, count, sum.
+  // Families are sorted by name and the samples in a family too, so bucket comes before count
+  // and sum.
   expect(render(page)).toBe(`# TYPE gauntlet_review_duration_seconds histogram
 gauntlet_review_duration_seconds_bucket{machine="20261211-122115",repo="o/a",gen_ai_agent_name="microagent",gauntlet_review="doc-review",le="+Inf"} 2
 gauntlet_review_duration_seconds_count{machine="20261211-122115",repo="o/a",gen_ai_agent_name="microagent",gauntlet_review="doc-review"} 2
@@ -125,7 +118,7 @@ gauntlet_tokens_total{machine="20261211-130000",repo="o/\\"b\\"",gen_ai_agent_na
 `);
 });
 
-test("a sample timestamp from the remote page survives the merge, so a skewed machine clock cannot masquerade as fresh", () => {
+test("a sample keeps the timestamp of the remote page, so a machine with a wrong clock does not look fresh", () => {
   const page: Page = new Map();
   addPage(page, "# TYPE gauntlet_tokens_total counter\ngauntlet_tokens_total{gen_ai_agent_name=\"x\"} 100 1796996340000\ngauntlet_tokens_total{gen_ai_agent_name=\"y\"} 200\n", { machine: "20261211-122115" });
   expect(render(page)).toBe(`# TYPE gauntlet_tokens_total counter
@@ -134,7 +127,7 @@ gauntlet_tokens_total{machine="20261211-122115",gen_ai_agent_name="y"} 200
 `);
 });
 
-test("token total sums the output samples (thinking is part of output); a page without it has none", () => {
+test("the token total sums the output samples (thinking is part of output), and a page without them has none", () => {
   expect(counterSum(machineA, "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBe(1200);
   expect(counterSum("# TYPE x counter\n", "gauntlet_tokens_total", {})).toBeNull();
 });
@@ -170,8 +163,9 @@ x{machine="20261211-122115",repo="o/a",a="1"} 7
 `);
 });
 
-test("a renamed label that meets its new name in any order drops the sample, never writes the name twice", () => {
-  // Two injected labels: the first rename is over when the plain `exported_…` label and its namesake arrive.
+test("a sample whose renamed label meets its new name is dropped, in any order", () => {
+  // Two injected labels: the first is already renamed when the plain `exported_…` label of the same name
+  // comes.
   for (const own of [
     'repo="1",exported_machine="2",machine="3"',
     'repo="1",machine="2",exported_machine="3"',
@@ -184,16 +178,14 @@ test("a renamed label that meets its new name in any order drops the sample, nev
   }
 });
 
-test("a remote page's own label values fold to NFC too: one spelling per agent across machines", () => {
+test("label values of a remote page are folded to NFC, one spelling per agent across machines", () => {
   const page: Page = new Map();
   addPage(page, "# TYPE m gauge\nm{agent=\"cafe\u0301\"} 1\n", { machine: "a" });
   addPage(page, "# TYPE m gauge\nm{agent=\"caf\u00e9\"} 2\n", { machine: "b" });
-  // Both spellings render NFC (identical label bytes apart from the machine label).
   expect(render(page)).toBe("# TYPE m gauge\nm{machine=\"a\",agent=\"caf\u00e9\"} 1\nm{machine=\"b\",agent=\"caf\u00e9\"} 2\n");
-  // The fold applies to the logical value, not its escaped bytes: a backslash value followed
-  // by e + combining acute composes to backslash + é, while an escaped newline followed by a
-  // combining circumflex stays newline + mark (normalizing the escaped bytes would compose
-  // the escape letter n with the mark and corrupt the value).
+  // The value is folded, not its escaped bytes. After a backslash, e and a combining acute
+  // become é. After a newline, a combining circumflex stays a mark: in the escaped bytes it
+  // would join the `n` of `\n` and change the value.
   const escaped: Page = new Map();
   addPage(escaped, "# TYPE m gauge\nm{agent=\"a\\\\e\u0301\"} 1\n", { machine: "a" });
   expect(render(escaped)).toBe("# TYPE m gauge\nm{machine=\"a\",agent=\"a\\\\\u00e9\"} 1\n");
@@ -202,20 +194,20 @@ test("a remote page's own label values fold to NFC too: one spelling per agent a
   expect(render(escapedNl)).toBe("# TYPE m gauge\nm{machine=\"a\",agent=\"a\\n\u0302b\"} 1\n");
 });
 
-test("a repeated series in one machine's page renders once: duplicates would invalidate the fleet page", () => {
+test("a series that one machine repeats renders once, because a duplicate invalidates the fleet page", () => {
   const page: Page = new Map();
   addPage(page, "# TYPE m gauge\nm{x=\"1\"} 5\nm{x=\"1\"} 6\nm{x=\"1\"} 5 1000\nm{x=\"2\"} 7\n", { machine: "a" });
   expect(render(page)).toBe("# TYPE m gauge\nm{machine=\"a\",x=\"1\"} 5\nm{machine=\"a\",x=\"2\"} 7\n");
-  // The same series from two machines stays two series (the injected labels differ).
+  // The same series from two machines stays two series.
   const two: Page = new Map();
   addPage(two, "m{x=\"1\"} 5\n", { machine: "a" });
   addPage(two, "m{x=\"1\"} 5\n", { machine: "b" });
   expect(render(two)).toBe("# TYPE m untyped\nm{machine=\"a\",x=\"1\"} 5\nm{machine=\"b\",x=\"1\"} 5\n");
 });
 
-test("render is order-independent: the same machines merged in either order render byte-identically", () => {
-  // Replay invariant: fleet page bytes must not depend on ls/scrape completion order.
-  // HELP text is pinned identical here (machines agreeing); disagreeing HELP stays first-wins.
+test("machines merged in either order render the same bytes", () => {
+  // The bytes of the fleet page must not depend on the order in which `ls` and the scrapes
+  // finish.
   const build = (order: string[]): string => {
     const page: Page = new Map([["sortie_manager_scrape_up", { help: "Whether the machine's gauntlet metrics answered the last scrape.", type: "gauge", samples: [] }]]);
     for (const id of order) {
@@ -228,7 +220,7 @@ test("render is order-independent: the same machines merged in either order rend
   expect(build(["a", "b"])).toBe(build(["b", "a"]));
 });
 
-test("label values escape CR, fold to NFC, and replace lone surrogates: one spelling per repo", () => {
+test("label values escape CR, are folded to NFC, and have lone surrogates replaced", () => {
   const page: Page = new Map();
   addPage(page, "# TYPE m gauge\nm 1\n", { machine: "20261211-122115", repo: "cafe\u0301" });
   expect(render(page)).toBe("# TYPE m gauge\nm{machine=\"20261211-122115\",repo=\"caf\u00e9\"} 1\n");
@@ -243,15 +235,15 @@ test("token readings: a failed scrape forgets them, a scrape that finished late 
   expect(addReading(r, 30_000, 400, 600_000)).toEqual(r);
   expect(addReading(r, 120_000, null, 600_000)).toEqual([]);
   expect(addReading(r, 650_000, 900, 600_000)).toEqual([{ at: 60_000, tokens: 700 }, { at: 650_000, tokens: 900 }]);
-  // A scrape stamped at the last reading's instant replaces it: keeping both
-  // left duplicate `at`s, so ratePerS started from the later duplicate and
-  // dropped the tokens gained before it.
+  // A scrape at the instant of the last reading replaces it. With two readings
+  // of the same `at`, ratePerS started from the later one and lost the tokens
+  // before it.
   expect(addReading(addReading([], 1_000, 100, 600_000), 1_000, 150, 600_000)).toEqual([{ at: 1_000, tokens: 150 }]);
 });
 
-test("scrapeScript splices only a valid session id: injection shapes are refused, legacy ids accepted", () => {
-  // The id lands inside a double-quoted remote bash -c command; an unsanitised
-  // id like `x"; reboot; #` would run on the machine, not just fail the scrape.
+test("scrapeScript takes only a valid session id, also of the older form", () => {
+  // The id goes into a double-quoted `bash -c` on the machine, where
+  // `x"; reboot; #` would run.
   for (const bad of ["x; reboot", 'x"); reboot; #', "../20261211-122115", "20261211-122115\nreboot", "$(reboot)", "", "20261211_122115"]) {
     expect(() => scrapeScript(bad), bad).toThrow("invalid session id");
   }
@@ -299,7 +291,7 @@ test("a scrape with nothing listening fails rather than answering an empty page"
   expect(r.code).not.toBe(0);
 });
 
-test("the scrape runs under POSIX sh too (pipefail is bash, named explicitly)", async () => {
+test("the scrape runs under POSIX sh too, and calls bash by name for pipefail", async () => {
   const id = "20261211-122115";
   const home = join(import.meta.dir, "..", ".scratch", `scrape-home-${Bun.randomUUIDv7()}`);
   mkdirSync(join(home, ".sortie", id), { recursive: true });
@@ -312,7 +304,6 @@ test("the scrape runs under POSIX sh too (pipefail is bash, named explicitly)", 
       }
       return true;
     });
-    // A PATH with neither sh nor dash must fail, not pass vacuously over zero shells.
     expect(shells, "posix scrape loop ran over no shell (need sh or dash on PATH)").not.toEqual([]);
     for (const sh of shells) {
       const p = Bun.spawn([sh, "-c", scrapeScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "ignore" });
@@ -324,11 +315,10 @@ test("the scrape runs under POSIX sh too (pipefail is bash, named explicitly)", 
   }
 });
 
-test("the scrape falls back to wget where curl is absent (musl/BusyBox machines), still capped whole", async () => {
-  // Minimal PATH: the tools the script needs except curl, plus a wget stub that
-  // emulates its CLI (fetch URL to the -O target) over the real curl. A musl
-  // image ships wget without curl (or neither); without the fallback the scrape
-  // would 127 forever and that machine would read scrape_up 0 permanently.
+test("the scrape falls back to wget where curl is absent (musl, BusyBox), with the same size cap", async () => {
+  // A musl image can have wget and no curl, and without the fallback its
+  // scrape_up would stay 0. PATH holds the tools of the script except curl, and
+  // a wget that takes its options and fetches with the real curl.
   const curlBin = Bun.which("curl");
   if (!curlBin) throw new Error("test prerequisite missing from PATH: curl");
   const id = "20261211-122115";
@@ -337,7 +327,7 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
   const bin = join(root, "bin");
   mkdirSync(join(home, ".sortie", id), { recursive: true });
   mkdirSync(bin, { recursive: true });
-  // Symlink the script's tools (resolved here, on the CI host) so PATH can exclude curl's directory.
+  // Links to the tools on this host, so that PATH does not need curl's folder.
   for (const tool of ["sed", "tail", "tr", "mktemp", "wc", "cat", "rm", "head"]) {
     const real = Bun.which(tool);
     if (!real) throw new Error(`test prerequisite missing from PATH: ${tool}`);
@@ -362,8 +352,7 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
     const over = await run(defined(big.port));
     expect(over.code).not.toBe(0);
     expect(over.out).toBe("");
-    // The wget leg's temp file must not survive the run.
-    // Point TMPDIR at a scratch dir so a leak is visible here, not in /tmp.
+    // With TMPDIR in the test's folder, a temp file left behind shows.
     const leakDir = join(root, "tmp-leak");
     mkdirSync(leakDir, { recursive: true });
     writeFileSync(join(home, ".sortie", id, "env"), `OTEL_EXPORTER_PROMETHEUS_PORT=${defined(srv.port)}\n`);
@@ -372,10 +361,8 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
     expect({ code: leakCode, out: leakOut }).toEqual({ code: 0, out: page });
     expect(readdirSync(leakDir)).toEqual([]);
     expect(scrapeScript(id)).toContain(`trap 'rm -f "$f"' 0`);
-    // The temp path carries a template first: BSD `mktemp` refuses a bare
-    // call (it needs XXXXXX) and GNU accepts the templated form, so the
-    // template leads — and a BusyBox `mktemp` that rejects the template
-    // falls back to the bare call only after that refusal.
+    // BSD `mktemp` needs a template and GNU accepts one, so the template comes
+    // first. The bare call follows only for a BusyBox `mktemp` that refuses it.
     expect(scrapeScript(id)).toContain(`mktemp "\${TMPDIR:-/tmp}/scrape.XXXXXXXX"`);
     expect(scrapeScript(id)).toContain(`|| f=$(mktemp 2>/dev/null) || exit 1`);
   } finally {
@@ -385,16 +372,16 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
   }
 });
 
-test("counterSum folds page label values like addPage: unescaped and NFC, so NFD/escaped spellings match", () => {
+test("counterSum folds label values as addPage does, so NFD and escaped spellings match", () => {
   // The page spells the value NFD (e + combining acute); the where value is NFC.
   expect(counterSum('m{agent="cafe\u0301"} 7\n', "m", { agent: "caf\u00e9" })).toBe(7);
-  // Exposition escaping: a literal backslash or quote in the value matches its escaped page form.
+  // A backslash or a quote in the value matches its escaped form on the page.
   expect(counterSum('m{agent="a\\\\b"} 5\n', "m", { agent: "a\\b" })).toBe(5);
   expect(counterSum('m{agent="a\\"b"} 5\n', "m", { agent: 'a"b' })).toBe(5);
   expect(counterSum('m{agent="a\\nb"} 5\n', "m", { agent: "a\nb" })).toBe(5);
   expect(counterSum('m{agent="other"} 5\n', "m", { agent: "caf\u00e9" })).toBeNull();
-  // Both sides drop lone surrogates like addPage's fold: a UTF-8-decoded page carries U+FFFD
-  // for invalid bytes, so a lone-surrogate where value names that same page value.
+  // A page decoded from invalid bytes has U+FFFD, so a lone surrogate in the where value
+  // must match that.
   expect(counterSum('m{agent="\uFFFD"} 5\n', "m", { agent: "\ud800" })).toBe(5);
   expect(counterSum('m{agent="\ud800"} 5\n', "m", { agent: "\uFFFD" })).toBe(5);
 });
@@ -404,7 +391,7 @@ test("counterSum matches the full metric name at a line start, not a longer name
   expect(ratePerS([{ at: 1000, tokens: 10 }], 0)).toBeNull();
 });
 
-test("a hostile label set with no closing brace is dropped at once, not backtracked over (REDoS)", () => {
+test("a label set without a closing brace is dropped in linear time", () => {
   const hostile = `m{${' a="x"'.repeat(2000)}\n`;
   const start = Date.now();
   const page: Page = new Map();
@@ -424,10 +411,9 @@ test("non-finite, negative and zero-span rates are null, never NaN or Infinity",
   expect(counterSum('m{x="y"} 1e308\nm{x="y"} 1e308\n', "m", { x: "y" })).toBeNull();
 });
 
-test("a credential-named label leaks no value on either merge path", () => {
-  // The fleet page must not carry a credential value verbatim just because the
-  // name carrying it (`token="..."`) is the label name: redact() on the bare value
-  // alone sees no credential shape, so both paths must redact by name+value.
+test("the value of a label with a credential's name is redacted on both merge paths", () => {
+  // In `token="..."` only the name says that this is a credential; redact() on the
+  // value alone finds nothing. Both paths must redact by name and value.
   const render1 = (text: string) => {
     const page: Page = new Map();
     addPage(page, text, { machine: "m" });
@@ -435,7 +421,7 @@ test("a credential-named label leaks no value on either merge path", () => {
   };
   for (const name of ["token", "password", "api_key", "secret", "passwd", "credential", "Authorization", "openai_api_key", "aws_access_key_id", "ssh_private_key_file", "apikey", "db_credentials"]) {
     const fast = render1(`m{${name}="hunter2-out"} 1\n`);
-    const slow = render1(`m{${name}="hunter2-out",x="a\\\\b"} 1\n`); // backslash forces the slow path
+    const slow = render1(`m{${name}="hunter2-out",x="a\\\\b"} 1\n`); // the backslash forces the slow path
     expect(fast, name).not.toContain("hunter2-out");
     expect(fast, name).toContain("[redacted]");
     expect(slow, name).not.toContain("hunter2-out");
@@ -443,13 +429,13 @@ test("a credential-named label leaks no value on either merge path", () => {
   }
   // A name that only holds the letters is none: `keyspace` and `tokenizer` stay.
   expect(render1('m{keyspace="hunter2-out",tokenizer="t",cache_key="k"} 1\n')).toContain('keyspace="hunter2-out",tokenizer="t",cache_key="k"');
-  // A value that merely contains the word, under an innocent name, is not a credential.
+  // A value that contains the word under an ordinary name is no credential.
   expect(render1('m{note="token"} 1\n')).toContain('note="token"');
 });
 
 test("addPage and render redact credential-shaped remote text from the fleet page", () => {
-  // A remote page is attacker-shaped text: its own label values, HELP text and the
-  // injected repo label must not carry credential values to the fleet page verbatim.
+  // Label values, HELP text and the injected repo label all come from the remote
+  // side.
   const secret = "hunter2-secret";
   const page: Page = new Map();
   addPage(page, `# HELP weird --token ${secret}\n# TYPE weird gauge\nweird{path="--api-key=${secret}"} 1\n`, { machine: "20261211-122115", repo: `--token=${secret}` });
@@ -458,8 +444,8 @@ test("addPage and render redact credential-shaped remote text from the fleet pag
   expect(out).toContain("[redacted]");
 });
 
-test("a label value with escape sequences renders the same on both merge paths", () => {
-  // The sequence hides the credential word from the fast path's own check, which then copied the value as it was.
+test("a label value with escape sequences is redacted the same on both merge paths", () => {
+  // The sequence hid the credential word from the fast path, which copied the value as it was.
   const labels = (text: string) => {
     const page: Page = new Map();
     addPage(page, text, { machine: "m" });
@@ -467,7 +453,7 @@ test("a label value with escape sequences renders the same on both merge paths",
   };
   for (const [value, clean] of [["pass\x1b[0mword=hunter2", "password=[redacted]"], ["\x1b[36mready\x1b[0m", "ready"]] as const) {
     expect(labels(`m{path="${value}"} 1\n`)).toContain(`\nm{machine="m",path="${clean}"} 1\n`);
-    expect(labels(`m{path="${value}",x="a\\\\b"} 1\n`)).toContain(`\nm{machine="m",path="${clean}",x="a\\\\b"} 1\n`); // backslash forces the slow path
+    expect(labels(`m{path="${value}",x="a\\\\b"} 1\n`)).toContain(`\nm{machine="m",path="${clean}",x="a\\\\b"} 1\n`); // the backslash forces the slow path
   }
 });
 
@@ -483,11 +469,10 @@ x{machine="m",a="zero"} 5 0
 `);
 });
 
-test("sample timestamps in the seconds/ms ambiguous window drop instead of reading as 1970", () => {
-  // 4133980800 is seconds for 2101 and milliseconds for 1970-02-17: magnitude
-  // alone cannot tell which, so the stamp drops rather than rendering a
-  // far-past instant a seconds reading never meant. The boundaries stay:
-  // seconds 2100 normalizes, milliseconds 1e12 (2001-09-09) keeps.
+test("a sample timestamp that could be seconds or milliseconds is dropped", () => {
+  // 4133980800 is 2101 in seconds and 1970-02-17 in milliseconds. Outside that
+  // window the unit is clear: seconds up to 2100, milliseconds from 1e12
+  // (2001-09-09).
   const page: Page = new Map();
   addPage(page, "# TYPE x gauge\nx{a=\"s2101\"} 1 4133980800\nx{a=\"s2100\"} 2 4102444800\nx{a=\"ms2001\"} 3 1000000000000\n", { machine: "m" });
   expect(render(page)).toBe(`# TYPE x gauge
@@ -497,9 +482,9 @@ x{machine="m",a="s2101"} 1
 `);
 });
 
-test("sample timestamps in epoch microseconds normalize to ms; past-2100 microseconds drop", () => {
-  // A µs reading of a modern instant sits past the 2100 ms ceiling and was dropped
-  // as far-future like a skewed clock; normalize its unambiguous window instead.
+test("sample timestamps in microseconds are converted to ms, and dropped past 2100", () => {
+  // A present-day instant in µs is above the ceiling for ms (2100), and was
+  // dropped as far in the future.
   const page: Page = new Map();
   addPage(page, "# TYPE x gauge\nx{a=\"us\"} 1 1796996340000000\nx{a=\"farus\"} 2 4102444800001000\n", { machine: "m" });
   expect(render(page)).toBe(`# TYPE x gauge
@@ -509,8 +494,8 @@ x{machine="m",a="us"} 1 1796996340000
 });
 
 test("render orders samples by code point within one metric family", () => {
-  // Label values are free text: U+10000 (astral, lead surrogate D800) precedes
-  // U+E000 by UTF-16 units but follows it by code points.
+  // By UTF-16 units U+10000 (lead surrogate D800) comes before U+E000, by code
+  // points after it.
   const page: Page = new Map();
   addPage(page, '# TYPE x gauge\nx{job="\u{10000}"} 1\nx{job="\uE000"} 1\n', {});
   const out = render(page);
@@ -540,7 +525,7 @@ test("fast-path label scan redacts bare provider tokens and addPage skipPrefix d
   expect(out).not.toContain("AKIA1234567890");
   expect(out).not.toContain("sortie_manager_fake");
 
-  // The per-kind gauge has a name and HELP/TYPE of its own: `sum()` over one name must not count a probe twice.
+  // The gauge per kind has its own name, HELP and TYPE: `sum()` over one name must not count a probe twice.
   const reg = new Registry();
   reg.sshQueued("journal");
   const lines: string[] = [];
@@ -576,7 +561,7 @@ quoted{machine="m",a="b # {c",d="e"} 8
   expect(counterSum(text, "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBe(1230);
 });
 
-test("a long digit run or a padded label list costs linear time: one machine's page cannot block the server", () => {
+test("a long digit run or a padded label list costs linear time, so one machine's page cannot block the server", () => {
   const labels = Array.from({ length: 12_000 }, (_, i) => `a${i}=""`).join(",");
   const hostile = [
     `x ${"1".repeat(32_000)}z`, // fast scan
@@ -637,7 +622,7 @@ edge{machine="m",a="5"} 1e-999
 # TYPE good untyped
 good{machine="m"} 1
 `);
-  // An unusable token total stays unusable: skipping the line would report a partial sum.
+  // A partial sum would look like a total, so the whole token total is unusable.
   expect(counterSum('t{a="1"} 5\nt{a="2"} 1e999\n', "t", {})).toBeNull();
 });
 
@@ -676,9 +661,9 @@ test("each metric name renders in one family with one TYPE, whatever the pages d
     expect(out.match(/^# TYPE /gm), out).toHaveLength(1);
     const series = out.split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.slice(0, l.indexOf("}")));
     expect(new Set(series).size, out).toBe(series.length);
-    expect(build([...pages].reverse()), "order independent").toBe(out);
+    expect(build([...pages].reverse()), "in the reversed order").toBe(out);
   }
-  // A counter beside a histogram of the same stem is its own family and keeps its type.
+  // A counter whose name starts like a histogram's is a family of its own and keeps its type.
   expect(build([`${hist}# TYPE h_total counter\nh_total 1\n`])).toContain("# TYPE h_total counter\nh_total{");
 });
 
@@ -718,7 +703,8 @@ s{quantile="NaN"} 1
 });
 
 test("a family of a million samples renders", () => {
-  // Machines times lines can pass the engine's argument limit, so samples are never spread into one call.
+  // Machines times lines can exceed the engine's limit on arguments, so samples are never spread into one
+  // call.
   const samples = Array.from({ length: 1_000_000 }, () => "x{} 1");
   expect(render(new Map([["x", { samples }]])).length).toBe("# TYPE x untyped\n".length + samples.length * 6);
 });
@@ -777,10 +763,10 @@ test("the scrape refuses a page that another session's gauntlet serves on a shar
     return { out, err, code };
   };
   try {
-    // No journal names the run (an older gauntlet, or a moved state directory): the page is taken as it is.
+    // No journal names the run (an older gauntlet, or a moved state directory): the page is taken.
     expect(await read(other)).toEqual({ out: page, err: "", code: 0 });
     const refused = { out: "", err: `scrape: port ${exporter.port} serves the gauntlet of another session\n`, code: 1 };
-    // gauntlet writes nothing to the journal until its first review ends. Its lock names the run from the start.
+    // The journal is empty until the first review ends. The lock names the run from the start.
     writeFileSync(join(runs, `${run}.jsonl`), "");
     mkdirSync(join(home, ".sortie", own, "alpha"), { recursive: true });
     writeFileSync(join(home, ".sortie", own, "alpha", ".gauntlet.lock"), `gauntlet 1.69.0 (pid 43690, run ${run}): test-review (claude)\n`);

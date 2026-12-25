@@ -1,11 +1,12 @@
 import { defined } from "../defined.ts";
 /**
- * Seeded structure-aware fuzzing for parsers of remote-machine output.
+ * Seeded fuzzing for the parsers of machine output: journals, probe frames, /proc samples,
+ * Prometheus pages and the schema, with the text cuts and time stamps they rely on.
  *
- * Without a native JS fuzzer (Jazzer/AFL), use `bun test`. A deterministic PRNG generates
- * inputs from seed corpora matching committed fixtures (journal lines, probe frames, /proc
- * samples, Prometheus pages), mutates bytes and checks browser invariants. Set FUZZ_SEED /
- * FUZZ_ITERS to replay or extend. Failures print the seed.
+ * No native JavaScript fuzzer (Jazzer, AFL) is used: under `bun test`, a PRNG builds
+ * inputs like those of the fixtures and damages them. Whatever comes in, a parser must not
+ * throw, give a number that is not finite, or write to Object.prototype. Set FUZZ_SEED /
+ * FUZZ_ITERS to replay or extend. A failure prints the iteration.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -28,7 +29,7 @@ function assertFiniteWire(value: unknown, where: string): void {
     else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`);
   };
   walk(value, "$");
-  // The wire pair assertion: what JSON.stringify drops or nulls must already be null/absent in-process.
+  // What JSON.stringify drops or turns into null must be absent or null already.
   expect(JSON.parse(JSON.stringify(value)), `${where} round-trip`).toEqual(value);
 }
 
@@ -91,7 +92,7 @@ function assertRunStats(s: RunStats, where: string): void {
   assertFiniteWire(s, where);
 }
 
-test("fuzz: gauntlet journal parser never throws, poisons totals, or pollutes prototypes", () => {
+test("fuzz: parseJournal never throws, keeps its totals finite and leaves Object.prototype alone", () => {
   const rand = rng(SEED);
   for (let i = 0; i < ITERS; i++) {
     const input = fuzzJournal(rand);
@@ -102,7 +103,7 @@ test("fuzz: gauntlet journal parser never throws, poisons totals, or pollutes pr
       throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${input}`, { cause: e });
     }
     if (out !== null && !("error" in out)) assertRunStats(out, `iter ${i}`);
-    // Pair: aggregate of the parsed stats must satisfy the same invariants.
+    // The sum of two such results must hold up as well.
     if (out !== null && !("error" in out)) {
       try {
         assertRunStats({ ...aggregate([out, out]), started: out.started, tokPerAgentS: null } as RunStats, `iter ${i} aggregate`);
@@ -114,7 +115,7 @@ test("fuzz: gauntlet journal parser never throws, poisons totals, or pollutes pr
   }
 });
 
-test("fuzz: aggregate tolerates crafted records with polluted or mistyped fields", () => {
+test("fuzz: aggregate gives finite numbers for records with wrong types and hostile agent names", () => {
   const rand = rng(SEED ^ 0xa66);
   for (let i = 0; i < ITERS; i++) {
     const agent = pick(rand, JOURNAL_AGENTS);
@@ -196,7 +197,7 @@ function assertCards(cards: Card[], where: string): void {
   assertFiniteWire(cards, where);
 }
 
-test("fuzz: probe card parser never throws and only emits string rows", () => {
+test("fuzz: parseProbe never throws and gives rows of strings only", () => {
   const rand = rng(SEED ^ 0xb1);
   for (let i = 0; i < ITERS; i++) {
     const { profile, out } = fuzzProbe(rand);
@@ -237,7 +238,7 @@ function fuzzStatsFrame(rand: () => number): string {
 }
 
 function assertMetricsWire(m: ReturnType<typeof toMetrics>, where: string): void {
-  // Every numeric telemetry field is finite or null: the browser renders null as n/a, never NaN.
+  // Every number is finite or null: the page shows null as n/a and must never show NaN.
   for (const [k, v] of Object.entries(m)) {
     if (typeof v === "number") expect(Number.isFinite(v), `${where} ${k}`).toBe(true);
     else if (v === null || typeof v === "string") continue;
@@ -251,7 +252,7 @@ function assertMetricsWire(m: ReturnType<typeof toMetrics>, where: string): void
   expect(JSON.parse(JSON.stringify(m)), `${where} wire round-trip`).toEqual(m);
 }
 
-test("fuzz: telemetry frame parser never throws and keeps every counter finite", () => {
+test("fuzz: the telemetry parsers never throw and keep every number finite", () => {
   const rand = rng(SEED ^ 0xc0ffee);
   for (let i = 0; i < ITERS; i++) {
     const text = fuzzStatsFrame(rand);
@@ -267,7 +268,7 @@ test("fuzz: telemetry frame parser never throws and keeps every counter finite",
     } catch (e) {
       throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${text}`, { cause: e });
     }
-    // Pair assertion across the parse boundary: in-process sample and its wire form agree.
+    // The metrics equal their JSON read back.
     if (sample2) {
       const m = toMetrics(sample2, sample1);
       assertMetricsWire(m, `iter ${i}`);
@@ -281,7 +282,7 @@ test("fuzz: telemetry frame parser never throws and keeps every counter finite",
   }
 });
 
-test("fuzz: splitFrames and parseInfo survive arbitrary byte soup", () => {
+test("fuzz: splitFrames, parseInfo and parseSample accept any text", () => {
   const rand = rng(SEED ^ 0x5ca1);
   const alphabet = "@@end\nabc0123 \t\r\x00é\u2028defgh:/";
   for (let i = 0; i < ITERS; i++) {
@@ -290,7 +291,7 @@ test("fuzz: splitFrames and parseInfo survive arbitrary byte soup", () => {
     for (let j = 0; j < len; j++) soup += alphabet[Math.floor(rand() * alphabet.length)];
     const { frames, rest } = splitFrames(soup);
     expect(typeof rest, `iter ${i} rest`).toBe("string");
-    // Pair: re-feeding the tail with a terminator yields at most the same content back.
+    // The rest, once terminated, gives at most one frame more than the text did.
     const again = splitFrames(`${rest}@@end\n`).frames;
     expect(again.length <= frames.length + 1, `iter ${i} reframed`).toBe(true);
     for (const f of frames) {
@@ -336,7 +337,7 @@ function fuzzPromPage(rand: () => number): string {
   return page;
 }
 
-test("fuzz: Prometheus page merge never throws, never pollutes, and renders parseable text", () => {
+test("fuzz: addPage never throws, and what render writes parses back to the same page", () => {
   const rand = rng(SEED ^ 0xf00d);
   for (let i = 0; i < ITERS; i++) {
     const text = fuzzPromPage(rand);
@@ -349,7 +350,7 @@ test("fuzz: Prometheus page merge never throws, never pollutes, and renders pars
       throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${text}`, { cause: e });
     }
     const rendered = render(page);
-    // Pair assertion: rendered output re-parses to itself (no invalid line escapes the merge).
+    // No invalid line gets through the merge: the output parses back to itself.
     const reparsed: Page = new Map();
     addPage(reparsed, rendered, {});
     expect(render(reparsed), `iter ${i} re-render stable`).toBe(rendered);
@@ -364,7 +365,7 @@ test("fuzz: parseSchema fails with its own error, never a TypeError, on junk doc
   const rand = rng(SEED ^ 0x5c4e);
   for (let i = 0; i < ITERS; i++) {
     const doc = randomJson(rand);
-    // Sometimes shape it like a schema with hostile parts.
+    // Half of the inputs look like a schema with hostile parts.
     const input =
       rand() < 0.5
         ? { version: pick(rand, ["1", 42, null] as const), commands: pick(rand, ["x", null, [{ name: "run", args: [{ name: "--backend", enum: ["x"] }] }], [null, { name: "up" }]] as const) }
@@ -417,7 +418,7 @@ function isGraphemeSuffix(s: string, suffix: string): boolean {
   return true;
 }
 
-test("fuzz: text cuts never split a cluster or pair, never exceed the limit, and stay wire-clean", () => {
+test("fuzz: text cuts keep within the limit and never split a cluster or a surrogate pair", () => {
   const rand = rng(SEED ^ 0x7e57);
   const enc = new TextEncoder();
   for (let i = 0; i < ITERS; i++) {
@@ -434,7 +435,7 @@ test("fuzz: text cuts never split a cluster or pair, never exceed the limit, and
       expect(enc.encode(u).length, `${where} utf8 length`).toBeLessThanOrEqual(limit);
       expect(isGraphemePrefix(s, h), `${where} head on a grapheme boundary`).toBe(true);
       expect(isGraphemeSuffix(s, t), `${where} tail on a grapheme boundary`).toBe(true);
-      // Pair: the UTF-8 cut is a boundary prefix of the lone-surrogate-cleaned input (src/text.ts).
+      // truncateUtf8 replaces lone surrogates first, so its cut is a prefix of the cleaned text.
       expect(isGraphemePrefix(replaceLoneSurrogates(s), u), `${where} utf8 on a grapheme boundary`).toBe(true);
       expect(hasLoneSurrogate(u), `${where} utf8 wire-clean`).toBe(false);
       expect(hasLoneSurrogate(replaceLoneSurrogates(s)), `${where} cleaned`).toBe(false);
@@ -455,7 +456,7 @@ test("fuzz: text cuts never split a cluster or pair, never exceed the limit, and
 
 // Instant fuzz
 
-test("fuzz: parseInstantMs accepts only zone-bearing stamps that round-trip to themselves", () => {
+test("fuzz: parseInstantMs accepts only stamps whose date and time read back the same", () => {
   const rand = rng(SEED ^ 0x71e5);
   for (let i = 0; i < ITERS; i++) {
     const stamp =
@@ -466,8 +467,8 @@ test("fuzz: parseInstantMs accepts only zone-bearing stamps that round-trip to t
     if (ms === null) continue;
     const where = `iter ${i} seed ${SEED} stamp ${JSON.stringify(stamp)}`;
     expect(Number.isFinite(ms), `${where} finite`).toBe(true);
-    // Pair: re-rendering the instant in the stamp's own offset must name the same wall fields
-    // (no Date.parse rollover such as Feb 30 -> Mar 2 slipped through).
+    // Read back in the offset of the stamp, the instant must give the same date and time:
+    // Date.parse turns Feb 30 into Mar 2.
     const m = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})/.exec(String(stamp).trim());
     expect(m, `${where} accepted stamp shape`).not.toBeNull();
     const zone = /([Zz]|[+-]\d{2}:?\d{2})$/.exec(String(stamp).trim())?.[1];

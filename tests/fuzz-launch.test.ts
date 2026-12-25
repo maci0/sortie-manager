@@ -1,10 +1,8 @@
 /**
- * Seeded structure-aware fuzzing for the browser-to-argv boundary.
- *
- * `launchArgv` maps untrusted REST JSON or /ws/launch queries to shell-free `sortie run`
- * argv. Every accepted spec must keep each user value in exactly one element, exclude
- * controls from all elements and allow flag-like values only where intended (after the
- * profile positional). Set FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print the spec.
+ * Seeded fuzzing for `launchArgv`, which turns JSON from the browser (REST or /ws/launch) into
+ * the argv of `sortie run`, without a shell. Every accepted spec must keep each value of the
+ * user in one element, without control characters, and values that look like flags only after
+ * the profile. Set FUZZ_SEED / FUZZ_ITERS to replay or extend. A failure prints the spec.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -45,13 +43,13 @@ function fuzzSpec(rand: () => number): unknown {
   spec.keep = pick(rand, [true, false, "true", 1, null] as const);
   spec.detach = pick(rand, [true, false, "yes", 0, null] as const);
   spec.args = rand() < 0.6 ? list() : pick(rand, SCALARS);
-  // Unknown extra fields must be ignored, never forwarded.
+  // Unknown fields are ignored and never passed on.
   if (rand() < 0.3) spec.extra = pick(rand, SCALARS);
   if (rand() < 0.2) spec["--backend"] = "grok";
   return spec;
 }
 
-/** A valid skeleton with hostile mutations: reaches the accepted path. */
+/** A valid spec with some fields changed, so that many are accepted. */
 function fuzzValidishSpec(rand: () => number): Record<string, unknown> {
   const book: Record<string, unknown>[] = [
     { dir, profile: "gauntlet" },
@@ -77,25 +75,25 @@ function assertArgv(spec: Record<string, unknown>, argv: string[], schema: Schem
   expect(argv[0], `${where} argv[0]`).toBe("run");
   for (const el of argv) {
     expect(typeof el, `${where} element type`).toBe("string");
-    // Only the message is prose and keeps line feeds and tabs.
+    // Only the message may have line feeds and tabs.
     expect(CONTROL.test(el.startsWith("--message=") ? el.replace(/[\n\t]/g, "") : el), `${where} control char in ${JSON.stringify(el).slice(0, 40)}`).toBe(false);
   }
-  // Every option element is a known option with its value glued on: no user value
-  // may smuggle a bare flag element outside the argument tail.
+  // Every option before the profile is a known one with its value attached: no
+  // value of the user may stand there as a flag.
   const known = new Set(["--backend=", "--host=", "--provider=", "--provider-opt=", "--env-file=", "--image=", "--message=", "--name=", "--label=", "--rendezvous=", "--ttl=", "--keep", "--detach"]);
   const tailAt = argv.indexOf(argv.find((el) => schema.profiles.includes(el) || el.startsWith("/") || el === spec.profileFile) ?? "");
   argv.forEach((el, i) => {
-    if (tailAt >= 0 && i > tailAt) return; // user args after profile
-    if (i === 0 || i === tailAt) return; // subcommand / profile positional
+    if (tailAt >= 0 && i > tailAt) return; // the user's arguments, after the profile
+    if (i === 0 || i === tailAt) return; // the command and the profile
     const ok = [...known].some((k) => (k.endsWith("=") ? el.startsWith(k) : el === k));
     expect(ok, `${where} unexpected option element ${JSON.stringify(el)} argv=${JSON.stringify(argv)}`).toBe(true);
   });
-  // User args survive verbatim in the tail, in order, as single elements.
+  // The user's arguments follow in order and unchanged, one element each.
   const args = Array.isArray(spec.args) ? (spec.args as unknown[]) : [];
   if (args.length && args.every((a) => typeof a === "string")) {
     expect(argv.slice(-args.length), `${where} args tail`).toEqual(args);
   }
-  // The wire form of the result is itself: nothing accepted may serialize to a different argv.
+  // The argv equals its JSON read back.
   expect(JSON.parse(JSON.stringify(argv)), `${where} wire pair`).toEqual(argv);
 }
 
@@ -114,11 +112,11 @@ test("fuzz: launchArgv accepts only specs whose argv keeps every value in one el
       expect(e, `iter ${i} error type: ${JSON.stringify(spec).slice(0, 200)}`).toBeInstanceOf(LaunchError);
     }
   }
-  // Guard against a generator collapse that only ever produces refusals.
+  // The generator must reach accepted specs.
   expect(accepted, "accepted specs exercised").toBeGreaterThan(ITERS / 20);
 });
 
-test("fuzz: launchArgv terminates promptly on oversized and deeply repeated fields", () => {
+test("fuzz: launchArgv refuses oversized fields quickly", () => {
   const rand = rng(SEED ^ 0x2b);
   for (let i = 0; i < 50; i++) {
     const spec = {

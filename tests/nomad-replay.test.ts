@@ -4,9 +4,9 @@ import { nomad, type Nomad } from "../src/nomad.ts";
 const job = { ID: "example" };
 const cfg: Nomad = { port: 4646, jobs: [job] };
 
-test("equal CreateIndex allocations cut identically regardless of API row order", async () => {
-  // 33 rows share one CreateIndex: the 32-row cap must keep the codepoint-first
-  // ids on every replay, not whichever rows the API listed first.
+test("allocations with one CreateIndex are cut to the same rows in any API order", async () => {
+  // 33 rows and a cap of 32: the lowest ids by code point are kept, not the
+  // first ones that the API listed.
   const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const rows = Array.from({ length: 33 }, (_, n) => ({ ID: uuid(32 - n), ClientStatus: "pending", CreateIndex: 7 }));
   async function run(order: typeof rows) {

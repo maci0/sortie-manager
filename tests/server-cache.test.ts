@@ -16,8 +16,8 @@ if (!schemaDoc.ok) throw new Error(schemaDoc.message);
 const schema = parseSchema(schemaDoc.data);
 const token = "test-token";
 
-// cfg.sortie is read on every spawn, so flipping it stands in for sortie going
-// missing and then being repaired, all within one server's cache TTLs.
+// cfg.sortie is read at every spawn: changing it stands in for a sortie that
+// goes missing and is repaired within the cache TTLs.
 const cfg: ServerConfig = { port: 0, sortie: "/nonexistent/sortie-manager-test", intervalS: 2, profilesDir: join(import.meta.dir, "..", ".scratch", "test-cache-profiles") };
 const probe = startServer(cfg, schema, token);
 const port = probe.port;
@@ -30,17 +30,14 @@ afterAll(() => server.stop(true));
 const base = `http://127.0.0.1:${port}`;
 const authed = { cookie: `sortie_manager=${token}` };
 
-test("a failed sortie spawn is not cached for the TTL: /metrics and /api/gauntlet recover at once", async () => {
+test("a failed sortie spawn is not cached, so /metrics and /api/gauntlet recover at once", async () => {
   const metrics = () => fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } });
   const gauntlet = () => fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed });
 
-  // Broken binary: probes fail. /metrics has no fleet to show (503); /api/gauntlet
-  // answers 502 kind spawn when every probe failed to spawn (the binary itself
-  // missing is a server failure, not per-machine data; see the gauntlet handler
-  // in server.ts. sshProbe never rejects, so the run completes) — the failure
-  // must not be cached either way. The /metrics 503 pivots to its cause in the
-  // log: fleetMetrics names the failed `ls` inventory beside the scrape's rid
-  // instead of leaving only the handler's generic 500 line.
+  // Without the binary /metrics has no fleet (503), and /api/gauntlet answers 502
+  // with kind spawn: every probe failed to start, which is the server's failure
+  // and not one machine's. The log names the failed `ls` with the rid of the
+  // /metrics request.
   const cap = captureStderr();
   let metricsStatus: number;
   try {
@@ -52,19 +49,18 @@ test("a failed sortie spawn is not cached for the TTL: /metrics and /api/gauntle
   const fleetLog = cap.lines.map((l) => { try { return JSON.parse(l) as { msg?: string; cmd?: string; kind?: string; rid?: string }; } catch { return {}; } }).find((e) => e.msg === "fleet metrics inventory failed");
   expect(fleetLog?.cmd).toBe("ls");
   expect(fleetLog?.kind).toBe("spawn");
-  // The rid pivots the fleet line to the /metrics request: it must be the
-  // bounded request-id shape requestId() mints/accepts, never an empty or
-  // unbounded string a broken bind could leak into the log line.
-  expect(fleetLog?.rid, "fleet log rid shape").toMatch(/^[A-Za-z0-9._-]{1,64}$/);
+  // The rid leads from this line to the request, so it must have the form that
+  // requestId() makes and accepts.
+  expect(fleetLog?.rid, "the rid of the fleet line").toMatch(/^[A-Za-z0-9._-]{1,64}$/);
   const broken = await gauntlet();
   expect(broken.status).toBe(502);
   const brokenBody = (await broken.json()) as { error?: { kind: string; message: string } };
   expect(brokenBody.error?.kind).toBe("spawn");
-  // The configured binary path stays in the operator log; the page sees the bare form.
+  // The page does not get the configured path; it is in the log.
   expect(brokenBody.error?.message).toBe("cannot run sortie");
 
-  // Binary repaired within the same TTL window: both must answer without waiting out
-  // the 15 s ls cache or the 45 s journal cache held by a poisoned rejected promise.
+  // Repaired within the TTL: both must answer without waiting for the 15 s of the
+  // `ls` cache or the 45 s of the journal cache.
   cfg.sortie = fake;
   const m = await metrics();
   expect(m.status).toBe(200);
@@ -88,11 +84,10 @@ test("a fleet scrape does not wait for machines that a provider may have recycle
   } finally { cap.restore(); server.stopAll(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a queued ssh probe whose slot never frees is refused at the wait bound, not queued for the drain", async () => {
-  // 16 running probes (SSH_PARALLEL) park on a fake sortie that sleeps; a 17th queues.
-  // The wait bound (SSH_WAIT_TIMEOUT_MS off cfg.timers) must refuse it
-  // while the 16 still run, and the freed slots must afterwards serve fresh probes
-  // (the timed-out waiter removed itself, so no slot is handed to a dead waiter).
+test("a queued ssh probe that gets no slot is refused after a bounded wait", async () => {
+  // 16 probes (SSH_PARALLEL) run a fake sortie that sleeps, and the 17th waits.
+  // SSH_WAIT_TIMEOUT_MS on the injected timers refuses it, although no slot became
+  // free.
   const dir = mkdtempSync(join(tmpdir(), "sortie-sshwait-"));
   const sortie = join(dir, "sortie");
   writeFileSync(sortie, `#!/bin/sh
@@ -111,18 +106,14 @@ exec sleep 60
   try {
     const ids = Array.from({ length: 17 }, (_, i) => `20261211-1221${String(i).padStart(2, "0")}`);
     const pending = ids.map((target) => fetch(`${localBase}/api/gauntlet?ids=${target}`, { headers: localAuth }));
-    // Wait until all 16 running probes have spawned their fake sortie.
+    // All 16 have started their fake sortie.
     const startedFile = join(dir, "started");
     await until(() => existsSync(startedFile) && readFileSync(startedFile, "utf8").length >= 16);
-    // The 17th probe is queued behind the 16: firing the wait bound refuses it
-    // (the gauntlet answer carries the per-machine error) while the
-    // 16 parked probes are still running — no handler waits out the drain.
+    // The answer for the 17th machine carries the refusal.
     advance(60_000);
     const many = await Promise.all(pending);
-    // No queued handler hung: every answer settled at the
-    // shared fake-clock bound (the 16 parked collects hit their own 60 s bound
-    // on the same advance; the queued waiters hit SSH_WAIT_TIMEOUT_MS and were
-    // refused, each with its own error: sortie itself runs, so no answer says it cannot).
+    // The 16 running probes reach their own bound of 60 s in the same step. Each error is
+    // its own: sortie itself runs, so none says that it cannot.
     const errors: unknown[] = [];
     for (const r of many) {
       expect(r.status).toBe(200);
@@ -160,7 +151,7 @@ test("a failed ls that replaces an expired answer is logged once, as itself and 
 test("a session file sortie cannot read is named to the page while it lasts, and logged once", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sortie-lswarn-"));
   const sortie = join(dir, "sortie");
-  // `ls` as sortie prints it: a record it skips is one warning on stderr, exit 0.
+  // `ls` as sortie prints it: one warning on stderr for a record it skips, and exit 0.
   writeFileSync(sortie, `#!/bin/sh\ncat "${dir}/err" >&2\necho '{"items":[{"id":"20261224-010101","profile":"shell","machine":"unknown"}]}'\n`, { mode: 0o700 });
   const skipped = "session 20261224-020202 is corrupt: bad rendezvous";
   const say = (...warnings: string[]) => writeFileSync(join(dir, "err"), warnings.map((w) => `warning: ${w}\n`).join(""));
@@ -173,7 +164,7 @@ test("a session file sortie cannot read is named to the page while it lasts, and
       return (await (await fetch(`http://127.0.0.1:${local.port}/api/sessions`, { headers: authed })).json()) as { items: unknown[]; warnings?: string[] };
     };
     const logged = () => cap.lines.flatMap((l) => l.trim().split("\n")).filter((l) => l.includes('"msg":"sortie ls warning"')).map((l) => (JSON.parse(l) as { warning?: string }).warning);
-    // A listed machine's own warning differs from poll to poll, and its page shows it.
+    // The warning of a listed machine differs from poll to poll, and its page shows it.
     say(skipped, "20261224-010101: machine status unknown: dial 10.0.0.1:52100");
     expect((await poll()).warnings).toEqual([skipped]);
     say(skipped, "20261224-010101: machine status unknown: dial 10.0.0.1:52101");

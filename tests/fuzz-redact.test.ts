@@ -1,12 +1,12 @@
 /**
- * Seeded structure-aware fuzzing for the credential redactor (`src/redact.ts`).
+ * Seeded fuzzing for the credential redactor (`src/redact.ts`).
  *
- * Every remote line (process commands, run logs, error tails) relies on `redact` before
- * display or logging (`src/probes.ts`, `src/log.ts`, `src/server.ts`). Missed shapes leak
- * secrets. Quadratic matching stalls the single-threaded loop for all machines. Remove
- * planted secrets in every known credential shape, preserve ordinary text, leave repeated
- * redaction unchanged and finish hostile long words promptly. Set FUZZ_SEED / FUZZ_ITERS to
- * replay or extend. Failures print the input.
+ * Every line from a machine (process commands, run logs, error tails) goes through `redact`
+ * before it is shown or logged (`src/probes.ts`, `src/log.ts`, `src/server.ts`). A shape
+ * that it misses leaks a secret, and quadratic matching would stall the one thread for all
+ * machines. It must remove a planted secret in every known shape, leave ordinary text
+ * alone, change nothing when run again, and stay fast on long words. Set FUZZ_SEED /
+ * FUZZ_ITERS to replay or extend. A failure prints the input.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -16,15 +16,16 @@ import { headChars, tailChars } from "../src/text.ts";
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(600);
 
-/** A distinctive secret value no template carries by accident. */
+/** A value that no template contains by accident. */
 const SECRET = "hunter2secret-value";
 const FLAG_NAMES = ["--auth-token", "--api-key", "--token", "--password", "--private-key", "--client-secret", "-token", "--aws-secret-access-key"] as const;
 const ASSIGN_NAMES = ["TOKEN", "api_key", "MY_PASSWORD", "client_secret", "x-api-key"] as const;
 const JSON_KEYS = ["password", "token", "api_key", "Authorization", "client_secret", "aws_secret_access_key"] as const;
 
-/** One planted secret in one documented credential shape. The JSON arm is
- * double-quoted only: serialized JSON (the shape result cards and run logs
- * carry) never uses single quotes. */
+/**
+ * One planted secret in one known shape. The JSON has double quotes only, as in
+ * result cards and run logs.
+ */
 function fuzzPlanted(rand: () => number): string {
   const s = SECRET;
   return pick(rand, [
@@ -66,7 +67,7 @@ function fuzzPlanted(rand: () => number): string {
   ] as const).replace(`\${bare}`, pick(rand, [`ghp_${"A".repeat(36)}`, `sk-${"B".repeat(40)}`, `sk-proj-${"C".repeat(40)}`, `AKIA${"F".repeat(16)}`, "-----BEGIN RSA PRIVATE KEY-----"] as const));
 }
 
-/** Ordinary remote text with no credential shape: redaction must be the identity. */
+/** Ordinary text from a machine, which must come out unchanged. */
 const ORDINARY = [
   "the authorize endpoint returned 200",
   "time: 12:30 meeting",
@@ -76,7 +77,10 @@ const ORDINARY = [
   "token bucket rate limiter warmed up",
 ] as const;
 
-/** Complete escape sequences as programs write them: colors, erase and cursor, `tput sgr0` (in tmux it ends in a shift-in), reset, a title, a link, tmux passthrough. */
+/**
+ * Whole escape sequences as programs write them: colors, erase and cursor, `tput sgr0` (in tmux it ends in a shift-in),
+ * reset, a title, a link, tmux passthrough.
+ */
 const ESCAPES = ["\x1b[0m", "\x1b[36m", "\x1b[34;1m", "\x1b[38;2;1;2;3m", "\x1b[K", "\x1b[2K", "\x1b[1G", "\x1b[?25l", "\x1b(B\x1b[m", "\x1b[m\x0f", "\x1bc", "\x1b]0;a title\x07", "\x1b]8;;https://host/\x1b\\", "\x1bPq#0\x1b\\"] as const;
 
 /** `text` with escape sequences put in at random places, inside words too. */
@@ -88,11 +92,12 @@ function fuzzEscaped(rand: () => number, text: string): string {
 
 const WORD_PIECES = ["token", "secret", "key", "password", "a", "-", "--", "=", ":", " ", '"', "'", "__proto__", "Authorization", "Bearer", "ghp_", "x".repeat(200)] as const;
 
-/** Byte-soup guided by credential vocabulary: long flag/assignment-like words
- * repeating the credential word are the known stall shape. Soup asserts only
- * promptness and idempotence; leak-freedom is promised for intact credential
- * shapes, which the planted test above pins, because in soup a credential
- * word can itself become another shape's value (`--token` as a flag value). */
+/**
+ * Random words around credential names. Long words that repeat such a name once
+ * took quadratic time. Only speed and a stable second pass are checked: in such
+ * text a name can be the value of another flag (`--token`), so nothing says
+ * what must be hidden.
+ */
 function fuzzSoup(rand: () => number): { text: string; shaped: boolean } {
   const pieces: string[] = [];
   for (let i = 0, n = Math.floor(rand() * 12); i < n; i++) pieces.push(pick(rand, WORD_PIECES));
@@ -107,7 +112,7 @@ function fuzzSoup(rand: () => number): { text: string; shaped: boolean } {
   return { text: pieces.join(sep), shaped: false };
 }
 
-test("fuzz: redact never leaves a planted secret, is idempotent, and leaves ordinary text alone", () => {
+test("fuzz: redact leaves no planted secret, changes nothing the second time, and leaves ordinary text alone", () => {
   const rand = rng(SEED ^ 0x2eda);
   for (let i = 0; i < ITERS; i++) {
     const planted = fuzzPlanted(rand);
@@ -115,12 +120,11 @@ test("fuzz: redact never leaves a planted secret, is idempotent, and leaves ordi
     const out = redact(planted);
     const where = `iter ${i} seed ${SEED} input ${JSON.stringify(planted)}`;
     expect(out.includes(secret), `${where} secret survives`).toBe(false);
-    // Pair: the redactor's own output is a fixed point — a second pass must find
-    // nothing new to hide (a first-pass miss that a second pass catches is still a miss).
+    // A second pass that still finds something means that the first one missed it.
     expect(redact(out), `${where} idempotent`).toBe(out);
     const ordinary = pick(rand, ORDINARY);
     expect(redact(ordinary), `${where} ordinary untouched`).toBe(ordinary);
-    // Escape sequences change nothing: neither what is hidden nor the text around it.
+    // With escape sequences the same is hidden and the same text stays.
     for (const text of [planted, ordinary]) {
       const escaped = fuzzEscaped(rand, text);
       expect(redact(escaped), `${where} escaped ${JSON.stringify(escaped)}`).toBe(redact(text));
@@ -129,7 +133,8 @@ test("fuzz: redact never leaves a planted secret, is idempotent, and leaves ordi
 });
 
 test("redact covers URL passwords, escaped quotes, nested JSON, key schemes and GitHub's JWT-shaped tokens", () => {
-  // Redis and AMQP URLs carry a password with no user, and a raw `@` belongs to the password: the last one ends it.
+  // Redis and AMQP URLs can have a password without a user, and a password can contain an `@`: the last one ends
+  // it.
   expect(redact("redis://:hunter2@cache:6379/0")).toBe("redis://:[redacted]@cache:6379/0");
   expect(redact("https://user:p@hunter2@host/x")).toBe("https://user:[redacted]@host/x");
   expect(redact('{"db":"redis://u:hunter2@h","mail":"a@b"}')).toBe('{"db":"redis://u:[redacted]@h","mail":"a@b"}');
@@ -142,7 +147,7 @@ test("redact covers URL passwords, escaped quotes, nested JSON, key schemes and 
   expect(redact("{'password': 'hunter2', 'ok': 1}")).toBe("{'password': [redacted], 'ok': 1}");
   // The scheme word was redacted as the value, leaving the credential after it.
   expect(redact("Authorization: ApiKey hunter2 done")).toBe("Authorization: ApiKey [redacted] done");
-  // The same loss through a credential-named header or flag in front of `Bearer`.
+  // The same with the name of a header or a flag before `Bearer`.
   expect(redact("x-auth-token: Bearer hunter2 done")).toBe("x-auth-token: [redacted] done");
   expect(redact("--token Bearer hunter2 done")).toBe("--token [redacted] done");
   expect(redact("AUTH_TOKEN=Bearer hunter2 done")).toBe("AUTH_TOKEN=[redacted] done");
@@ -150,14 +155,15 @@ test("redact covers URL passwords, escaped quotes, nested JSON, key schemes and 
   // GitHub App installation tokens are `ghs_APPID_JWT`: about 520 characters with two dots.
   const jwt = `ghs_1234567_${"eyJhbGciOiJSUzI1NiJ9"}.${"Ab-_9".repeat(60)}.${"cD_-8".repeat(70)}`;
   expect(redact(`remote: ${jwt} rejected`)).toBe("remote: [redacted] rejected");
-  // An unquoted value in the field before does not take the name along and leave the value.
+  // An unquoted value in the field before must not take the next name along and leave its value.
   expect(redact('{"msg":"token: a","password":"hunter2 x"}')).not.toMatch(/hunter2| x"/);
-  // A quote before a glued key is text, not separator: it stays.
+  // A quote before an attached key is text and stays.
   expect(redact('x"password":"hunter2"')).toBe('x"password":[redacted]');
 });
 
 test("redact replaces a JSON number alone and leaves counts, booleans and null", () => {
-  // `\\S+` took the comma or brace after a number with it, and hid every token count in a run log.
+  // The comma or brace after a number must stay, and a count of tokens in a run log must stay
+  // readable.
   expect(redact('{"tokens_per_s": 12.5}')).toBe('{"tokens_per_s": 12.5}');
   expect(redact('{"total_tokens":4096,"max-tokens": 1e6, "ok":true}')).toBe('{"total_tokens":4096,"max-tokens": 1e6, "ok":true}');
   expect(redact('{"has_token":true,"token":null,"key": false}')).toBe('{"has_token":true,"token":null,"key": false}');
@@ -169,7 +175,7 @@ test("redact replaces a JSON number alone and leaves counts, booleans and null",
   expect(redact('{"tokens_password":123456}')).toBe('{"tokens_password":[redacted]}');
   expect(redact('{\\"password\\":123456}')).toBe('{\\"password\\":[redacted]}');
   expect(redact("{'password': 123456}")).toBe("{'password': [redacted]}");
-  // Not a JSON number, so not a count: the whole word goes, as before.
+  // No JSON number and so no count: the whole word goes.
   for (const value of ["123456abc", "123,456", "123}x", "123,x", "0x1234", "12-34", "true1", "nullable", '["hunter2"]']) {
     expect(redact(`{"tokens": ${value}`), value).toBe('{"tokens": [redacted]');
     expect(redact(`{"password": ${value}`), value).toBe('{"password": [redacted]');
@@ -178,15 +184,16 @@ test("redact replaces a JSON number alone and leaves counts, booleans and null",
 });
 
 test("redact hides a value that terminal escape sequences separate from its name", () => {
-  // The sequence stood between the name and its `=`, so no pattern matched and the value was shown.
+  // With a sequence between the name and its `=`, no pattern matched and the value was shown.
   for (const [line, clean] of [
     ["\x1b[36mpassword\x1b[0m=hunter2", "password=[redacted]"],
     ["\x1b[36mtoken\x1b[0m: hunter2", "token: [redacted]"],
     ["\x1b[36m--token\x1b[0m hunter2 rest", "--token [redacted] rest"],
     ['{\x1b[34;1m"password"\x1b[0m\x1b[39m:\x1b[0m \x1b[0;32m"hunter2"\x1b[0m}', '{"password": [redacted]}'],
-    // Here the sequence itself was taken as the value, and the value after it stayed.
+    // The sequence itself was taken for the value.
     ["password:\x1b[0m hunter2", "password: [redacted]"],
-    // The `m` that ends a color is a word character: no boundary in front of a bare token.
+    // The `m` that ends a color is a word character, so a bare token behind it has no word boundary
+    // before it.
     [`\x1b[32mghp_${"hunter2".repeat(5)}\x1b[0m`, "[redacted]"],
     ["\x1b[1m-u admin:hunter2", "-u admin:[redacted]"],
     ["token\x1b(B\x1b[m=hunter2", "token=[redacted]"],
@@ -198,7 +205,7 @@ test("redact hides a value that terminal escape sequences separate from its name
 });
 
 test("redact does not take a flag or half a sign for the value", () => {
-  // The value after it stayed.
+  // The flag or the sign was hidden, and the value after it stayed.
   for (const [text, clean] of [
     ["train.py --use_auth_token --hub_token hunter2 --lr 1", "train.py --use_auth_token --hub_token [redacted] --lr 1"],
     ["vault read -no-store-token -token=hunter2 x", "vault read -no-store-token -token=[redacted] x"],
@@ -208,7 +215,7 @@ test("redact does not take a flag or half a sign for the value", () => {
     ['password => "hunter2 x"', "password => [redacted]"],
     ['if token == "hunter2 x":', "if token == [redacted]:"],
     ['token === "hunter2" ? 1', "token === [redacted] ? 1"],
-    // Any other word after such a flag may be its value, a dash in front or not.
+    // Any other word after such a flag can be its value, with a dash in front too.
     ["run --password -hunter2 --token --hunter2", "run --password [redacted] --token [redacted]"],
   ] as const) {
     expect(redact(text), text).toBe(clean);
@@ -233,10 +240,10 @@ test("redact hides a value assigned to a quoted or bracketed name", () => {
     ["    [db_password] => hunter2", "    [db_password] => [redacted]"],
     ['declare -A db=([password]="hunter2 x" [user]="me" )', 'declare -A db=([password]=[redacted] [user]="me" )'],
     ['{\\"token\\"=>\\"hunter2\\"}', '{\\"token\\"=>[redacted]}'],
-    // An index held in a variable is no name.
+    // An index held in a variable is no credential's name.
     ["seen[key] = first", "seen[key] = first"],
     ["if counts[row.token] == limit:", "if counts[row.token] == limit:"],
-    // The name inside another attribute's value is no assignment.
+    // A name inside the value of another attribute is no assignment.
     ['<input name="password" value="on">', '<input name="password" value="on">'],
   ] as const) {
     expect(redact(text), text).toBe(clean);
@@ -319,13 +326,13 @@ test("redact hides a value inside quoted text: an argument list, a JSON string",
     [`{"text":"token below\\n${pat}\\nok"}`, '{"text":"token below\\n[redacted]\\nok"}'],
     ['{"text":"ids:\\tAKIAABCDEFGHIJKLMNOP"}', '{"text":"ids:\\t[redacted]"}'],
     ['{"text":"use\\nBearer hunter2 now"}', '{"text":"use\\nBearer [redacted] now"}'],
-    // A quoted value with a space in it: only the first word went.
+    // Of a quoted value with a space in it only the first word was hidden.
     ['{"cmd":"deploy --token \\"hunter2 x\\" -v"}', '{"cmd":"deploy --token [redacted] -v"}'],
     ['{"cmd":"TOKEN=\\"hunter2 x\\" deploy"}', '{"cmd":"TOKEN=[redacted] deploy"}'],
     ["Secret ID    = hunter2", "Secret ID    = [redacted]"],
-    // Python quotes a word with an apostrophe in it the other way.
+    // Python uses the other quotes for a word with an apostrophe.
     [`Command '['deploy', '--token', "it's hunter2", '-v']' returned`, `Command '['deploy', '--token', "[redacted]", '-v']' returned`],
-    // Words of a list that are no flag, a switch in front of another flag, and an empty value.
+    // Words of a list that are no flag, a switch before another flag, and an empty value.
     ['["read-key", "read-line"]', '["read-key", "read-line"]'],
     ["['--no-token', '--port', '1']", "['--no-token', '--port', '1']"],
     ["['--token', '', 'x']", "['--token', '', 'x']"],
@@ -343,7 +350,7 @@ test("redact hides a curl password in an argument list and in quotes", () => {
     ['"{\\"Cmd\\":[\\"--user\\",\\"me:hunter2\\",\\"-v\\"]}"', '"{\\"Cmd\\":[\\"--user\\",\\"me:[redacted]\\",\\"-v\\"]}"'],
     ['running "curl" "--user=me:hunter2 x" "-ume:hunter2" "-v"', 'running "curl" "--user=me:[redacted]" "-ume:[redacted]" "-v"'],
     [`['curl', '-u', "me:it's hunter2", '-v']`, `['curl', '-u', "me:[redacted]", '-v']`],
-    // `bash -x` and `shlex.join`: only the first word went.
+    // `bash -x` and `shlex.join`: only the first word was hidden.
     ["+ curl -u 'me:hunter2 x' http://h/", "+ curl -u 'me:[redacted]' http://h/"],
     [`+ curl --user 'me:it'\\''s hunter2' http://h/`, "+ curl --user 'me:[redacted]' http://h/"],
     [`curl -u 'me:it'"'"'s hunter2' http://h/`, "curl -u 'me:[redacted]' http://h/"],
@@ -370,7 +377,7 @@ test("redact hides both of two credentials joined by a written-out line break", 
     ['{"text":"aws_access_key_id = hunter2\\naws_secret_access_key = hunter3 x"}', '{"text":"aws_access_key_id = [redacted]\\naws_secret_access_key = [redacted] x"}'],
     ['{"cmd":"curl --token hunter2\\nAPI_KEY=hunter3 x"}', '{"cmd":"curl --token [redacted]\\nAPI_KEY=[redacted] x"}'],
     ['{"text":"use Bearer hunter2\\ntoken: hunter3 x"}', '{"text":"use Bearer [redacted]\\ntoken: [redacted] x"}'],
-    // No credential name after the break: it belongs to the value.
+    // The word after the break is no credential's name, so it belongs to the value.
     ["password: hunter\\n2 x", "password: [redacted] x"],
     ["password: hunter2\\nbrokey x", "password: [redacted] x"],
   ] as const) {
@@ -446,7 +453,8 @@ test("redact hides the registry token npm prints beside its setting", () => {
 
 test("redact hides a value on the line after its name", () => {
   for (const [text, clean] of [
-    // `Bearer` or the `\` of a wrapped command was taken as the value, and the value after it stayed.
+    // `Bearer`, or the `\` of a wrapped command, was taken for the value, and the value after it
+    // stayed.
     ["x-auth-token: Bearer\n  hunter2\nnext", "x-auth-token: Bearer\n  [redacted]\nnext"],
     ["TOKEN=Bearer \r\nhunter2", "TOKEN=Bearer \r\n[redacted]"],
     ["--token Bearer\rhunter2", "--token Bearer\r[redacted]"],
@@ -482,11 +490,13 @@ test("redact hides the value of a name nested under a name without one", () => {
 });
 
 test("redact drops an unfinished escape sequence without the lines or the text it does not own", () => {
-  // `Bun.stripANSI` reads an unfinished title to the end of the text: one cut-off sequence hid the error after it.
+  // `Bun.stripANSI` reads an unfinished title to the end of the text, so one sequence that was cut off hid the
+  // error after it.
   expect(redact("\x1b]0;build\nssh: refused\nfatal: gave up")).toBe("\nssh: refused\nfatal: gave up");
   expect(redact("ready\x1b[38;5\ntoken=hunter2")).toBe("ready\ntoken=[redacted]");
   for (const cut of ["\x1b", "\x1b[", "\x1b[3", "\x1b[38;5;1", "\x1b[2 ", "\x1b(", "\x1b]", "\x1b]0;ti", "\x1b]0;title\x1b", "\x1bP"]) expect(redact(`refused${cut}`), JSON.stringify(cut)).toBe("refused");
-  // U+0090 and U+009B are 8-bit introducers to `Bun.stripANSI`, but text that was encoded twice is full of them.
+  // `Bun.stripANSI` takes U+0090 and U+009B for 8-bit introducers, but text that was encoded twice is full of
+  // them.
   const twice = "open \u00d0\u0090\u00d0\u00bd.txt: user \u00d0\u009b token=";
   expect(redact(`${twice}hunter2`)).toBe(`${twice}[redacted]`);
 });
@@ -501,8 +511,8 @@ test("redact stays linear on many or unfinished escape sequences", () => {
 });
 
 test("redact stays linear on a long dotted or dashed run beside a URL", () => {
-  // The URL pattern rescanned the rest of the run from every word boundary: 64 KiB took a
-  // second and time grew fourfold per doubling, so one remote line froze every machine's panel.
+  // The URL pattern scanned the rest of the run from every word boundary. 64 KiB took a second,
+  // and one line froze the panels of all machines.
   for (const run of ["a.", "a-", "key-", "-token"]) {
     const line = `${run.repeat(Math.floor(131_072 / run.length))} see https://host/`;
     const t0 = performance.now();
@@ -512,7 +522,7 @@ test("redact stays linear on a long dotted or dashed run beside a URL", () => {
 });
 
 test("redact hides a quoted value whose closing quote was cut off", () => {
-  // `\\S+` took only the first word of an open quote and left the rest of the value.
+  // Only the first word of an open quote was hidden.
   for (const cut of [`--token "correct horse`, `TOKEN='correct horse`, `password: "correct horse`, `password: "correct horse\\`, `Authorization: "correct horse`, `Bearer "correct horse`,
     `{"password":"correct horse`, `{"Authorization": "Basic horse`, `{\\"password\\":\\"correct horse`, `{'password': 'correct horse`]) {
     const out = redact(cut);
@@ -544,8 +554,8 @@ test("redactedTail and redactedHead hide a colored value when the cut falls insi
   const pad = (n: number) => `${"\x1b[0m".repeat(Math.floor(n / 4) - 1)}\x1b[${"0".repeat((n % 4) + 1)}m`; // exactly n characters
   for (const shape of shapes) for (let at = 0; at <= shape.length; at++) {
     const where = `${JSON.stringify(shape)} cut at ${at}`;
-    // The text read starts, or ends, `at` characters before the end of the shape. All that follows it
-    // is escape sequences, so what is left of the value is close to the text that is returned.
+    // The text that is read starts, or ends, `at` characters before the end of the shape. Everything
+    // after it is escape sequences, so the rest of the value is close to the returned text.
     const tail = redactedTail(`${"x ".repeat(50)}${shape}${pad(500 + REDACT_MARGIN - 15 - at)}\nfatal: refused`, 500);
     expect(tail, where).toBe("\nfatal: refused");
     const head = redactedHead(`refused: ${pad(500 + REDACT_MARGIN - 9 - at)}${shape}${"x ".repeat(50)}`, 500);
@@ -556,7 +566,8 @@ test("redactedTail and redactedHead hide a colored value when the cut falls insi
 });
 
 test("redactedTail and redactedHead keep the message of a log that is mostly escape sequences", () => {
-  // Their margin counts characters read; dropping as many of the stripped text left nothing.
+  // The margin counts characters that are read. Dropping as many from the stripped text left
+  // nothing.
   const spinner = "\x1b[2K\x1b[1G\x1b[36m|\x1b[0m ".repeat(5000);
   const tail = redactedTail(`${spinner}\nfatal: refused`, 500);
   expect(tail).toEndWith("| | \nfatal: refused");
@@ -565,7 +576,7 @@ test("redactedTail and redactedHead keep the message of a log that is mostly esc
 });
 
 test("a value longer than the text read past the cut stays hidden, and other text is not lost", () => {
-  // The window starts or ends inside the value, so neither its name nor its `@` is there to match.
+  // The window starts or ends inside the value, without its name and without its `@`.
   const long = "hunter2".repeat(6000);
   expect(redactedTail(`run --token ${long} refused`, 500)).toBe(" refused");
   expect(redactedTail(`{"token":"${long}`, 500)).toBe("");
@@ -576,7 +587,7 @@ test("a value longer than the text read past the cut stays hidden, and other tex
   expect(redactedTail(`${noise}Bearer ${"e".repeat(4000)}\nfatal: refused`, 500)).toEndWith("line ok\nBearer [redacted]\nfatal: refused");
   expect(redactedTail(`${noise}Bearer ${"e".repeat(4000)}\nfatal: refused`, 500)).toHaveLength(500);
   expect(redactedHead(`{"token":"${"e".repeat(4000)}","error":"refused"}${noise}`, 500)).toHaveLength(500);
-  // Nothing to mask: the plain cut.
+  // With nothing to mask it is a plain cut.
   expect(redactedTail(noise, 500)).toBe(tailChars(noise, 500));
   expect(redactedHead(noise, 500)).toBe(headChars(noise, 500));
   expect(redactedHead("a".repeat(100_000), 200)).toBe("a".repeat(200));
@@ -586,7 +597,7 @@ test("a value longer than the text read past the cut stays hidden, and other tex
   }
 });
 
-test("fuzz: redactedTail and redactedHead return a cut of the redacted text and nothing it hides", () => {
+test("fuzz: redactedTail and redactedHead return a cut of the redacted text", () => {
   const rand = rng(SEED ^ 0xc07);
   for (let i = 0; i < ITERS; i++) {
     const parts: string[] = [];
@@ -601,12 +612,12 @@ test("fuzz: redactedTail and redactedHead return a cut of the redacted text and 
     expect(tail.length <= max && head.length <= max, `${where} bound`).toBe(true);
     expect(redact(s).endsWith(tail), `${where} tail`).toBe(true);
     expect(redact(s).startsWith(head), `${where} head`).toBe(true);
-    // Callers redact again; that must not bring anything back.
+    // Callers redact again, which must bring nothing back.
     expect(redact(tail).includes(SECRET) || redact(head).includes(SECRET), `${where} twice`).toBe(false);
   }
 });
 
-test("fuzz: redact terminates promptly on credential-word soup and never throws", () => {
+test("fuzz: redact stays fast on random words around credential names, and never throws", () => {
   const rand = rng(SEED ^ 0x7e57);
   for (let i = 0; i < ITERS; i++) {
     const { text: input, shaped } = fuzzSoup(rand);
@@ -618,8 +629,8 @@ test("fuzz: redact terminates promptly on credential-word soup and never throws"
       throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${JSON.stringify(input.slice(0, 500))}`, { cause: e });
     }
     const elapsed = performance.now() - t0;
-    // Generous: the stall shape took seconds on a 24k word before the name
-    // bounds; inputs here stay small, so anything near a second is the bug back.
+    // The limit is generous. The quadratic pattern took seconds for 24,000
+    // characters, and these inputs are smaller.
     expect(elapsed, `iter ${i} seed ${SEED} prompt (${elapsed.toFixed(1)}ms) input ${JSON.stringify(input.slice(0, 200))}`).toBeLessThan(1000);
     expect(typeof out, `iter ${i} output type`).toBe("string");
     void shaped;

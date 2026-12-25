@@ -12,10 +12,10 @@ const id = "20261212-140000";
 const second = "20261212-140001";
 const build = `1.2.3-bun.4-${"a".repeat(64)}`;
 
-// The pid-read prefix under a real sh against a stub HOME: LF, LF-less and
-// CRLF pid files all resolve to the pid (the digit check is the gate after
-// it, run here as the probe's own next line); empty/garbage/missing still exit 1.
-test("Paseo pid read accepts LF-less and CRLF pid files under sh", async () => {
+// The pid is read under a real sh with a HOME of its own, followed by the digit
+// check of the probe. LF, no LF and CRLF give the pid; an empty, garbage or
+// missing file exits 1.
+test("the Paseo pid read accepts pid files with CRLF or without a final newline under sh", async () => {
   const sh = Bun.which("sh");
   if (!sh) throw new Error("test prerequisite missing from PATH: sh");
   const home = mkdtempSync(join(tmpdir(), "sortie-paseo-pidfile-"));
@@ -52,7 +52,7 @@ test("the Paseo probe finds its daemon below a linked home", async () => {
   mkdirSync(join(exe, ".."), { recursive: true });
   mkdirSync(join(dir, "real/.sortie", id));
   symlinkSync(join(dir, "real"), home);
-  // busybox and uutils pick the program by its name: give them a copy of bun instead.
+  // busybox and uutils choose the program by its name, so a copy of bun stands in for them.
   copyFileSync(process.execPath, exe);
   const daemon = Bun.spawn([exe, "-e", "setInterval(() => {}, 1000)"], { env: { PASEO_LISTEN: "127.0.0.1:7680" }, stdout: "ignore", stderr: "ignore" });
   try {
@@ -86,25 +86,24 @@ test("a Paseo forward that never starts names why in the log", async () => {
 
 test("Paseo probe accepts only the native release and a valid loopback port", () => {
   expect(parsePaseoProbe(`${build} 7680\n`)).toEqual({ version: "1.2.3-bun.4", port: 7680 });
-  // CRLF line ending (a CRLF-translating ssh/pty layer) reads the same; a
-  // lone trailing CR with no LF does not (no complete line arrived).
+  // A pty or ssh layer can turn LF into CRLF. A CR without its LF is a line
+  // that has not fully arrived.
   expect(parsePaseoProbe(`${build} 7680\r\n`)).toEqual({ version: "1.2.3-bun.4", port: 7680 });
   expect(parsePaseoProbe(`${build} 7680\r`)).toBeNull();
   for (const out of [`${build} 0\n`, `${build} 65536\n`, `${build} localhost:6767\n`, `log ${build} 6767\n`, `${build} 6767\nextra`]) {
     expect(parsePaseoProbe(out)).toBeNull();
   }
   expect(() => paseoProbe("$(bad)")).toThrow("invalid session id");
-  // BusyBox/musl capability fallbacks: no readlink/timeout required.
+  // BusyBox and musl machines may lack readlink and timeout.
   const agents = paseoProbe(id, true);
   expect(agents).toContain('ls -l "/proc/$pid/exe"');
   expect(agents).toContain('%" (deleted)"');
   expect(agents).toContain("command -v timeout");
-  // A session whose pid file is gone is an expected answer (exit 1), so the
-  // read is grouped with stderr redirected after `<` — on a bare `read` that
-  // order still prints `cannot open` in dash/bash (left-to-right redirects).
-  // `|| [ -n "$pid" ]` keeps a pid file written without a trailing newline
-  // (POSIX `read` assigns, then returns nonzero at EOF); the CR strip keeps a
-  // CRLF pid file. Both run under sh below so the shapes are pinned, not text.
+  // A session without a pid file is an expected answer (exit 1). The read is
+  // grouped, and stderr redirected for the whole group: on a bare `read`, a
+  // redirection after `<` comes too late, and dash and bash print
+  // `cannot open`. `|| [ -n "$pid" ]` accepts a file without a final newline,
+  // and the CR is stripped for CRLF; the test above runs both under sh.
   expect(paseoProbe(id)).toContain('{ IFS= read -r pid < "$HOME/.sortie/');
   expect(paseoProbe(id)).toContain('|| [ -n "$pid" ]; } 2>/dev/null || exit 1');
   expect(paseoProbe(id)).toContain("pid=$" + "{pid%\"$cr\"}");
@@ -112,13 +111,14 @@ test("Paseo probe accepts only the native release and a valid loopback port", ()
 });
 
 test("Paseo tunnels refuse a non-integer readiness bound at construction", () => {
-  // A NaN/negative timeout arms a 1 ms timer that stops every tunnel before it can ready.
+  // With NaN or a negative timeout the timer fires after 1 ms and stops every tunnel before it is
+  // ready.
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => new PaseoTunnels("/no/such/sortie", bad), String(bad)).toThrow("paseo tunnel timeout must be a positive integer");
   }
-  // Past the 32-bit timer ceiling the one readiness timer would clamp to 1 ms and stop
-  // every tunnel at once, so the ceiling itself passes and one ms past it refuses.
-  expect(() => new PaseoTunnels("/no/such/sortie", 2_147_483_648), "timeout past timer ceiling").toThrow("paseo tunnel timeout must be a positive integer");
+  // Past 32 bits the timer would fire after 1 ms too. The ceiling itself is valid, one
+  // ms more is not.
+  expect(() => new PaseoTunnels("/no/such/sortie", 2_147_483_648), "a timeout past the timer ceiling").toThrow("paseo tunnel timeout must be a positive integer");
   expect(new PaseoTunnels("/no/such/sortie", 2_147_483_647)).toBeInstanceOf(PaseoTunnels);
   expect(new PaseoTunnels("/no/such/sortie", 1)).toBeInstanceOf(PaseoTunnels);
 });
@@ -127,13 +127,13 @@ test("duplicate Paseo starts join one forward; stopping a pending forward preven
   const tunnels = new PaseoTunnels("/no/such/sortie");
   const probe = Promise.withResolvers<number>();
   const starting = tunnels.start(id, 6767, () => probe.promise);
-  // Same logical start retried while in flight joins it (resolves with its outcome on
-  // stop below); a different local port for the same session is refused, not a second forward.
+  // The same start again joins the one in flight and gets its outcome. Another local port for
+  // the same session is refused.
   let dupSettled: boolean | null = null;
   void tunnels.start(id, 6767, () => probe.promise).then((v) => { dupSettled = v; });
   expect(await tunnels.start(id, 9999, () => probe.promise)).toBe(false);
   await Bun.sleep(10);
-  expect(dupSettled).toBeNull(); // still joined on the pending forward, not refused
+  expect(dupSettled).toBeNull(); // joined, not refused
   tunnels.stopAll();
   expect(await starting).toBe(false);
   expect(await tunnels.start(id, 6767, () => probe.promise)).toBe(false); // closed after stopAll
@@ -141,7 +141,7 @@ test("duplicate Paseo starts join one forward; stopping a pending forward preven
   probe.resolve(6767);
 });
 
-test("a retried Paseo start for a ready forward replays success without a second forward", async () => {
+test("a repeated Paseo start for a ready forward succeeds without a second forward", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-idem-"));
   const sortie = join(dir, "sortie");
   writeFileSync(join(dir, "calls"), "");
@@ -152,7 +152,7 @@ const fs = require("node:fs");
 fs.appendFileSync(import.meta.dir + "/calls", "x");
 const [local, remote] = spec.split(":");
 Bun.serve({ hostname: "127.0.0.1", port: Number(local), fetch: () => new Response("forward") });
-// CRLF startup line: a CRLF-translating pty/ssh layer must still read as ready.
+// A pty or ssh layer can turn the LF of the startup line into CRLF.
 process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\r\\n");
 await new Promise(() => {});
 `, { mode: 0o700 });
@@ -171,13 +171,11 @@ await new Promise(() => {});
 });
 
 test("stopping a Paseo forward releases its stderr read even when a grandchild holds the pipe", async () => {
-  // The fake forward spawns a grandchild in a new session (python3 os.setsid, since
-  // macOS ships no setsid binary, then exec sleep) that
-  // inherits stderr, so the group kill in stop() cannot close the pipe: a
-  // pipeTo read left pending on it would pin the stream and the tunnel closure
-  // for the grandchild's life (one per stopped forward). stop() must cancel
-  // the read; the spawned grandchild is reaped by pid below so the test leaves
-  // no process behind.
+  // The fake forward starts a grandchild in a new session, which inherits stderr.
+  // (python3 calls os.setsid, because macOS has no setsid binary, and then execs
+  // sleep.) stop() kills the group and cannot close that pipe, so it must cancel
+  // the read: a pending read would hold the stream and the tunnel as long as the
+  // grandchild lives. The test ends the grandchild by its pid.
   const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-stderr-"));
   const sortie = join(dir, "sortie");
   writeFileSync(sortie, `#!/usr/bin/env bun
@@ -194,9 +192,8 @@ await Bun.sleep(60_000);
     expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
     tunnels.stop(id);
     expect(tunnels.port(id)).toBeNull();
-    // The reader's finally releases the lock once the cancel lands; give the
-    // cancelled read a tick to settle, then the tunnel must already be gone
-    // from the map (no closure retained).
+    // After the cancel the reader's finally releases the lock, one tick later.
+    // The tunnel must be gone from the map by then.
     await Bun.sleep(50);
     expect(tunnels.port(id)).toBeNull();
   } finally {
@@ -210,10 +207,9 @@ await Bun.sleep(60_000);
 });
 
 test("a Paseo forward whose exited promise rejects is stopped and logged", async () => {
-  // A real subprocess's `exited` settles with its code, so the rejection arm is
-  // pinned by racing that promise with a rejection through the module's own
-  // spawn call: the forward must still stop (never linger ready) and the cause
-  // must reach the log instead of vanishing as an unhandled rejection.
+  // The `exited` of a real process always resolves, so the test races it with a
+  // rejection inside the module's own spawn call. The forward must stop, and
+  // the cause must be logged and not end as an unhandled rejection.
   const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-exit-"));
   const sortie = join(dir, "sortie");
   writeFileSync(sortie, `#!/usr/bin/env bun
@@ -231,9 +227,8 @@ await Bun.sleep(60_000);
   try {
     Bun.spawn = ((...args: Parameters<typeof realSpawn>) => {
       const proc = realSpawn(...args);
-      // The fake forward hangs until killed, so the real `exited` stays pending
-      // during the ready handshake; the rejection below wins the race once the
-      // tunnel is ready, however long the spawn took, and stops it.
+      // The fake forward runs until it is killed, so the real `exited` is
+      // pending and the rejection wins once the tunnel is ready.
       const exited = Promise.race([proc.exited, wait.promise]);
       exited.catch(() => {});
       Object.defineProperty(proc, "exited", { value: exited });
@@ -320,22 +315,21 @@ if (viaJson) {
     expect(await (await fetch(route(second), { headers: auth })).json()).toEqual({ version: "1.2.3-bun.4", localPort: null, agents: null });
     expect(await (await start(local)).json()).toEqual({ localPort: local });
     expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
-    // A DELETE for a non-Paseo session or an unknown id is refused, and the live forward above stays.
+    // A DELETE for a session without Paseo or an unknown id is refused, and the live forward stays.
     expect((await fetch(route("20261212-140002"), { method: "DELETE", headers: auth })).status).toBe(409);
     expect((await fetch(route("20261212-140099"), { method: "DELETE", headers: auth })).status).toBe(409);
     expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
     expect((await start(local, second)).status).toBe(502);
     expect(await (await fetch(route(), { method: "DELETE", headers: auth })).json()).toEqual({ localPort: null });
     await waitClosed(local);
-    // Restart after DELETE rebinds and actually forwards, not a bare 200 on a
-    // dead listener: a start that answered 200 without rebinding would pass the
-    // status alone and leave the operator with a broken forward.
+    // A start after a DELETE must bind again and forward: with only the status
+    // checked, a 200 for a dead listener would pass.
     expect(await (await start(local)).json()).toEqual({ localPort: local });
     expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
     expect((await fetch(`${base}/api/sessions/${id}/release`, { method: "POST", headers: auth, body: "{}" })).status).toBe(200);
     await waitClosed(local);
-    // Restart after session release likewise rebinds and forwards (the release
-    // stops the forward with the session, so the next start must own a fresh one).
+    // A release stops the forward with its session, so the next start needs a
+    // fresh one.
     expect(await (await start(local)).json()).toEqual({ localPort: local });
     expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
   } finally {
@@ -346,9 +340,8 @@ if (viaJson) {
 });
 
 test("a Paseo forward that closes after ready is logged with its exit code", async () => {
-  // A ready forward turning up dead must name itself: the readiness line is
-  // already out, so no startup check answers this, and the session would
-  // otherwise simply lose its Paseo pane with no trace.
+  // After the readiness line no startup check catches this, and the session
+  // would lose its Paseo pane without a trace.
   const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-exitcode-"));
   const sortie = join(dir, "sortie");
   writeFileSync(sortie, `#!/usr/bin/env bun
@@ -376,11 +369,9 @@ process.exit(7);
   }
 });
 
-test("a Paseo forward start against an unparseable tunnel probe is refused and logged", async () => {
-  // The forward-start read (readPaseo) answers a code-0 unparseable line with
-  // null, which the tunnel start folds into its bare 502; the cause must be
-  // named in the log, like the GET handler's twin, or a garbled probe reads
-  // identically to a refused port.
+test("a Paseo forward is refused and logged when the tunnel probe cannot be parsed", async () => {
+  // readPaseo gives null for such a line, and the start answers a bare 502.
+  // Without the log line, as in the GET handler, it looks like a refused port.
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-badprobe-"));
   const sortie = join(dir, "sortie");
@@ -413,7 +404,7 @@ if (viaJson) {
   expect(String(hits[0]?.stdoutTail)).toContain("not-a-paseo-build");
 });
 
-test("Paseo remote port invalid names local and remote ports, not a bare port", async () => {
+test("an invalid remote port of Paseo is reported with the local and the remote port", async () => {
   const { lines: seen, restore } = captureStderr();
   try {
     const tunnels = new PaseoTunnels("false");
@@ -453,7 +444,8 @@ await Bun.sleep(60_000);
 });
 
 test("a failed Paseo startup line is redacted before it is cut for the log", async () => {
-  // `sortie port` prints its error where the startup line belongs. A cut at 256 first loses the `@` that marks a password.
+  // `sortie port` prints its error in place of the startup line. Cut at 256 first, it loses the `@` that marks a
+  // password.
   const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-line-"));
   const sortie = join(dir, "sortie");
   writeFileSync(sortie, `#!/bin/sh
@@ -475,7 +467,7 @@ exec sleep 60
   }
 });
 
-test("a Paseo forward ends once a fleet listing shows its session gone, never on a failed or partial listing", async () => {
+test("a Paseo forward ends once a fleet listing shows its session gone, not on a failed or partial listing", async () => {
   // `sortie port` reconnects forever, so nothing else ends the forward of a session pruned here or removed in a shell.
   const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-gone-"));
   const sortie = join(dir, "sortie");
@@ -513,7 +505,7 @@ if (viaJson) {
     reply("prune", { removed: [id] });
     expect((await start(local)).status).toBe(200);
 
-    // The listing failed: it says nothing about the session.
+    // A failed listing says nothing about the session.
     reply("ls", { error: { kind: "internal", message: "state directory unreadable" } });
     expect(await list()).toBe(502);
     expect(await forwards()).toBe("forward");

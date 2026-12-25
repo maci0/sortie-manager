@@ -1,30 +1,24 @@
 /**
- * Seeded stateful fuzzing for the two launch-admission aggregates behind
- * `POST /api/launch`, `POST /api/provisioning` and the `/ws/launch` upgrade:
- * `Provisioning` (`src/provisioning.ts` — the queued-copy scheduler whose
- * slots terminals share, with idempotency-key/hash dedup, a 64-job / 80-queued
- * cap, queue-wait cancellation and 30 min settled retention) and
- * `LocalLaunchBudget` (`src/launch-budget.ts` — the serialized machine-count
- * reservation behind `reserveLaunch`). Fixed cases pin each rule alone
- * (`tests/provisioning.test.ts`, `tests/launch-budget.test.ts`); generated
- * multi-step sequences — submits, cancels, slot takes/releases, clock steps,
- * budget refusals, throwing/count-poisoned probes — were not, so a sequence
- * that double-frees a slot, over-admits a copy, loses a worker's cause, or
- * mints budget headroom from a bad count had no net.
+ * Seeded fuzzing for the two parts that admit a launch (`POST /api/launch`,
+ * `POST /api/provisioning` and `/ws/launch`): `Provisioning`
+ * (`src/provisioning.ts`), the queue of copies, which shares its slots with
+ * terminals, and `LocalLaunchBudget` (`src/launch-budget.ts`), which counts and
+ * reserves machines. tests/provisioning.test.ts and tests/launch-budget.test.ts
+ * check each rule alone; here random sequences of submits, cancels, slots,
+ * clock steps, refusals and failing counts run against a model.
  *
- * An independent model tracks each aggregate's documented contract: a submit
- * joins by key, or by hash while in flight (a keyed submit adopts its key
- * onto an unkeyed in-flight twin), mismatches on key-with-different-hash,
- * and only then is refused for budget, bad count, abort, or cap; copies run
- * only inside the parallel slot cap shared with terminals, each index once,
- * and a thrown worker becomes that copy's redacted failure; settled jobs
- * replay inside retention on the injected clock and sweep past it; a budget
- * reservation is admitted only when the serialized count plus held
- * reservations fits, fails closed on a bad/throwing count, and releases
- * exactly once. Scheduling transitions the model cannot predict blind (which
- * copy a freed slot starts) are read back from `list()` after a flush, then
- * the cross-checks pin what the scheduler must never do. Set FUZZ_SEED /
- * FUZZ_ITERS to replay; failures print both.
+ * A submit joins a job by its key, or by its spec while the job is in flight; a
+ * job without a key takes that of the submit. A key with another spec
+ * mismatches. Only then can it be refused, for the budget, a bad count, the
+ * shutdown or the cap (64 jobs, 80 queued copies). Copies run within the slots
+ * shared with terminals, each index once, and a worker that throws makes its
+ * copy fail with a redacted message. Settled jobs replay for 30 minutes on the
+ * injected clock. A reservation is admitted when the count plus the held ones
+ * leaves room, refused when the count fails, and given back once.
+ *
+ * The model cannot know which copy gets a free slot, so it reads that from
+ * `list()` and checks the rest. Set FUZZ_SEED / FUZZ_ITERS to replay. A failure
+ * prints both.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -72,7 +66,7 @@ function modelView(jobs: ModelJob[]): { id: string; from: string; copies: ModelC
   }));
 }
 
-test("fuzz: provisioning admits, joins, schedules and retains exactly as its model says", {
+test("fuzz: provisioning admits, joins, runs and keeps jobs as its model says", {
   timeout: 120_000,
 }, async () => {
   const rand = rng(SEED ^ 0x51);
@@ -91,8 +85,8 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
       const flush = async () => {
         for (let k = 0; k < 3; k++) await step();
       };
-      // Read the scheduler's observable state back into the model after a
-      // flush, and pin the outcomes of jobs whose done has settled.
+      // Takes the states of the copies over into the model and checks the
+      // outcome of every settled job.
       const sync = async () => {
         await flush();
         const listed = queue.list();
@@ -105,7 +99,7 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
             if (real.state !== mine.state) Object.assign(mine, real);
             else if (real.message !== undefined) mine.message = real.message;
             else if (real.session !== undefined) mine.session = real.session;
-            // list() omits absent optional fields; drop any stale model copy.
+            // list() leaves out optional fields that are absent, so the model drops them too.
             if (real.message === undefined) delete mine.message;
             if (real.session === undefined) delete mine.session;
             if (real.session !== undefined) expect(real.session, `${where} session shape`).toBe(SESSION);
@@ -148,8 +142,8 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
         for (let op = 0; op < ops; op++) {
           const action = Math.floor(rand() * 7);
           if (action === 0) {
-            // Advance the retention clock, sometimes past a settled window; what already
-            // settled did so before the step.
+            // Moves the clock, sometimes past the retention of a job. What is settled by
+            // now settled before the step.
             await sync();
             t += pick(rand, [0, 60_000, RETAIN_MS + 1] as const);
             continue;
@@ -164,7 +158,7 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
             const rel = slots[idx] as () => void;
             slots.splice(idx, 1);
             rel();
-            if (rand() < 0.3) rel(); // double free must never mint a slot
+            if (rand() < 0.3) rel(); // a second release must not add a slot
             continue;
           }
           if (action === 3) {
@@ -183,13 +177,13 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
             expect(queue.list(), `${where} list`).toEqual(modelView(jobs));
             continue;
           }
-          // Submit (actions 5-6): the model replays the documented join order.
+          // A submit (actions 5 and 6): the model joins in the order that the header describes.
           await sync();
           const hash = pick(rand, HASHES);
           const key = pick(rand, KEYS);
           const count = pick(rand, COUNTS);
           const admitted = rand() >= 0.2;
-          // Retention sweep the model expects submit's own scan to perform.
+          // submit drops expired jobs, so the model does too.
           for (let j = jobs.length - 1; j >= 0; j--) {
             const mj = jobs[j] as ModelJob;
             if (mj.settled !== undefined && t - mj.settled >= RETAIN_MS) jobs.splice(j, 1);
@@ -228,15 +222,15 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
             jobs.push(mj);
             dones.set(got.id, got.done);
           } else {
-            // A cap refusal (64 jobs / 80 queued) is the only remaining
-            // verdict; this small queue cannot reach it, so any other shape fails.
+            // Only the cap is left as a reason (64 jobs, 80 queued copies), and
+            // this small queue does not reach it.
             expect(got.kind, `${where} cap verdict`).toBe("full");
           }
           await sync();
           expect(queue.list(), `${where} list after submit`).toEqual(modelView(jobs));
         }
-        // Drain: release every terminal slot and stop, so a leaked slot or
-        // unsettled done fails here instead of hanging a later iteration.
+        // Release every terminal slot and stop, so that a lost slot or a job
+        // that never settles fails here and not in a later iteration.
         for (const rel of slots.splice(0)) rel();
         await sync();
         queue.stop();
@@ -274,7 +268,7 @@ function badBudgetArg(v: number): boolean {
   return !Number.isSafeInteger(v) || v < 1;
 }
 
-test("fuzz: launch budget admits only serialized fits, fails closed, and releases exactly once", {
+test("fuzz: the launch budget admits what fits, refuses when it cannot count, and gives back once", {
   timeout: 120_000,
 }, async () => {
   const rand = rng(SEED ^ 0x52);
@@ -286,8 +280,8 @@ test("fuzz: launch budget admits only serialized fits, fails closed, and release
       type Held = { release: () => void; count: number };
       const held: Held[] = [];
       let reservedModel = 0;
-      // Held reservations can only be read back through admission outcomes, so
-      // the model tracks them from the verdicts this loop itself admitted.
+      // The budget does not tell what it holds, so the model adds up what was
+      // admitted here.
       const probes: Array<() => Promise<number | null>> = [
         async () => pick(rand, BUDGET_CURRENTS),
         async () => {
@@ -304,7 +298,7 @@ test("fuzz: launch budget admits only serialized fits, fails closed, and release
           held.splice(idx, 1);
           h.release();
           reservedModel -= h.count;
-          if (rand() < 0.3) h.release(); // double release must not mint headroom
+          if (rand() < 0.3) h.release(); // a second release must not make room
           continue;
         }
         const count = pick(rand, BUDGET_COUNTS);
@@ -319,19 +313,18 @@ test("fuzz: launch budget admits only serialized fits, fails closed, and release
         if ("release" in got) {
           held.push({ release: got.release, count });
           reservedModel += count;
-          // An admitted reservation fit the serialized count at its instant:
-          // the probe value was a usable count and before + count <= max.
+          // Admitted: the count was usable, and with the new machines it is
+          // within the limit.
           expect(before + count, `${where} admitted fit`).toBeLessThanOrEqual(max);
         } else {
-          // A refusal must be one of the two documented shapes, and never a
-          // silent admission of a poisoned count past a full store.
+          // A refusal has one of two forms.
           expect([429, 503]).toContain(got.status);
           leakCheck(got.message);
         }
       }
       for (const h of held.splice(0)) h.release();
-      // After every release the budget is whole again: a clean count at a
-      // fitting max admits, and a poisoned one still fails closed.
+      // After every release there is room again, and a failing count is still
+      // refused.
       const clean = await budget.reserve(1, 1, async () => 0);
       expect("release" in clean, `${where} whole after releases`).toBe(true);
       if ("release" in clean) clean.release();
@@ -342,7 +335,7 @@ test("fuzz: launch budget admits only serialized fits, fails closed, and release
   }
 });
 
-test("fuzz: launch budget counts a held reservation against concurrent reserves", async () => {
+test("fuzz: the launch budget counts a held reservation in concurrent calls", async () => {
   const rand = rng(SEED ^ 0x53);
   for (let iter = 0; iter < Math.min(ITERS, 120); iter++) {
     const where = `iter ${iter} seed ${SEED}`;
@@ -353,10 +346,9 @@ test("fuzz: launch budget counts a held reservation against concurrent reserves"
     const second = budget.reserve(1, max, async () => 1);
     gate.resolve(1);
     const [a, b] = await Promise.all([first, second]);
-    // Serialized admission: the second reserve's count ran after the first
-    // took its reservation, so with max=2 (current 1 + held 1 + claim 1 > 2)
-    // it refuses; with room left it admits. Either way exactly the model's
-    // reservation is held, never both counted against the same free slot.
+    // The second call counts after the first has its reservation. With a limit
+    // of 2 it is refused (1 saved, 1 held, 1 asked for), otherwise there is
+    // room.
     expect("release" in a, `${where} first admits`).toBe(true);
     if (max === 2) expect(b, `${where} second over budget`).toMatchObject({ status: 429 });
     else expect("release" in b, `${where} second fits`).toBe(true);

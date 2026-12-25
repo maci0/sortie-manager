@@ -1,14 +1,12 @@
 /**
- * Seeded structure-aware fuzzing for the two remote-text formatting surfaces
- * with no fuzz target: the Prometheus label escaper (`escLabel`,
- * `src/promlabel.ts`, fed by every fleet-scrape label value after
- * redact/NFC in `src/metrics.ts`, and by this process's own series in
- * `src/registry.ts`) and the fleet dashboard summaries (`breakdown`/`head`/
- * `compareCreated`, `web/dashboard.ts`, fed by remote machine/backend/repo/
- * version strings and `created` stamps). Oracles are independent
- * restatements: an unescaper round-trip plus a byte-exact expected escape,
- * and a recount/NFC-fold/partition model. Set FUZZ_SEED / FUZZ_ITERS to
- * replay or extend; failures print seed and iteration.
+ * Seeded fuzzing for two places that format text from machines: the escaping of
+ * Prometheus labels (`escLabel`, `src/promlabel.ts`, for the fleet page in
+ * `src/metrics.ts` and this process's own series in `src/registry.ts`) and the
+ * summaries of the dashboard (`breakdown`, `head`, `compareCreated`,
+ * `web/dashboard.ts`, for states, backends, repositories, versions and
+ * `created` stamps). Each result is compared with a second version of the rule.
+ * Set FUZZ_SEED / FUZZ_ITERS to replay or extend. A failure prints seed and
+ * iteration.
  */
 import { expect, test } from "bun:test";
 import { codepoint } from "../codepoint.ts";
@@ -36,14 +34,14 @@ function fuzzText(rand: () => number): string {
   return s;
 }
 
-/** Independent restatement of the Prometheus label-value escape (one pass). */
+/** The escaping of a label value, written a second time in one pass. */
 function expectedEsc(v: string): string {
   let out = "";
   for (const c of v) {
     if (c === "\\") out += "\\\\";
     else if (c === '"') out += '\\"';
     else if (c === "\n") out += "\\n";
-    else if (c === "\r") out += "\\\\r"; // no CR escape exists: the text `\r`
+    else if (c === "\r") out += "\\\\r"; // there is no escape for CR, so the text `\r`
     else out += c;
   }
   return out;
@@ -67,23 +65,22 @@ function unescLabel(v: string): string {
   return out;
 }
 
-test("fuzz: escLabel escapes exactly backslash/quote/LF, spells CR out, and round-trips", () => {
+test("fuzz: escLabel escapes backslash, quote and LF, spells CR out, and can be read back", () => {
   const rand = rng(SEED);
   for (let i = 0; i < ITERS; i++) {
     const where = `iter ${i} seed ${SEED}`;
     const v = fuzzText(rand);
     const got = escLabel(v);
     expect(got, `${where} byte-exact escape`).toBe(expectedEsc(v));
-    // Round-trip through an independent Prometheus unescaper recovers the input, CR as the text `\r`.
+    // Unescaped, the label is the input again, with CR as the text `\r`.
     expect(unescLabel(got), `${where} round-trip`).toBe(v.replaceAll("\r", "\\r"));
-    // No escapable survives unescaped: stripping every escape sequence
-    // (`\\`, `\"`, `\\n`) leaves no quote/LF/CR behind (a raw one
-    // would terminate or split the label value on the wire).
+    // With every escape sequence taken out, no quote, LF or CR is left that
+    // would end or split the label.
     const stripped = got.replace(/\\[\\"n]/g, "");
     for (const raw of ['"', "\n", "\r"] as const) {
       expect(stripped.includes(raw), `${where} no unescaped ${JSON.stringify(raw)}`).toBe(false);
     }
-    // The common case pays one scan and returns the same string; length only grows by escapes.
+    // Without such a character the string comes back as it is, and it never gets shorter.
     expect(got.length >= v.length, `${where} never shrinks`).toBe(true);
     if (!/[\\"\n\r]/.test(v)) expect(got, `${where} identity without escapables`).toBe(v);
   }
@@ -107,31 +104,30 @@ function fuzzItems(rand: () => number): Item[] {
   return Array.from({ length: n }, () => ({ machine: pick(rand, STATES), key: fuzzText(rand) }));
 }
 
-test("fuzz: breakdown recounts, head partitions, compareCreated orders by instant", () => {
+test("fuzz: breakdown counts every machine, head splits the rows without loss, compareCreated orders by time", () => {
   const rand = rng(SEED ^ 0xda5b);
   for (let i = 0; i < ITERS; i++) {
     const where = `iter ${i} seed ${SEED ^ 0xda5b}`;
     const items = fuzzItems(rand);
     const rows = breakdown(items, (x) => x.key);
-    // Independent recount model (NFC fold + lamp map restated here).
+    // The count written a second time, by NFC key and lamp.
     const model = new Map<string, { key: string; total: number; lamps: Record<string, number> }>();
     for (const it of items) {
       const key = it.key.normalize("NFC");
       const row = model.get(key) ?? { key, total: 0, lamps: { running: 0, caution: 0, failed: 0, idle: 0 } };
       row.total++;
-      // `Object.hasOwn`: a plain `LAMP_OF[state]` read hits `Object.prototype`
-      // for `__proto__`/`constructor` states (the prod lamp lookup is a
-      // `Record<MachineState, Lamp>` over a closed set plus a guard).
+      // `LAMP_OF[state]` alone would find `__proto__` and `constructor` on
+      // `Object.prototype`.
       const lamp = Object.hasOwn(LAMP_OF, it.machine) ? LAMP_OF[it.machine] : "caution";
       row.lamps[lamp as Lamp] = (row.lamps[lamp as Lamp] ?? 0) + 1;
       model.set(key, row);
     }
     const expected = [...model.values()].sort((a, b) => b.total - a.total || natural(a.key, b.key) || codepoint(a.key, b.key));
     expect(rows, `${where} recount + order`).toEqual(expected);
-    // Fleet-order independence: the same multiset shuffled renders identically.
+    // The same machines in another order give the same rows.
     const shuffled = [...items].reverse();
     expect(breakdown(shuffled, (x) => x.key), `${where} order-free`).toEqual(rows);
-    // head partitions rows without loss and never slices from the end.
+    // The rows shown and the rest are all rows, and the shown ones are the first.
     for (const keep of [0, 1, 3, rows.length, rows.length + 2, -1]) {
       const h = head(rows, keep);
       expect(h.shown.length, `${where} shown count keep=${keep}`).toBe(Math.min(rows.length, Math.max(0, keep)));
@@ -139,8 +135,8 @@ test("fuzz: breakdown recounts, head partitions, compareCreated orders by instan
       expect(h.restMachines + h.shown.reduce((n, r) => n + r.total, 0), `${where} partition totals keep=${keep}`).toBe(items.length);
       expect(h.shown, `${where} shown is the prefix keep=${keep}`).toEqual(rows.slice(0, h.shown.length));
     }
-    // compareCreated: an independent instant model; missing instants sort last
-    // in both directions, and the sign flips with `newest` for real instants.
+    // A missing time comes last in both directions; real ones turn around with
+    // `newest`.
     const a = fuzzText(rand);
     const b = fuzzText(rand);
     const oldest = compareCreated(a, b);

@@ -6,24 +6,23 @@ import { DESKTOP_SCRIPT, viewOnlyFilter, viewOnlyMessageLen } from "../src/deskt
 import { until } from "./fixtures/until.ts";
 
 const u8 = (...a: number[]) => Uint8Array.from(a);
-// KeyEvent (4): down=1, pad x2, keysym 0x61 -> 8 bytes.
+// KeyEvent (4): down=1, pad x2, keysym 0x61: 8 bytes.
 const keyDown = u8(4, 1, 0, 0, 0, 0, 0, 0x61);
-// FramebufferUpdateRequest (3): incremental=1, x,y,w,h -> 10 bytes.
+// FramebufferUpdateRequest (3): incremental=1, x, y, w, h: 10 bytes.
 const fbReq = u8(3, 1, 0, 0, 0, 0, 0, 10, 0, 10);
-// PointerEvent (5): mask, pad? body is mask(1)+x(2)+y(2) after type -> 6 bytes total.
+// PointerEvent (5): mask(1), x(2), y(2) after the type: 6 bytes.
 const ptr = u8(5, 1, 0, 5, 0, 5);
-// ClientCutText (6): pad x3, uint32 len=2, "hi" -> 10 bytes.
+// ClientCutText (6): pad x3, uint32 len=2, "hi": 10 bytes.
 const cut = u8(6, 0, 0, 0, 0, 0, 0, 2, 0x68, 0x69);
 
 test("desktop script probes python under either name", () => {
   expect(DESKTOP_SCRIPT).toContain("command -v python3");
   expect(DESKTOP_SCRIPT).toContain("command -v python");
   expect(DESKTOP_SCRIPT).toContain("bash or python3/python required");
-  // Vanishing /proc entries are expected on a live fleet: stderr must be
-  // redirected BEFORE the input redirect, or dash/bash print `cannot open`
-  // for the raced entry (redirections apply left to right).
-  // Three-digit octal, like the Paseo environ read: BSD `tr` wants `\ooo`;
-  // the one-digit `\0` spelling is a GNU convenience the remote may not take.
+  // /proc entries vanish on a live machine. stderr must be redirected before
+  // the input, or dash and bash print `cannot open` for such an entry
+  // (redirections apply from left to right). The octal has three digits, as in
+  // the Paseo environ read: BSD `tr` wants `\ooo`, and `\0` is a GNU form.
   expect(DESKTOP_SCRIPT).toContain('tr "\\000" " " 2>/dev/null < $f');
 });
 
@@ -34,8 +33,8 @@ test("view-only filter drops keys, pointer and clipboard, passes display request
 });
 
 test("view-only filter passes the RFB handshake once, then frames messages", () => {
-  // noVNC's first bytes are not messages: ProtocolVersion, security type None, shared ClientInit.
-  // Held as an unknown type 82, they kept every thumbnail from connecting.
+  // noVNC's first bytes are not messages but ProtocolVersion, security type None and a shared
+  // ClientInit. Held as an unknown type 82, they kept every thumbnail from connecting.
   const text = (s: string) => new TextEncoder().encode(s);
   const run = (parts: Uint8Array[]) => {
     let carry: Uint8Array = u8();
@@ -53,7 +52,7 @@ test("view-only filter passes the RFB handshake once, then frames messages", () 
   // Protocol 3.3 has no security-type byte: the byte after the version is ClientInit.
   const v33 = text("RFB 003.003\n");
   expect(run([v33, u8(1), keyDown, fbReq])).toEqual([[...v33], [1], [], [...fbReq]]);
-  // Chunking does not matter, and input directly behind the handshake is still dropped.
+  // The chunking does not matter, and input directly behind the handshake is still dropped.
   const stream = u8(...v38, 1, 1, ...keyDown, ...fbReq);
   const want = [...v38, 1, 1, ...fbReq];
   expect(run([stream]).flat()).toEqual(want);
@@ -90,7 +89,7 @@ test("view-only filter drops a clipboard message of any length and forwards what
   }
 });
 
-test("view-only filter holds a partial message across chunks", () => {
+test("view-only filter holds a message that is split across chunks", () => {
   const first = viewOnlyFilter(u8(...keyDown.slice(0, 3)), u8());
   expect(first.fwd.length).toBe(0);
   expect(first.carry.length).toBe(3);
@@ -99,8 +98,9 @@ test("view-only filter holds a partial message across chunks", () => {
   expect(second.carry.length).toBe(0);
 });
 
-test("view-only filter frames a genuine noVNC SetExtendedDesktopSize (screen count at byte 6)", () => {
-  // noVNC setDesktopSize wire form: type, pad, width u16, height u16, number-of-screens u8, pad u8, then 16 bytes per screen.
+test("view-only filter reads the length of noVNC's SetExtendedDesktopSize from the screen count at byte 6", () => {
+  // noVNC's setDesktopSize on the wire: type, pad, width u16, height u16, number of screens u8, pad u8, then 16 bytes
+  // per screen.
   const one = u8(251, 0, 0, 200, 0, 100, 1, 0, ...new Array(16).fill(0));
   expect(viewOnlyMessageLen(one, 251)).toBe(24);
   const m251 = new Uint8Array(40);
@@ -114,7 +114,7 @@ test("view-only filter frames a genuine noVNC SetExtendedDesktopSize (screen cou
   expect(viewOnlyMessageLen(m251, 251)).toBe(40);
 });
 
-test("view-only lens handle count-prefixed and extended forms", () => {
+test("view-only lengths cover the forms with a count and the extended ones", () => {
   expect(viewOnlyMessageLen(u8(2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0), 2)).toBe(12);
   expect(viewOnlyMessageLen(u8(5, 0x81, 0, 1, 0, 1, 0), 5)).toBe(7);
   expect(viewOnlyMessageLen(u8(5, 0x01, 0, 1, 0, 1), 5)).toBe(6);
@@ -123,8 +123,8 @@ test("view-only lens handle count-prefixed and extended forms", () => {
 });
 
 test("view-only filter frames multi-screen SetExtendedDesktopSize whole, so payload cannot land on a KeyEvent boundary", () => {
-  // 251 with 2 screens is 40 bytes; framing it as 24 desyncs the VNC server, which then reads the
-  // next allowed message's payload as a new message. The payload KeyEvent must stay inert payload.
+  // 251 with 2 screens has 40 bytes. Framed as 24, the VNC server would read the rest as a new
+  // message, and a KeyEvent in the payload would become input.
   const m251 = new Uint8Array(40);
   m251[0] = 251;
   m251[6] = 2;
@@ -142,9 +142,9 @@ test("view-only filter frames multi-screen SetExtendedDesktopSize whole, so payl
 });
 
 test("view-only filter copies the held tail instead of pinning the whole chunk buffer", () => {
-  // A 16 MiB WS chunk (Bun's max payload) holding one allowed message then unknown
-  // bytes: the <=4096-byte carry must not keep the 16 MiB buffer alive for the
-  // socket's life, nor let later messages grow it.
+  // A 16 MiB WebSocket chunk (Bun's limit) with one allowed message and then
+  // unknown bytes: the carry of at most 4096 bytes must not keep the 16 MiB buffer
+  // alive as long as the socket, and later messages must not grow it.
   const chunk = new Uint8Array(16 * 1024 * 1024 + 10);
   chunk.set([3, 1, 0, 0, 0, 0, 0, 10, 0, 10], 0);
   chunk.fill(99, 10);
@@ -164,9 +164,10 @@ test("view-only filter does not grow the carry without bound on unknown or overs
   expect(viewOnlyFilter(small, u8()).carry.length).toBe(0);
 });
 
-test("view-only filter holds a split variable-length message whole instead of forwarding a zero-padded prefix", () => {
-  // SetEncodings (2) with one encoding is 8 bytes; the 4-byte head alone must hold,
-  // never forward with invented zero payload the server would frame as the next message.
+test("view-only filter holds a split message of variable length until it is whole", () => {
+  // SetEncodings (2) with one encoding has 8 bytes. The head of 4 alone must be held:
+  // forwarded with zeros for the rest, it would make the server read the next message at
+  // the wrong place.
   const enc = u8(2, 0, 0, 1, 0xaa, 0xbb, 0xcc, 0xdd);
   expect(viewOnlyMessageLen(enc.subarray(0, 4), 2)).toBe(0);
   const first = viewOnlyFilter(enc.subarray(0, 4), u8());
@@ -178,8 +179,8 @@ test("view-only filter holds a split variable-length message whole instead of fo
 });
 
 test("view-only filter does not frame an extended pointer event from its short prefix", () => {
-  // PointerEvent (5) with the 0x80 marker is 7 bytes; its 6-byte prefix is the short form.
-  // Framing it as 6 would let the 7th byte (here a KeyEvent type) start the next message.
+  // PointerEvent (5) with the 0x80 marker has 7 bytes, and its first 6 look like the short
+  // form. Framed as 6, its 7th byte (a KeyEvent type here) would start the next message.
   const ext = u8(5, 0x81, 0, 1, 0, 1, 0);
   expect(viewOnlyMessageLen(ext.subarray(0, 6), 5)).toBe(0);
   expect(viewOnlyMessageLen(ext, 5)).toBe(7);
@@ -194,24 +195,20 @@ test("view-only filter does not frame an extended pointer event from its short p
   expect(bytewise).toEqual([3, 1, 0, 0, 0, 0, 0, 10, 0, 10]);
 });
 
-test("desktop script connects through python3 where bash is absent, and fails closed with neither", async () => {
-  // A musl/BusyBox machine may carry python3 without bash: /dev/tcp is bash-only, so a
-  // bash-named connector 127s the whole desktop there. The script discovers the port in
-  // the outer sh (everywhere) and probes for bash, falling back to a python3 socket pump.
-  // Run it under sh exactly as sortie ssh via the login shell would, against a loopback
-  // echo server standing in for the VNC server, with PATH restricted two ways.
+test("desktop script connects through python3 where bash is absent, and fails when both are", async () => {
+  // A musl or BusyBox machine may have python3 and no bash, and /dev/tcp exists only in
+  // bash. The script finds the port in the outer sh, then probes for bash and falls back
+  // to a python3 socket pump. It runs here under sh, as the login shell would run it,
+  // against a loopback echo server in place of the VNC server, with two restricted PATHs.
   const py = Bun.which("python3");
   const sh = Bun.which("sh");
-  // python3/sh are gate prerequisites (README), not optional extras: a missing
-  // one must fail naming it, never pass as a silent early return (the false
-  // green that hid this suite until the docs named it).
+  // python3 and sh are prerequisites of the gate (README): a missing one fails
+  // with its name.
   if (!py || !sh) throw new Error(`test prerequisite missing from PATH: ${!py ? "python3" : "sh"} (install python3; see README)`);
-  // The script discovers the port by scanning /proc cmdlines, last match wins: a host
-  // already running a VNC server (a dev box serving its own desktop) would win over the
-  // fake below depending on pid order, so that precondition cannot pin anything here.
-  // No /proc (macOS CI): discovery cannot see the fake, so the script dials the 5901
-  // default. Remotes are Linux; the leg is pinned on the Linux CI runner. Both skips
-  // name themselves on stderr so the run log shows what did not run and why.
+  // The script scans the /proc cmdlines and the last match wins, so a VNC server on
+  // this host could win over the fake below. Without /proc (macOS CI) the scan cannot
+  // see the fake and the script dials the 5901 default. Remotes are Linux, and the
+  // Linux CI runner covers this. Both skips say so on stderr.
   if (!existsSync("/proc/self/cmdline")) {
     console.error("SKIP desktop python3-fallback: no /proc on this host (pinned on the Linux CI leg)");
     return;
@@ -237,7 +234,7 @@ test("desktop script connects through python3 where bash is absent, and fails cl
     },
   });
   const port = defined(srv.port);
-  // A fake VNC server process whose cmdline names the port, as TigerVNC's does.
+  // A process whose cmdline names the port, as TigerVNC's does.
   const fake = Bun.spawn(["bash", "-c", `exec -a "vncserver -rfbport ${port}" sleep 30`], { stdout: "ignore", stderr: "ignore" });
   const root = join(import.meta.dir, "..", ".scratch", `desktop-nobash-${Bun.randomUUIDv7()}`);
   const binOnlyPy = join(root, "bin-py");
@@ -245,23 +242,21 @@ test("desktop script connects through python3 where bash is absent, and fails cl
   mkdirSync(binOnlyPy, { recursive: true });
   mkdirSync(binNeither, { recursive: true });
   try {
-    // PATH with grep/tr/python3 (python leg + discovery) but no bash.
+    // A PATH with what the scan and the python branch need, and no bash.
     for (const [tool, dst] of [["grep", binOnlyPy], ["tr", binOnlyPy], ["cat", binOnlyPy], ["python3", binOnlyPy], ["grep", binNeither], ["tr", binNeither], ["cat", binNeither]] as const) {
       const real = Bun.which(tool);
       if (!real) throw new Error(`test prerequisite missing from PATH: ${tool}`);
       await Bun.spawn(["ln", "-s", real, join(dst, tool)]).exited;
     }
-    // Poll /proc for the fake's cmdline instead of a fixed 300 ms: a loaded CI
-    // host could still be starting the fake when the script scanned, and the
-    // script would dial the 5901 default — failing (or worse, passing against
-    // a real VNC server on 5901) for timing, not behaviour.
+    // Wait until /proc shows the fake's cmdline. After a fixed 300 ms a loaded
+    // host could still be starting it, and the script would dial the 5901
+    // default: a failure by timing, or a pass against a real VNC server.
     await until(() => readdirSync("/proc").some((pid) => {
       if (!/^\d+$/.test(pid)) return false;
       try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(`-rfbport ${port}`); } catch { return false; /* raced exit */ }
     }));
     const run = async (bin: string) => {
       const proc = Bun.spawn([sh, "-c", DESKTOP_SCRIPT], { env: { PATH: bin }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-      // Register the process if it ever becomes a promise-holding handle, then feed stdin.
       proc.stdin.write("hello-vnc");
       proc.stdin.end();
       const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
@@ -279,8 +274,9 @@ test("desktop script connects through python3 where bash is absent, and fails cl
 });
 
 test("desktop script ends when either side of the bridge closes", async () => {
-  // `cat >&3` alone in the foreground outlived a closed VNC server until the client next typed,
-  // which a view-only thumbnail never does: a dead desktop stayed on screen and held its slot.
+  // With `cat >&3` alone in the foreground the script outlived a closed VNC server until the
+  // client typed, which a view-only thumbnail never does: a dead desktop stayed on screen and
+  // held its slot.
   if (!Bun.which("bash")) throw new Error("test prerequisite missing from PATH: bash");
   const connector = /bash -c '([^']+)' _ "\$port"/.exec(DESKTOP_SCRIPT)?.[1];
   if (!connector) throw new Error("DESKTOP_SCRIPT has no bash connector");
@@ -295,7 +291,7 @@ test("desktop script ends when either side of the bridge closes", async () => {
   });
   const bridge = () => Bun.spawn(["bash", "-c", connector, "_", String(srv.port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 60_000 });
   try {
-    // Client gone (stdin EOF), server still open; bytes reach both ways first.
+    // The client is gone (EOF on stdin) and the server still open; bytes go both ways first.
     const live = bridge();
     const reader = live.stdout.getReader();
     let got = "";
@@ -309,7 +305,7 @@ test("desktop script ends when either side of the bridge closes", async () => {
     expect(got).toBe("RFB-hi");
     live.stdin.end();
     expect(await live.exited).toBe(0);
-    // Server gone, client stdin held open.
+    // The server is gone and the client's stdin held open.
     closeServer = true;
     const dead = bridge();
     expect(await dead.exited).toBe(0);
@@ -321,8 +317,9 @@ test("desktop script ends when either side of the bridge closes", async () => {
 }, 60_000);
 
 test("the python bridge keeps a large paste whole while the VNC server is busy", async () => {
-  // A 0.5 s socket timeout covered sends too: a server that stopped reading for that long with
-  // more waiting than the kernel holds lost the rest of the paste and all input after it.
+  // A socket timeout of 0.5 s covered sends too. When the server stopped reading for that long
+  // with more waiting than the kernel holds, the rest of the paste and all later input were
+  // lost.
   const py = Bun.which("python3");
   if (!py) throw new Error("test prerequisite missing from PATH: python3");
   const code = /exec \$py -c '([^']+)' "\$port"/.exec(DESKTOP_SCRIPT)?.[1];
@@ -353,8 +350,9 @@ test("the python bridge keeps a large paste whole while the VNC server is busy",
 }, 60_000);
 
 test("the python bridge sends on the rest of a block that was written in part", async () => {
-  // A write cut short by a stopped and continued process (a paused container, a suspended host)
-  // returns the bytes it took. The rest was dropped, and every later screen byte was misplaced.
+  // A process that is stopped and continued (a paused container, a suspended host) can get back
+  // from a write with only part of the bytes taken. The rest was dropped, and every later
+  // screen byte was out of place.
   const py = Bun.which("python3");
   if (!py) throw new Error("test prerequisite missing from PATH: python3");
   const code = /exec \$py -c '([^']+)' "\$port"/.exec(DESKTOP_SCRIPT)?.[1];

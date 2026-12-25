@@ -1,21 +1,16 @@
 /**
- * Seeded fuzzing for the browser wire parsers/models with no prior fuzz
- * target: the stats-frame measures (`resourceSample`/`sortResources`/
- * `formatRate`, `web/resources.ts` — fed by every `/ws/stats` frame), the
- * byte/count formatters and running mean (`formatBytes`/`formatCount`/
- * `meanStep`, `web/mean.ts` — fed by remote counters), the HTTP `Date`
- * header parser (`parseHttpDateMs`/`dateOf`, `web/time.ts` — fed by every
- * reply header), and the selected-machine telemetry history
- * (`TelemetryHistory`/`readouts`, `web/telemetry.ts` — fed by every
- * telemetry frame). Shapes come from the committed wire fixtures
- * (`tests/resources.test.ts`, `tests/telemetry.test.ts`,
- * `tests/time.test.ts`) — never captured production traffic. Invariants
- * are independent restatements: percents only ever read 0..100 or null
- * (missing is `null`, never a false zero), a formatted number never names
- * `undefined`/`NaN`/`Infinity` or the top-of-unit number the promotion
- * rule exists to avoid, an HTTP-date only ever names the instant that
- * round-trips through its own fields, and history means only ever restate
- * the recorded points. Set FUZZ_SEED / FUZZ_ITERS to replay.
+ * Seeded fuzzing for what the page reads from the server: the resource rows
+ * (`web/resources.ts`), the texts of bytes and counts (`web/bytes.ts`), the
+ * running mean (`web/mean.ts`), the HTTP `Date` header (`web/time.ts`) and the
+ * telemetry history of the selected machine (`web/telemetry.ts`).
+ *
+ * The inputs follow the fixtures of `tests/resources.test.ts`,
+ * `tests/telemetry.test.ts` and `tests/time.test.ts`, never recorded traffic.
+ * The checks are written independently of the code: a percentage is 0 to 100 or
+ * null (a missing one is never zero), a number text never holds undefined, NaN
+ * or Infinity and moves to the next unit before it reads 1024, a date never
+ * rolls over, and a mean is finite or null. Set FUZZ_SEED / FUZZ_ITERS to
+ * replay or extend.
  */
 import { expect, test } from "bun:test";
 import { formatBytes, formatCount } from "../web/bytes.ts";
@@ -98,7 +93,7 @@ function fuzzWire(rand: () => number): unknown {
   return m;
 }
 
-test("fuzz: resourceSample admits only finite percents/rates and restates the wire model", () => {
+test("fuzz: resourceSample gives valid percentages and rates or null, like its model", () => {
   const rand = rng(SEED ^ 0x57a7);
   let nonNullPct = 0;
   for (let i = 0; i < ITERS; i++) {
@@ -118,7 +113,6 @@ test("fuzz: resourceSample admits only finite percents/rates and restates the wi
     for (const k of ["read", "write", "receive", "send"] as const) {
       expect(isRate(got[k]), `${where} ${k} rate-or-null`).toBe(true);
     }
-    // formatRate: only a finite non-negative rate formats; everything else n/a.
     const fr = formatRate(got.read);
     if (got.read === null) expect(fr, `${where} formatRate null`).toBe("n/a");
     else expect(fr.endsWith("/s"), `${where} formatRate suffix`).toBe(true);
@@ -130,7 +124,7 @@ test("fuzz: resourceSample admits only finite percents/rates and restates the wi
 type Row = Measure & { id: string; name: string; machine: string };
 const FIELDS = ["cpu", "gpu", "memory", "disk", "read", "write", "receive", "send"] as const;
 
-test("fuzz: sortResources is a permutation, missing/non-finite last both ways, ties by id codepoint", () => {
+test("fuzz: sortResources only reorders the rows, puts missing values last in both directions and orders ties by id", () => {
   const rand = rng(SEED ^ 0x57a8);
   const IDS = ["a", "b", "worker-10", "worker-2", "Ä", "é", "\u{10000}", "z", "\uE000", ""] as const;
   const NAMES = ["machine", "worker-2", "worker-10", "Äpfel", "apple", ""] as const;
@@ -155,13 +149,11 @@ test("fuzz: sortResources is a permutation, missing/non-finite last both ways, t
     } catch (e) {
       throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
-    // Permutation: same multiset of ids, input array untouched.
     expect(got.map((r) => r.id).sort(), `${where} permutation`).toEqual([...before].sort());
     expect(rows.map((r) => r.id), `${where} input untouched`).toEqual(before);
     const missing = (v: unknown): boolean => v === null || (typeof v === "number" && !Number.isFinite(v));
-    // Missing rows (null or non-finite measure) form a suffix in BOTH
-    // directions: no present row may follow a missing one. Consecutive-pair
-    // checks alone miss a missing row displaced behind equal present rows.
+    // Missing values come last in both directions. The comparison of neighbours
+    // below skips them and would not notice one in the middle.
     let seenMissing = false;
     for (const row of got) {
       const isMissing = missing(row[field as keyof Row]);
@@ -207,7 +199,7 @@ function modelFormatCount(n: number): string {
   return Math.abs(Number(s)) >= 1000 ? `${(n / 1e3).toFixed(1)}k` : s;
 }
 
-test("fuzz: formatBytes/formatCount restate the promotion model and never name a phantom unit", () => {
+test("fuzz: formatBytes and formatCount give the text of their models and never an unknown unit", () => {
   const rand = rng(SEED ^ 0xB17e);
   const SUFFIXES = ["", "/s", " tok"] as const;
   const STARTS = [-99, -1, 0, 1, 2, 6, 7, 99, 0.5, 1.5, NaN, Infinity] as const;
@@ -223,8 +215,7 @@ test("fuzz: formatBytes/formatCount restate the promotion model and never name a
     if (!Number.isFinite(v)) {
       expect(got, `${where} non-finite`).toBe("n/a");
     } else {
-      // The promotion rule: below the ceiling unit the shown number never
-      // reads the top-of-unit 1024 (except -0 folds).
+      // Below the largest unit, 1024 of a unit reads as 1 of the next.
       const numPart = Number(got.replace(/[^0-9.eE+-]/g, "").split(" ")[0] ?? got);
       const atCeiling = got.endsWith(`EiB${suffix}`);
       if (!atCeiling && Number.isFinite(numPart)) expect(Math.abs(numPart) < 1024 || numPart === 0, `${where} below top-of-unit`).toBe(true);
@@ -239,7 +230,7 @@ test("fuzz: formatBytes/formatCount restate the promotion model and never name a
   }
 });
 
-test("fuzz: meanStep never overflows a finite step and restates the two-form model", () => {
+test("fuzz: meanStep gives a finite mean for finite readings, like its model", () => {
   const rand = rng(SEED ^ 0x9ea7);
   for (let i = 0; i < ITERS; i++) {
     const mean = fuzzNum(rand);
@@ -250,21 +241,19 @@ test("fuzz: meanStep never overflows a finite step and restates the two-form mod
     const want = Number.isFinite(plain) ? plain : mean - mean / count + value / count;
     const got = meanStep(mean, count, value);
     expect(got, where).toBe(want);
-    // Finite mean/count/value with a positive count: the step stays finite
-    // (the MAX+MAX/2 overflow the plain form hit) and between the extremes
-    // when the reading lies between them.
+    // Finite readings and a count from 1 give a finite step, also where the
+    // plain form overflows (MAX + MAX/2).
     if (Number.isFinite(mean) && Number.isFinite(value) && Number.isInteger(count) && count >= 1) {
       expect(Number.isFinite(got), `${where} finite step`).toBe(true);
-      // count===1 is value only when the prior mean is 0 (the production start);
-      // a nonzero prior mean at count 1 is itself the average, so the step
-      // moves it to value only up to double rounding.
+      // With count 1 the step gives exactly `value` only from mean 0, where
+      // production starts. From another mean it does so up to rounding.
       if (count === 1 && mean === 0) expect(got, `${where} first reading`).toBe(value === 0 ? 0 : value);
-      // Same reading holds up to rounding (1e100 + 1e100/2 - 1e100/2 drifts by
-      // ulps); the MAX pair below pins the exact overflow case instead.
+      // The same reading again holds the mean up to rounding. The MAX pair
+      // below is exact.
       if (value === mean) expect(Math.abs(got - mean), `${where} same reading holds`).toBeLessThanOrEqual(Math.abs(mean) * Number.EPSILON * 4 + 0);
     }
   }
-  // The exact pre-fix defect, pinned: MAX averaged with MAX is MAX, not Infinity.
+  // The mean of MAX and MAX is MAX. The plain form gave Infinity.
   expect(meanStep(Number.MAX_VALUE, 2, Number.MAX_VALUE)).toBe(Number.MAX_VALUE);
   expect(meanStep(1.7e308, 2, 1.7e308)).toBe(1.7e308);
 });
@@ -319,7 +308,7 @@ function modelHttpDate(header: string | null): number | null {
   return back.getUTCFullYear() === year && back.getUTCMonth() === mon && back.getUTCDate() === day ? ms : null;
 }
 
-test("fuzz: parseHttpDateMs restates the three GMT forms and never rolls a date over", () => {
+test("fuzz: parseHttpDateMs reads the three HTTP date forms and never rolls a date over", () => {
   const rand = rng(SEED ^ 0xda7e);
   let nonNull = 0;
   for (let i = 0; i < ITERS; i++) {
@@ -336,7 +325,6 @@ test("fuzz: parseHttpDateMs restates the three GMT forms and never rolls a date 
     if (got !== null) {
       nonNull++;
       expect(Number.isFinite(got), `${where} finite`).toBe(true);
-      // Round-trip: the instant names the parsed fields back (no rollover).
       const d = new Date(got);
       expect(d.toISOString().endsWith("Z"), `${where} iso`).toBe(true);
     }
@@ -345,12 +333,12 @@ test("fuzz: parseHttpDateMs restates the three GMT forms and never rolls a date 
       parseHttpDateMs(long);
       expect(Date.now() - t0, `${where} prompt on long header`).toBeLessThan(5000);
     }
-    // dateOf: finite in-range names a Date; anything else null (never throws RangeError downstream).
+    // Outside the range of Date the answer is null, because toISOString would throw a RangeError.
     const ms = fuzzNum(rand);
     const d = dateOf(ms);
     if (Number.isFinite(ms) && Math.abs(ms) <= 8640000000000000) {
       expect(d === null, `${where} dateOf ${String(ms)} present`).toBe(false);
-      // Date truncates fractional ms toward zero (and folds -0 to 0); guard owns range.
+      // Date drops the fraction of a millisecond and turns -0 into 0.
       expect((d as Date).getTime(), `${where} dateOf value`).toBe(ms === 0 ? 0 : Math.trunc(ms) + 0);
     } else {
       expect(d, `${where} dateOf ${String(ms)} null`).toBeNull();
@@ -377,7 +365,7 @@ const HEALTH_POOL = [
   { fs: [{ mount: "/n", sizeKiB: NaN, usedKiB: 1 }], psiMemory: NaN, oomKills: NaN },
 ];
 
-test("fuzz: TelemetryHistory keeps points bounded, means finite-or-null, charts padded, alerts strings", () => {
+test("fuzz: TelemetryHistory keeps a bounded number of points and gives finite values or null", () => {
   const rand = rng(SEED ^ 0x7e1e);
   for (let i = 0; i < ITERS; i++) {
     const hist = new TelemetryHistory();
@@ -419,13 +407,12 @@ test("fuzz: TelemetryHistory keeps points bounded, means finite-or-null, charts 
         }
       }
     }
-    // No readout names a phantom reading.
     const out = Object.values(readouts(fuzzTelemetry(rand))).flat().join("");
     expect(out.includes("NaN"), `${where} readouts NaN`).toBe(false);
     expect(out.includes("Infinity"), `${where} readouts Infinity`).toBe(false);
     expect(out.includes("undefined"), `${where} readouts undefined`).toBe(false);
   }
-  // The MAX-mean defect through the real history: two MAX cpu readings mean MAX.
+  // The same overflow through the history: two CPU readings of MAX have the mean MAX.
   const hist = new TelemetryHistory();
   hist.select("a");
   const base = fuzzTelemetry(() => 0);

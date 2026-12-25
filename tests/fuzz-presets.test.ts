@@ -1,12 +1,12 @@
 /**
- * Seeded structure-aware fuzzing for the preset store (`web/presets.ts`).
+ * Seeded fuzzing for the preset store (`web/presets.ts`).
  *
- * Each load reads full launch forms from localStorage JSON. Treat other tabs, older builds
- * and hand edits as untrusted. Invalid JSON or shape yields no presets, never a partial
- * list. `parsePresets` accepts at most 200 unique NFC names without invisible format
- * characters or lone surrogates. Forms must contain exactly the known fields with correct
- * types. Storage round-trips must preserve the list unchanged. Set FUZZ_SEED / FUZZ_ITERS to
- * replay or extend. Failures print the input.
+ * Every load reads whole launch forms as JSON from localStorage, which another tab, an older
+ * build or a person may have written. Invalid JSON or a wrong shape gives no presets and
+ * never a part of the list. `parsePresets` accepts at most 200 names, unique in NFC and
+ * without invisible characters or lone surrogates, and forms with exactly the known fields
+ * and their types. Stored and read again, the list is the same. Set FUZZ_SEED / FUZZ_ITERS
+ * to replay or extend. A failure prints the input.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -29,7 +29,7 @@ function assertStoredList(list: Preset[], where: string): void {
     for (const k of PRESET_TEXT_FIELDS) expect(typeof p.form[k], `${where} form.${k} string`).toBe("string");
     expect(typeof p.form.keep, `${where} form.keep boolean`).toBe("boolean");
   }
-  // Pair across the storage boundary: re-serializing and re-parsing is the identity.
+  // Written and read again, the list is the same.
   expect(parsePresets(JSON.stringify(list)), `${where} storage round-trip`).toEqual(list);
 }
 
@@ -63,7 +63,7 @@ function fuzzStored(rand: () => number): string {
     if (rand() < 0.08) return pick(rand, [null, 42, "x", []] as const);
     return entry;
   });
-  // Sometimes force an NFC/NFD collision pair: two spellings, one identity.
+  // Sometimes one name in NFC and in NFD: the same preset twice.
   if (n >= 2 && rand() < 0.25) {
     entries[0] = { name: "e\u0301", form: { ...EMPTY_FORM } };
     entries[1] = { name: "\u00E9", form: { ...EMPTY_FORM } };
@@ -71,7 +71,7 @@ function fuzzStored(rand: () => number): string {
   return JSON.stringify(entries);
 }
 
-test("fuzz: parsePresets accepts only valid stored lists, byte-stable across the storage round-trip", () => {
+test("fuzz: parsePresets accepts valid lists only, and storing them changes nothing", () => {
   const rand = rng(SEED ^ 0x9e57);
   for (let i = 0; i < ITERS; i++) {
     const raw = fuzzStored(rand);
@@ -82,13 +82,13 @@ test("fuzz: parsePresets accepts only valid stored lists, byte-stable across the
       throw new Error(`iter ${i} seed ${SEED} threw: ${e}\ninput:\n${raw.slice(0, 500)}`, { cause: e });
     }
     assertStoredList(list, `iter ${i}`);
-    // No prototype pollution through a hostile name or extra form key.
+    // A name or a form key must not reach Object.prototype.
     const proto = Object.prototype as Record<string, unknown>;
     for (const k of ["polluted", "extra"]) expect(proto[k], `iter ${i} polluted ${k}`).toBeUndefined();
   }
 });
 
-test("fuzz: validName agrees with save/delete on every generated name", () => {
+test("fuzz: a name that validName accepts can be saved and deleted, and no other can be saved", () => {
   const rand = rng(SEED ^ 0x4a1e);
   for (let i = 0; i < ITERS; i++) {
     const name = fuzzName(rand);
@@ -97,8 +97,7 @@ test("fuzz: validName agrees with save/delete on every generated name", () => {
     if (valid) {
       expect(name.trim(), `${where} no surrounding space`).toBe(name);
       expect([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name.normalize("NFC"))].length, `${where} grapheme length in range`).toBeLessThanOrEqual(64);
-      // Pair: what validName accepts, the store keeps and delete removes — by
-      // the typed name and by any spelling of it (lookup folds to NFC).
+      // Deleted by the typed name and by its NFC form.
       const saved = savePreset([], name, EMPTY_FORM);
       assertStoredList(saved, where);
       expect(saved[0]?.name, `${where} stored NFC`).toBe(presetName(name));

@@ -35,7 +35,7 @@ function fakeSortie(name: string, body: string): string {
 }
 const cfgFor = (sortie: string) => ({ port: 0, sortie, intervalS: 2, profilesDir: "" });
 
-test("sortieJSON reports a non-JSON or empty success as a protocol error, not a throw", async () => {
+test("sortieJSON reports a non-JSON or empty success as a protocol error", async () => {
   const garbage = fakeSortie("garbage", "printf 'not json\\n'");
   expect(await sortieJSON(cfgFor(garbage), ["ls"])).toEqual({ ok: false, kind: "protocol", message: 'sortie printed no JSON document (JSON Parse error: Unexpected identifier "not"): not json\n', exitCode: 0 });
   const empty = fakeSortie("empty", "exit 0");
@@ -51,7 +51,7 @@ test("sortieJSON logs a non-usage failure once per opt-in call, not on success o
     expect((await sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true })).ok).toBe(false);
     expect((await sortieJSON(cfgFor(usage), ["ls"], undefined, { logFailure: true })).ok).toBe(false);
     expect((await sortieJSON(cfgFor(good), ["ls"], undefined, { logFailure: true })).ok).toBe(true);
-    // Without the opt-in the same failure stays silent: other callers log their own line.
+    // Without the option nothing is logged: other callers write their own line.
     expect((await sortieJSON(cfgFor(failing), ["ls"])).ok).toBe(false);
     const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
     expect(lines).toHaveLength(1);
@@ -60,7 +60,7 @@ test("sortieJSON logs a non-usage failure once per opt-in call, not on success o
     expect(lines[0]?.exitCode).toBe(1);
     expect(typeof lines[0]?.durationMs).toBe("number");
     expect(String(lines[0]?.error)).toContain("boom");
-    // A frozen injected clock logs a 0 ms duration, not elapsed wall time.
+    // On a clock that stands still the duration is 0 ms.
     const frozenCfg = { ...cfgFor(failing), now: () => 42 };
     expect((await sortieJSON(frozenCfg, ["ls"], undefined, { logFailure: true })).ok).toBe(false);
     const frozenLines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
@@ -84,26 +84,25 @@ test("sortieJSON replaces lone surrogates from JSON escapes before they reach th
   expect(r.ok).toBe(true);
   if (!r.ok) return;
   expect(r.data).toEqual({ repo: "\ufffdx", "\u00e9": ["ok", "\ufffd"] });
-  // The cleaned value re-encodes as valid UTF-8 with no lone half left.
+  // The value encodes as UTF-8 again.
   expect(new TextDecoder("utf-8", { fatal: true }).decode(new TextEncoder().encode(JSON.stringify(r.data)))).toBe(JSON.stringify({ repo: "\ufffdx", "\u00e9": ["ok", "\ufffd"] }));
   expect(parseSortieError('{"error":{"kind":"\\ud800","message":"bad \\ud800"}}\n', 1)).toEqual({ ok: false, kind: "\ufffd", message: "bad \ufffd", exitCode: 1 });
 });
 
-test("cleanLaunchResult collapses a spawn path and redacts credentials, leaving success and shape intact", () => {
-  // The browser/provisioning views must never carry the local install path
-  // (cannot run /opt/private/bin/sortie: ...) nor a credential value from the
-  // failure text: the server.test doctor/launch redact fixture reaches this
-  // only through a live launch, so pin the pure boundary directly.
+test("cleanLaunchResult drops the path from a spawn failure, redacts credentials and leaves a success as it is", () => {
+  // The page must see neither the path of the binary (cannot run
+  // /opt/private/bin/sortie: ...) nor a credential from the failure text.
+  // tests/server.test.ts reaches this only through a launch.
   const spawnErr: SortieResult = { ok: false, kind: "spawn", message: "cannot run /opt/private/bin/sortie: ENOENT --token hunter2supersecret", exitCode: -1 };
   expect(cleanLaunchResult(spawnErr)).toEqual({ ok: false, kind: "spawn", message: "cannot run sortie", exitCode: -1 });
   const remoteErr: SortieResult = { ok: false, kind: "remote", message: "failed --token hunter2supersecret while dialing", exitCode: 255, stdout: "kept" };
   const cleaned = cleanLaunchResult(remoteErr);
   expect(cleaned).toEqual({ ok: false, kind: "remote", message: "failed --token [redacted] while dialing", exitCode: 255, stdout: "kept" });
   expect(JSON.stringify(cleaned)).not.toContain("hunter2supersecret");
-  // Success passes through by identity (no rebuild, no redaction of data).
+  // A success is the same object.
   const ok: SortieResult = { ok: true, data: { token: "hunter2supersecret" } };
   expect(cleanLaunchResult(ok)).toBe(ok);
-  // A non-spawn failure merely starting with the same words keeps its text (redacted only).
+  // Another kind of failure that starts with the same words keeps its text.
   expect(cleanLaunchResult({ ok: false, kind: "error", message: "cannot run --token hunter2supersecret", exitCode: 1 })).toEqual({
     ok: false,
     kind: "error",
@@ -112,10 +111,9 @@ test("cleanLaunchResult collapses a spawn path and redacts credentials, leaving 
   });
 });
 
-test("cleanLoneSurrogates replaces lone halves in keys and values at any depth, scalars untouched", () => {
-  // Direct pin of the walk sortieJSON runs only when the raw text may hold a lone
-  // escape: a walk that missed nested keys/values would ship invalid UTF-8 on the
-  // wire despite the JSON-level test passing for its shallow fixture.
+test("cleanLoneSurrogates replaces lone halves in keys and values at any depth", () => {
+  // sortieJSON calls it only when the text may hold a lone escape. A nested key
+  // or value that it missed would be sent as invalid UTF-8.
   expect(cleanLoneSurrogates({ "\ud800k": ["v\udc00", 42, null, true, { x: "\ud800" }] })).toEqual({ "\ufffdk": ["v\ufffd", 42, null, true, { x: "\ufffd" }] });
   expect(cleanLoneSurrogates("ok")).toBe("ok");
   expect(cleanLoneSurrogates("\ud800")).toBe("\ufffd");
@@ -123,7 +121,7 @@ test("cleanLoneSurrogates replaces lone halves in keys and values at any depth, 
   expect(cleanLoneSurrogates(null)).toBeNull();
   expect(cleanLoneSurrogates([])).toEqual([]);
   expect(cleanLoneSurrogates({})).toEqual({});
-  // A valid surrogate pair is one scalar, not two halves: it must survive untouched.
+  // A valid pair is one character and stays.
   expect(cleanLoneSurrogates({ emoji: "\u{1f600}" })).toEqual({ emoji: "\u{1f600}" });
 });
 
@@ -141,14 +139,14 @@ test("the JSON tree walks keep a __proto__ key as data instead of setting the pr
   expect(JSON.stringify(doctor)).toBe('{"__proto__":"--token [redacted]"}');
 });
 
-test("sortieJSON refuses a document nested past MAX_JSON_DEPTH as a protocol error, at the ceiling it serves", async () => {
+test("sortieJSON refuses a document nested past MAX_JSON_DEPTH as a protocol error", async () => {
   const at = fakeSortie("deep-at", `python3 -c "import sys; d=${MAX_JSON_DEPTH}; sys.stdout.write(chr(91)*d + chr(34)+'x'+chr(34) + chr(93)*d)"`);
   const past = fakeSortie("deep-past", `python3 -c "import sys; d=${MAX_JSON_DEPTH + 1}; sys.stdout.write(chr(91)*d + chr(34)+'x'+chr(34) + chr(93)*d)"`);
   expect((await sortieJSON(cfgFor(at), ["ls"])).ok).toBe(true);
   expect(await sortieJSON(cfgFor(past), ["ls"])).toMatchObject({ ok: false, kind: "protocol" });
 });
 
-test("SESSION_ID accepts the legacy MMDD form and rejects near-miss ids", () => {
+test("SESSION_ID accepts the older form without the year and rejects ids that are nearly right", () => {
   expect(SESSION_ID.test("20261211-122115")).toBe(true);
   expect(SESSION_ID.test("1211-122115")).toBe(true);
   for (const bad of ["2026121-122115", "20261211-12215", "20261211-122115x", " 20261211-122115", "20261211-122115 ", "x;reboot", ""]) {
@@ -166,15 +164,14 @@ test("sortieJSON stamps the caller's rid on its failure line and counts the call
     const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
     expect(lines).toHaveLength(1);
     expect(lines[0]?.rid).toBe("rid-pivot-1");
-    // Without a rid the line carries no rid field at all (background calls stay unpivotable-by-design).
+    // An empty rid counts as none, so the line has no rid field.
     seen.length = 0;
     enterRequest("", null);
     await runInRequest("", reg, async () => { await sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true }); });
     const bare = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
     expect(bare).toHaveLength(1);
-    // An empty bound rid (re-entered test lane) is unbound too: no `rid:""` pivot leaks in.
     expect(bare[0]?.rid).toBeUndefined();
-    // Both calls counted once under ls/error; a success counts ok; a missing binary counts spawn.
+    // Both failures are counted as ls/error, a success as ok, a missing binary as spawn.
     const good = fakeSortie("goodrid", "printf '{\"items\":[]}\n'");
     await runInRequest("", reg, async () => {
       expect((await sortieJSON(cfgFor(good), ["ls"])).ok).toBe(true);
@@ -187,7 +184,7 @@ test("sortieJSON stamps the caller's rid on its failure line and counts the call
     expect(text).toContain('sortie_manager_sortie_commands_total{cmd="ls",outcome="ok"} 1');
     expect(text).toContain('sortie_manager_sortie_commands_total{cmd="ls",outcome="spawn"} 1');
     expect(text).toContain('sortie_manager_sortie_command_duration_seconds_count{cmd="ls"} 4');
-    // A flagged launch (`launchArgv` puts `--backend=…` before `run`) counts under its command, not `other`.
+    // launchArgv puts `--backend=…` before `run`; the call is counted under `run`, not under `other`.
     await runInRequest("", reg, async () => {
       expect((await sortieJSON(cfgFor(good), ["--backend=grok", "run", "gauntlet"])).ok).toBe(true);
       expect((await sortieJSON(cfgFor(good), ["--backend=grok", "--provider=p", "run"])).ok).toBe(true);
@@ -223,10 +220,11 @@ test("a cut through a credential in long stderr never leaves its value in the me
       expect(message).toEndWith("yyyy");
     }
   }
-  // A name further back than redaction reads: its value is dropped, even when masking shortens what follows.
+  // The name is further back than the redaction reads: the value is dropped, also when masking shortens what
+  // follows.
   const far = parseSortieError(`--token ${SECRET} --key ${"k".repeat(5000)} ${"z".repeat(8192 - 5000 - SECRET.length - 8)}`, 1);
   expect(far.message).not.toContain("secret-value");
-  // Nothing to mask: the tail keeps its full length.
+  // With nothing to mask the tail keeps its full length.
   expect(parseSortieError(`${"a".repeat(20_000)}TAIL`, 1).message).toBe(`${"a".repeat(4092)}TAIL`);
 });
 
@@ -242,7 +240,7 @@ test("the failure log and the stdout preview mask a credential their cut would s
   expect(lines).toHaveLength(1);
   expect(lines[0]).toContain("yyyy");
   expect(lines[0]).not.toContain("secret-value");
-  // The 200-character preview ends before the `@` that marks a URL password.
+  // The preview of 200 characters ends before the `@` that marks a URL password.
   const url = `${"n".repeat(200 - 11 - SECRET.length)}\nhttps://m:${SECRET}@host/repo is not json\n`;
   const r = await sortieJSON(cfgFor(printing("cut-stdout", "stdout", url, 0)), ["ls"]);
   expect(r.ok ? "" : r.message).toContain("nnnn\nhttps://m:");

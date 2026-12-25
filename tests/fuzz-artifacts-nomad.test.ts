@@ -1,17 +1,15 @@
 /**
- * Seeded fuzzing for the two remote/local-file parsers with no prior fuzz target:
- * artifact rows (`readArtifacts`, `src/artifacts.ts` — remote JSON + base64 over SSH,
- * whose bytes reach the browser as preview/download) and the managed-Nomad catalog
- * (`readNomad`, `src/nomad.ts` — a JSON file naming ports, a token and a TLS dir whose
- * certificates are trusted on success).
+ * Seeded fuzzing for two parsers of untrusted JSON: the artifact answers of a machine
+ * (`readArtifacts`, `src/artifacts.ts`: JSON with base64 over SSH, whose bytes reach the
+ * browser as preview or download) and the Nomad catalog (`readNomad`, `src/nomad.ts`: a
+ * local file with ports, a token and a TLS folder whose certificates are trusted).
  *
- * Shapes come from committed fixtures (`tests/artifacts.test.ts`, `tests/nomad.test.ts`)
- * — never captured production traffic. Invariants are restated independently: every
- * surviving entry re-validated, base64 round-tripped and capped, preview text
- * redacted/bounded/NUL-free, and an accepted catalog re-checked against every
- * documented rule. A malformed answer must degrade to 400/404/413/415/502 or a thrown
- * catalog error — never throw past `readArtifacts`, exceed a cap, echo a hostile path,
- * or accept an over-privileged catalog. Set FUZZ_SEED / FUZZ_ITERS to replay.
+ * The shapes come from the fixtures in `tests/artifacts.test.ts` and
+ * `tests/nomad.test.ts`, not from captured traffic. The rules are written down here a
+ * second time: every entry valid, base64 unchanged, sizes within the caps, preview text
+ * redacted and without NUL, and every rule of the catalog. A malformed answer must
+ * become a 400, 404, 413, 415 or 502, or an error from readNomad. Set FUZZ_SEED /
+ * FUZZ_ITERS to replay.
  */
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -30,14 +28,14 @@ const PREVIEW_LIMIT = 32 * 1024;
 const DOWNLOAD_LIMIT = 4 * 1024 * 1024;
 const PATH_LIMIT = 512;
 
-/** Independent restatement of `validPath` (not exported): doc limits in `src/artifacts.ts`. */
+/** `validPath` of `src/artifacts.ts`, which is not exported, written a second time. */
 function pathOk(p: unknown): p is string {
 	if (typeof p !== "string") return false;
 	if (new TextEncoder().encode(p).length > PATH_LIMIT) return false;
 	if (hasLoneSurrogate(p)) return false;
 	for (let i = 0; i < p.length; i++) {
 		const c = p.charCodeAt(i);
-		if (c <= 0x1f || c === 0x7f) return false; // a literal U+FFFD is a genuine filename character; only unpaired halves (hasLoneSurrogate above) are refused
+		if (c <= 0x1f || c === 0x7f) return false; // a real U+FFFD can be in a file name; only lone surrogates are refused
 	}
 	return p.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
@@ -76,8 +74,7 @@ function fuzzEntries(rand: () => number): unknown[] {
 		const kind = rand();
 		if (kind < 0.08) entries.push(pick(rand, [null, 42, "x", true] as const));
 		else if (kind < 0.16)
-			// JSON.stringify turns NaN/Infinity sizes into null: keep them as raw values
-			// in the object and stringify the whole payload (see probe below).
+			// NaN and Infinity as a size become null when the payload is stringified.
 			entries.push({ path: pick(rand, [...ART_PATHS] as const), size: pick(rand, ART_SIZES as never) });
 		else
 			entries.push({
@@ -88,7 +85,7 @@ function fuzzEntries(rand: () => number): unknown[] {
 	return entries;
 }
 
-test("fuzz: artifact list keeps only valid entries, capped, and never throws remotely", async () => {
+test("fuzz: the artifact list keeps valid entries only, up to its cap", async () => {
 	const rand = rng(SEED ^ 0xaf17);
 	const origWrite = process.stderr.write.bind(process.stderr);
 	process.stderr.write = (() => true) as never;
@@ -102,8 +99,8 @@ test("fuzz: artifact list keeps only valid entries, capped, and never throws rem
 			const query = new URLSearchParams(
 				mode === "list" ? { mode } : { mode, path: queryPath },
 			);
-			// Selector gate is upstream of the probe: an invalid selection must
-			// never reach the remote script at all.
+			// The selection is checked before the probe, so an invalid one never reaches
+			// the remote script.
 			let probed = false;
 			const probe = async () => {
 				probed = true;
@@ -114,13 +111,13 @@ test("fuzz: artifact list keeps only valid entries, capped, and never throws rem
 				query,
 				probe,
 			);
-			// The selector judges the path as URL-decoded, not as constructed: URLSearchParams
-			// mangles a lone surrogate to U+FFFD before `readArtifacts` reads it back.
+			// URLSearchParams turns a lone surrogate into U+FFFD, so the path is judged as
+			// readArtifacts gets it.
 			const selectorOk =
 				(mode === "list" && queryPath === undefined) ||
 				(mode !== "list" && pathOk(query.get("path")));
-			const idOk = /^\d{8}-\d{6}$/.test(ID); // ID is the valid pick; bad picks fail below
-			// Recompute with the actual id pick: simpler to branch on probed.
+			const idOk = /^\d{8}-\d{6}$/.test(ID); // the valid one of the three ids above
+			// Whether the probe ran tells which id was picked.
 			if (!probed) {
 				expect(result, `${where} selector refused`).toEqual({
 					error: "Invalid artifact selection",
@@ -132,8 +129,8 @@ test("fuzz: artifact list keeps only valid entries, capped, and never throws rem
 			expect(selectorOk || mode === "list", `${where} probed implies selector`).toBe(true);
 
 			if ("error" in result) {
-				// Valid list probes with junk entries may still list (possibly empty);
-				// preview/download probes carrying list-shaped payloads must fail closed.
+				// A preview or a download that gets a list must fail. A list may come out
+				// empty.
 				expect([400, 404, 413, 415, 502], `${where} error status`).toContain(result.status);
 				expect(typeof result.error, `${where} error text`).toBe("string");
 				continue;
@@ -148,7 +145,7 @@ test("fuzz: artifact list keeps only valid entries, capped, and never throws rem
 						`${where} entry size`,
 					).toBe(true);
 				}
-				// Exact model over the first 250 entries (slice in the implementation).
+				// The implementation takes the first 250 rows and then drops the invalid ones.
 				const model = (entries.slice(0, 250) as Record<string, unknown>[]).filter(
 					(raw) =>
 						raw !== null &&
@@ -174,7 +171,7 @@ test("fuzz: artifact list keeps only valid entries, capped, and never throws rem
 	}
 });
 
-test("fuzz: artifact preview/download round-trips base64 and fails closed on junk", async () => {
+test("fuzz: artifact previews and downloads return the bytes that were sent, and refuse junk", async () => {
 	const rand = rng(SEED ^ 0xb45e);
 	const origWrite = process.stderr.write.bind(process.stderr);
 	process.stderr.write = (() => true) as never;
@@ -184,7 +181,7 @@ test("fuzz: artifact preview/download round-trips base64 and fails closed on jun
 			const where = `iter ${i} seed ${SEED}`;
 			const mode = pick(rand, ["preview", "download"] as const);
 			const limit = mode === "preview" ? PREVIEW_LIMIT : DOWNLOAD_LIMIT;
-			// Mostly small valid payloads (round-trip), sometimes hostile shapes.
+			// Mostly small valid payloads, sometimes malformed ones.
 			const roll = rand();
 			let payload: Record<string, unknown>;
 			let expectedText: string | null = null;
@@ -203,8 +200,8 @@ test("fuzz: artifact preview/download round-trips base64 and fails closed on jun
 				payload = { data: b64(raw), truncated };
 				if (mode === "download") expectedBytes = raw;
 				else if (truncated) {
-					// Preview cuts at last newline when truncated: model loosely below.
-					expectedText = null; // checked by invariants, not exact cut model
+					// A truncated preview is cut at its last newline.
+					expectedText = null; // only its limits are checked below
 				} else {
 					try {
 						const decoded = new TextDecoder("utf-8", { fatal: true }).decode(raw);
@@ -222,7 +219,7 @@ test("fuzz: artifact preview/download round-trips base64 and fails closed on jun
 			} else if (roll < 0.6) {
 				payload = { error: pick(rand, ["missing", "large", "other"] as const), entries: [], data: "" };
 			} else if (roll < 0.75) {
-				// Torn / non-canonical base64 and non-string data.
+				// Torn or non-canonical base64, and data that is no string.
 				const good = b64(enc.encode("hello"));
 				const data = pick(rand, [
 					good.slice(0, -1),
@@ -235,10 +232,9 @@ test("fuzz: artifact preview/download round-trips base64 and fails closed on jun
 				] as const);
 				payload = { data, truncated: mode !== "download" };
 			} else if (roll < 0.9) {
-				// Oversize-clean data: over the wire cap the parser must refuse (502),
-				// never allocate-and-return past the limit.
+				// Valid base64 above the cap: refused with 502.
 				const big = new Uint8Array(Math.min(limit + 16, 70000)).fill(97);
-				// Wire check is the gate: data.length must be <= 4*ceil(limit/3).
+				// data.length may be at most 4*ceil(limit/3).
 				payload = { data: b64(big), truncated: false };
 			} else {
 				payload = pick(rand, [
@@ -268,7 +264,7 @@ test("fuzz: artifact preview/download round-trips base64 and fails closed on jun
 				);
 				if (expectedBytes)
 					expect(Buffer.from(result.bytes), `${where} download round-trip`).toEqual(Buffer.from(expectedBytes));
-				// Download requires truncated===false exactly.
+				// A download is refused when the probe says truncated.
 				expect(seenTruncated, `${where} download truncated gate`).toBe(false);
 			} else {
 				expect("text" in result, `${where} preview shape`).toBe(true);
@@ -284,7 +280,7 @@ test("fuzz: artifact preview/download round-trips base64 and fails closed on jun
 			}
 			expect((Object.prototype as Record<string, unknown>).polluted, `${where} polluted`).toBeUndefined();
 		}
-		// Nonzero probe exit and unparseable stdout fail closed (502), never throw.
+		// A probe that fails or prints no JSON gives a 502.
 		for (const probe of [
 			async () => ({ out: "not json", code: 0 }),
 			async () => ({ out: "", code: 0 }),
@@ -309,9 +305,9 @@ const JOB_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 function catalogOk(doc: unknown): boolean {
 	if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return false;
 	const cfg = doc as Record<string, unknown>;
-	// Mirror readNomad: an unknown top-level key (the generator's `extra`) refuses,
-	// and the fuzz file is written 0644 so an inline token refuses with it; the
-	// 0600-token acceptance is unit-tested in tests/nomad.test.ts.
+	// As in readNomad an unknown key (the generator's `extra`) is refused. The fuzz
+	// file is 0644, so an inline token is refused too; tests/nomad.test.ts has the
+	// accepted token at 0600.
 	if (Object.keys(cfg).some((k) => !["port", "managed", "token", "jobs", "tlsDir", "tokenFile"].includes(k))) return false;
 	if (cfg.token !== undefined) return false;
 	if (!Number.isInteger(cfg.port) || (cfg.port as number) < 1 || (cfg.port as number) > 65535) return false;
@@ -324,23 +320,23 @@ function catalogOk(doc: unknown): boolean {
 		if (j === null || typeof j !== "object") return false;
 		const job = j as Record<string, unknown>;
 		if (typeof job.ID !== "string" || !JOB_ID_RE.test(job.ID)) return false;
-		// readNomad reads null as absent and rejects empty strings (see src/nomad.ts):
-		// a truthy guard would model `Namespace: ""` as accepted.
+		// readNomad reads null as absent and refuses an empty string, so
+		// `Namespace: ""` must not be accepted here either.
 		if ((job.Namespace ?? "default") !== "default") return false;
 		if ((job.Region ?? "global") !== "global") return false;
 		if (job.Stop) return false;
 		if (seen.has(job.ID)) return false;
 		seen.add(job.ID);
 	}
-	// TLS branch: mirrors readNomad excluding credential-file reads (handled by
-	// the fs: any tlsDir/tokenFile bearer must be managed + absolute, else refuse).
+	// With TLS or a token file, the catalog must be managed and the paths absolute.
+	// The files themselves are not checked here.
 	const tlsDir = cfg.tlsDir;
 	const tokenFile = cfg.tokenFile;
 	if (tlsDir === undefined && tokenFile === undefined) return true;
 	if (!cfg.managed) return false;
 	if (typeof tlsDir !== "string" || !tlsDir.startsWith("/")) return false;
 	if (tokenFile !== undefined && (typeof tokenFile !== "string" || !tokenFile.startsWith("/"))) return false;
-	return true; // credential files not present in fuzz temp dir: readNomad throws on open
+	return true; // readNomad then throws, because the files do not exist
 }
 
 function fuzzCatalog(rand: () => number): string {
@@ -358,7 +354,7 @@ function fuzzCatalog(rand: () => number): string {
 			...(rand() < 0.2 ? { Stop: pick(rand, [true, false, null] as const) } : {}),
 		});
 	}
-	if (rand() < 0.2 && jobs.length > 0) jobs.push({ ...(jobs[0] as object) }); // duplicate ID
+	if (rand() < 0.2 && jobs.length > 0) jobs.push({ ...(jobs[0] as object) }); // an ID twice
 	const doc: Record<string, unknown> = { port, jobs };
 	if (rand() < 0.4) doc.token = pick(rand, ["tok", "", 42, null] as const);
 	if (rand() < 0.4) doc.managed = pick(rand, [true, false, "yes"] as const);
@@ -370,7 +366,7 @@ function fuzzCatalog(rand: () => number): string {
 	return rand() < 0.1 ? text.slice(0, Math.floor(rand() * text.length)) : text;
 }
 
-test("fuzz: Nomad catalog accepts only documented shapes and never trusts fuzz credentials", async () => {
+test("fuzz: the Nomad catalog is accepted only when every rule holds", async () => {
 	const rand = rng(SEED ^ 0xc47a);
 	const dir = mkdtempSync(join(tmpdir(), "sortie-nomad-fuzz-"));
 	const catalog = join(dir, "nomad.json");
@@ -386,8 +382,8 @@ test("fuzz: Nomad catalog accepts only documented shapes and never trusts fuzz c
 			} catch {
 				threw = true;
 			}
-			// Independent model (credential branches always throw on the missing
-			// fuzz tlsDir/tokenFile, so acceptance needs the model AND no tls keys).
+			// With tlsDir or tokenFile readNomad always throws here, because the files
+			// are missing. So an accepted catalog has neither.
 			let modelDoc: unknown = null;
 			try {
 				modelDoc = JSON.parse(text) as unknown;
@@ -410,9 +406,7 @@ test("fuzz: Nomad catalog accepts only documented shapes and never trusts fuzz c
 				expect(new Set(ids).size, `${where} jobs unique`).toBe(cfg.jobs.length);
 				for (const j of cfg.jobs) {
 					expect(JOB_ID_RE.test(j.ID), `${where} job id`).toBe(true);
-					// Mirror catalogOk's `??` guards (src/nomad.ts comment):
-					// a truthy guard here let Namespace:"" through unasserted, the
-					// exact empty-string slip readNomad rejects downstream.
+					// `??` and not `||`, or an empty Namespace would pass.
 					expect(j.Namespace ?? "default", `${where} namespace`).toBe("default");
 					expect(j.Region ?? "global", `${where} region`).toBe("global");
 					expect(j.Stop ?? false, `${where} stopped job`).toBe(false);
@@ -423,14 +417,12 @@ test("fuzz: Nomad catalog accepts only documented shapes and never trusts fuzz c
 				}
 				if (cfg.token !== undefined)
 					expect(typeof cfg.token, `${where} token string`).toBe("string");
-				// Pair assertion across the trust boundary: re-reading the same file
-				// yields the same catalog (no torn/partial trust), and a rewrite of a
-				// refused shape stays refused (checked next iterations via model).
+				// The same file read again gives the same catalog.
 				expect(readNomad(catalog), `${where} reread stable`).toEqual(cfg);
 			} else {
 				expect(threw, `${where} refused threw`).toBe(true);
-				// Refusal must be justified: either the model refuses, the text is not
-				// a parseable catalog, or it names credential files that cannot load.
+				// Every refusal must have a reason: a broken rule, text that is no JSON, or
+				// credential files that do not exist.
 				const justified =
 					!modelOk ||
 					hasTlsKeys ||
@@ -446,7 +438,7 @@ test("fuzz: Nomad catalog accepts only documented shapes and never trusts fuzz c
 			}
 			expect((Object.prototype as Record<string, unknown>).polluted, `${where} polluted`).toBeUndefined();
 		}
-		// Relative catalog path is refused before any read.
+		// A relative path is refused before any read.
 		expect(() => readNomad("relative/nomad.json"), `seed ${SEED} relative`).toThrow();
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

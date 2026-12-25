@@ -37,21 +37,21 @@ async function run(argv: string[], env: Record<string, string> = {}): Promise<Ru
 
 const bun = process.execPath;
 
-test("parseCliArgs: help/version, --backup-history and --verify-history are the only flags; anything else is a named usage error", () => {
+test("parseCliArgs knows help, version, --backup-history and --verify-history, and names what is wrong with anything else", () => {
   expect(parseCliArgs([])).toEqual({ kind: "run" });
   expect(parseCliArgs(["--help"])).toEqual({ kind: "help" });
   expect(parseCliArgs(["-h"])).toEqual({ kind: "help" });
   expect(parseCliArgs(["--version"])).toEqual({ kind: "version" });
   expect(parseCliArgs(["-V"])).toEqual({ kind: "version" });
-  // The usage line names the actual problem: the unknown flag itself, the
-  // known flag carrying trailing garbage, or the missing/invalid backup
-  // destination — never a known flag mislabelled as unknown.
+  // The usage line names the actual problem: the unknown flag, the known flag
+  // followed by something, or the missing or invalid destination. A known flag
+  // is never called unknown.
   expect(parseCliArgs(["serve"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: serve" });
   expect(parseCliArgs(["--port=9999"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --port=9999" });
   expect(parseCliArgs(["--", "--help"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --" });
   expect(parseCliArgs(["--"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --" });
   expect(parseCliArgs(["--backup-history", "/tmp/snapshot.db"])).toEqual({ kind: "backup-history", dest: "/tmp/snapshot.db" });
-  // Missing, relative, NUL-bearing, or followed-by-garbage destinations are usage errors, never a vague serve.
+  // A missing, relative or NUL-bearing destination, or one followed by something, is a usage error.
   expect(parseCliArgs(["--backup-history"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" });
   expect(parseCliArgs(["--backup-history", "relative.db"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" });
   expect(parseCliArgs(["--backup-history", "/tmp/a.db\u0000x"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" });
@@ -63,47 +63,48 @@ test("parseCliArgs: help/version, --backup-history and --verify-history are the 
   expect(parseCliArgs(["--verify-history", "/tmp/a.db", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --verify-history takes exactly one source path" });
   expect(parseCliArgs(["--verify-history=/tmp/snapshot.db"])).toEqual({ kind: "usage", message: "sortie-manager: --verify-history takes a separate source argument (not --verify-history=<source>)" });
   expect(parseCliArgs(["--verify-histori"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --verify-histori (did you mean --verify-history?)" });
-  // Trailing garbage after help/version is usage exit 2, never silent help/version exit 0.
+  // Anything after help or version is a usage error, not help with exit 0.
   expect(parseCliArgs(["--help", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --help takes no other arguments" });
   expect(parseCliArgs(["--version", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --version takes no other arguments" });
   expect(parseCliArgs(["-h", "--version"])).toEqual({ kind: "usage", message: "sortie-manager: -h takes no other arguments" });
-  // `=`-joined spellings name their flag: `--backup-history=<dest>` is a known
-  // flag in the wrong form, `--help=`/`--version=` hand a boolean flag a value.
+  // Joined by `=`: `--backup-history=<dest>` is a known flag in the wrong form,
+  // and `--help=` and `--version=` give a value to a flag that takes none.
   expect(parseCliArgs(["--backup-history=/tmp/snapshot.db"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history takes a separate destination argument (not --backup-history=<dest>)" });
   expect(parseCliArgs(["--help=foo"])).toEqual({ kind: "usage", message: "sortie-manager: --help takes no value" });
   expect(parseCliArgs(["--version=foo"])).toEqual({ kind: "usage", message: "sortie-manager: --version takes no value" });
-  // A near-miss flag names the intended one (case-folded edit distance,
-  // `-v` for `-V`), an empty argument names itself, and a distant typo
-  // gets no guess: exit stays 2, stdout stays empty, help rides stderr.
+  // A near miss names the intended flag (case-folded edit distance, `-v` for
+  // `-V`), an empty argument names itself, and a distant typo gets no guess.
+  // Exit code 2, an empty stdout and help on stderr hold for all.
   expect(parseCliArgs(["--hlep"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --hlep (did you mean --help?)" });
   expect(parseCliArgs(["--verson"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --verson (did you mean --version?)" });
   expect(parseCliArgs(["-v"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: -v (did you mean -V?)" });
   expect(parseCliArgs(["--HELP"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --HELP (did you mean --help?)" });
-  // The suggestion fold is the fleet fold (NFC + full folding), not bare toLowerCase: long s
-  // and dotless i fold to s/i, an NFD spelling folds like NFC, and dotted capital I never
-  // folds to plain i (it still costs the extra combining-dot edit, within the limit here).
+  // The suggestion folds like the fleet search (NFC and full case folding), not with
+  // toLowerCase alone: long s and dotless i fold to s and i, and an NFD spelling folds like
+  // NFC. Dotted capital I never folds to plain i; the extra edit for its dot is within the
+  // limit here.
   expect(parseCliArgs(["--VER\u017fION"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --VER\u017fION (did you mean --version?)" });
   expect(parseCliArgs(["--HE\u0131P"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --HE\u0131P (did you mean --help?)" });
   expect(parseCliArgs(["--he\u0301lp"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --he\u0301lp (did you mean --help?)" });
   expect(parseCliArgs(["--H\u0130P"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --H\u0130P (did you mean --help?)" });
   expect(parseCliArgs(["--backup-histori"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --backup-histori (did you mean --backup-history?)" });
-  // Distance counts code points: an astral character is one edit, not two UTF-16 units,
-  // so these spellings stay within the limit their ASCII twins meet.
+  // Distance counts code points: an astral character is one edit, not two, so these
+  // spellings meet the limit that their ASCII twins meet.
   expect(parseCliArgs(["--hep\ud83d\ude00"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --hep\ud83d\ude00 (did you mean --help?)" });
   expect(parseCliArgs(["--versoin\ud83d\ude00"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --versoin\ud83d\ude00 (did you mean --version?)" });
   expect(parseCliArgs([""])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: (empty)" });
   expect(parseCliArgs(["--bogus"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --bogus" });
 });
 
-test("readyFields logs every optional explicitly and never a secret value", () => {
+test("readyFields names every option, also those that are off, and never a secret value", () => {
   const schema = parseSchema({ version: "9.9.9", commands: [
     { name: "run", args: [{ name: "--backend", enum: ["ssh"] }] },
     { name: "doctor", args: [{ name: "--profile", enum: ["gauntlet", "shell"] }] },
   ] });
   const base = loadConfig({ XDG_CONFIG_HOME: "/xdg" });
   const off = readyFields(base, 7777, schema);
-  // Off optionals are present-but-null/false, never omitted: a log query or
-  // eyeball must tell "budget unset" from "field never added" apart.
+  // What is off is present as null or false, never left out: "budget unset"
+  // must differ from "field never added".
   expect(off).toMatchObject({
     port: 7777, sortie: "sortie", intervalS: 2,
     launchLimitMachines: null, launchLimitTtlSeconds: null,
@@ -126,10 +127,10 @@ test("readyFields logs every optional explicitly and never a secret value", () =
     history: "/tmp/metrics.sqlite", historyWatch: "20261211-122115",
     alertRoutes: "history,log", otlpIngest: true,
   });
-  // Nomad reaches the ready line as port/transport/auth state only: enough to prove
-  // what the operator configured (target port, TLS on/off, token auth on/off) from
-  // the startup log, and never the token itself or a credential path. The token
-  // catalog loads only at 0600 (see tests/nomad.test.ts), so the fixture does too.
+  // The ready line shows port, transport and whether a token is set, enough to
+  // check the Nomad configuration from the startup log, and never the token or a
+  // credential path. The token catalog loads only at 0600 (see
+  // tests/nomad.test.ts), so the fixture has that mode.
   const nomadDir = mkdtempSync(join(tmpdir(), "manager-ready-nomad-"));
   try {
     const nomadPath = join(nomadDir, "jobs.json");
@@ -140,7 +141,7 @@ test("readyFields logs every optional explicitly and never a secret value", () =
     expect(JSON.stringify(withNomad)).not.toContain(nomadToken);
     expect(JSON.stringify(withNomad)).not.toContain(nomadPath);
   } finally { rmSync(nomadDir, { recursive: true, force: true }); }
-  // No secret value rides the ready line: not the OTLP token, not a session token shape.
+  // Neither the OTLP token nor anything of a session token's form is in the line.
   expect(JSON.stringify({ off, on })).not.toContain(secretShape);
 });
 
@@ -165,7 +166,8 @@ test("`sortie manager` finds the login link on stdout, and its repeated interrup
     // The expression in sortie's internal/cli/manager.go; it opens the first line that matches.
     const link = /^open http:\/\/127\.0\.0\.1:[0-9]{1,5}\/login#([A-Za-z0-9_-]+)$/.exec(out.trimEnd());
     expect(link).not.toBeNull();
-    // Ctrl-C reaches the server from the terminal and from sortie. The second one used to end it mid-cleanup.
+    // Ctrl-C reaches the server from the terminal and from sortie; the second one must not end it in the
+    // middle of its cleanup.
     while (proc.exitCode === null && proc.signalCode === null) { proc.kill("SIGINT"); await Bun.sleep(0); }
     expect({ code: await proc.exited, signal: proc.signalCode }).toEqual({ code: 0, signal: null });
     expect(await err).toContain('"msg":"shutdown signal"');
@@ -217,10 +219,9 @@ test("a port this user may not listen on is a bind failure too", async () => {
 });
 
 test("a corrupt history database at startup is named as a history open failure, not a bind failure", async () => {
-  // `MetricHistory` opens after `Bun.serve` inside `startServer`, so its throw used
-  // to reach main's catch as `cannot bind` with the configured port — sending the
-  // operator to free a port that was never taken while the real cause (a corrupt
-  // or wrongly-permissioned DB file) sat unmentioned. The bind case keeps its label.
+  // `MetricHistory` opens after `Bun.serve` inside `startServer`. Its error once
+  // read as `cannot bind` with the configured port, and the operator looked for a
+  // process on a port nobody held while the corrupt file went unnamed.
   const dir = mkdtempSync(join(tmpdir(), "manager-history-startup-"));
   const db = join(dir, "metrics.db");
   try {
@@ -240,10 +241,10 @@ test("a corrupt history database at startup is named as a history open failure, 
 });
 
 test("a taken port with history configured is a bind failure, not a history failure", async () => {
-  // `startServer` binds before opening history, so a taken port reaches main's
-  // catch with history merely configured. Labelling it `cannot open history
-  // database` sent the operator to inspect a healthy DB while the port stayed
-  // taken; the bind case must win on the error's own EADDRINUSE shape.
+  // `startServer` binds before it opens the history, so main's catch sees a
+  // taken port with a history configured. The EADDRINUSE of the error itself
+  // decides: `cannot open history database` would send the operator to a
+  // healthy file.
   const dir = mkdtempSync(join(tmpdir(), "manager-bind-history-"));
   const blocker = createServer();
   try {
@@ -273,11 +274,11 @@ test("server --help exits 0 on stdout with empty stderr, reading no config", asy
   expect(r.out).toContain("--version");
   expect(r.out).toContain("SORTIE_MANAGER_PORT");
   expect(r.out).toContain("Exit codes");
-  // The history flags require absolute paths, so help must say so in prose,
-  // not only in the (exit 2) rejection the wrong spelling earns.
+  // The history flags take absolute paths only, and help must say so, not only
+  // the refusal.
   expect(r.out).toContain("absolute <dest>");
   expect(r.out).toContain("absolute <source>");
-  // A broken env must not change help: no config load, no sortie spawn.
+  // A broken env does not change help: it loads no config and spawns no sortie.
   const bad = await run([bun, serverTs, "--help"], { SORTIE_MANAGER_PORT: "notanint", SORTIE_MANAGER_PROT: "9999" });
   expect(bad.code).toBe(0);
   expect(bad.err).toBe("");
@@ -331,10 +332,9 @@ test("server --version prints the package.json version on stdout, exit 0", async
   }
 });
 
-test("server usage errors name the actual problem, exit 2 on stderr with help, nothing on stdout", async () => {
-  // A known flag with trailing garbage and a backup flag missing/invalid
-  // its destination each name themselves; neither is mislabelled
-  // "unknown argument: --help" / "unknown argument: --backup-history".
+test("a server usage error names the actual problem, with help on stderr, nothing on stdout and exit 2", async () => {
+  // A known flag followed by something, and a backup flag whose destination is
+  // missing or invalid, are not reported as an "unknown argument".
   for (const [args, line] of [
     [[serverTs, "--help", "extra"], "sortie-manager: --help takes no other arguments"],
     [[serverTs, "--backup-history"], "sortie-manager: --backup-history requires an absolute destination path"],
@@ -355,18 +355,17 @@ test("server unknown argument exits 2, help on stderr, nothing on stdout", async
   expect(r.out).toBe("");
   expect(r.err).toContain("unknown argument: bogus-arg");
   expect(r.err).toContain("Usage: bun src/server.ts");
-  // Usage wins over a broken env too: no config error masks the argument error.
+  // A usage error comes before the config is read, so a broken env does not hide it.
   const bad = await run([bun, serverTs, "--port=9999"], { SORTIE_MANAGER_PORT: "notanint" });
   expect(bad.code).toBe(2);
   expect(bad.out).toBe("");
   expect(bad.err).toContain("unknown argument: --port=9999");
 });
 
-test("expandSeparator restores only a stripped leading separator the kernel cmdline proves", () => {
-  // Bun strips one leading separator before the script sees argv, so the
-  // visible tail alone cannot tell a bare flag from the separated spelling.
-  // The recovery trusts the kernel words only when the visible argv is
-  // their exact tail; anything else falls back unchanged.
+test("expandSeparator restores a stripped leading separator only when the kernel's command line proves it", () => {
+  // Bun strips one leading `--` before the script sees argv, so argv alone
+  // cannot tell a bare flag from a separated one. The kernel's words decide
+  // only when argv is their exact tail; otherwise argv stays as it is.
   expect(expandSeparator(null, ["--help"])).toEqual(["--help"]);
   expect(expandSeparator(["bun", "server.ts"], [])).toEqual([]);
   expect(expandSeparator(["bun", "server.ts", "--"], [])).toEqual(["--"]);
@@ -374,16 +373,16 @@ test("expandSeparator restores only a stripped leading separator the kernel cmdl
   expect(expandSeparator(["bun", "server.ts", "--", "x"], ["x"])).toEqual(["--", "x"]);
   expect(expandSeparator(["bun", "server.ts", "--help"], ["--help"])).toEqual(["--help"]);
   expect(expandSeparator(["bun", "run", "server.ts", "--", "--help"], ["--help"])).toEqual(["--", "--help"]);
-  // A tail that does not match (a wrapper consumed words) never guesses.
+  // A tail that does not match (a wrapper took some words) proves nothing.
   expect(expandSeparator(["bun", "server.ts", "--", "other"], ["--help"])).toEqual(["--help"]);
   expect(expandSeparator(["bun", "server.ts"], ["--help"])).toEqual(["--help"]);
-  // A separator the script itself received (not stripped) is kept once.
+  // A separator that the script itself received is kept once.
   expect(expandSeparator(["bun", "server.ts", "x", "--", "y"], ["x", "--", "y"])).toEqual(["x", "--", "y"]);
 });
 
 test("server separator forms exit 2 instead of serving, and never reach help or the backup mode", async () => {
-  // End to end through Bun: the runtime strips the separator, so only the
-  // kernel-cmdline recovery keeps the declared unknown-argument contract.
+  // The runtime strips the separator, so only the recovery from the kernel's
+  // command line keeps the unknown-argument error.
   for (const argv of [["--"], ["--", "--help"], ["--", "--version"], ["--", "--backup-history", "/tmp/x.db"]]) {
     const r = await run([bun, serverTs, ...argv]);
     expect(r.code, argv.join(" ")).toBe(2);
@@ -419,7 +418,7 @@ test("server invalid config still exits 2 with the JSON log on stderr (no stdout
   expect(line.msg).toBe("invalid configuration");
 });
 
-test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 with one structured stderr object", async () => {
+test("demo-sortie and fake-sortie print help and version with exit 0, and a usage error as one JSON object on stderr with exit 2", async () => {
   const demo = join(root, "scripts", "demo-sortie");
   const fake = join(root, "tests", "fixtures", "fake-sortie");
   for (const script of [demo, fake]) {
@@ -446,9 +445,9 @@ test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 
       expect(typeof obj.error?.message).toBe("string");
     }
   }
-  // Missing subcommand arguments are usage (exit 2, named in the one
-  // structured stderr object), never a remote miss on an empty/false id:
-  // scripts must tell "typed it wrong" from "no such session" (exit 1).
+  // A missing argument of a subcommand is a usage error (exit 2), not a lookup
+  // of an empty id: scripts must tell "typed it wrong" from "no such session"
+  // (exit 1).
   for (const args of [["status"], ["pull"], ["history"], ["history", "20261101-090000", "extra"], ["rm"], ["rm", "--force"], ["ssh"], ["attach"], ["logs"], ["logs", "20261101-090000", "extra"]]) {
     const r = await run([demo, ...args]);
     expect(r.code).toBe(2);
@@ -460,14 +459,14 @@ test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 
   const bogus = await run([demo, "bogus"]);
   expect(bogus.code).toBe(2);
   expect((JSON.parse(bogus.err.trim().split("\n").pop() ?? "{}") as { error?: { message?: string } }).error?.message).toContain("unexpected command: bogus");
-  // Fake history/status usage is the same structured object, never a silent exit 2.
+  // The fake's history and status report usage with the same object.
   for (const args of [["history", "wrong"], ["status"]]) {
     const r = await run([fake, ...args]);
     expect(r.code).toBe(2);
     expect(r.out).toBe("");
     expect((JSON.parse(r.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("usage");
   }
-  // Demo env/session failures keep the one structured stderr object (not_found exit 1, usage exit 2).
+  // So do errors in the demo's env (usage, exit 2) and unknown sessions (not_found, exit 1).
   const badEnv = await run([demo, "-o", "json", "schema"], { DEMO_FLEET_SIZE: "9999" });
   expect(badEnv.code).toBe(2);
   expect(badEnv.out).toBe("");
@@ -478,7 +477,7 @@ test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 
   expect((JSON.parse(badId.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("not_found");
 });
 
-test("sbom and browser harness: help/version exit 0 on stdout before reading files; unknown args exit 2 on stderr", async () => {
+test("sbom and the browser harness print help and version before they read a file, and refuse unknown arguments with exit 2", async () => {
   const sbom = join(root, "scripts", "sbom.ts");
   for (const flag of ["--help", "-h"]) {
     const r = await run([bun, sbom, flag]);
@@ -499,9 +498,9 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
     expect(r.out).toBe("");
     expect(r.err).toContain("Usage:");
   }
-  // The harness parses argv before importing playwright, so help works with no driver installed.
-  // python3 is a gate prerequisite (`check-tools`), not optional: name it here so a
-  // bare `bun test` without the make gate fails naming the tool, not a raw spawn throw.
+  // The harness parses argv before it imports playwright, so help works without a driver.
+  // python3 is a prerequisite of the gate (`check-tools`): a bare `bun test` without it must
+  // fail with its name.
   if (!Bun.which("python3")) throw new Error("test prerequisite missing from PATH: python3 (install python3; see README)");
   const harness = join(root, "tests", "browser", "run.py");
   const py = await run(["python3", harness, "--help"]);
@@ -516,10 +515,9 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(knownPy.code).toBe(2);
   expect(knownPy.err).toContain("browser-e2e: --version takes no other arguments");
   expect(knownPy.err).not.toContain("unknown argument: --version");
-  // A bare no-args run on a Python without playwright (clean clone, no uv
-  // resolve) names `make test-browser` on stderr exit 1, not a traceback.
-  // Only probe it when bare python3 lacks the driver: with playwright present
-  // a bare run proceeds to the real walkthrough, which this suite must not start.
+  // Without playwright a run without arguments names `make test-browser` on
+  // stderr with exit 1. It is tried only when the bare python3 lacks the driver:
+  // with playwright installed it would start the real walkthrough.
   const driverProbe = await run(["python3", "-c", "import playwright"]);
   if (driverProbe.code !== 0) {
     const barePy = await run(["python3", harness]);
@@ -529,16 +527,15 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
     expect(barePy.err).not.toContain("Traceback");
     expect(barePy.out).toBe("");
   }
-  // SBOM usage names the actual problem, and an unwritable output is a
-  // clean one-line exit 1, never a stack trace naming host paths/source.
+  // An unwritable output is one line and exit 1, not a stack trace with host
+  // paths.
   const knownFlag = await run([bun, sbom, "--help", "extra"]);
   expect(knownFlag.err).toContain("sbom: --help takes no other arguments");
   expect(knownFlag.err).not.toContain("unknown argument: --help");
   const secondPos = await run([bun, sbom, "a.json", "b.json"]);
   expect(secondPos.err).toContain("sbom: unexpected argument: b.json");
-  // An unknown flag with trailing garbage names the flag, not the second
-  // argument (previously `--bogus extra` blamed `extra`); `=`-joined
-  // help/version name the flag handed a value, like the server parser.
+  // An unknown flag is named before a second argument (`--bogus extra` blames
+  // `--bogus`), and `--help=x` names the flag that takes no value.
   const unknownFirst = await run([bun, sbom, "--bogus", "extra"]);
   expect(unknownFirst.code).toBe(2);
   expect(unknownFirst.err).toContain("sbom: unknown argument: --bogus");
@@ -547,15 +544,15 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(eqHelp.code).toBe(2);
   expect(eqHelp.err).toContain("sbom: --help takes no value");
   expect(eqHelp.err).not.toContain("unknown argument: --help");
-  // An empty output is usage (exit 2, named), not a runtime write failure
-  // against an empty path (exit 1), like the server's empty destination.
+  // An empty output is a usage error (exit 2), not a failed write to an empty
+  // path (exit 1).
   const emptyOut = await run([bun, sbom, ""]);
   expect(emptyOut.code).toBe(2);
   expect(emptyOut.out).toBe("");
   expect(emptyOut.err).toContain("sbom: output path must not be empty");
   expect(emptyOut.err).not.toContain("cannot write");
-  // Harness `--help=`/`--version=` name the flag handed a value, like the
-  // server and sbom parsers, not "unknown argument".
+  // In the harness, too, `--help=` and `--version=` are not an "unknown
+  // argument".
   for (const [flag, name] of [["--help=foo", "--help"], ["--version=", "--version"]] as const) {
     const eq = await run(["python3", harness, flag]);
     expect(eq.code).toBe(2);
@@ -565,9 +562,9 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   const unknownEq = await run(["python3", harness, "--bogus=1"]);
   expect(unknownEq.code).toBe(2);
   expect(unknownEq.err).toContain("browser-e2e: unknown argument: --bogus=1");
-  // Near-miss flags suggest the intended one on sbom and the harness too
-  // (same parser behaviour as the server), and an empty harness argument
-  // names itself instead of printing a blank after the colon.
+  // sbom and the harness suggest the near flag as the server does, and the
+  // harness names an empty argument instead of printing a blank after the
+  // colon.
   for (const [argv, line] of [
     [[bun, sbom, "--hlep"], "sbom: unknown argument: --hlep (did you mean --help?)"],
     [[bun, sbom, "-v"], "sbom: unknown argument: -v (did you mean -V?)"],
@@ -587,12 +584,9 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(unwritable.err).not.toContain("Bun v");
 });
 
-test("demo/fake stand-ins: unknown commands suggest the intended spelling; fake ssh missing args and demo rm trailing garbage are usage exit 2", async () => {
-  // The server, sbom and browser-harness parsers already name a near-miss
-  // (`--hlep` -> `--help`, `-v` -> `-V`); the sortie stand-ins fell through
-  // to a bare "unexpected command" with no hint. Their structured error
-  // now carries the same parenthetical (still one JSON object, last
-  // stderr line), and a distant typo still gets no guess.
+test("the sortie stand-ins suggest the intended command, and treat ssh without arguments and rm with too many as usage errors", async () => {
+  // The hint is part of the same JSON object, the last line on stderr, and a
+  // distant typo gets no guess.
   const demo = join(root, "scripts", "demo-sortie");
   const fake = join(root, "tests", "fixtures", "fake-sortie");
   for (const [script, name, cases] of [
@@ -613,15 +607,14 @@ test("demo/fake stand-ins: unknown commands suggest the intended spelling; fake 
     expect(farObj.error?.message).toContain("unexpected command: bogus (try --help)");
     expect(farObj.error?.message).not.toContain("did you mean");
   }
-  // The echoed typo is JSON-escaped: a quote or backslash in it cannot
-  // break the one structured stderr object scripts parse.
+  // The typo is escaped for JSON: a quote or backslash in it must not break the
+  // object.
   const quoted = await run([demo, "-o", "json", 'bog"us']);
   expect(quoted.code).toBe(2);
   expect((JSON.parse(quoted.err.trim().split("\n").pop() ?? "{}") as { error?: { message?: string } }).error?.message).toContain('bog"us');
-  // Fake `ssh` with no id/script used to fall through to its ssh-style
-  // connect failure (exit 255): typed-wrong now reads usage exit 2 with
-  // the structured object, while a well-formed call to an unknown id
-  // keeps the connect failure (255, plain stderr).
+  // The fake's ssh without an id or script is a usage error (exit 2). A
+  // well-formed call to an unknown id is a failed connection (255, plain
+  // stderr).
   for (const args of [["ssh"], ["ssh", "onlyid"]]) {
     const r = await run([fake, "-o", "json", ...args]);
     expect(r.code, `fake ${args.join(" ")}`).toBe(2);
@@ -630,9 +623,9 @@ test("demo/fake stand-ins: unknown commands suggest the intended spelling; fake 
   }
   const connect = await run([fake, "-o", "json", "ssh", "nosuchid", "true"]);
   expect(connect.code).toBe(255);
-  // Demo `rm` takes `[--force] [--] <id>` exactly (the server's release
-  // spelling): trailing garbage is usage exit 2 naming rm, never a remote
-  // miss on the last word, and an unknown flag is not silently swallowed.
+  // The demo's rm takes exactly `[--force] [--] <id>`, as the server calls it:
+  // more arguments are not looked up as a session, and an unknown flag is not
+  // swallowed.
   for (const args of [["rm"], ["rm", "--force"], ["rm", "20261101-090000", "extra"], ["rm", "--bogus", "20261101-090000"], ["rm", "--", "--force"]]) {
     const r = await run([demo, "-o", "json", ...args]);
     expect(r.code, `demo ${args.join(" ")}`).toBe(2);
@@ -652,8 +645,9 @@ test("demo/fake stand-ins: unknown commands suggest the intended spelling; fake 
 });
 
 test("demo-sortie answers with the fields and values real sortie prints", async () => {
-  // Shapes from sortie's internal/cli (output.go, inspect.go, history.go, doctor.go).
-  // The cockpit shows `run`, the pulled ref names and the error kind as received.
+  // The fields come from sortie's internal/cli (output.go, inspect.go, history.go,
+  // doctor.go). The cockpit shows `run`, the names of pulled refs and the kind of an
+  // error as it receives them.
   const demo = join(root, "scripts", "demo-sortie");
   // Eight machines is the smallest mixed fleet holding every state read below.
   const env = { DEMO_NOW: "1796996400", DEMO_FLEET_SIZE: "8" };
@@ -684,8 +678,8 @@ test("demo-sortie answers with the fields and values real sortie prints", async 
 });
 
 test("demo-sortie answers the session count, every terminal and the artifacts it lists", async () => {
-  // A visitor of `make demo` got the raw usage JSON in Attach, Logs, Shell, Session shell, Kernel log and
-  // a commit's diff, 502 for each listed artifact, and 503 for a launch with SORTIE_MANAGER_MAX_MACHINES.
+  // Attach, Logs, Shell, Session shell, Kernel log and the diff of a commit once showed raw usage JSON in
+  // `make demo`, each listed artifact answered 502, and a launch with SORTIE_MANAGER_MAX_MACHINES 503.
   const demo = join(root, "scripts", "demo-sortie");
   const env = { DEMO_NOW: "1796996400", DEMO_FLEET_SIZE: "10" }; // the smallest fleet with a shell-profile machine
   const [id, shell] = ["20261101-090000", "20261101-094509"];
@@ -742,12 +736,9 @@ test("demo-sortie's processes keep their start time, so the page lists all five"
   }
 });
 
-test("demo-sortie and fake-sortie: no-argument commands reject trailing garbage; -o names its format; doctor takes only its flags", async () => {
-  // `schema|ls|prune extra` and `ls --help` silently succeeded exit 0, and a
-  // bare/`-o text`/`-ojson` fell through to "unexpected command: -o", so a
-  // script could not tell typed-wrong (usage exit 2) from a real answer.
-  // Doctor accepts only the server's `--backend=<v>`/`--profile=<v>` (its
-  // schema enums), never a swallowed positional; fake `status a b` likewise.
+test("the sortie stand-ins refuse arguments after a command that takes none, any -o but json, and unknown doctor flags", async () => {
+  // An ignored argument with exit 0, or "unexpected command: -o", would not let
+  // a script tell a typing error from an answer.
   const demo = join(root, "scripts", "demo-sortie");
   const fake = join(root, "tests", "fixtures", "fake-sortie");
   for (const [script, name] of [[demo, "demo-sortie"], [fake, "fake-sortie"]] as const) {
@@ -759,20 +750,20 @@ test("demo-sortie and fake-sortie: no-argument commands reject trailing garbage;
       expect(obj.error?.kind).toBe("usage");
       expect(obj.error?.message).toContain(name);
     }
-    // Doctor's declared flags still run their command (fake doctor: exit 1
-    // failed-check report on stdout, the documented doctor outcome).
+    // The flags doctor declares still run it (the fake exits 1 with a failed
+    // check in its report on stdout, as doctor does).
     const ok = await run([script, "-o", "json", "doctor", "--backend=grok", "--profile=gauntlet"]);
     expect(ok.code, `${name} doctor flags`).toBe(script === demo ? 0 : 1);
     expect(ok.out).toContain(`"ok":${script === demo ? "true" : "false"}`);
-    // The `-o json` form still runs every no-argument command.
+    // With `-o json` every command without arguments still runs.
     for (const cmd of ["schema", "ls", "prune"]) {
       const r = await run([script, "-o", "json", cmd]);
       expect(r.code, `${name} -o json ${cmd}`).toBe(0);
       expect(r.err).toBe("");
     }
   }
-  // Fake `nomad` answers only the server's exact `nomad start`; a bare verb,
-  // an unknown verb, or a trailing argument is usage, never `{}` exit 0.
+  // The fake's `nomad` answers only the server's `nomad start`; a bare, unknown
+  // or longer call is a usage error, not `{}` with exit 0.
   for (const args of [["nomad"], ["nomad", "bogus"], ["nomad", "start", "extra"]]) {
     const r = await run([fake, "-o", "json", ...args]);
     expect(r.code, `fake ${args.join(" ")}`).toBe(2);
@@ -787,14 +778,11 @@ test("demo-sortie and fake-sortie: no-argument commands reject trailing garbage;
   expect((JSON.parse(statusExtra.err.trim().split("\n").pop() ?? "{}") as { error?: { message?: string } }).error?.message).toContain("status requires exactly one session id");
 });
 
-test("server, sbom, demo/fake stand-ins and the browser harness survive a closed pipe: declared exit codes, no write-error trace", async () => {
-  // `--help | head -c0` (reader already gone): Bun reported EPIPE from
-  // process.stdout.write asynchronously as an uncaught stack trace with
-  // exit 1, so a successful help/version read as a runtime failure. The
-  // CLI writes now go through synchronous writeSync swallowing EPIPE only.
-  // Spawn through a python3 helper that closes the pipe read end and execs
-  // the target with the write end as stdout (python3 is already a named
-  // prerequisite above); stderr stays a pipe this test reads.
+test("every CLI keeps its exit code when the reader closes the pipe, without a write-error trace", async () => {
+  // Bun reports EPIPE from process.stdout.write asynchronously, as an uncaught
+  // stack trace with exit 1, so `--help | head -c0` read as a failure. A
+  // python3 helper closes the read end and execs the target with the write end
+  // as stdout; stderr stays a pipe that this test reads.
   if (!Bun.which("python3")) throw new Error("test prerequisite missing from PATH: python3 (install python3; see README)");
   const helper = "import os,sys\nr,w=os.pipe();os.close(r)\nos.dup2(w,1);os.close(w)\nos.execvp(sys.argv[1],sys.argv[1:])\n";
   const closedStdout = async (argv: string[]): Promise<Run> => {
@@ -810,9 +798,8 @@ test("server, sbom, demo/fake stand-ins and the browser harness survive a closed
     [[bun, serverTs, "--version"], 0],
     [[bun, join(root, "scripts", "sbom.ts"), "--help"], 0],
     [[bun, join(root, "scripts", "sbom.ts"), "--version"], 0],
-    // The bash stand-ins and the python harness shared the same defect class
-    // (bash printf write-error exit 1; python BrokenPipeError exit 120): a
-    // successful help/version the reader stopped reading read as failure.
+    // bash exits 1 with a write error here, and python exits 120 with a
+    // BrokenPipeError, unless they handle it.
     [[join(root, "scripts", "demo-sortie"), "--help"], 0],
     [[join(root, "scripts", "demo-sortie"), "--version"], 0],
     [[join(root, "tests", "fixtures", "fake-sortie"), "--help"], 0],
@@ -827,9 +814,8 @@ test("server, sbom, demo/fake stand-ins and the browser harness survive a closed
     expect(r.err).not.toContain("write error");
     expect(r.err).not.toContain("Bun v");
   }
-  // The mirror defect on stderr: a usage error whose reader is already
-  // gone must still exit 2 (the bash stand-ins died by SIGPIPE, -13, which
-  // scripts read as neither the declared usage code nor a runtime one).
+  // A usage error whose stderr reader is gone must still exit 2, not die by
+  // SIGPIPE (-13).
   const helperErr = "import os,sys\nr,w=os.pipe();os.close(r)\nos.dup2(w,2);os.close(w)\nos.execvp(sys.argv[1],sys.argv[1:])\n";
   const closedStderr = async (argv: string[]): Promise<Run> => {
     const proc = Bun.spawn(["python3", "-c", helperErr, ...argv], {
@@ -852,8 +838,8 @@ test("server, sbom, demo/fake stand-ins and the browser harness survive a closed
     expect(r.code, argv.join(" ")).toBe(code);
     expect(r.out).toBe("");
   }
-  // The sbom success line is the same write: a closed pipe still exits 0
-  // and still writes the inventory file.
+  // The line that reports success is such a write too: exit 0, and the file is
+  // written.
   const dir = mkdtempSync(join(tmpdir(), "manager-sbom-epipe-"));
   try {
     const out = join(dir, "out.json");
@@ -864,13 +850,11 @@ test("server, sbom, demo/fake stand-ins and the browser harness survive a closed
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("tests/browser/sortie resolves the demo fleet however it is invoked, never from cwd", async () => {
-  // The browser fixture execs scripts/demo-sortie for every call it does not answer itself.
-  // Its old `${0%/*}` resolution handed back the bare name under PATH lookup (no slash in $0)
-  // and a cwd-relative path otherwise, so the fall-through died with "No such file or
-  // directory" whenever the fixture was not spawned by absolute path from the repo root —
-  // the one spelling tests/browser/server.ts happens to use. Spawn it each other way bun
-  // test can: bare name on PATH from a foreign cwd, and by relative path from this root.
+test("tests/browser/sortie finds the demo fleet however it is called, never relative to the cwd", async () => {
+  // The fixture execs scripts/demo-sortie for every call it does not answer itself. With
+  // `${0%/*}` alone it found the fleet only when called by absolute path, as
+  // tests/browser/server.ts does. Here it is called by bare name from PATH in another
+  // directory, and by a relative path.
   const fixture = join(root, "tests", "browser", "sortie");
   expect(existsSync(fixture)).toBe(true);
   const dir = mkdtempSync(join(tmpdir(), "manager-browser-sortie-"));
@@ -880,14 +864,14 @@ test("tests/browser/sortie resolves the demo fleet however it is invoked, never 
     expect((JSON.parse(byPath.out) as { version?: string }).version).toBe("0.36.0");
     const bare = await run(["sortie", "-o", "json", "ls"], { PATH: `${join(root, "tests", "browser")}:${process.env.PATH ?? ""}` });
     expect(bare.code).toBe(0);
-    // Exact demo fleet: a bare >0 passed while the fixture exec'd a shrinking
-    // or substituted fleet; these six ids are the contract the browser tests read.
+    // These six ids are what the browser tests read; a count above zero would pass
+    // with another fleet.
     expect((JSON.parse(bare.out) as { items?: { id?: unknown }[] }).items?.map((i) => i.id)).toEqual(["20261101-090000", "20261101-091500", "20261101-093000", "20261101-094500", "20261101-100000", "20261101-101500"]);
     const relative = await run(["./tests/browser/sortie", "-o", "json", "history", "20261101-090000"]);
     expect(relative.code).toBe(0);
     expect((JSON.parse(relative.out) as { items?: unknown[] }).items?.length).toBe(1);
-    // A symlink to the fixture from a foreign directory must reach the fleet through the
-    // link target, not exec a demo-sortie beside the link (the pre-fix `${0%/*}` did).
+    // Called through a symlink from another directory it must follow the link, not look
+    // for a demo-sortie beside the link.
     const link = join(dir, "sortie-link");
     symlinkSync(fixture, link);
     const viaLink = await run([link, "-o", "json", "ls"]);
@@ -919,7 +903,7 @@ test("server --backup-history writes a restorable snapshot without serving or sp
     if (!cfg) throw new Error("history config missing");
     const store = new MetricHistory(cfg, () => {});
     store.close();
-    // Offline snapshot: a broken SORTIE (absent from PATH here) must not matter — no sortie spawn, no listener.
+    // SORTIE is broken here (not on PATH): an offline snapshot spawns no sortie and opens no listener.
     const env = { ...process.env, SORTIE_MANAGER_HISTORY: dbPath, SORTIE_MANAGER_SORTIE: join(dir, "no-such-sortie") };
     const r = await run([bun, serverTs, "--backup-history", dest], env);
     expect(r.code).toBe(0);
@@ -930,19 +914,19 @@ test("server --backup-history writes a restorable snapshot without serving or sp
     try {
       expect(restored.read({ ids: [], range: 3600000, field: "cpu", workload: null, alerts: false }, Date.now())).toMatchObject({ sessions: [] });
     } finally { restored.close(); }
-    // Refuse-overwrite is the silent-failure guard a cron job alerts on: exit 1, named on stderr.
+    // The refusal to overwrite is what a cron job alerts on: exit 1, named on stderr.
     const again = await run([bun, serverTs, "--backup-history", dest], env);
     expect(again.code).toBe(1);
     expect(again.out).toBe("");
     expect(again.err).toContain("history backup failed");
-    // Unconfigured history is a config error (exit 2), never a silent empty snapshot.
+    // Without a configured history it is a config error (exit 2), not an empty snapshot.
     const unset = await run([bun, serverTs, "--backup-history", join(dir, "other.db")], { ...process.env, SORTIE_MANAGER_HISTORY: "" });
     expect(unset.code).toBe(2);
     expect(unset.err).toContain("SORTIE_MANAGER_HISTORY is not set");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("server --verify-history proves a snapshot restorable read-only, and refuses unrestorable ones without touching them", async () => {
+test("server --verify-history checks without writing that a snapshot can be restored, and refuses one that cannot", async () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-verify-cli-"));
   try {
     const dbPath = join(dir, "metrics.db");
@@ -953,23 +937,21 @@ test("server --verify-history proves a snapshot restorable read-only, and refuse
     store.backup(dest);
     store.close();
     const before = readFileSync(dest);
-    // A broken env must not matter: verify runs before loadConfig and
-    // spawns no sortie, so even a bogus SORTIE_MANAGER_HISTORY cannot
-    // turn a passing proof into a config exit.
+    // It runs before loadConfig and spawns no sortie, so even a bogus
+    // SORTIE_MANAGER_HISTORY cannot turn a good result into a config error.
     const ok = await run([bun, serverTs, "--verify-history", dest], {
       ...process.env, SORTIE_MANAGER_HISTORY: join(dir, "nope.db"), SORTIE_MANAGER_SORTIE: join(dir, "no-such-sortie"),
     });
     expect(ok.code).toBe(0);
     expect(ok.out).toBe("");
     expect(ok.err).toContain("history verify ok");
-    // Read-only proof: main-file bytes untouched. SQLite may still mint
-    // empty WAL sidecars on a readonly open of a WAL-mode file (SQLite
-    // needs -shm to read a hot WAL); a zero-byte pair carrying no frames
-    // is not a write, and the restore open would checkpoint them anyway.
+    // The bytes of the main file are untouched. SQLite may still create empty
+    // WAL sidecars when it opens a WAL-mode file read-only (it needs -shm to
+    // read a hot WAL); a zero-byte pair without frames is no write.
     expect(readFileSync(dest).equals(before)).toBe(true);
     if (existsSync(`${dest}-wal`)) expect(statSync(`${dest}-wal`).size).toBe(0);
-    // Missing source: exit 1 naming it, creating nothing (unlike a real
-    // open, which would initialize a fresh empty database there).
+    // A missing source is exit 1 with its name and creates nothing; a normal
+    // open would create an empty database there.
     const missing = join(dir, "nope.db");
     const miss = await run([bun, serverTs, "--verify-history", missing]);
     expect(miss.code).toBe(1);
@@ -977,7 +959,7 @@ test("server --verify-history proves a snapshot restorable read-only, and refuse
     expect(miss.err).toContain("history verify failed");
     expect(miss.err).toContain(missing);
     expect(existsSync(missing)).toBe(false);
-    // Loose mode fails the privacy gate at verify time, not at restore.
+    // A loose mode fails here, not first at the restore.
     const loose = join(dir, "loose.db");
     const looseStore = new MetricHistory(cfg, () => {});
     looseStore.backup(loose);
@@ -987,8 +969,8 @@ test("server --verify-history proves a snapshot restorable read-only, and refuse
     expect(looseRun.code).toBe(1);
     expect(looseRun.err).toContain("private, user-owned");
     chmodSync(loose, 0o600);
-    // A foreign-key orphan passes quick_check but is unrestorable: the
-    // proof must refuse it (exit 1) and leave the bytes alone.
+    // An orphaned foreign key passes quick_check, but the file cannot be
+    // restored: exit 1, and the bytes stay.
     const { Database } = await import("bun:sqlite");
     const raw = new Database(loose);
     raw.exec("PRAGMA foreign_keys = OFF");
@@ -999,8 +981,8 @@ test("server --verify-history proves a snapshot restorable read-only, and refuse
     expect(orphan.code).toBe(1);
     expect(orphan.err).toContain("foreign key");
     expect(readFileSync(loose).equals(orphanBytes)).toBe(true);
-    // And the open path refuses the same file (a snapshot this build
-    // would not open must never verify).
+    // The normal open refuses the same file, so verify never passes what this
+    // build would not open.
     expect(() => new MetricHistory({ ...cfg, file: loose }, () => {})).toThrow("foreign key");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -1037,10 +1019,9 @@ test("server --backup-history refuses an empty (zero-byte) source instead of sna
 });
 
 test("sbom reads its inputs as fatal BOM-tolerant UTF-8, not lossy utf8 with the BOM kept", () => {
-  // `readFileSync(..., "utf8")` kept a BOM as U+FEFF, so JSON.parse died on an
-  // editor-saved package.json, and silently replaced invalid bytes in bun.lock.
-  // Every sibling JSON boundary (nomad catalog, server version reads) already
-  // names the fatal BOM-tolerant decoder; the SBOM generator now shares it.
+  // `readFileSync(..., "utf8")` keeps a BOM as U+FEFF, on which JSON.parse
+  // fails for a package.json saved by some editors, and it replaces invalid
+  // bytes in bun.lock without a word.
   const src = readFileSync(join(root, "scripts", "sbom.ts"), "utf8");
   expect(src).toContain('new TextDecoder("utf-8", { fatal: true })');
   expect(src).not.toContain(
@@ -1048,32 +1029,32 @@ test("sbom reads its inputs as fatal BOM-tolerant UTF-8, not lossy utf8 with the
   );
 });
 
-test("demo-sortie iso() fails loudly instead of emitting empty timestamps when no date conversion works", async () => {
-  // A musl/BusyBox host without GNU date -d, BSD date -r or perl previously
-  // produced empty timestamps, silently corrupting the whole fleet payload.
-  // Stub `date` to fail both legs and keep perl off PATH; the demo must exit 1
-  // naming the missing conversion, never emit an empty created_at.
+test("demo-sortie exits with a message when no date conversion works, instead of printing empty timestamps", async () => {
+  // A musl or BusyBox host can lack GNU date -d, BSD date -r and perl. `date`
+  // is replaced by one that fails both ways and perl is kept off PATH: the demo
+  // must exit 1 and name the missing conversion.
   const demo = join(root, "scripts", "demo-sortie");
   const dir = mkdtempSync(join(tmpdir(), "demo-iso-"));
   try {
     const stub = join(dir, "date");
     writeFileSync(stub, "#!/bin/sh\necho 'date: unsupported' >&2\nexit 1\n", { mode: 0o755 });
-    // A failing `perl` stub shadows any real perl the same way (the `env bash`
-    // shebang still needs the real PATH for bash itself).
+    // A failing `perl` hides a real one; the shebang's `env bash` still needs
+    // the real PATH.
     writeFileSync(join(dir, "perl"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const r = await run([demo, "-o", "json", "ls"], { PATH: `${dir}:${process.env.PATH ?? ""}`, DEMO_NOW: "1796996400" });
     expect(r.code).toBe(1);
     expect(r.out).not.toContain('"created_at":""');
-    // Whichever leg dies first (live clock seed, or the iso conversion probe
-    // when DEMO_NOW skips the clock), it must name the missing tool.
+    // Whichever fails first (the clock for the seed, or the conversion when
+    // DEMO_NOW is set), the missing tool is named.
     expect(r.err).toMatch(/no usable (date conversion|clock)/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a closed stderr pipe loses log lines, not the server process", async () => {
   // `bun start 2>&1 | head`, or a log collector that dies: Bun reports EPIPE from
-  // process.stderr.write asynchronously, past logLine's catch, so the capture below read
-  // its own log line as an uncaught exception and exited 1 with every stream still running.
+  // process.stderr.write asynchronously, past logLine's catch. The global capture then took
+  // its own log line for an uncaught exception and exited 1 with every stream still
+  // running.
   const code = `
     import { installGlobalErrorCapture } from "./src/cli.ts";
     import { logLine } from "./src/log.ts";
@@ -1086,15 +1067,13 @@ test("a closed stderr pipe loses log lines, not the server process", async () =>
   expect(r).toEqual({ code: 0, out: "still serving\n", err: "" });
 });
 
-test("installGlobalErrorCapture logs one redacted line per escape and exits 1, on the injected clock", () => {
-  // `logUnhandled` is pinned directly in log.test.ts, but the wiring in
-  // `installGlobalErrorCapture` (`src/server.ts`) had no test: swapping the
-  // two handlers, logging the wrong kind, redacting nothing (a raw error
-  // message reaching stderr/the ring), or forgetting `process.exit(1)`
-  // (the escape swallowed, the process serving on) all passed silently.
-  // Stub `process.exit` to record-and-throw, invoke each installed listener
-  // directly, and remove exactly the listeners this install added — the
-  // suite's own unhandledRejection guard must survive untouched.
+test("installGlobalErrorCapture logs each escaped error once, redacted, and exits 1", () => {
+  // log.test.ts covers `logUnhandled` itself; this covers the wiring in
+  // `installGlobalErrorCapture` (`src/cli.ts`): the right kind for each
+  // handler, redaction, the injected clock and `process.exit(1)`.
+  // `process.exit` is replaced by one that records and throws. Each installed
+  // listener is called directly, and only those are removed: the runner's own
+  // unhandledRejection listener must survive.
   const at = Date.parse("2026-12-11T13:40:00Z");
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const origExit = process.exit.bind(process);
@@ -1119,7 +1098,7 @@ test("installGlobalErrorCapture logs one redacted line per escape and exits 1, o
   } finally {
     (process as unknown as { exit: typeof origExit }).exit = origExit;
     restoreStderr();
-    // Remove only this install's listeners; any pre-existing guard stays.
+    // Remove only the listeners that this call installed.
     const addedRej = (process.listeners("unhandledRejection") as ((e: unknown) => void)[]).slice(beforeRej.length);
     const addedUnc = (process.listeners("uncaughtException") as ((e: Error) => void)[]).slice(beforeUnc.length);
     for (const fn of addedRej) process.removeListener("unhandledRejection", fn);
