@@ -13,7 +13,7 @@ On a clean clone, `make test-browser` installs Playwright's matching Chromium it
 | Step | What to inspect | Screenshot |
 | --- | --- | --- |
 | Sign in | The API rejects an unauthenticated request. The browser consumes the fragment sign-in link and shows six synthetic machines. | [Fleet](assets/browser/01-fleet.png) |
-| Open Resources | All six WebSocket probes complete, the table shows numeric samples, and toggling **Ascending** reverses the machine order. | [Resources](assets/browser/02-resources.png) |
+| Open Resources | All six WebSocket probes complete, the table shows numeric samples, and a press on the **Machine** header sorts by it, a second press the other way round. | [Resources](assets/browser/02-resources.png) |
 | Filter for `acme/ledger` and open the machine | The detail shows live memory and a **started** event under **Job timeline**. **Artifacts** previews `report.txt` and downloads its original bytes. After closing Artifacts, **Manager logs** finds the accepted sign-in entry. | [Artifact](assets/browser/03-artifact.png) |
 | Open Launch and submit two copies | The **Attach when it starts** control is disabled. The provisioning queue reports two started copies. | [Provisioning](assets/browser/04-provisioning.png) |
 

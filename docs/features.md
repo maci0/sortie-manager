@@ -5,7 +5,7 @@ Planned features use the named sortie or kernel sources without inferring missin
 ## Built
 
 - Fleet list with machine identity and session details: state chips, text filter, grouping (repo, backend, profile, state), sorting (age, name, state, tok/s), keyboard (`/`, arrows, Escape), and selection in the URL hash.
-- Start page (`web/dashboard.ts`): fleet summary in the detail panel when nothing is selected: machines that need attention, throughput, fleet mix, session ages. An empty fleet shows the first steps instead. The text filter also matches the branch and the gauntlet version.
+- Start page (`web/insights.ts`): fleet summary in the detail panel when nothing is selected: machines that need attention, throughput, fleet mix, session ages. An empty fleet shows the first steps instead. The text filter also matches the branch and the gauntlet version.
 - Bulk pull and release for ticked machines, four at a time (`BULK_PARALLEL`), each failure named. Only individual releases allow force.
 - Bulk update check and update of gauntlet and microagent on ticked gauntlet machines that are not stopped or failed (`POST /api/sessions/:id/components`, the terminal tab's remote command without a terminal), four at a time; a check counts a machine as behind when its output has a `New release:` line. Overlapping same-mode checks and updates of one machine (HTTP or terminal) coalesce to one run; a later deliberate call runs again. The update response keeps the last 20 lines, at most 4096 bytes.
 - Topology groups visible machines by workload, backend, repository or health. Connections draws routes from each backend or SSH host to machines with state lamps. When labeled rows no longer fit, each backend uses a dot grid with names on hover (`web/viz/model.ts` `layout`).
@@ -21,11 +21,11 @@ Planned features use the named sortie or kernel sources without inferring missin
 - End a process: a button per row of the busiest processes sends SIGTERM through `sortie ssh ID kill PID` (`POST /api/sessions/:id/kill`, pid validated as an integer from 2 to 4194304, plus the `/proc` starttime when the client sends it), after a confirm.
 - Commit diff: a commit id in the gauntlet panel opens `git show` from the machine in a terminal tab (`/ws/term?kind=show&mode=SHA`, 7 to 40 hex digits).
 - Kernel log: `dmesg --follow`, falling back to `dmesg -w`, then plain `dmesg` (prints the buffer once), in a terminal tab.
-- Start page card of idle gauntlet machines (running or finished, journal started, no review in flight, 0 tok/s).
+- Idle gauntlet machines (running or finished, journal started, no review in flight, 0 tok/s) are named under the throughput on the start page.
 - Shift-click on a fleet tick box ticks or unticks the range from the last clicked row; the Desktops card shows the ticked machines when any are ticked.
 - Desktop tab Reconnect after the stream ends.
 - TCP retransmits per second from `/proc/net/snmp` (`RetransSegs`).
-- Threshold toasts for the watched machine: a filesystem at 90% or more, memory pressure at 10% or more, a new OOM kill; each once until it clears. OOM kills also appear as a readout and in the health state, not as markers on the memory chart.
+- Threshold toasts for the watched machine: a filesystem at 90% or more, memory pressure at 10% or more, a new OOM kill; each once until it clears. OOM kills also appear as a reading under the memory chart, not as markers on it.
 - Clone: machine action that prefills the launch form (checkout, backend, SSH host, profile, labels without those of `sortie compose`; a script has to be picked again, since `sortie ls` does not name it).
 - Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/vmstat` (OOM kills), `/proc/net/dev` (throughput, errors and drops), `/proc/diskstats` (throughput, busy time), `/proc/pressure/*`, `/proc/net/sockstat` and `sockstat6` (TCP sockets in use), `/proc/loadavg`, `/proc/uptime`, `/proc/<pid>/stat` (busiest processes, CPU as the tick delta between two reads), `/proc/sys/kernel/*`, `/proc/cpuinfo`, `/etc/os-release`, plus GPU telemetry where present (`nvidia-smi --query-gpu`, `/sys/class/drm/*/device/gpu_busy_percent`). The server parses the raw files; the machine runs only `awk` and `cat` to print them, plus `df` and the capability-gated `timeout`/`nvidia-smi` GPU leg, because filesystem usage comes from `statfs(2)` and no `/proc` file reports it. `df` and the process walk run while `n < 2 || n % 5 == 0` (samples 0, 1, 5, 10, 15, ...).
 - Terminal tabs: attach, logs, shell, session shell, kernel log, commit show, component update, and launch.
@@ -35,7 +35,7 @@ Planned features use the named sortie or kernel sources without inferring missin
 - Profile panels: gauntlet, k0s, nomad, bench, geekbench, blender, custom scripts.
 - gauntlet and microagent update check and update on a machine.
 - Preflight (`sortie doctor`), prune, pull, release with a forced retry.
-- Full (three.js on WebGPU or WebGL2, TSL shaders) and potato (Canvas 2D) graphics.
+- Full (three.js on WebGPU or WebGL2, TSL shaders) and Plain (Canvas 2D, `web/viz/potato.ts`) graphics.
 
 ## Planned
 
