@@ -177,6 +177,7 @@ test("the trend of a cut journal says nothing about spans it no longer covers", 
   const s = read([ev({ ev: "run_start", ts: iso(90_000) })], many);
   expect(s.truncated).toBe(true);
   expect(back(s).slice(0, 4)).toEqual([1, 0, null, null]);
+  expect(s.trendSpans).toBe(TREND_SPANS);
   expect(s.trend.at(-1)).toBe(s.tokPerS);
 });
 
@@ -195,8 +196,10 @@ test("the fleet's trend sums who ran, and is unknown where nobody had started or
   expect(back(aggregate([long, young, read([])])).slice(0, 4)).toEqual([3, 0, 1, null]);
   expect(aggregate([long, young]).trend.at(-1)).toBeCloseTo(aggregate([long, young]).tokPerS);
   expect(aggregate([]).trend).toEqual(Array.from({ length: TREND_SPANS }, () => null));
-  const cut = { ...young, truncated: true };
-  expect(back(aggregate([long, cut])).slice(0, 4)).toEqual([3, null, null, null]);
+  // A cut journal hides reviews only while its run was running: the time before stays the other runs'.
+  const cut = { ...young, truncated: true, trendSpans: 2 };
+  expect([long.trendSpans, young.trendSpans, aggregate([long, young]).trendSpans]).toEqual([3, 1, 3]);
+  expect(back(aggregate([long, cut])).slice(0, 4)).toEqual([3, null, 1, null]);
   // Records of another version or a hostile one: no value is no value, and none is below zero.
   const crafted = [{ trend: undefined }, { trend: ["1", -5, Number.NaN] }, { trend: [2, 3, 4] }] as unknown as Parameters<typeof sumTrends>[0];
   expect(sumTrends(crafted).slice(0, 4)).toEqual([2, 3, 4, null]);

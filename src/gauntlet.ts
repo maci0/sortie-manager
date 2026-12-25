@@ -114,6 +114,8 @@ export type RunStats = {
   /** The same rate in each of the last 36 spans of RATE_WINDOW_S before the machine's own clock, oldest first, so the
    *  last value is `tokPerS`. Null before the run started and where a truncated journal no longer reaches. */
   trend: (number | null)[];
+  /** How many of these spans, from the newest, the run was running in, or the longest of a fleet's runs. A null among them is a cut journal's. */
+  trendSpans: number;
   /** Tokens per second of agent time, over every finished review that reported tokens. */
   tokPerAgentS: number | null;
   linesAdded: number | null;
@@ -157,6 +159,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     thinking: 0,
     tokPerS: 0,
     trend: [],
+    trendSpans: 0,
     tokPerAgentS: null,
     linesAdded: null,
     linesRemoved: null,
@@ -293,8 +296,9 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   const ran = Math.max(oldest, startMs === null ? Number.NEGATIVE_INFINITY : now - startMs / 1000);
   // Reviews are listed by the instant they end: a cut journal holds all of a span once its first review is older.
   const covers = st.truncated ? listed ?? 0 : Number.POSITIVE_INFINITY;
-  const measured = (i: number) => Number.isFinite(now) && (i === 0 ? st.started !== null || st.reviews > 0 : ran > i * RATE_WINDOW_S && covers >= (i + 1) * RATE_WINDOW_S);
-  st.trend = spans.map((sum, i) => (measured(i) ? fin(sum / RATE_WINDOW_S) : null)).reverse();
+  const running = (i: number) => Number.isFinite(now) && (i === 0 ? st.started !== null || st.reviews > 0 : ran > i * RATE_WINDOW_S);
+  st.trendSpans = spans.filter((_, i) => running(i)).length;
+  st.trend = spans.map((sum, i) => (running(i) && (i === 0 || covers >= (i + 1) * RATE_WINDOW_S) ? fin(sum / RATE_WINDOW_S) : null)).reverse();
   // Both sums must be finite: an overflowing agentSeconds (two 1e308 elapsed values) would otherwise read as a false 0 rate.
   // When a sum overflows but the rate itself is representable (two reviews of
   // 1e308 tokens in 1e308 s each rate 1 tok/s; two of 10 tokens in 1e308 s
@@ -356,6 +360,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     thinking: 0,
     tokPerS: 0,
     trend: sumTrends(runs),
+    trendSpans: 0,
     linesAdded: null,
     linesRemoved: null,
     byAgent: Object.create(null) as Record<string, AgentCounts>,
@@ -368,6 +373,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     // `tokPerS` is a rate, so it keeps its fraction; every count floors like parseJournal's.
     for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking"] as const) f[k] += intCount(r[k]);
     f.tokPerS += count(r.tokPerS);
+    f.trendSpans = Math.max(f.trendSpans, Math.min(TREND_SPANS, intCount(r.trendSpans)));
     if (typeof r.linesAdded === "number" && Number.isFinite(r.linesAdded)) f.linesAdded = (f.linesAdded ?? 0) + Math.max(0, Math.floor(r.linesAdded));
     if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + Math.max(0, Math.floor(r.linesRemoved));
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {

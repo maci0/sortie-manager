@@ -298,7 +298,7 @@ test("a young fleet fills its chart, and spans nobody can speak for are gaps wit
   expect(chart({ trend: known(6) }, "hour")).toEqual({ max: "5", text: expect.stringContaining("50 tok/s") });
   expect(chart({ trend: known(7) }, "2 hours").max).toBe("11");
   expect(chart({ trend: known(17) }, "3 hours").max).toBe("17");
-  expect(chart({ trend: known(19), truncated: true }, "6 hours")).toEqual({ max: "35", text: expect.stringContaining("n/a, a cut journal no longer covers it") });
+  expect(chart({ trend: known(19), trendSpans: 36 }, "6 hours")).toEqual({ max: "35", text: expect.stringContaining("n/a, a cut journal no longer covers it") });
   const all = (trend: (number | null)[]) => words(defined(classed(rates(3, { fleet: { ...totals, trend } }), "rate-chart")[0]));
   expect(all(known(0))).toBe("Finished reviewsNo run has started");
   expect(all(known(3).map((v) => v && 0))).toContain("No tokens from a finished review yet");

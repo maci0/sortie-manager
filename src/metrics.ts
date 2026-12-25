@@ -6,7 +6,7 @@ import { defined } from "../defined.ts";
  */
 import { otherSessionsRun } from "./gauntlet.ts";
 import { escLabel } from "./promlabel.ts";
-import { redact } from "./redact.ts";
+import { mayHoldCredential, redact } from "./redact.ts";
 import { requireSessionId } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
@@ -65,13 +65,12 @@ const NAME_AT = /[a-zA-Z_:][a-zA-Z0-9_:]*/y;
 /** A label name at `pos`; see fastSeries. */
 const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
 /**
- * Label values that fastSeries must not copy as they are but leave to parseSample and escapeLabel:
- * escapes, text that NFC can change, and anything that may be a credential (`--api-key=x`), which
- * would pass redact by. CR and NUL would go out as raw control bytes. ESC starts an escape sequence,
- * which redact drops and which can split a credential word. `-u` also covers `-uuser:pass`.
+ * Label values that fastSeries must not copy as they are but leave to parseSample and escapeLabel, as it does those that may hold
+ * a credential: escapes and text that NFC can change. CR and NUL would go out as raw control bytes. ESC starts an escape sequence,
+ * which redact drops and which can split a credential word.
  */
 // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
-const NEEDS_REESCAPE = /\\|\r|\x00|\x1b|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA/iu;
+const NEEDS_REESCAPE = /[\\\r\x00\x1b]|[^\x00-\x7f]/;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
 const VALUE_AT = new RegExp(`([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|[+-]?Inf|NaN)([ \\t]+-?\\d+)?${EXEMPLAR}$`, "y");
 /** Prometheus sample timestamps are epoch milliseconds. A stamp in seconds (2001-09-09
@@ -127,7 +126,7 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
       const valEnd = line.indexOf('"', valStart);
       if (valEnd < 0) return null;
       const val = line.slice(valStart, valEnd);
-      if (seen.has(key) || key === "__name__" || NEEDS_REESCAPE.test(val) || isCredentialLabel(key)) return null;
+      if (seen.has(key) || key === "__name__" || NEEDS_REESCAPE.test(val) || mayHoldCredential(val) || isCredentialLabel(key)) return null;
       seen.add(key);
       // A sample with both `machine` and its rename target `exported_machine` would render the
       // label twice, and Prometheus then refuses the page: leave it to the slow path, which drops

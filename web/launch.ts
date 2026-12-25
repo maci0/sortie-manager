@@ -164,19 +164,21 @@ export function refusedField(message: string): string {
 type Refusal = { refused: string; held: boolean };
 /**
  * Asks for a launch in a terminal. Resolves with the open connection once sortie runs, and with the server's words when nothing ran:
- * `held` because it has this launch already. Null is a connection that ended without an answer.
+ * `held` because it has this launch already. Null is a connection that ended without an answer, "unreached" one that never came about:
+ * the server starts sortie only on an open connection.
  */
-export function askLaunch(spec: string, idem: string): Promise<WebSocket | Refusal | null> {
+export function askLaunch(spec: string, idem: string): Promise<WebSocket | Refusal | "unreached" | null> {
   const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/launch?${new URLSearchParams({ spec, idem, cols: "80", rows: "24" })}`);
   ws.binaryType = "arraybuffer";
   return new Promise((resolve) => {
     const settled = new AbortController();
     const { signal } = settled;
-    const settle = (answer: WebSocket | Refusal | null) => { settled.abort(); resolve(answer); };
+    const settle = (answer: WebSocket | Refusal | "unreached" | null) => { settled.abort(); resolve(answer); };
     let said = "";
     let refused = false;
+    let reached = false;
     // The server keeps a refused connection open until the page has sent its size.
-    ws.addEventListener("open", () => { ws.send(JSON.stringify({ t: "r", c: 80, r: 24 })); }, { signal });
+    ws.addEventListener("open", () => { reached = true; ws.send(JSON.stringify({ t: "r", c: 80, r: 24 })); }, { signal });
     ws.addEventListener("message", (e: MessageEvent<unknown>) => {
       if (typeof e.data !== "string") { said += new TextDecoder().decode(e.data as ArrayBuffer); return; }
       const frame = JSON.parse(e.data) as { t?: string } | null;
@@ -184,7 +186,7 @@ export function askLaunch(spec: string, idem: string): Promise<WebSocket | Refus
       else if (frame?.t === "exit") refused = true;
     }, { signal });
     ws.addEventListener("close", (e) => {
-      settle(refused || e.code === 1011 ? { refused: said || e.reason, held: false } : e.code === 1008 ? { refused: e.reason, held: true } : null);
+      settle(refused || e.code === 1011 ? { refused: said || e.reason, held: false } : e.code === 1008 ? { refused: e.reason, held: true } : reached ? null : "unreached");
     }, { signal });
   });
 }
@@ -510,6 +512,10 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     // retried socket for this submit is refused server-side instead of provisioning twice.
     const payload = JSON.stringify(spec);
     const answer = await askLaunch(payload, submitKey(launchSubmit, "launch", payload));
+    if (answer === "unreached") {
+      const text = `Nothing was launched from ${sent.from}: the server did not answer. If it was restarted, sign in with its new link, then launch again.`;
+      return explain(sent, text, text);
+    }
     if (!answer) {
       // It may have been taken before the connection broke: the key stays, so that a resubmit cannot provision twice.
       const lost = `No answer about the launch from ${sent.from}, which may be running. Look for its machine in the fleet. If it is not there`;

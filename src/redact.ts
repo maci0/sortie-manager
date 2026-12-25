@@ -27,8 +27,8 @@ const WORD = String.raw`(?:[^\s\\]+|\\(?!n(?:(?:[\w-]{1,64}-)?Authorization\s*:|
  * (busybox, Python's `shlex`), and so is a quote inside the value.
  */
 const SHELL_QUOTED = String.raw`'\\''(?:[^'\n]|'(?!\\''))*(?:'\\''|$)|'"'"'(?:[^'\n]|'(?!"'"'))*(?:'"'"'|$)|'(?:[^'\n]|'(?:\\'|"'")')*(?:'|$)`;
-/** Not a map with a credential's name first (`{'credentials': {'password': 'x'}}`): that name is no value, and its own value is matched next. Nor the `>` of a `=>` in front of one. Nor the first word of what `sortie` says after "token:" when there is none (`set GH_TOKEN or …`, `exit status 1`, `exec: "gh": …`, `no GitHub token: …`) or no value (`-e K0S_TOKEN: K0S_TOKEN is unset or empty`), nor the placeholder of its hints (`must be KEY=VALUE`). Nor the name on the next line, where this one has no value (`credentials:` above `password: x` in YAML, `secret_key =` above `token = x`). */
-const NOT_INNER = String.raw`(?!(?<==)>|set [A-Z]|exit status \d|exec: \\*"|no GitHub token|\w{1,64} is unset or empty|VALUE(?=[,)]?(?:\s|$))|(?:[[{(]+|(?<=[\r\n][ \t]{0,64})(?:- )?)\\*["']?[\w.-]{0,64}(?:${NAME})[\w-]{0,64}(?:\\*["'])?\s*[:=](?!=(?:\s|$))>?\s*\S)`;
+/** Not a map with a credential's name first (`{'credentials': {'password': 'x'}}`): that name is no value, and its own value is matched next. Nor the `>` of a `=>` in front of one. Nor the first word of what `sortie` says after "token:" when there is none (`set GH_TOKEN or …`, `exit status 1`, `signal: killed`, `context deadline exceeded`, `exec: "gh": …`, `no GitHub token: …`) or no value (`-e K0S_TOKEN: K0S_TOKEN is unset or empty`), nor the placeholder of its hints (`must be KEY=VALUE`). Nor the name on the next line, where this one has no value (`credentials:` above `password: x` in YAML, `secret_key =` above `token = x`). */
+const NOT_INNER = String.raw`(?!(?<==)>|set [A-Z]|exit status \d|signal: |context (?:deadline exceeded|canceled)|exec: \\*"|no GitHub token|\w{1,64} is unset or empty|VALUE(?=[,)]?(?:\s|$))|(?:[[{(]+|(?<=[\r\n][ \t]{0,64})(?:- )?)\\*["']?[\w.-]{0,64}(?:${NAME})[\w-]{0,64}(?:\\*["'])?\s*[:=](?!=(?:\s|$))>?\s*\S)`;
 /** A YAML block (`password: |`): the value is the deeper lines below it. */
 const SECRET_BLOCK = new RegExp(String.raw`^(([ \t]{0,64})(?:- )?["']?[\w.-]{0,64}(?:${NAME})[\w-]{0,64}["']?:[ \t]{0,8}[|>][-+\d]{0,2}[ \t]{0,8}\r?\n)(?:(?:\2[ \t]+\S[^\n]*|[ \t]*)\n)*\2[ \t]+\S[^\n]*`, "gim");
 
@@ -206,6 +206,9 @@ export function mapJsonStrings(v: unknown, clean: (s: string) => string, keyClea
 export function redactDeep(v: unknown): unknown {
   return mapJsonStrings(v, redact);
 }
+
+/** False only for text that `redact` leaves as it is, but for its escape sequences: `metrics.ts` copies such a label unread. */
+export const mayHoldCredential = (text: string): boolean => REDACT_HINT.test(text);
 
 /** Redact credential values in displayed remote/log text, and drop its terminal escape sequences. */
 export function redact(text: string): string {

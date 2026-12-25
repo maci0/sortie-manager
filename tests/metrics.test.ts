@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page } from "../src/metrics.ts";
 import { escLabel } from "../src/promlabel.ts";
+import { redact } from "../src/redact.ts";
 
 test("escLabel escapes backslash, quote and LF, spells CR out, and leaves everything else as it is", () => {
   // The fleet page and this process's registry both use it. A backslash pass after
@@ -431,6 +432,16 @@ test("the value of a label with a credential's name is redacted on both merge pa
   expect(render1('m{keyspace="hunter2-out",tokenizer="t",cache_key="k"} 1\n')).toContain('keyspace="hunter2-out",tokenizer="t",cache_key="k"');
   // A value that contains the word under an ordinary name is no credential.
   expect(render1('m{note="token"} 1\n')).toContain('note="token"');
+});
+
+test("a label value that redact changes is changed on the metrics page too", () => {
+  const values = ["xai-" + "A1b2".repeat(10), "AIza" + "Sy".repeat(18).slice(0, 35), "glpat-" + "abcdEFGH1234567890zz", "npm_" + "a1B2".repeat(9), "hf_" + "a1B2".repeat(9), "tskey-auth-kABCDEFG1234567890", "ghp_" + "a".repeat(36), "DB_PASS=hunter2", "MYSQL_PWD=hunter2", "--passphrase hunter2", "curl -sSu me:hunter2 x", "curl --proxy-user me:hunter2 x", "-ume:hunter2", "https://me:hunter2@host/", "Authorization: Basic aHVudGVyMg=="];
+  for (const value of values) {
+    expect(redact(value), value).not.toBe(value);
+    const page: Page = new Map();
+    addPage(page, `# TYPE gauntlet_x gauge\ngauntlet_x{agent="${value}"} 1\n`, { machine: "bc-1", repo: "r" });
+    expect(render(page), value).not.toContain(value);
+  }
 });
 
 test("addPage and render redact credential-shaped remote text from the fleet page", () => {

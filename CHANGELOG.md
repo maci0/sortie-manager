@@ -4,7 +4,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
-- [Breaking] The per-kind probe gauges on `/metrics` have names of their own: `sortie_manager_ssh_probes_in_flight_by_kind` and `sortie_manager_ssh_probes_waiting_by_kind`. They shared a name with the total, so `sum()` over it counted every probe twice. A query such as `sortie_manager_ssh_probes_in_flight{kind="text"}` becomes `sortie_manager_ssh_probes_in_flight_by_kind{kind="text"}`; the total without a label keeps its name.
+- [Breaking] The per-kind probe gauges on `/metrics` have names of their own: `sortie_manager_ssh_probes_in_flight_by_kind` and `sortie_manager_ssh_probes_waiting_by_kind`. They shared a name with the total, so `sum()` over it counted every probe twice. A query such as `sortie_manager_ssh_probes_in_flight{kind="probe"}` becomes `sortie_manager_ssh_probes_in_flight_by_kind{kind="probe"}`; the total without a label keeps its name.
 - [Security] A credential below a name without a value is hidden in artifact previews and Nomad logs: `password: …` under `credentials:` in YAML, `token = …` under an empty `secret_key =`, and a YAML block (`password: |`). The name was hidden and the value shown.
 - [Security] On the fleet page of `/metrics`, a label such as `openai_api_key` or `aws_access_key_id` no longer shows its value. Only a label named exactly `api_key` was recognized among the names of keys.
 - [Security] Redaction hides more of what remote text can hold: variables such as `DB_PASS`, `SMTP_PASS` and `MYSQL_PWD`, `--passphrase`, passwords behind `curl -sSu` and `--proxy-user`, the rest of a value with a space in an argument list, keys of xAI, Tailscale, Google, GitLab, npm and Hugging Face, and a whole private key, also where a log put something in front of each line, `ps` joined them, or the text starts within the key. Of a key, only the first line was recognized. A URL password at the end of a shown process line is hidden too: the line was cut before the `@` that tells it. A tokenizer, a keyboard, Python's `KeyError`, sortie's "deploy key" and "ssh-agent keys" errors, `OLD_PWD=/home/me` and `TESTS_PASS=12` keep their text.
@@ -205,7 +205,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] An open **Activity** no longer repeats its newest line in its heading, and the result of an action no longer pushes the page of the machine down.
 - [Changed] Times are written one way on the whole page: the time of day today, with the date on another day, and with the time zone only where the clocks were changed in between.
 - [Fixed] The buttons of the first steps are tall enough for a finger on touch screens.
-- [Added] `GET /api/gauntlet` answers `trend`, for each run and for the fleet: the token rate in each of the last 36 spans of ten minutes, oldest first, null where nobody can speak for a span.
+- [Added] `GET /api/gauntlet` answers `trend`, for each run and for the fleet: the token rate in each of the last 36 spans of ten minutes, oldest first, null where nobody can speak for a span, and `trendSpans`, how many of them the run was running in.
 - [Internal] The demo fleet writes journals of two to seven hours with rates that rise and fall, the same for the same clock and seed.
 - [Added] **Throughput** shows the fleet's token rate over the last six hours, in steps of ten minutes, with its peak in words. Point at the chart or use the arrow keys to read one step. A young fleet gets a chart of one, two or three hours, and time nobody can speak for is a gap that says why.
 - [Changed] Beside the total stand the range of a few machines, or the fastest, median and slowest of many. The rate of each machine left the card: it is on the map and in the list. Tokens, reviews, lines and tokens by agent share the columns of the total and its chart.
@@ -232,6 +232,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A screen reader no longer reads the marks of the time axis under **Sessions** as a list entry, nor "Needs attention" and its count as one word.
 - [Changed] The heading of the start page has the size of a machine's name.
 - [Internal] The browser suite checks that all cells of a workload table are of one kind.
+- [Fixed] A launch that never reached the server says that nothing was launched. The form said that the machine may be running.
+- [Fixed] Sortie's reason why it has no GitHub token stays readable when `gh` was stopped at its time limit: `signal: killed` read "[redacted] killed".
 
 ## [0.17.0] - 2026-12-24
 

@@ -183,6 +183,11 @@ test("a lost answer keeps the form, says that the launch may be running, and sen
   await t.socket().fire("close", { code: 1006, reason: "" });
   expect([t.dialog.open, idem()]).toEqual([true, "k1"]);
   expect(t.status()).toContain("No answer about the launch from ledger, which may be running.");
+  // A connection that never opened started nothing.
+  await t.submit();
+  await t.socket().fire("close", { code: 1006, reason: "" });
+  expect([t.dialog.open, idem()]).toEqual([true, "k1"]);
+  expect(t.status()).toBe("Nothing was launched from ledger: the server did not answer. If it was restarted, sign in with its new link, then launch again.");
   // The retry is held back by the first one, which runs: its key stays too.
   await t.submit();
   await t.socket().fire("open");

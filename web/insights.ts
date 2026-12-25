@@ -143,7 +143,7 @@ const WINDOWS = [6, 12, 18, TREND_SPANS];
 let rateAt: number | null = null;
 
 /** The rate over the last hours, one step for each span of ten minutes, and a playhead that reads one of them. `trend` is null until the first answer. */
-function rateChart(trend: readonly (number | null)[] | null, cut: boolean, { readAt, now, tok }: Context): HTMLElement {
+function rateChart(trend: readonly (number | null)[] | null, ran: number, { readAt, now, tok }: Context): HTMLElement {
   const known = trend?.filter((v) => v !== null) ?? [];
   const quarters = (width: number) => [0, 25, 50, 75, 100].map((y) => svg("line", { x1: 0, x2: width, y1: y, y2: y, stroke: y === 100 ? "var(--grid)" : "var(--seam)", "vector-effect": "non-scaling-stroke" }));
   const says = el("p");
@@ -178,8 +178,7 @@ function rateChart(trend: readonly (number | null)[] | null, cut: boolean, { rea
     // A label at the left edge would hang over it.
     timeAxis(ticks.filter((t) => at(t.at) > 0.09), at));
 
-  const missing = cut ? "a cut journal no longer covers it" : "no run had started";
-  const spoken = (n: number) => { const v = values[n]; return `${typeof v === "number" ? `${tok(v)} tok/s` : `n/a, ${missing}`}, ${span(n)}`; };
+  const spoken = (n: number) => { const v = values[n]; return `${typeof v === "number" ? `${tok(v)} tok/s` : `n/a, ${n >= values.length - ran ? "a cut journal no longer covers it" : "no run had started"}`}, ${span(n)}`; };
   const rest = () => {
     cursor.hidden = true;
     says.replaceChildren(...(peak > 0 ? ["Peak ", el("b", {}, tok(peak)), ` tok/s, ${span(values.indexOf(peak))}`] : ["No tokens from a finished review yet"]));
@@ -269,7 +268,7 @@ function throughput(items: Item[], ctx: Context): HTMLElement[] {
     return isUp(i.machine) && r !== undefined && !("error" in r) && r.started !== null && r.inFlight === 0 && tokRate(i.id) === 0;
   });
   const title = "Throughput";
-  const card = dashCard(title, el("div", { className: "flow" }, hero, rateChart(pending ? null : fleet ? fleet.trend : sumTrends(stats), (fleet ? [fleet] : stats).some((r) => r.truncated), ctx)));
+  const card = dashCard(title, el("div", { className: "flow" }, hero, rateChart(pending ? null : fleet ? fleet.trend : sumTrends(stats), Math.max(0, ...(fleet ? [fleet] : stats).map((r) => r.trendSpans)), ctx)));
   card.classList.add("wide");
   card.id = "totals";
   if (idle.length) {
