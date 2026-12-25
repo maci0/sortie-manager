@@ -36,6 +36,7 @@ export function nowLine(i: Item, status: Status | undefined, run: RunAnswer | un
   const rest = known ? [`for ${up}`] : [];
   if (code !== null) rest.push(code ? `run ended with exit ${code}` : "run finished");
   else if (status?.run === "disabled") rest.push("no profile runs");
+  else if (status?.run === "gone") rest.push("no run found");
   else if (run && !("error" in run)) rest.push(run.inFlight ? `${plural(run.inFlight, "review")} in flight` : "no review in flight", `${formatCount(run.live ?? run.tokPerS)} tok/s`);
   return { word: "Running", rest };
 }
@@ -46,13 +47,19 @@ export type Trouble = { tone: Lamp; text: string; next: string; told?: true };
 /** What needs attention, worst first: the machine, its run, then what telemetry shows. */
 export function attention(i: Item, status: Status | undefined, run: RunAnswer | undefined, live: readonly string[], stream: string): Trouble[] {
   const out: Trouble[] = [];
-  const again = `${i.profile === "gauntlet" ? "Pull work first, as Release deletes what you have not pulled." : "Release removes it for good."} Clone launches a new one with the same settings.`;
+  const gauntlet = i.profile === "gauntlet";
+  const clone = "Clone launches a new one with the same settings.";
+  // Pull reads over SSH, so it needs the machine to answer.
+  const again = `Terminals, desktop, telemetry and the profile need a running machine. ${gauntlet ? "Pull work succeeds only if it still answers, and Release deletes what you have not pulled." : "Release removes it for good."} ${clone}`;
   const code = exitCode(status?.run);
-  if (i.machine === "failed") out.push({ tone: "failed", text: "This machine failed.", next: `Terminals, desktop, telemetry and the profile need a running machine. ${again}` });
-  else if (i.machine === "refused") out.push({ tone: "failed", text: "The provider refused to start this machine.", next: again });
-  else if (i.machine === "stopped") out.push({ tone: "idle", text: "This machine is stopped.", next: `Terminals, desktop, telemetry and the profile need a running machine. ${again}` });
-  else if (i.machine === "finished") out.push({ tone: "caution", text: "The agent finished its turn.", next: "The machine answers until its provider recycles it. Pull the work, then release it." });
-  else if (i.machine === "unknown" || status?.machine_error) out.push({ tone: "caution", text: `sortie could not ask this machine${status?.machine_error ? `: ${status.machine_error}` : ""}.`, next: "What you see may be old. Press Refresh to ask again." });
+  if (i.machine === "failed") out.push({ tone: "failed", text: "This machine failed.", next: again });
+  else if (i.machine === "refused") out.push({ tone: "failed", text: "The provider refused to start this machine.", next: `Release removes it from the fleet. ${clone}` });
+  else if (i.machine === "stopped") out.push({ tone: "idle", text: "This machine is stopped.", next: again });
+  else if (i.machine === "finished") out.push({ tone: "caution", text: "The agent finished its turn.", next: `The machine answers until its provider recycles it. ${gauntlet ? "Pull the work, then release it." : "Release it once you have what you need."}` });
+  else if (i.machine === "unknown" || status?.machine_error) out.push({ tone: "caution", text: `sortie could not ask this machine${status?.machine_error ? `: ${status.machine_error}` : ""}.`, next: "What you see may be old. Refresh fleet, under the map, asks again." });
+  const unread = /^unknown \((.*)\)$/s.exec(status?.run ?? "")?.[1];
+  if (i.machine === "running" && status?.run === "gone") out.push({ tone: "caution", text: "This machine has no run: neither a session nor an exit code.", next: "It may still be starting. If the run was there before, the machine has restarted. Refresh fleet, under the map, asks again." });
+  if (i.machine === "running" && unread) out.push({ tone: "caution", text: `The state of the run could not be read: ${unread}.`, next: "Refresh fleet, under the map, asks again." });
   if (code && !isGone(i.machine)) out.push({ tone: "failed", text: `The run ended with exit ${code}.`, next: "Logs and Artifacts show what it left." });
   for (const text of live) out.push({ tone: "failed", text: `${capital(text.replace(/ \((.*)\)$/, ", $1"))}.`, next: "", told: true });
   if (run && "error" in run) out.push({ tone: "caution", text: `The run's figures could not be read: ${run.error}.`, next: "They are read again every minute." });
@@ -137,6 +144,7 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
   const now = el("p", { id: "machine-now" });
   $("machine-title").after(now);
   const session = el("dl", { id: "facts" });
+  let factsText = "";
   const host = el("dl", { id: "kernel" });
   const uptime = el("dd");
   $("busiest").after(el("section", { className: "sheet", id: "about" }, el("h3", {}, "Session and host"), el("div", { className: "sheet-columns" }, session, host)));
@@ -184,7 +192,12 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
         ["Started", started],
         ["Versions", `sortie ${i.sortie_version ?? na}, gauntlet ${i.gauntlet_version ?? na}, microagent ${i.microagent_version ?? na}`],
       ];
-      session.replaceChildren(...rows.map(([name, v]) => fact(name, typeof v === "string" ? remoteText(dd(v)) : v)));
+      const facts = rows.map(([name, v]) => fact(name, typeof v === "string" ? remoteText(dd(v)) : v));
+      // Each poll calls this: text that somebody is selecting stays where nothing changed.
+      const now = facts.map((f) => f.textContent).join("\n");
+      if (now === factsText) return;
+      factsText = now;
+      session.replaceChildren(...facts);
     },
 
     host(info) {

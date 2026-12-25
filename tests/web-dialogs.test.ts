@@ -675,7 +675,7 @@ test("New profile starts an empty script, and asks before it drops edits", async
 test("the resource table sorts by its headings: names from A, readings from the largest", async () => {
   dom.restore();
   dom = installDom({ requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} });
-  resourceOverview(() => [{ id: "2", name: "beta", machine: "stopped" }, { id: "1", name: "alpha", machine: "failed" }], () => 2, fakeTimers())();
+  resourceOverview(() => [{ id: "2", name: "beta", machine: "stopped" }, { id: "1", name: "alpha", machine: "failed" }], () => 3, () => 2, fakeTimers())();
   await settle();
   const dialog = dom.get("resources");
   const names = () => dialog.querySelectorAll("tbody th").map((h) => h.textContent);
@@ -690,7 +690,7 @@ test("the resource table sorts by its headings: names from A, readings from the 
   expect(order("cpu")).toBe("ascending");
   // Missing readings are words, never zero.
   expect(dialog.querySelectorAll("td.missing")).toHaveLength(16);
-  expect((dialog.querySelector("[role=status]") as FakeElement).textContent).toBe("No running machines to sample. Start a machine, then press Refresh samples.");
+  expect((dialog.querySelector("[role=status]") as FakeElement).textContent).toBe("None of the listed machines is running. Clear the filter, then press Refresh samples.");
 });
 
 // One test: `web/wall.ts` builds its card once per page.

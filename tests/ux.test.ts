@@ -629,7 +629,7 @@ test("failed status, probe, kill, preflight-load and gauntlet reads name the nex
   // (Run checks is the recovery, not the bare cause); gauntlet totals failing
   // (their own poll retries, never a manual pick).
   expect(app).toContain("Could not read this machine's status:");
-  expect(app).toContain("press Refresh to ask again");
+  expect(app).toContain("press Refresh fleet, under the map, to ask again");
   expect(app).not.toContain(["`status: $", "{e.message}`"].join(""));
   expect(app).toContain("Could not read the " + "${" + "profile} profile:");
   expect(app).toContain("It retries every 30 seconds; close the machine and open it again to retry now");

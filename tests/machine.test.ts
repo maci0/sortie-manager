@@ -44,15 +44,30 @@ test("troubles stand worst first, each as a sentence, without parentheses", () =
   ]);
 });
 
-test("a machine that is gone names the way on, and work that can still be pulled comes first", () => {
+test("a machine that is gone names the way on, and promises no pull that needs it to answer", () => {
   for (const [machine, tone] of [["failed", "failed"], ["refused", "failed"], ["stopped", "idle"]] as const) {
     const [first, ...more] = attention(item({ machine }), status("exited 1"), undefined, [], "");
     expect(more, machine).toEqual([]); // the run's exit is no news about a machine that is down
     expect(first?.tone).toBe(tone);
-    expect(first?.next).toContain("Pull work first");
+    if (machine === "refused") expect(first?.next).not.toContain("Pull"); // it never ran
+    else expect(first?.next).toContain("Pull work succeeds only if it still answers, and Release deletes what you have not pulled.");
     expect(first?.next).toContain("Clone launches a new one");
     expect(attention(item({ machine, profile: "k0s" }), undefined, undefined, [], "")[0]?.next).not.toContain("Pull"); // only gauntlet has the button
   }
+});
+
+test("a run that is nowhere on its machine is told as such, not as a quiet one", () => {
+  const [first, ...more] = attention(item(), status("gone"), run(), [], "");
+  expect(more).toEqual([]);
+  expect([first?.tone, first?.text]).toEqual(["caution", "This machine has no run: neither a session nor an exit code."]);
+  expect(words(item(), status("gone"), run(), "5h 0m")).toBe("Running · for 5h 0m · no run found");
+  expect(attention(item(), status("unknown (ssh: timed out)"), run(), [], "").map((t) => t.text)).toEqual(["The state of the run could not be read: ssh: timed out."]);
+});
+
+test("a finished machine is told to pull only where there is a Pull button", () => {
+  const next = (profile: string) => attention(item({ machine: "finished", profile }), status("exited 0"), undefined, [], "")[0]?.next;
+  expect(next("gauntlet")).toContain("Pull the work");
+  expect(next("shell")).not.toContain("Pull");
 });
 
 test("only what no toast and no other line announces is read out from the list", () => {

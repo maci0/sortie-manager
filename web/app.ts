@@ -724,7 +724,10 @@ async function refreshFleet(withStats = false) {
     renderFacts(lastStatus);
     // Only sortie's `status` knows whether the run ended, so an asked-for refresh reads it too.
     if (withStats || moved) readStatus(selected);
-    if (moved && isGone(was?.machine ?? "") && !isGone(current()?.machine ?? "")) watchStats(selected); // started again
+    if (moved && isGone(was?.machine ?? "") && !isGone(current()?.machine ?? "")) { // started again
+      watchStats(selected);
+      void probe(selected, current()?.profile ?? "");
+    }
   }
   if (withStats) await refreshGauntlet();
 }
@@ -1099,6 +1102,7 @@ async function bulk(verb: BulkVerb, retry?: Item[]) {
   } finally {
     bulkCancel = undefined;
     bulking = false;
+    $("bulk-progress").hidden = true;
     btn.removeAttribute("aria-busy");
     syncBulk();
   }
@@ -1248,11 +1252,11 @@ async function refreshGauntlet() {
   await released(browserTimers);
   if (gen !== gauntletGen) return;
   runs = r.machines;
+  const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
   dropStoppedRuns();
   agentTraces = r.traces;
   const f = r.fleet;
   fleetTotals = f.machines ? f : null; // no machine answered: the note says so
-  const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
   totalsNote(failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : "", "bad");
   renderFleet();
   if (selected) renderRunCard();
@@ -1268,7 +1272,7 @@ function current(): Item | undefined {
 }
 
 function stoppedReason(i: Item): string {
-  return `${shortName(i)} is ${i.machine}; this needs a running machine.${i.profile === "gauntlet" ? " Pull work still brings its commits here." : ""}`;
+  return `${shortName(i)} is ${i.machine}; this needs a running machine.`;
 }
 
 /** Verb + object for each template action, so the accessible name names the page's subject (WCAG 4.1.2).
@@ -1359,17 +1363,20 @@ function readStatus(id: string) {
       if (id !== selected || gen !== statusGen) return;
       lastStatus ??= {} as Status;
       renderFacts(lastStatus);
-      report(`Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; press Refresh to ask again.`);
+      report(`Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; press Refresh fleet, under the map, to ask again.`);
     },
   );
 }
 
 let openerKey: string | undefined;
 
+let wanted: (() => void) | null = null;
 /** What draws the machine comes first, so nothing on its page moves once it shows. */
 function select(id: string, focusDetail = false) {
-  if (page) open(id, focusDetail);
-  else void loadPage().then(() => open(id, focusDetail));
+  if (page) { open(id, focusDetail); return; }
+  // Meanwhile the last pick counts, once: a second press on one row would close what the first opened.
+  wanted = () => open(id, focusDetail);
+  void loadPage().then(() => { const go = wanted; wanted = null; go?.(); });
 }
 
 function open(id: string, focusDetail: boolean) {
@@ -1421,6 +1428,7 @@ function open(id: string, focusDetail: boolean) {
 }
 
 function deselect() {
+  wanted = null;
   pendingSample = null;
   statsWS?.close();
   statsWS = null;
@@ -1948,7 +1956,7 @@ async function boot() {
   logDetails.addEventListener("toggle", loadOperations);
   timelineDetails.addEventListener("toggle", loadOperations);
   // Activity stamps read the same server-anchored instant as `since` ages: the browser wall clock alone would stamp a fleet event by its skew (see ServerClock).
-  activity = new Activity((id) => { if (id !== selected) select(id); }, () => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers);
+  activity = new Activity((id) => { if (id === selected) $("machine-title").focus(); else select(id, true); }, () => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers);
   // Meta and the fleet fetch in parallel: the head preloads both, but boot used to await meta before
   // the first sessions poll below, waterfalling the fleet behind a response it does not need.
   // Fleet rendering tolerates meta unset (version suffix omitted until it lands); dialogs that
@@ -2022,8 +2030,14 @@ async function boot() {
     });
   }
   $("alarm").onclick = () => {
-    stateFilter = stateFilter === "failed" ? null : "failed";
-    renderFleet();
+    if (stateFilter === "failed" && !activeView && !fleetQuery) stateFilter = null;
+    else {
+      // It counts the whole fleet, so nothing else may narrow what it lists.
+      if (activeView) changeView("");
+      if (activeView) return; // a bulk action is running and keeps the view
+      stateFilter = "failed";
+    }
+    setFilter("");
   };
   view.onchange = () => changeView(view.value);
   const group = $<HTMLSelectElement>("fleet-group");
@@ -2095,6 +2109,7 @@ async function boot() {
   resourcesBtn.addEventListener("click", () => void guard(import("./resources.ts").then(({ resourceOverview }) => {
     showResources ??= resourceOverview(
       () => visibleItems().map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })),
+      () => items.length,
       () => meta?.intervalS ?? 2,
       browserTimers,
     );

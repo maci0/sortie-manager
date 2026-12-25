@@ -171,7 +171,7 @@ export function formatRate(value: number | null): string {
   return formatBytes(value, "/s");
 }
 
-export function resourceOverview(fleet: () => Machine[], interval: () => number, timers: BrowserTimers = REAL_BROWSER_TIMERS): (opener?: HTMLElement | null) => void {
+export function resourceOverview(fleet: () => Machine[], total: () => number, interval: () => number, timers: BrowserTimers = REAL_BROWSER_TIMERS): (opener?: HTMLElement | null) => void {
   const dialog = mountDialog("resources", markup);
   const table = defined(dialog.querySelector("tbody"));
   const headings = [...dialog.querySelectorAll<HTMLButtonElement>("[data-sort]")];
@@ -232,7 +232,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
     const targets = rows.filter((row) => isUp(row.machine));
     let next = 0, finished = 0;
     const failedNames: string[] = [];
-    const report = () => { status.classList.remove("bad"); status.textContent = targets.length ? finished < targets.length ? `Sampling: ${finished} of ${targets.length} machines answered` : `Sampled ${targets.length} of ${rows.length} ${rows.length === 1 ? "machine" : "machines"}${rows.length > targets.length ? ". The others are not running" : ""}` : "No running machines to sample. Start a machine, then press Refresh samples."; };
+    const report = () => { status.classList.remove("bad"); status.textContent = targets.length ? finished < targets.length ? `Sampling: ${finished} of ${targets.length} machines answered` : `Sampled ${targets.length} of ${rows.length} ${rows.length < total() ? "listed " : ""}${rows.length === 1 ? "machine" : "machines"}${rows.length > targets.length ? ". The others are not running or did not answer sortie" : ""}` : rows.length < total() ? "None of the listed machines is running. Clear the filter, then press Refresh samples." : "No running machines to sample. Start a machine, then press Refresh samples."; };
     report();
     render();
     await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {

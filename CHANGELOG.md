@@ -168,6 +168,11 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The tab icon has a darker blue on light browser themes, where it was hard to see. The artifact list shows sizes in KiB and MiB and has no stray arrow, and the check boxes of the metric history are no longer cut off at the left.
 - [Fixed] A machine page prints its charts and shares dark on white. They came out as black blocks with labels nobody could read.
 - [Fixed] The time at the playhead of the metric history stands over the lanes, where it no longer hides the times below them. A press on a wide window read an earlier moment than the one under the pointer. An empty fleet no longer asks to select a machine.
+- [Fixed] A machine whose run is gone (neither a session nor an exit code, as after a restart of the computer) says so at the top of its page. It read "Running, no review in flight".
+- [Fixed] The page no longer promises that **Pull work** works on a stopped or refused machine: it needs one that answers.
+- [Fixed] The alarm in the header lists the failed machines of the whole fleet, which it counts. Under a profile view or a search it could list none.
+- [Fixed] **Open** in a notification moves the keyboard focus to the machine it opens. The progress bar of a bulk action goes when the action ends. Text selected under **Session and host** stays selected while the page refreshes. A machine that starts again has its profile read at once.
+- [Fixed] A machine that stops while the gauntlet stats are read is no longer counted among those that gave none. **Resources** says when a filter narrows what it samples, and no longer calls a machine that did not answer "not running".
 
 ## [0.17.0] - 2026-12-24
 

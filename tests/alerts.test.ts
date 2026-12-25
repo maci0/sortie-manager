@@ -226,7 +226,7 @@ test("activity entries of different days show different times", () => {
 
 test("an activity entry of the machine already open leaves it open", () => {
   // select() toggles, so the entry that names the open machine used to close it.
-  expect(readFileSync("web/app.ts", "utf8")).toContain("new Activity((id) => { if (id !== selected) select(id); }, ");
+  expect(readFileSync("web/app.ts", "utf8")).toContain('new Activity((id) => { if (id === selected) $("machine-title").focus(); else select(id, true); }, ');
 });
 
 test("ticking Notify where the browser denies notifications says why the box is empty again", async () => {

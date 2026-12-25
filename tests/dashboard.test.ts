@@ -221,6 +221,12 @@ test("groups of one size take one line, and only uneven ones are drawn as bars",
   expect(classed(nodes, "line").map((n) => words(defined(n.children.at(-1) as FakeNode)))).toEqual(["all 3 machines", "1 machine each"]);
 });
 
+test("a trait that part of the fleet has is not said of all of it", () => {
+  const nodes = dashboard("", [["nightly"], ["nightly"], []].map((labels) => ({ machine: "running", profile: "shell", labels })));
+  const labels = defined(classed(nodes, "line").find((n) => walk(n).some((k) => k.tag === "h4" && words(k) === "Labels")));
+  expect(words(defined(labels.children.at(-1) as FakeNode))).toBe("2 machines");
+});
+
 test("a fleet of one reads in the singular", () => {
   const nodes = dashboard("", [{ machine: "running", profile: "shell" }]);
   expect(nodes.some((n) => words(n) === "Median age 3600s · 1 start")).toBe(true);

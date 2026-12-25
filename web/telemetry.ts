@@ -186,9 +186,9 @@ export class TelemetryHistory {
     return alerts;
   }
 
-  /** The conditions that last, for the top of the machine page. */
+  /** The conditions that last, for the top of the machine page. A process killed for memory is over at once: it has its toast and its count. */
   standing(): string[] {
-    return [...this.health.values()].filter(Boolean);
+    return [...this.health].filter(([key, text]) => text && !key.startsWith("oom:")).map(([, text]) => text);
   }
 
   networkActivity(): number | null {

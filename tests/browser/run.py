@@ -77,6 +77,7 @@ if _cli_args:
         _cli_write(f"browser-e2e: unknown argument: {_bad}{_hint}\n{USAGE}", err=True)
     raise SystemExit(2)
 
+from collections.abc import Sized
 from contextlib import suppress
 import json
 import re
@@ -87,7 +88,7 @@ import subprocess
 import tempfile
 
 try:
-    from playwright.sync_api import Locator, Page, Route, WebSocketRoute, expect, sync_playwright
+    from playwright.sync_api import APIResponse, Locator, Page, Route, WebSocketRoute, expect, sync_playwright
 except ModuleNotFoundError:  # bare `python3 tests/browser/run.py` on a clean clone (no uv resolve)
     _cli_write(
         "browser-e2e: playwright is not installed for this Python; "
@@ -815,7 +816,7 @@ def races(page: Page, base: str) -> None:
     expect(status).to_have_text("Released alpha")
     expect(title).to_contain_text("bravo")
 
-    def arrived(requests: list[Route] | list[WebSocketRoute], count: int) -> None:
+    def arrived(requests: Sized, count: int) -> None:
         for _ in range(200):
             if len(requests) >= count:
                 return
@@ -896,8 +897,24 @@ def races(page: Page, base: str) -> None:
     page.locator(".skip-link", has_text="machine detail").press("Enter")
     expect(page).to_have_url(base + "/#20261103-090002")
     fleet.pop()
+    # Its row pressed while the part that draws a machine still loads: opened once, not opened and closed again.
+    late: list[tuple[Route, APIResponse]] = []
+
+    def slow(route: Route) -> None:
+        answer = route.fetch()
+        if "Session and host" in answer.text():
+            late.append((route, answer))
+        else:
+            route.fulfill(response=answer)
+
+    page.route("**/chunk-*.js", slow)
     page.goto(base + "/#" + fleet[0]["id"])
     page.reload()
+    pick.filter(has_text="bravo").click()
+    arrived(late, 1)
+    page.unroute("**/chunk-*.js", slow)
+    for route, answer in late:
+        route.fulfill(response=answer)
     expect(title).to_contain_text("bravo")
 
     # The browser stops a launch with an invalid field, a saved preset keeps focus, and a closed form comes back whole.
@@ -1364,6 +1381,28 @@ def races(page: Page, base: str) -> None:
     expect(page.locator("#telemetry-state")).to_have_text("Stream lost, retrying in 4s: reset")
     expect(page.locator("#toasts")).to_contain_text("bravo: telemetry disconnected")
 
+    # The toast of a machine that fails opens it and hands over the focus. The alarm counts the whole fleet, so it lists what no filter may hide.
+    fleet[0]["machine"] = "failed"
+    page.locator("#back-to-summary").click()
+    page.locator("#refresh-fleet").click()
+    page.locator("#toasts .toast", has_text="bravo: failed").get_by_role("button", name="Open").press("Enter")
+    expect(title).to_contain_text("bravo")
+    expect(title).to_be_focused()
+    page.locator("#fleet-view").select_option("shell")
+    search.fill("no such machine")
+    expect(pick).to_have_count(0)
+    page.locator("#alarm").click()
+    expect(page.locator("#fleet-view")).to_have_value("")
+    expect(search).to_have_value("")
+    expect(pick).to_have_count(2)
+    expect(pick.filter(has_text="bravo")).to_be_visible()
+    page.locator("#alarm").click()
+    expect(pick).to_have_count(len(fleet))
+    fleet[0]["machine"] = "running"
+    page.locator("#refresh-fleet").click()
+    expect(page.locator("#alarm")).to_have_text("1 failed")
+    pick.filter(has_text="bravo").click()
+
     # The buttons that act on ticked machines go with the last tick, and the filter may be in a panel that is hidden.
     page.locator("#back-to-summary").click()
     page.locator("#fleet input").first.check()
@@ -1373,6 +1412,7 @@ def races(page: Page, base: str) -> None:
     arrived(held, 1)
     held.pop().fulfill(json=dict(ok=True))
     expect(page.locator("#bulk-status")).to_have_text("Released 1 of 1")
+    expect(page.locator("#bulk-progress")).to_be_hidden()
     expect(page.locator("#check-all")).to_be_focused()
     search.fill("no such machine")
     page.get_by_role("button", name="Hide Machines panel").click()

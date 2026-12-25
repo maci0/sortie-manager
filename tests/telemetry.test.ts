@@ -219,6 +219,14 @@ test("a condition stands with its first words until it ends or another machine i
   expect(history.standing()).toEqual([]);
 });
 
+test("a process killed for memory is a toast and a count, not a condition that lasts", () => {
+  const history = new TelemetryHistory();
+  history.select("a");
+  history.record(sample, { ...health, oomKills: 0 });
+  expect(history.record({ ...sample, uptimeS: 12 }, { ...health, oomKills: 1 })).toHaveLength(1);
+  expect(history.standing()).toEqual([]);
+});
+
 test("each readout starts with the value of the first line, then that of the second", () => {
   const parts = readouts({ ...sample, gpuPct: 7, gpuMemoryUsedMiB: 1, gpuMemoryTotalMiB: 2 });
   expect(parts).toEqual({

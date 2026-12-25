@@ -379,7 +379,9 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       lanes.dataset.lanes = rows.length > 4 ? "many" : rows.length > 1 ? "few" : "one";
       legend.textContent = `Line: average of ${span(result.step)}. Shade: highest reading. Gray: no readings. Red diamond: disk full or a process killed for memory. Amber ring: memory pressure or connection lost.`;
       events.replaceChildren(...result.events.map((e) => {
-        const jump = el("button", { type: "button", className: "event" }, el("span", { className: `lamp ${grave(e.kind) ? "failed" : "caution"}`, "aria-hidden": "true" }), el("span", { className: "when" }, time(e.at)), " ", el("span", {}, ...named(e.id)), " ", el("span", {}, e.detail));
+        const what = [el("span", { className: `lamp ${grave(e.kind) ? "failed" : "caution"}`, "aria-hidden": "true" }), el("span", { className: "when" }, time(e.at)), " ", el("span", {}, ...named(e.id)), " ", el("span", {}, e.detail)];
+        if (!points.length) return el("li", { className: "event" }, ...what); // no lanes to show it in
+        const jump = el("button", { type: "button", className: "event" }, ...what);
         jump.onclick = () => { keep(Math.floor(along(e.at) * last())); playhead.scrollIntoView({ block: "nearest" }); };
         return el("li", {}, jump);
       }));

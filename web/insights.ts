@@ -248,7 +248,7 @@ function throughput(items: Item[], ctx: Context): HTMLElement[] {
   if (idle.length) {
     const list = idle.sort((a, b) => sorters.oldest(a, b) || codepoint(a.id, b.id));
     card.append(el("div", { className: "idle-line" }, el("span", {}, lampMark("caution"), `${machines(list.length)} idle with nothing in flight`),
-      folding("Idle", "names", list.map((i) => el("li", {}, open(i, "idle"), dim(` ${since(i.created)}`))), DASH_ROWS, (rest) => `and ${rest} more`)));
+      folding("Idle", "names", list.map((i) => el("li", {}, open(i, "idle"), dim(` up ${since(i.created)}`))), DASH_ROWS, (rest) => `and ${rest} more`)));
   }
   if (fleet || pending) card.append(readings(fleet ?? null, ctx));
   return [card];
@@ -308,13 +308,13 @@ function bars(d: Dimension): HTMLElement {
 }
 
 /** Groups of one size say nothing as bars: one line names them. */
-function line(d: Dimension): HTMLElement {
+function line(d: Dimension, of: number): HTMLElement {
   const each = defined(d.rows[0]).total;
   const one = d.rows.length === 1;
   const names = d.rows.map((r) => el("li", {}, groupButton(d, r, "link", ...(one ? [] : troubleOf(r)), nameOf(r))));
   return el("section", { className: "line" }, el("h4", {}, d.title),
     folding(d.title, "names", names, NAMES, (rest) => `and ${rest} more`, `Fold to ${NAMES} names`),
-    dim(one ? each === 1 ? "1 machine" : `all ${each} machines` : `${machines(each)} each`));
+    dim(one ? each > 1 && each === of ? `all ${each} machines` : machines(each) : `${machines(each)} each`));
 }
 
 /** What is it working on? Every grouping of the fleet in one panel. */
@@ -336,7 +336,7 @@ function mix(items: Item[], { view, hubOf, setFilter, changeView }: Context): HT
   const uneven = known.filter((d) => !even(d));
   const card = dashCard("Fleet mix",
     ...(uneven.length ? [el("div", { className: "dimensions" }, ...uneven.map(bars))] : []),
-    el("div", { className: "lines" }, ...known.filter(even).map(line),
+    el("div", { className: "lines" }, ...known.filter(even).map((d) => line(d, total)),
       ...(gauntlet && !versions.length ? [el("section", { className: "line" }, el("h4", {}, "Gauntlet versions"), el("span", { className: "missing" }, "n/a"))] : [])));
   if (total > NAMED) card.classList.add("wide");
   return card;

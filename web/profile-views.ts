@@ -412,7 +412,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     const cells = focus.metrics.map(() => el("td", { className: "num missing" }, "n/a"));
     const row = el("tr", {}, identity, ...(counted ? reviewCells(counted, mixed) : [info]), ...cells);
     rows.set(i.id, row);
-    if ((cluster || profile === "blender") && !isUp(i.machine)) states.set(i.id, ["Not running"]);
+    if ((cluster || profile === "blender") && !isUp(i.machine)) states.set(i.id, [i.machine === "unknown" ? "Did not answer" : "Not running"]);
     body.append(row);
     function paint(reading: Reading) {
       const show = () => {

@@ -51,7 +51,7 @@ dialog.history { width: min(76rem, 96vw); }
 :where(.history) .events { margin-top: 0.25rem; }
 :where(.history) .events > li + li { border-top: 1px solid var(--seam); }
 :where(.history) .event { width: 100%; display: grid; grid-template-columns: 0.5rem 12rem minmax(8rem, 1fr) minmax(0, 1.6fr); gap: 0 0.75rem; align-items: baseline; min-height: 2rem; padding: 0.25rem 0; text-align: left; background: transparent; border: 0; border-radius: 0; overflow-wrap: anywhere; }
-:where(.history) .event:hover { background: var(--panel-raised); }
+:where(.history) button.event:hover { background: var(--panel-raised); }
 :where(.history) .event .lamp { margin: 0; align-self: center; }
 :where(.history) .event .when { color: var(--dim); font-variant-numeric: tabular-nums; }
 
