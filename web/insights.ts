@@ -133,7 +133,7 @@ function attention(items: Item[], ctx: Context): HTMLElement {
   });
   const card = dashCard(title, folding(title, "dash-list trouble", rows, DASH_ROWS, (rest) => `and ${rest} more`));
   card.classList.add("wide", "attention");
-  card.querySelector("h3")?.append(dim((["failed", "caution"] as const).filter(count).map((lamp) => `${count(lamp)} ${LAMP_NAME[lamp]}`).join(", ")));
+  card.querySelector("h3")?.append(" ", dim((["failed", "caution"] as const).filter(count).map((lamp) => `${count(lamp)} ${LAMP_NAME[lamp]}`).join(", ")));
   return card;
 }
 
@@ -404,7 +404,7 @@ function sessions(items: Item[], ctx: Context): HTMLElement {
     });
     const list = el("ul", { className: together ? "dash-list" : "dash-list strips" }, ...rows);
     card.append(list);
-    if (!together) list.append(el("li", {}, axis));
+    if (!together) list.append(el("li", { ariaHidden: "true" }, axis));
     return card;
   }
   const plot = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", "aria-hidden": "true" });

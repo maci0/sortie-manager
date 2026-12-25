@@ -2,7 +2,6 @@
 .dashboard {
   /* A machine that runs is normal: its share of a bar stays calm, so trouble is the bright part (4:1 on the panel). */
   --calm: color-mix(in srgb, var(--green) 55%, var(--panel));
-  --wash: color-mix(in srgb, var(--cyan) 32%, var(--panel));
   container-type: inline-size; display: flex; flex-wrap: wrap; gap: var(--gap); padding-top: 0.25rem;
 }
 .dashboard[hidden] { display: none; }
@@ -11,9 +10,9 @@
 .dashboard > .wide { flex-basis: 100%; }
 .dashboard .card { padding: 0.875rem 1.25rem 1.125rem; background: var(--panel); }
 .dashboard .card:not([open], .wall-card) { align-self: start; padding-block: 0.5rem; }
-.dashboard .card h3 { color: var(--text); font-size: var(--step-0); letter-spacing: 0; text-transform: none; font-weight: 700; }
+.dashboard .card h3 { color: var(--text); font-size: var(--step-0); letter-spacing: 0; font-weight: 700; }
 .dashboard h4 { margin: 0; color: var(--dim); font-size: var(--step--1); font-weight: 400; }
-.dashboard h3 .dim { margin-left: 0.75rem; font-size: var(--step--1); font-weight: 400; }
+.dashboard h3 .dim { margin-left: 0.5rem; font-size: var(--step--1); font-weight: 400; }
 .dashboard .dim, .dashboard .missing { color: var(--dim); font-weight: 400; }
 .dashboard .card > .hint { margin: 0; font-size: var(--step--1); }
 .dashboard ul { list-style: none; margin: 0; padding: 0; }
@@ -151,7 +150,7 @@
 :where(.dashboard) .first { max-width: 62rem; padding-top: 0.75rem; }
 :where(.dashboard) .first ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 1.5rem 2.5rem; margin: 0; padding: 0; list-style: none; counter-reset: step; }
 :where(.dashboard) .first li { counter-increment: step; padding-top: 0.75rem; border-top: 1px solid var(--rule); }
-:where(.dashboard) .first h3 { margin: 0; color: var(--text); font-size: var(--step-0); font-weight: 700; letter-spacing: 0; text-transform: none; }
+:where(.dashboard) .first h3 { margin: 0; color: var(--text); font-size: var(--step-0); font-weight: 700; letter-spacing: 0; }
 :where(.dashboard) .first h3::before { content: counter(step) "\2002"; color: var(--dim); font-weight: 400; }
 :where(.dashboard) .first .hint { margin: 0.375rem 0 0.75rem; font-size: var(--step--1); max-width: 34ch; }
 
@@ -210,9 +209,9 @@
 /* Tall rows line up on the first line of each cell. */
 .dashboard .grid td { vertical-align: baseline; padding-block: 0.4375rem; }
 .dashboard .grid thead th { vertical-align: bottom; padding-bottom: 0.25rem; }
-.dashboard .grid th { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.dashboard .grid th { font-weight: 400; letter-spacing: 0; }
 /* Sort controls read as headings, flush with the figures under them. */
-.dashboard .grid th button { display: inline-flex; align-items: flex-end; min-height: 1.75rem; padding: 0; line-height: inherit; background: transparent; border: 0; color: inherit; font-size: inherit; letter-spacing: inherit; text-transform: inherit; white-space: nowrap; }
+.dashboard .grid th button { display: inline-flex; align-items: flex-end; min-height: 1.75rem; padding: 0; line-height: inherit; background: transparent; border: 0; color: inherit; font-size: inherit; letter-spacing: inherit; white-space: nowrap; }
 .dashboard .grid th button:hover, .dashboard .grid th[aria-sort] button { color: var(--text); }
 /* Two chevrons: both quiet until the column sorts, then only the one that counts. */
 .dashboard .grid th button::after { content: ""; display: inline-block; width: 0.5rem; height: 0.75rem; margin: 0 0 0.1875rem 0.375rem; background: currentColor; clip-path: polygon(0 38%, 50% 0, 100% 38%, 50% 38%, 50% 62%, 100% 62%, 50% 100%, 0 62%, 50% 62%, 50% 38%); opacity: 0.6; }
@@ -225,7 +224,7 @@
   :where(.dashboard) .dash-row :is(.name, .where) { white-space: normal; overflow-wrap: anywhere; }
 }
 @media (max-width: 60rem), (max-height: 42rem), (pointer: coarse) {
-  :where(.dashboard) .dash-row, .dashboard .link { min-height: 2.75rem; }
+  .dashboard .dash-row, .dashboard .link { min-height: 2.75rem; }
   :where(.dashboard) .facts > div:has(.link) { min-height: 3.0625rem; }
 }
 @media (pointer: coarse) {

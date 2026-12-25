@@ -90,7 +90,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] With a terminal open, the bottom bar of the map is whole again instead of cut to a strip.
 - [Fixed] Prints no longer hold the handles that resize the panels, and show the state dots and the filled part of meters.
 - [Changed] **Full** graphics draw old telemetry samples as bright as new ones, as **Plain** does. They faded to a quarter.
-- [Fixed] **Packet errors and drops** keeps its reading when a container starts. It fell back to `n/a` each time.
+- [Fixed] **Errors and drops** keeps its reading when a container starts. It fell back to `n/a` each time.
 - [Fixed] **Clone** leaves out the labels by which `sortie compose` knows its own machines. The copy counted as one of them, so `compose down` removed it and `compose up` stopped with a conflict.
 - [Fixed] The address of a machine of a provider plugin is no longer taken for an SSH host: by **Clone**, by **Preflight**, and by the map and the groups by backend, which had one hub or group for each such machine.
 - [Fixed] After a release that sortie refused, the page reads the run state again. sortie stops the run before it refuses, and the page still said "running".
@@ -113,9 +113,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The help text of `sortie_manager_page_failures_total` on `/metrics` names what it counts: refused sign-ins and failed websocket upgrades too.
 - [Fixed] Holding Enter on **Launch machine** or **Clone** opens the form and stops there. The repeated key pressed Launch in the form that had just opened. Questions such as **Prune old sessions** and **Update** are no longer answered that way either.
 - [Fixed] Launching the same form again after its terminal lost the connection says that the launch is still running or has just finished, and how to add another machine. It said "outcome unknown" each time. The first message names the machines that joined meanwhile.
-- [Fixed] A gauntlet machine that stops loses its tok/s at once in the map and under **Top throughput**. It kept its last rate for up to a minute, or for good when it was the last one running.
+- [Fixed] A gauntlet machine that stops loses its tok/s at once in the map and under **Throughput**. It kept its last rate for up to a minute, or for good when it was the last one running.
 - [Fixed] A double click on a machine opens it. The second click closed it again.
-- [Fixed] Keyboard focus goes to the heading when the focused machine leaves the list, or when a press on a profile in **Profile mix** opens its view. It fell back to the top of the page.
+- [Fixed] Keyboard focus goes to the heading when the focused machine leaves the list, or when a press on a profile in **Fleet mix** opens its view. It fell back to the top of the page.
 - [Fixed] While a pull or release runs, messages about other actions keep naming it, since it is the reason why **Pull work** and **Release** are off.
 - [Fixed] Results of **Check updates** and **Update** for several machines give the session id with each name: two machines of one repository looked the same.
 - [Fixed] Opening **Profiles** right after **Launch machine** opens only the profiles. Both dialogs opened, and the launch form said that a saved script was no longer offered.
@@ -226,6 +226,11 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A filesystem with a long type no longer makes its table scroll sideways. Mounts, types and interface names break instead.
 - [Fixed] A printed machine page has no buttons, no crosses that end processes and no folded sections.
 - [Added] The token rate on the page of a machine has its trend beside it, up to six hours, and names the peak.
+- [Fixed] A rate between 0 and 1 a second reads `<1/s`. A few packet errors read "0/s" in amber.
+- [Changed] Measured bars look alike everywhere: a pale body with a bright edge at the reading, in **Resources** and the workload views too.
+- [Fixed] On a touch screen the headings of groups, the fields of the log search, the port of Paseo and the rows under **Needs attention** are at least 44 pixels high.
+- [Fixed] A screen reader no longer reads the marks of the time axis under **Sessions** as a list entry, nor "Needs attention" and its count as one word.
+- [Changed] The heading of the start page has the size of a machine's name.
 
 ## [0.17.0] - 2026-12-24
 

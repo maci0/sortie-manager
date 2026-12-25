@@ -73,7 +73,7 @@ export const hasGpu = (m: TelemetrySample): boolean => [m.gpuPct, m.gpuMemoryUse
 export type Reading = { name: string; text: string; part?: number; tone?: "" | "caution"; kind?: "wide" | "cache" };
 
 const MEMORY_PRESSURE_CAUTION_PCT = 10;
-const count = (v: number | null | undefined, unit = ""): string => (finite(v) ? `${Math.round(v).toLocaleString()}${unit}` : na);
+const count = (v: number | null | undefined, unit = ""): string => (finite(v) ? `${v > 0 && v < 1 ? "<1" : Math.round(v).toLocaleString()}${unit}` : na);
 const pressure = (v: number | null | undefined, caution = Number.POSITIVE_INFINITY): Reading =>
   finite(v) ? { name: "Pressure, 10 s", text: `${v}%`, part: v / 100, tone: v >= caution ? "caution" : "" } : { name: "Pressure, 10 s", text: na };
 

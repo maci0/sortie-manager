@@ -57,9 +57,7 @@ button, .say a { display: inline-block; box-sizing: border-box; min-height: 2.37
 a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offset: 1px; }
 button:hover, .say a:hover { background: #bbc5ff; }
 ::selection { background: #24294a; color: #f2f5ff; }
-::-webkit-scrollbar { width: 0.5rem; height: 0.5rem; }
-::-webkit-scrollbar-thumb { background: #929db5; }
-::-webkit-scrollbar-track { background: transparent; }
+* { scrollbar-width: thin; scrollbar-color: #6b758b transparent; }
 /* Larger text in the same window: below the wing, not across it. */
 @media (max-width: 62rem) { .say { padding-top: calc(9 * var(--u) + 2rem); } }
 @media (max-width: 48rem) {

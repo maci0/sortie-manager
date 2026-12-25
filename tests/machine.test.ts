@@ -98,10 +98,11 @@ test("the page reads from the state to the detail: troubles, the figures of the 
 });
 
 test("the machine sheet draws a bar only for a reading, never scrolls a panel over the charts, and prints no control", () => {
-  const css = readFileSync("web/machine.css", "utf8");
+  const css = readFileSync("web/machine.css", "utf8"), shared = readFileSync("web/style.css", "utf8");
   // Every measured bar has one body and one edge. At no reading the edge would stand at zero.
-  for (const bar of [".bar-meter > span", ".memory > span", ".core .level"]) expect(css, bar).toMatch(new RegExp(`${bar.replaceAll(".", "\\.")} \\{[^}]*background: var\\(--wash\\); border-(right|top): 3px solid var\\(--cyan\\);`));
-  expect(css).toMatch(/\.missing > \.bar-meter > span, [^{]*\.core\.missing \.level \{ display: none; \}/);
+  for (const bar of [".bar-meter > span", ".memory > span", ".core .level"]) expect(shared + css, bar).toMatch(new RegExp(`${bar.replaceAll(".", "\\.")} \\{[^}]*background: var\\(--wash\\); border-(right|top): 3px solid var\\(--cyan\\);`));
+  expect(shared).toContain(".missing > .bar-meter > span { display: none; }");
+  expect(css).toContain(".core.missing .level { display: none; }");
   // Chromium puts a panel that scrolls on a layer of its own and leaves out the canvas behind it.
   expect(css).toMatch(/\.under \{ overflow: clip;/);
   const paper = css.slice(css.indexOf("@media print"));

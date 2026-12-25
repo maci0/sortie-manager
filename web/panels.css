@@ -27,7 +27,7 @@ dialog .status-line:empty { position: absolute; }
 dialog .row:not(:has(> :not([hidden]))) { display: none; }
 
 dialog h2 { font-size: var(--step-1); overflow-wrap: anywhere; }
-dialog h3 { margin: 0; font-size: var(--step--1); font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text); }
+dialog h3 { margin: 0; font-size: var(--step--1); font-weight: 700; letter-spacing: 0; color: var(--text); }
 dialog .hint { font-size: var(--step--1); overflow-wrap: anywhere; }
 dialog label { display: block; min-width: 0; color: var(--dim); font-size: var(--step--1); overflow-wrap: anywhere; }
 dialog label[hidden] { display: none; }
@@ -153,7 +153,7 @@ dialog .readings :is(th, td) { padding: 0.4375rem 0.5rem; border-bottom: 1px sol
 dialog .readings :is(th, td)[hidden] { display: none; }
 dialog .readings th:first-child { min-width: 13rem; padding-left: var(--edge); text-align: left; }
 dialog .readings :is(th, td):last-child { padding-right: var(--edge); }
-dialog .readings thead th { position: sticky; top: 0; z-index: 1; padding-block: 0; background: var(--panel); color: var(--dim); font-size: var(--step--1); letter-spacing: 0; text-transform: none; }
+dialog .readings thead th { position: sticky; top: 0; z-index: 1; padding-block: 0; background: var(--panel); color: var(--dim); font-size: var(--step--1); letter-spacing: 0; }
 /* A heading ends where its figures end: the arrow stands before it there. */
 dialog .readings thead button { display: inline-flex; flex-direction: row-reverse; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; }
 dialog .readings th:first-child button { flex-direction: row; }
@@ -164,7 +164,7 @@ dialog .readings [aria-sort] button { color: var(--text); font-weight: 700; }
 dialog .readings thead button::after { content: ""; flex: none; width: 0.4375rem; height: 0.4375rem; border: solid var(--route); border-width: 1.75px 0 0 1.75px; rotate: 45deg; translate: 0 0.125rem; visibility: hidden; }
 dialog .readings [aria-sort] button::after { visibility: visible; }
 dialog .readings [aria-sort="descending"] button::after { rotate: 225deg; translate: 0 -0.125rem; }
-dialog .readings tbody th { color: var(--text); font-size: var(--step--1); letter-spacing: 0; text-transform: none; white-space: normal; overflow-wrap: anywhere; }
+dialog .readings tbody th { color: var(--text); font-size: var(--step--1); letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; }
 dialog .readings tbody th > div { display: flex; align-items: baseline; font-weight: 700; }
 dialog .readings tbody th small { display: block; color: var(--dim); font-size: var(--step--2); }
 dialog .readings tbody tr:last-child > * { border-bottom: 0; }

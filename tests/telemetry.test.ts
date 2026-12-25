@@ -199,7 +199,7 @@ test("what is wrong turns amber beside its number: memory pressure from 10%, dro
   expect(reading({ ...full, psi: { memory: 10 } }, "mem", "Pressure, 10 s").tone).toBe("caution");
   expect(reading({ ...full, psi: { cpu: 90 } }, "cpu", "Pressure, 10 s").tone).toBe(""); // a busy machine, not a broken one
   expect(reading({ ...full, oomKills: 1 }, "mem", "OOM kills since boot").tone).toBe("caution");
-  expect(reading({ ...full, netBadPerS: 0.4 }, "net", "Errors and drops").tone).toBe("caution");
+  expect(reading({ ...full, netBadPerS: 0.4 }, "net", "Errors and drops")).toMatchObject({ text: "<1/s", tone: "caution" });
 });
 
 test("a condition stands with its first words until it ends or another machine is opened", () => {

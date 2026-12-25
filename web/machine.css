@@ -6,7 +6,7 @@
 .machine-head:has(#machine-actions:not([hidden])) .machine-name { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 1rem; }
 /* One line where all of it fits, else two. What the machine is doing takes the same room whatever it says, so an answer moves nothing. */
 .machine-head:has(#machine-actions:not([hidden])) .who { display: flex; flex-wrap: wrap; align-items: baseline; overflow-wrap: break-word; }
-.machine-head:has(#machine-actions:not([hidden])) h2 { font-size: 1.5rem; line-height: 1.3; min-width: 0; }
+.machine-head:has(#machine-actions:not([hidden])) h2 { min-width: 0; }
 .machine-head:has(#machine-actions:not([hidden])) .who > p { padding-left: 1.125rem; }
 #machine-now { flex: 1 1 19rem; margin: 0; color: var(--dim); font-variant-numeric: tabular-nums; }
 .machine-head:has(#machine-actions[hidden]) #machine-now { display: none; }
@@ -36,12 +36,8 @@
   .actions button { padding-inline: 0.5625rem; }
 }
 
-#machine-body { container: machine / inline-size; padding-top: 0.875rem; --wash: color-mix(in srgb, var(--cyan) 32%, var(--panel)); }
-/* Measured bars: the bright edge is the reading, the body leads the eye to it. No reading, no edge. */
-:where(#machine-body) .bar-meter > span { background: var(--wash); border-right: 3px solid var(--cyan); }
-:where(#machine-body) .missing > .bar-meter > span, :where(#machine-body) .core.missing .level { display: none; }
-:where(#machine-body) .bar-meter.caution > span { background: var(--amber); border-color: var(--amber); }
-:where(#machine-body) .bar-meter.failed > span { background: var(--red); border-color: var(--red); }
+#machine-body { container: machine / inline-size; padding-top: 0.875rem; }
+:where(#machine-body) .core.missing .level { display: none; }
 #machine-body > * { margin-block: 0 1rem; }
 #machine-body > #job-timeline { margin-block: 0; }
 /* A machine that is gone has no telemetry, and no run but for the Paseo forward that may still be up. One never heard from shows no empty instruments. */
@@ -50,7 +46,7 @@
 :where(#machine-body) .section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.125rem 0.75rem; }
 #machine-body > .section-head { margin-block: 1.25rem 0.625rem; }
 #machine-body > :empty + [hidden] + .section-head { margin-top: 0; } /* first on the page */
-:where(#machine-body) h3.section-head, :where(#machine-body) .section-head h3 { margin: 0; font-size: var(--step-1); font-weight: 700; letter-spacing: -0.02em; text-transform: none; color: var(--text); }
+:where(#machine-body) h3.section-head, :where(#machine-body) .section-head h3 { margin: 0; font-size: var(--step-1); font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
 :where(#machine-body) .section-head .hint { margin: 0; font-weight: 400; letter-spacing: 0; font-size: var(--step--1); font-variant-numeric: tabular-nums; }
 :where(#machine-body) .section-head .hint.bad { color: var(--amber); }
 :where(#machine-body) .section-head button { margin-left: auto; }
@@ -211,7 +207,7 @@
   body:not(.potato) :where(#machine-body) .core .level { transition: height 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 }
 
-#machine-body .grid th { padding: 0.25rem 0.5rem; font-size: var(--step--2); letter-spacing: 0; text-transform: none; border-bottom-color: var(--seam); }
+#machine-body .grid th { padding: 0.25rem 0.5rem; font-size: var(--step--2); letter-spacing: 0; border-bottom-color: var(--seam); }
 #machine-body .grid td { padding: 0.3125rem 0.5rem; }
 #machine-body .grid tbody tr:last-child td { border-bottom: 0; }
 #machine-body .grid :is(th, td):first-child { padding-left: 0; }
@@ -226,7 +222,7 @@
 #machine-body .sheet > :is(h3, h4) { margin-bottom: 0.375rem; }
 #processes td:nth-child(2) { width: 34%; }
 #processes td:is(:nth-child(3), :nth-child(5)) { white-space: nowrap; }
-#processes .bar-meter { width: clamp(3rem, 7.5cqi, 16rem); height: 0.375rem; margin-right: 0.75rem; }
+#processes .bar-meter { width: clamp(3rem, 7.5cqi, 16rem); margin-right: 0.75rem; }
 :where(#machine-body) .grid .close { border: 0; background: transparent; padding: 0; min-width: 1.75rem; min-height: 1.75rem; color: var(--dim); }
 :where(#machine-body) .grid .close .icon { width: 0.875rem; height: 0.875rem; margin: 0; }
 :where(#machine-body) .grid .close:hover:not(:disabled) { color: var(--red); background: var(--panel-raised); }
@@ -368,7 +364,7 @@
   .machine-name #back-to-summary { grid-area: auto; margin: 0.375rem 0 0; }
 }
 @media (pointer: coarse) {
-  .actions button, :where(#machine-body) .commits .sha { min-height: 2.75rem; }
+  .actions button, :where(#machine-body) .commits .sha, #paseo-controls input, #log-search-form :is(input, select, button) { min-height: 2.75rem; }
   :where(#machine-body) .grid .close { min-width: 2.75rem; min-height: 2.75rem; }
 }
 @media (forced-colors: active) {

@@ -3,7 +3,7 @@ dialog.history { width: min(76rem, 96vw); }
 /* In a dialog at its full height a row would shrink to the least height of what is in it. */
 .history .dialog-body { display: grid; grid-auto-rows: max-content; align-content: start; gap: 0.875rem; }
 .history .dialog-body > * { margin: 0; }
-.history h3 { margin: 0; color: var(--text); font-size: var(--step-0); font-weight: 700; letter-spacing: 0; text-transform: none; }
+.history h3 { margin: 0; color: var(--text); font-size: var(--step-0); font-weight: 700; letter-spacing: 0; }
 :where(.history) .history-filters { align-items: flex-end; }
 :where(.history) .history-filters > label { flex: 0 1 14rem; }
 :where(.history) .history-filters > button { margin-left: auto; }

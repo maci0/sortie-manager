@@ -118,7 +118,7 @@ Terminals open under the map and the detail pane, not under the list, which keep
 
 Panes stack and the page scrolls at 60rem wide or 42rem tall and below. On a phone the open machine comes before the map, navigation icons stand over their labels, and dialogs fill the screen. Notices then stand under the header and stay at the top of the window while the page scrolls; terminals come last. Cards answer to their container, not the window: start page at 54, 40 and 18rem, machine page at 82, 58, 40, 30, 28 and 22rem, one instrument at 21.5 and 13.5rem, **Resources** at 60 and 40rem.
 
-Repeated gaps are 0.25, 0.375, 0.5, 0.75 and 1rem. Controls are at least 1.5rem in both directions, 2.75rem on touch and in stacked panes.
+Repeated gaps are 0.25, 0.375, 0.5, 0.75 and 1rem. Controls are at least 1.5rem in both directions, 2.75rem on touch. Where panes stack, rows of the start page, tabs and the buttons over several machines have 2.75rem with a mouse too.
 
 What all rows of a list share is said once above it; a row says only what differs.
 
@@ -126,7 +126,7 @@ What all rows of a list share is said once above it; a row says only what differ
 
 Flat. Depth is `night`, `panel`, `panel-raised` and 1px lines, no shadows. Dialogs lie over `night` at 78%.
 
-Containers are round (`radius` controls, `card` cards and toasts, `pane` the map and the stacked list, `dialog` dialogs), measurements are square: bars, chart samples and traces have no round ends. Bars are 0.375rem, on machine pages 0.5rem, with parts cut at the sweep 2px apart.
+Containers are round (`radius` controls, `card` cards and toasts, `pane` the map and the stacked list, `dialog` dialogs), measurements are square: bars, chart samples and traces have no round ends. Bars are 0.375rem high; shares of a total, progress and the queue 0.5rem, memory 0.75rem. Parts are cut at the sweep, 2px apart.
 
 Icons are 1.125rem outlines (1.25rem in headings) at a 1.75 stroke with round ends.
 
@@ -164,7 +164,7 @@ A failed machine is said in the header (`#alarm`, filled red, filters the list o
 - **Fields.** `night` with a `hair` border. Filters over the list have no border at rest. One arrow for all selects. The check mark is a 1rem box in a 1.5rem target.
 - **Machine rows.** `row` tall. Name 700 and rate `cyan` on the first line, origin and age `dim` on the second. A state other than running takes the place of the rate. With a mouse, the tick box takes the lamp's place on hover.
 - **Cards.** `panel`, `seam`, a 700 heading that folds the card, and one chevron.
-- **Dialogs.** A head with the icon of the button that opened it and a cross, a body that scrolls, a foot with the answer at the left and the actions at the right, always in view. The top edge stands at `max(1rem, 6dvh)` and does not move when the content grows. Widths: 30rem to confirm, 44 by default, 47 to launch, 66 for profiles, 76 for resources. They open in 180ms.
+- **Dialogs.** A head with the icon of the button that opened it and a cross, a body that scrolls, a foot with the answer at the left and the actions at the right, always in view. The top edge stands at `max(1rem, 6dvh)` and does not move when the content grows. Widths: 30rem to confirm, 44 by default, 47 to launch, 66 for profiles, 76 for resources and the metric history. They open in 180ms.
 - **Launch form.** A checklist: each step has its mark, its question and its field. Parts seldom used are folded and name what they hold. The foot says in words what **Launch** will do. The form stays until the server has taken the launch. A refusal stands in red under the field it is about, which gets the focus and the ring of an open step; one about no field stands in the foot.
 - **Empty fleet.** The start page is headed **No machines yet** over three numbered steps. The one primary button is the one in the header.
 - **Terminal tabs.** Lamp, name and cross in one plate. The open tab is `night`, cut at the sweep, under a 2px `route` line.
@@ -176,7 +176,7 @@ A failed machine is said in the header (`#alarm`, filled red, filters the list o
 
 ## Motion
 
-Color changes take 140ms, dialogs 180ms, new readings on the map 240ms. The one slower moment is a selection: its route lights from the station to the top of the climb in 380ms. In Full graphics the slices rise for 4.5s after new figures, one to three climbs by the machine's rate, then rest; a pulse runs on the selected route while its machine reports its network rate. Drawing stops when nothing moves or the page is hidden. Plain graphics and `prefers-reduced-motion` have none of it.
+Color changes take 140ms, dialogs 180ms, the levels of CPU cores 200ms, new readings on the map 240ms. The one slower moment is a selection: its route lights from the station to the top of the climb in 380ms. In Full graphics the slices rise for 4.5s after new figures, one to three climbs by the machine's rate, then rest; a pulse runs on the selected route while its machine reports its network rate. Drawing stops when nothing moves or the page is hidden. Plain graphics and `prefers-reduced-motion` have none of it.
 
 ## Full and Plain
 

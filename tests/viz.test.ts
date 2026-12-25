@@ -477,7 +477,7 @@ test("one night plate carries every surface: dialog scrim is night at 78%, dashb
   const html = readFileSync("web/index.html", "utf8");
   expect(readFileSync("web/panels.css", "utf8")).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
   expect(css).not.toContain("rgba(4, 9, 18");
-  expect(readFileSync("web/insights.css", "utf8")).toMatch(/\.dashboard \.card h3 \{[^}]*text-transform: none/);
+  for (const file of new Bun.Glob("**/*.css").scanSync("web")) expect(readFileSync(`web/${file}`, "utf8"), file).not.toMatch(/uppercase/);
   expect(html).not.toContain("\uFF0B");
   expect(html).toContain('id="open-launch"><svg class="icon" aria-hidden="true"');
 });
@@ -546,20 +546,20 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(readFileSync("web/machine.css", "utf8")).toContain(".figure-value { font: 700 1.375rem/1.5 var(--num);");
   expect(css).toContain("font: var(--step-0)/1.45 var(--ui);");
   expect(css).toContain(".fleet-list .repo { grid-area: repo; font-weight: 700; font-size: var(--step-0);");
-  // Every text size quotes the --step scale; no raw size sits between two steps.
-  for (const raw of ["font-size: 0.75rem;", "font-size: 0.875rem;", "font-size: 1.625rem;"]) {
-    expect(css).not.toContain(raw);
-  }
+  // A text size is a step of the scale, or one of the display sizes DESIGN.md names.
+  const sizes = [...new Bun.Glob("**/*.css").scanSync("web")].filter((file) => file !== "xterm.css").flatMap((file) =>
+    [...readFileSync(`web/${file}`, "utf8").matchAll(/font(?:-size)?:[^;}]*?([\d.]+(?:rem|px|em)\b)/g)].map((m) => m[1]));
+  expect([...new Set(sizes)].sort()).toEqual(["1.375rem", "1.5rem", "3.5rem"]);
   // Sign-in quotes the app's wordmark and focus geometry verbatim, not a second spelling:
   // the tab reads "sortie manager" like the app bar, and the amber ring sits 1px out like
   // every app stop (the old 2px offset and hyphenated title were off-token defaults).
   expect(login).toContain("<title>sortie manager sign-in</title>");
   expect(login).toContain("a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offset: 1px; }");
   expect(login).not.toContain("outline-offset: 2px");
-  // WebKit scrollbars take the square cockpit plate (Firefox already thin via scrollbar-*):
-  // the old UA rounded chrome was the one surface outside the pinned tokens.
-  expect(css).toContain("::-webkit-scrollbar-thumb { background: var(--rule); }");
-  expect(login).toContain("::-webkit-scrollbar-thumb { background: #929db5; }");
+  // Both pages have the same thin scrollbars.
+  expect(css).toContain("scrollbar-width: thin; scrollbar-color: var(--faint) transparent;");
+  expect(css).toContain("--faint: #6b758b;");
+  expect(login).toContain("scrollbar-width: thin; scrollbar-color: #6b758b transparent;");
   // Native disclosure and progress take the cockpit paint, not UA chrome.
   expect(css).toContain('.group-head[aria-expanded="true"]::before, details[open] > summary::after { transform: rotate(45deg); }');
   expect(css).toContain("progress, .bar-meter { border: 1px solid CanvasText; }");
