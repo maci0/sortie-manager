@@ -16,6 +16,7 @@
 /* The first value has the color of the first line, the second that of the second line (TRACE, TRACE2 in viz/model.ts). The rest is not drawn. */
 .scope-value:not(.missing) .line-2 { color: var(--text); }
 .scope-value .line-3 { color: var(--dim); }
+.activity-list:empty { display: none; }
 .fleet-list:focus-visible, .activity-list button:focus-visible, .commits .sha:focus-visible { outline-offset: -2px; }
 /* Beside a terminal in a low window a resized map leaves the machine no more height than its header needs. */
 @media (max-height: 48rem) {

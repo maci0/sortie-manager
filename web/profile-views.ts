@@ -3,6 +3,7 @@ import { codepoint } from "../codepoint.ts";
 import { isUp } from "../machinestate.ts";
 import type { Card, Item, Run } from "./types.ts";
 import { runBulk } from "./bulk.ts";
+import { nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import { el, svg } from "./dom.ts";
 import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
@@ -219,7 +220,8 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
   for (const card of cards ?? []) {
     if (card.kind !== "kv") continue;
     if (card.title === "Profile") {
-      if (card.rows[0]) line(`Run · ${card.rows[0][1]}`);
+      const status = card.rows[0]?.[1];
+      if (status) line(`Run · ${/^\d+$/.test(status) ? `exited ${status}` : status}`);
       continue;
     }
     if (card.title === "Nomad client") {
@@ -370,14 +372,14 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     }
   }
   const workers = items.map(i => {
-    const label = i.name?.trim() ? `${i.name}, ${i.id}` : i.id;
-    const button = el("button", { type: "button", className: "mini", "aria-label": `Open machine ${label}` }, i.name || i.id);
+    const name = shortName(i);
+    const button = el("button", { type: "button", className: "mini", "aria-label": `Open machine ${nameAndId(i)}` }, name);
     button.dataset.focusKey = `session:${i.id}`;
     button.onclick = () => select(i.id, true);
     const identity = el("td", {}, button, el("div", { className: "hint" },
       el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), ` ${i.machine} · ${i.backend}`));
     identity.style.minWidth = "10rem";
-    if (i.name) identity.append(el("div", { className: "hint" }, i.id));
+    if (name !== i.id) identity.append(el("div", { className: "hint" }, i.id));
     const info = el("td");
     info.style.whiteSpace = "normal";
     info.style.overflowWrap = "anywhere";

@@ -73,6 +73,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] Metric history draws percentages against 100, as the machine page does, and names the machines beside their session IDs. So do **Artifacts** and the question before a bulk release.
 - [Fixed] A tile on the map says `finished`, `unknown` or `refused`, as the list does. It said "finished or unknown", or `failed` for a refused one.
 - [Fixed] In the machine list, the second line of a machine without a token rate was cut far too early.
+- [Changed] The tables of the profile views name a machine as the list does, by its repository when it has no name, and a run reads `exited 0` instead of `0`. The launch form marks the fields that may stay empty.
 - [Fixed] With a terminal open, the bottom bar of the map is whole again instead of cut to a strip.
 - [Fixed] Prints no longer hold the handles that resize the panels, and show the state dots and the filled part of meters.
 - [Changed] **Full** graphics draw old telemetry samples as bright as new ones, as **Plain** does. They faded to a quarter.

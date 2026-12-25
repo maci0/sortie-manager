@@ -275,8 +275,8 @@
     <label data-feature="labels" hidden>Labels, one KEY=VALUE per line <span class="hint">(optional)</span> <textarea name="labels" rows="2" placeholder="role=worker&#10;project=demo"></textarea></label>
     <label data-env-file>Env file <span class="hint">(optional)</span> <input name="envFile" placeholder="/home/you/project.env" autocomplete="off"></label>
     <label data-image>Container image <span class="hint">(optional)</span> <input name="image" placeholder="ghcr.io/you/dev:latest" autocomplete="off"></label>
-    <label data-cloud-only>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="e.g. run the review and leave the tree clean"></textarea><span class="hint">The provider reads this. Do not put secrets here.</span></label>
-    <label data-args>Profile arguments, one per line <textarea name="args" rows="3" placeholder="--flag=value"></textarea></label>
+    <label data-cloud-only>Instructions for the cloud agent <span class="hint">(optional)</span> <textarea name="message" rows="2" placeholder="e.g. run the review and leave the tree clean"></textarea><span class="hint">The provider reads this. Do not put secrets here.</span></label>
+    <label data-args>Profile arguments, one per line <span class="hint">(optional)</span> <textarea name="args" rows="3" placeholder="--flag=value"></textarea></label>
     <div class="row checks">
       <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
       <span class="attach-group">

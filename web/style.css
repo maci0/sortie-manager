@@ -475,7 +475,7 @@ dialog .hint { font-size: var(--step--1); }
 #launch-dir-hint { margin: -0.625rem 0 0; }
 dialog .row.end { padding-top: 1rem; border-top: 1px solid var(--seam); }
 dialog .row > :is(button, .checks), dialog :is(select, input:not([type="checkbox"], .visually-hidden)) { min-height: 2.375rem; }
-.row.checks { align-items: center; }
+.row.checks { align-items: start; }
 dialog :is(input, select, textarea) { color: var(--text); min-width: 0; }
 dialog :is(input, select, textarea):disabled { color: var(--dim); }
 #launch { width: min(50rem, 94vw); }

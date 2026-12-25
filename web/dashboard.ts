@@ -3,6 +3,7 @@ import { codepoint } from "../codepoint.ts";
 import { natural } from "./dom.ts";
 import { lampOf, type Lamp } from "./viz/model.ts";
 import { parseInstantMs } from "./time.ts";
+import type { Item } from "./types.ts";
 
 /** Missing dates sort last in either direction. */
 export function compareCreated(a: string, b: string, newest = false): number {
@@ -46,3 +47,7 @@ export const DASH_ROWS = 6;
 /** Worst first, so sorting or grouping by state opens on what needs attention. */
 export const LAMP_ORDER: Lamp[] = ["failed", "caution", "running", "idle"];
 export const LAMP_NAME: Record<Lamp, string> = { failed: "failed", caution: "finished or unknown", running: "running", idle: "stopped" };
+
+export const shortName = (i: Item): string => i.name || (i.repo ? (i.repo.split("/").filter(Boolean).pop() ?? i.repo) : i.id);
+/** The name with the session ID, for texts where a name alone could mean two machines. */
+export const nameAndId = (i: Item): string => (shortName(i) === i.id ? i.id : `${shortName(i)} (${i.id})`);

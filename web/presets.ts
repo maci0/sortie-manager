@@ -256,7 +256,7 @@ export function setupLaunchBudget(form: HTMLFormElement, meta: {
   defined(form.querySelector("#launch-count-hint")).textContent = `Machines: 1 to ${count.max} per submission.`;
   if (!meta.workloadTTL) return;
   if (!form.elements.namedItem("ttlSeconds")) {
-    defined(count.closest(".row")).insertAdjacentHTML("afterend", `<label>Workload lifetime in seconds
+    defined(count.closest(".row")).insertAdjacentHTML("afterend", `<label>Workload lifetime in seconds <span class="hint">(optional)</span>
       <input type="number" name="ttlSeconds" id="launch-ttl" min="1" step="1" aria-describedby="launch-ttl-hint">
       <span class="hint" id="launch-ttl-hint">Detached workloads only. Requests safe removal on completion or expiry. Shell and Keep are incompatible.</span>
     </label>`);

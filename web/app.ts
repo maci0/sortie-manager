@@ -5,7 +5,7 @@ import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
 import { byId, dd, el, errMessage, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
-import { compareCreated, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
+import { compareCreated, LAMP_NAME, LAMP_ORDER, nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
@@ -688,9 +688,6 @@ const checked = new Set<string>();
 let activity: Activity;
 
 // Trailing slashes name no segment: "org/repo/" shows "repo", never the empty pop "".
-const shortName = (i: Item) => i.name || (i.repo ? (i.repo.split("/").filter(Boolean).pop() ?? i.repo) : i.id);
-/** The name with the session ID, for texts where a name alone could mean two machines. */
-const nameAndId = (i: Item) => (shortName(i) === i.id ? i.id : `${shortName(i)} (${i.id})`);
 const hubOf = (i: Item) => (i.host ? `${i.backend} ${i.host}` : i.backend);
 const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
 /** Case-fold for matching: lone surrogates clean to U+FFFD first, like stored text (`truncateUtf8`
@@ -1294,7 +1291,7 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
   bulkRetry = result.failed.length ? { verb, targets: result.failed } : undefined;
   syncBulk();
   const more = failed.length - BULK_FAILURES_SHOWN;
-  const found = verb === "check" ? `${behind ? `, ${behind} with an update available: ${behindNames.join(", ")}` : ""}${currentNames.length ? `, ${currentNames.length} up to date: ${currentNames.join(", ")}` : ""}` : verb === "update" && doneNames.length ? `: ${doneNames.join(", ")}` : "";
+  const found = verb === "check" ? `${behind ? `; ${behind} with an update available: ${behindNames.join(", ")}` : ""}${currentNames.length ? `; ${currentNames.length} up to date: ${currentNames.join(", ")}` : ""}` : verb === "update" && doneNames.length ? `: ${doneNames.join(", ")}` : "";
   setStatus("bulk-status", `${did} ${done} of ${targets.length}${found}${result.skipped ? `. Cancelled with ${result.skipped} not started` : ""}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
   await refreshFleet();
 }
