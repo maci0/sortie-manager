@@ -337,8 +337,8 @@ const LABEL_REACH_PX = 280;
 export function pickMachine(L: Layout, x: number, y: number): string | null {
   const cell = L.cell;
   // Branch on the grid once, outside the loop: each arm keeps its per-machine tests verbatim
-  // and in map order, so the first hit is the same machine. The cell is always finite and
-  // positive (layout clamps it to >= MIN_CELL_PX), so the halving is exact.
+  // and in map order, so the first hit is the same machine. The cell is finite and positive;
+  // below MIN_CELL_PX only where `layout` squeezed the rows of a fleet that fits nowhere.
   if (cell !== null) {
     const halfCell = cell / 2;
     for (const [id, p] of L.machines) {

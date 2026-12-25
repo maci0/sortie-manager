@@ -111,6 +111,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Started with `make run` or `bun start`, the manager passes your `LC_ALL` and `TZ` on, so terminals and tmux sessions that sortie starts have your language and time. They got `C` and UTC.
 - [Changed] `--verify-history` refuses a snapshot that its owner cannot write: a restore needs mode `0600`.
 - [Internal] The preset row of the launch form loads with that form (`web/launch-presets.ts`). The first load of the page is 1.8 kB smaller.
+- [Internal] Two comments in the map code say what it draws today.
 
 ## [0.17.0] - 2026-12-24
 
