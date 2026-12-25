@@ -369,7 +369,7 @@ p, .hint { text-wrap: pretty; }
 }
 .machine-head > .status-line { flex: 1 1 100%; margin: 0; }
 .machine-name { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; flex: auto; min-width: 0; overflow-wrap: anywhere; }
-.who { display: contents; }
+.machine-name > .who { display: contents; }
 .machine-name h2 { display: flex; align-items: center; font-size: 1.5rem; line-height: 1.3; }
 .machine-name h2 .lamp { margin-right: 0.625rem; }
 .machine-name .hint { margin: 0; font-size: var(--step--1); }

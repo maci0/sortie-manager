@@ -231,6 +231,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] On a touch screen the headings of groups, the fields of the log search, the port of Paseo and the rows under **Needs attention** are at least 44 pixels high.
 - [Fixed] A screen reader no longer reads the marks of the time axis under **Sessions** as a list entry, nor "Needs attention" and its count as one word.
 - [Changed] The heading of the start page has the size of a machine's name.
+- [Internal] The browser suite checks that all cells of a workload table are of one kind.
 
 ## [0.17.0] - 2026-12-24
 

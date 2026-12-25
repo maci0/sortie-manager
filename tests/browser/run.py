@@ -772,6 +772,8 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
             page.set_viewport_size({"width": width, "height": 960})
             assert board.evaluate("el => el.scrollWidth <= el.clientWidth"), (name, width)
             assert board.locator(".board").evaluate("el => el.scrollWidth <= el.clientWidth"), (name, width)
+            # The cells of a row are of one kind: a rule for another part of the page once took the first one out of the table.
+            assert board.locator(".board tbody tr:not([hidden])").evaluate_all("rows => rows.every(row => new Set([...row.cells].map(cell => getComputedStyle(cell).display)).size < 2)"), (name, width)
             assert board.evaluate("el => el.clientWidth > 280"), (name, width)
             assert board.locator(".run-card").count() == 0 or board.locator(".run-card").evaluate(
                 "el => el.scrollWidth <= el.clientWidth"), (name, width)
