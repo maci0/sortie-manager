@@ -1,27 +1,41 @@
-# Fleet resources and provisioning
+# Fleet resources and the launch queue
 
-In **Resources**, compare CPU and GPU utilization, memory and root filesystem usage. Choose a column and direction to sort the fleet. Missing readings show as `n/a` and sort last. The open dialog samples up to eight machines that are running or finished concurrently over existing stats streams. Each probe waits up to two sampling intervals plus 10 seconds. Closing stops the scan. **Refresh samples** starts another.
+## Compare the load of the machines
 
-In **Launch**, **Save as preset** keeps a named launch configuration, including machine count and whether to attach to a single machine. Choosing one under **Preset** fills the form. Review it and submit to launch. Presets are stored in the current browser and manager origin. Older presets load with one machine and attachment enabled.
+**Resources** lists the machines of the fleet list, as it is filtered, with CPU, GPU, memory, the root filesystem, disk read and write, and network receive and send. Press a column's heading to sort by it, and press it again to turn the order round. Rates are in bytes per second, with binary prefixes. Zero is a measured rate. A missing reading shows as `n/a` and is last in both orders.
 
-Detached submissions appear in **Provisioning queue**. The queue lists the status of each copy and its session ID when available. **Cancel queued copies** removes the copies that are still waiting. Submitting a launch again while an identical one (same form, same count) is still in progress joins that one instead of starting more machines, unless some of its copies were cancelled. A copy already provisioning can finish and create a machine. Use the fleet controls to release a machine after checking it. When the manager is stopped, sortie rolls back the launches in progress; it goes on for up to two minutes after the manager has gone. A manager that is killed (`SIGKILL`), or a timeout, can leave a remotely provisioned machine behind. Check the fleet before resubmitting an uncertain launch.
+The dialog reads each running or finished machine once, eight machines at a time, and waits for each up to two sampling intervals and ten seconds. Closing it stops the round. **Refresh samples** starts a new one.
+
+## Presets
+
+**Launch machine** opens the launch form. **Save as preset** keeps the filled form under a name, with the number of machines and whether to attach. Choosing a preset only fills the form: check it, then press **Launch**. Presets are in this browser, for this address of the page ([recovery](recovery.md#restore-presets) says how to keep a copy). A preset without a number of machines means one machine, and one without a choice about attaching means to attach.
+
+## The queue
+
+A launch of several machines, one without **Attach when it starts** and one with a [lifetime](launch-budgets.md#workload-lifetime) go to the queue. **Queue** opens it. It shows the state of each copy, and its session ID when there is one.
+
+**Cancel queued copies** cancels the copies that still wait. A copy that is already being set up can still become a machine. Check it in the fleet, and release it there if you do not want it.
+
+Sending the same launch again (same form, same number) while it is in progress joins the first one and starts nothing more. It starts new machines if copies of the first were cancelled.
+
+**When the manager stops,** `sortie` rolls back the launches in progress. That can take up to two minutes after the manager has gone. If the manager was killed (`SIGKILL`), or a launch ran into its time limit, a machine can be left over. Look at the fleet before you send a launch again whose end you did not see.
 
 ## Limits
 
-| Limit | Scope |
+| Limit | Applies to |
 | --- | --- |
-| 20 copies | One detached submission |
-| 4 concurrent provisioning processes | All REST submissions and attached WebSocket launches in one manager |
+| 20 copies | One launch |
+| 4 launches being set up at a time | One manager: copies from the queue, and launches in a terminal |
 | 80 waiting copies | One manager |
-| 10 minutes waiting | A queued copy is cancelled when its submission reaches the wait limit |
-| 65 minutes running | The manager terminates the local provisioning process group at its deadline. sortie ends a launch itself after an hour (15 minutes for `shell`) and then removes the machine; the manager's limit is only for a sortie that hangs |
-| 64 tracked jobs | Active jobs and completed jobs retained for up to 30 minutes |
+| 10 minutes of waiting | Copies that still wait after that are cancelled |
+| 65 minutes of setting up | The manager then ends its `sortie` process. `sortie` itself gives up after an hour (15 minutes for `shell`) and removes the machine, so this limit is for a `sortie` that hangs |
+| 64 launches | One manager: those in progress, and the finished ones, which stay for up to 30 minutes |
 
-These limits apply to provisioning. A started profile continues under sortie's lifecycle. When a limit prevents admission, the API returns HTTP 429. An attached launch needs an immediate slot, while a detached launch can wait. Queue state and the request replay window live in memory and expire when the manager restarts.
+They are about setting up. A machine that has started goes on under `sortie`. If there is no room, the answer is HTTP 429. A launch in a terminal needs a free place at once; the queue can wait. The queue is in memory, and a restart of the manager empties it.
 
-## API
+## The API
 
-- `POST /api/provisioning` accepts `{spec, count}` and returns HTTP 202 with `{id}`, plus `joined: true` when an identical launch in progress took it. Reusing an `Idempotency-Key` with the same validated spec and count returns the same job while it is retained. A different payload with that key returns HTTP 409.
-- `GET /api/provisioning` returns `{jobs}` with each copy's state and, when available, a session ID or error message.
-- `DELETE /api/provisioning/:id` cancels that job's queued copies.
-- `POST /api/launch` uses the same queue and retains its response contract of waiting for per-copy results.
+- `POST /api/provisioning` takes `{spec, count}` and answers 202 with `{id}`, and with `joined: true` if it joined the same launch in progress. The same `Idempotency-Key` with the same launch returns the same job while it is kept. With another launch it gets 409.
+- `GET /api/provisioning` returns `{jobs}`, with the state of each copy and its session ID or error message.
+- `DELETE /api/provisioning/:id` cancels the waiting copies of a job.
+- `POST /api/launch` uses the same queue, waits until all copies are done, and answers with the result of each.

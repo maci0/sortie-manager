@@ -1,26 +1,56 @@
-# Chromium walkthrough
+# Browser tests
 
-Prerequisites: the pinned Bun and installed project dependencies (as for `make verify`), plus `uv` 0.14.0 on `PATH` (`make test-browser` refuses any other version, the way `check-bun` refuses a non-pinned Bun), and a system Python `3.12.3` exactly (`make test-browser` refuses any other, comparing against the `.tool-versions` pin the way `check-bun` refuses a non-pinned Bun; the inline `requires-python` pin in `tests/browser/run.py` and `--python 3.12.3 --no-managed-python` keep `uv` from downloading a managed interpreter into its cache, so the interpreter version is the pinned system one, never a floating host or download). `uv run --no-project --no-sources --no-config --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple` (`make test-browser`) reads the inline script metadata pinned at the top of `tests/browser/run.py` (`playwright==1.61.0`, `pyee==13.0.1`, `greenlet==3.5.6`, `typing-extensions==4.16.0`, all exact — playwright's own ranges (`pyee<14,>=13`, `greenlet<4,>=3.1.1`, pyee's unbounded typing-extensions) would otherwise float to unreviewed releases across resolves) and resolves them into `uv`'s cache on first run; `--no-sources`/`--no-config` keep ambient `tool.uv.sources`/`uv.toml`/`$HOME` config from redirecting the resolve, and the default index is pinned to PyPI; no separate Python environment, `requirements.txt`, or lockfile is committed for this harness. Those pins are version pins only — `uv` verifies the wheels against the index at resolve time, not against hashes committed here, so the harness is not reproducible to the byte the way `bun install --frozen-lockfile` is. Bump the pins in `run.py` deliberately.
+`make test-browser` starts the real manager with a stand-in for `sortie`, opens the page in headless Chromium, and goes through it: sign-in, resources, artifacts, launches, the map, and the behavior of slow or lost answers. It runs only when you start it. CI and `make verify` do not run it, so a change that breaks only the browser can reach `main`. Run it after a change in `web/`.
+
+## Run it
+
+You need what `make verify` needs ([CONTRIBUTING](../CONTRIBUTING.md)), `uv` 0.14.0, and a system Python `3.12.3`. `make test-browser` refuses other versions.
 
 ```sh
-CHROMIUM=/path/to/chromium make test-browser
+make test-browser                                  # with Playwright's own Chromium
+CHROMIUM=/path/to/chromium make test-browser       # with yours
 ```
 
-Env the runner reads: `CHROMIUM` (path to the executable; a set-but-nonexistent path aborts naming it — unset or empty to use Playwright's bundled Chromium) and `TEST_FULL_GRAPHICS=1` (below; any other present value aborts naming it instead of silently skipping the leg). The fixture server subprocess inherits `PATH` and gets a temporary `HOME`.
+Without `CHROMIUM`, the first run downloads the Chromium that belongs to the pinned Playwright, about 150 MB, into `.scratch/ms-playwright`. It downloads again if `chrome` or `headless_shell` is missing there. To download it beforehand, run the same command by hand:
 
-On a clean clone, `make test-browser` installs Playwright's matching Chromium itself when `CHROMIUM` is unset and no complete copy (both `chrome` and `headless_shell`) is present under the checkout-pinned `.scratch/ms-playwright` (`PLAYWRIGHT_BROWSERS_PATH`, set by `make test-browser` beside `PYTHONHASHSEED=0` and `UV_CACHE_DIR=.scratch/uv-cache`, so no `$HOME` cache is read or left behind) — a one-time ~150 MB download, then cached there; set `CHROMIUM=/path/to/chromium` to use a system Chromium and skip it. The install is the command `make test-browser` runs: `PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium` (the pinned driver above, resolved with the same no-sources/no-config/isolated/pinned-index/system-interpreter hermeticity as `make test-browser` — checkout-local uv cache, no `$HOME` cache read or left behind — so ambient uv config cannot redirect it and no managed interpreter floats, and with uv 0.14.0 as `make test-browser` requires; an unpinned `uvx playwright` floats to latest and installs a Chromium it cannot launch), run by hand only to pre-provision ahead of a run. This suite runs only locally and on demand — CI (`.github/workflows/ci.yml`) runs `make check`, `make validate` and `make sbom`, never `test-browser`, so a browser-only regression merges green until someone runs it locally. Each run prints the unique `.scratch/browser-e2e-*/` directory holding screenshots and `server.log`.
+```sh
+PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium
+```
 
-| Step | What to inspect | Screenshot |
+Do not leave out the versions: a newer Playwright installs a Chromium that the pinned one cannot start.
+
+| Variable | Effect |
+| --- | --- |
+| `CHROMIUM` | Path of the browser to use. A path that does not exist stops the run. Empty means unset |
+| `TEST_FULL_GRAPHICS` | `1` adds the test with WebGPU or WebGL2. Any other value stops the run |
+
+## Read the result
+
+The run prints its own directory, `.scratch/browser-e2e-*/`. It holds the screenshots and `server.log`. If a step fails, look at `failure.png` there, if it exists, and at `server.log`.
+
+| Step | What to look at | Screenshot |
 | --- | --- | --- |
-| Sign in | The API rejects an unauthenticated request. The browser consumes the fragment sign-in link and shows six synthetic machines. | [Fleet](assets/browser/01-fleet.png) |
-| Open Resources | All six WebSocket probes complete, the table shows numeric samples, and a press on the **Machine** header sorts by it, a second press the other way round. | [Resources](assets/browser/02-resources.png) |
-| Filter for `acme/ledger` and open the machine | The detail shows live memory and a **started** event under **Job timeline**. **Artifacts** previews `report.txt` and downloads its original bytes. After closing Artifacts, **Manager logs** finds the accepted sign-in entry. | [Artifact](assets/browser/03-artifact.png) |
-| Open Launch and submit two copies | The **Attach when it starts** control is disabled. The provisioning queue reports two started copies. | [Provisioning](assets/browser/04-provisioning.png) |
+| Sign in | Without a session, the API refuses. The sign-in link opens the page with six made-up machines | [Fleet](assets/browser/01-fleet.png) |
+| Open **Resources** | All six machines answer with numbers. Pressing the heading **Machine** sorts by it, and pressing it again turns the order round | [Resources](assets/browser/02-resources.png) |
+| Filter for `acme/ledger` and open the machine | The page shows live memory, and a **started** event under **Job timeline**. **Artifacts** previews `report.txt` and downloads it unchanged. After that, **Manager logs** finds the sign-in | [Artifact](assets/browser/03-artifact.png) |
+| Launch two machines | **Attach when it starts** is disabled. The queue reports two started copies | [Provisioning](assets/browser/04-provisioning.png) |
 
-The walkthrough checks machine metrics and button sizing at 320 and 390 pixels (`10-mobile-metrics.png`). It checks keyboard focus across machine details and the summary, including a folded sidebar and a 390-pixel viewport (`09-mobile-detail.png`). It also exercises the render farm, k0s peer filters, a 69-machine fleet, panel resizing and folding. It then checks 21 profile views at 390 and 1440 pixels with simulated telemetry and profile responses. Inspect `profile-*.png` and `mobile.png` in the run directory. The final pass (`races` in `tests/browser/run.py`) mocks a small fleet and checks replies that arrive late or out of order, launch retries, keyboard focus and scroll position across refreshes, clicks that overlap a refresh, machine bookmarks, the contrast of terminal colors, long values from 320 to 1366 pixels and the print layout.
+The run also covers:
 
-Each run starts the real manager on an ephemeral loopback port with a temporary home, profile directory path and checkout. The fixture executable handles sortie calls locally, including launch and telemetry, reuses the seeded demo fleet and supplies fixed lifecycle and artifact responses. Each run uses a fresh browser context and removes temporary fixture state on cleanup.
+- the metrics and the sizes of buttons at 320 and 390 pixels (`10-mobile-metrics.png`);
+- keyboard focus in the details and the summary, with a folded sidebar and at 390 pixels (`09-mobile-detail.png`);
+- the render farm, the k0s peer filters, a fleet of 69 machines, and resizing and folding of panels;
+- 21 profile views at 390 and 1440 pixels, with made-up telemetry and answers (`profile-*.png`, `mobile.png`);
+- answers that come late or in the wrong order, launches sent again, focus and scroll position across refreshes, clicks during a refresh, bookmarks of machines, contrast of terminal colors, long values from 320 to 1366 pixels, and the print layout (`races` in `tests/browser/run.py`).
 
-The default walkthrough uses Plain graphics. Run `TEST_FULL_GRAPHICS=1 CHROMIUM=/path/to/chromium make test-browser` to require WebGPU or WebGL2 for the Connections scenario. The runner reports the backend, checks label fit after resizing, selects machines by mouse and keyboard, saves `08-connections.png`, takes a WebGL2 context away once and switches back to Plain. Assertions check browser behavior and visible state. If a scenario fails, inspect `failure.png` when available and `server.log` in the printed directory.
+The map is drawn with **Plain** graphics. With `TEST_FULL_GRAPHICS=1` the run needs WebGPU or WebGL2 and tests **Connections** with it: it names the backend, checks that labels fit after a change of size, selects machines with mouse and keyboard, saves `08-connections.png`, takes a WebGL2 context away once, and goes back to **Plain**.
 
-`make test-browser` runs separately from `make verify`. The Bun suites cover server-side behavior such as launch budget enforcement, queue cancellation, artifact scoping, Paseo and Nomad.
+The server's own rules, such as launch budgets, cancelled copies, the limits of artifacts, Paseo and Nomad, are tested by `bun test`.
+
+## How it is kept apart
+
+Each run starts the manager on a free loopback port, with a temporary home, profiles directory path and checkout, and with `PATH` as the only variable taken from your environment. `tests/browser/sortie` answers in place of `sortie`: the demo fleet from a fixed seed, with fixed events and artifacts. The browser starts with an empty profile. The temporary files are deleted at the end; the screenshots stay.
+
+The versions stand in the header of `tests/browser/run.py`: `playwright==1.61.0`, `pyee==13.0.1`, `greenlet==3.5.6` and `typing-extensions==4.16.0`. All are exact, because Playwright's own ranges would take in releases that nobody here has looked at. Change them there, and on purpose. There is no lockfile for them: `uv` checks the wheels against the index and not against hashes in this repository, so two runs can differ in a way that `bun install --frozen-lockfile` does not allow.
+
+`make test-browser` runs the harness with `uv run --no-project --no-sources --no-config --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple`. So a `uv` configuration on your computer cannot change where packages come from, `uv` downloads no Python of its own, and its cache is `.scratch/uv-cache`. Nothing is read from or left in your home directory.

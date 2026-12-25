@@ -1,7 +1,14 @@
 # Manager logs and job timeline
 
-Search recent structured requests in **Manager logs** by case-insensitive text, exact request ID (`x-request-id` response header) or level. The manager keeps up to 1,024 records in memory and returns the newest 100 matches, including background failures with no request (collector/terminal stream endings, provisioning retries, process escapes) — those carry no `rid` and are found by text, machine `id`, or level. Browser fields use stderr’s credential redaction. Startup logs before the server binds stay on stderr only.
+**Manager logs,** below the fleet summary or the selected machine, searches the last 1,024 lines that the manager logged since it started. Search for a text (upper and lower case are the same), an exact request ID, or a level. You get the newest 100 matches, with a note if there are older ones. Credentials are redacted as on stderr.
 
-Select a machine and open **Job timeline** for its latest lifecycle events, oldest first. On a stopped or failed machine it is open from the start. **Refresh** rereads records. The manager runs `sortie -o json history ID` locally and shows up to 100 events with time, action and any recorded exit code. After sessions leave the fleet, query their history by numeric ID via the CLI. Use `sortie -o json events ID` for the live JSON Lines stream.
+A request ID is in the `x-request-id` header of an answer, and in every line about that request. Work in the background has none, for example a telemetry stream or terminal that ended, a retry in the launch queue, or an uncaught error. Find those by text, level or the ID of the machine. Lines from before the server listened are on stderr only.
 
-Both reads require a manager browser session. The corresponding API routes are `GET /api/logs?q=TEXT&rid=REQUEST_ID&level=LEVEL` and `GET /api/sessions/ID/timeline`. Each returns an `items` array; the log search also returns `more`, `true` when older matches were left out.
+**Job timeline,** on the page of a machine, lists what happened to its session, oldest first: the time, the action, and the exit code if there is one. It is open from the start for a stopped or failed machine. It holds the newest 100 events, which the manager reads with `sortie -o json history ID` on this computer. **Refresh** reads them again. For a session that is no longer in the fleet, run that command yourself. `sortie -o json events ID` follows the events as they come, one JSON object for each line.
+
+## The API
+
+- `GET /api/logs?q=TEXT&rid=REQUEST_ID&level=LEVEL` returns `items`, and `more`, which is `true` if older matches were left out.
+- `GET /api/sessions/ID/timeline` returns `items`.
+
+Both need the session cookie.

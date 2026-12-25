@@ -1,15 +1,23 @@
 # Fleet operations
 
-Select machines in the fleet and choose **Pull work**, **Check updates**, **Update**, or **Release**. The progress bar counts finished requests, including failures. **Cancel queued targets** stops dispatching work. Requests already sent can finish, including releases. The final status lists the number skipped and identifies failed targets.
+## Act on several machines
 
-**Retry failed targets** retries only eligible failures from the last bulk action. Successful and skipped targets are excluded. To run a skipped target, select it for a new action. Release and update retries require fresh confirmation. Bulk release retains normal release checks and reuses the idempotency key across retries. Inspect the fleet after losing a release response, especially after a manager restart.
+Tick machines in the fleet list and press **Pull work**, **Check updates**, **Update** or **Release** below it. A bar shows how many are done, the failed ones included. At the end, a line says how many worked, how many were not started, and which machines failed and why.
 
-Deleting a custom profile moves it to `.trash/` in the profiles directory (newest 32 copies per name) instead of erasing it, so a mistaken delete is a rename back. Backup and restore for profiles, metric history and config: [recovery](recovery.md).
+**Cancel queued targets** starts no more machines. What was already sent goes on, releases too.
+
+**Retry failed targets** runs the last action again on the machines where it failed and where it can still be done. It leaves out those that worked and those that were not started; tick these again for a new action. A release or an update asks again before it starts.
+
+A bulk release makes the same checks as the release of one machine. A retry after a lost answer sends the same key, so it does not run twice. The manager forgets these keys when it restarts, so look at the fleet if an answer was lost around a restart.
+
+A deleted profile can be brought back from `.trash/`: [recovery](recovery.md#restore-a-profile).
 
 ## Paseo
 
-Select a running machine with the built-in **paseo** profile. The profile card shows the live release version when the manager can inspect the daemon through SSH. It reads the executable path and the daemon's loopback listen setting from the native Linux profile process. Container launches and older profiles without that process layout may show an unavailable version.
+Select a machine that runs the built-in **paseo** profile. The card **Paseo daemon** shows the version of the daemon, and how many agents it has and how many of them run, background agents included and archived ones not. The manager asks the daemon over SSH and takes only the counts. **Unavailable** can mean an older daemon, one that has not answered yet, a launch in a container, or an old profile: the manager finds the daemon through the profile's process on Linux.
 
-Enter an available local TCP port and choose **Start Paseo forward**. The manager runs `sortie port` over the session's SSH connection. Both ends bind to loopback. The manager displays the address on the host where it runs. Pass that address to a Paseo client on that host, for example `paseo --host 127.0.0.1:6767 ls`. This requires a sortie build with `port` and an SSH server that permits direct TCP forwarding.
+To use the daemon from this computer, choose a free **Local Paseo port** and press **Start Paseo forward**. The manager runs `sortie port`, which goes through the session's SSH connection. Both ends listen on loopback only. The page shows the address on the computer where the manager runs. A Paseo client on that computer takes it, for example `paseo --host 127.0.0.1:6767 ls`.
 
-The forward allows local processes on the manager host to contact the daemon. Use it on a trusted host. **Stop Paseo forward** closes the forward while the remote daemon keeps running. A successful release or graceful manager shutdown also closes it, and so does the first fleet refresh after the session was pruned or removed outside the manager.
+The forward needs a `sortie` with `sortie port`, and an SSH server that allows TCP forwarding. Every local program on the manager's computer can then talk to the daemon, so use it only on a computer that you trust.
+
+**Stop Paseo forward** ends the forward, and the daemon goes on. The forward also ends when the machine is released, when the manager is stopped in an orderly way, and at the next read of the fleet after the session was pruned or was removed outside the manager.

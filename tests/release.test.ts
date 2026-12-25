@@ -191,7 +191,8 @@ test("0.11.0 Origin-gate, config-separator, OTLP-throttle and backup breaks are 
   expect(read("src/config.ts")).toContain("foldedManagerKey");
   // Security docs carry the throttle and the redacted 400s.
   expect(read("SECURITY.md")).toContain("OTLP_MAX_FAILURES");
-  expect(read("docs/THREAT_MODEL.md")).toContain("10bf70c");
+  expect(read("docs/THREAT_MODEL.md")).toContain("OTLP_MAX_FAILURES");
+  expect(read("docs/THREAT_MODEL.md")).toContain("every 400 (`bad`)");
 });
 
 // Seventh staged break set (same promise): a Nomad catalog carrying a

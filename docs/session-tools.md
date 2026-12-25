@@ -1,17 +1,19 @@
 # Session tools
 
-Select a running machine. **Shell** opens the normal Sortie shell. **Session shell** starts an interactive terminal in `~/.sortie/<id>` on that machine. Both open in the existing terminal dock and require the manager session cookie and a same-origin WebSocket.
+Select a running machine first.
+
+## Shells
+
+**Shell** opens the ordinary shell of `sortie` on the machine. **Session shell** opens one in the session's directory, `~/.sortie/<id>`. Both open as a tab under **Terminals**. Their WebSocket needs the session cookie and the page's own origin.
 
 ## Artifacts
 
-Have the workload write files under `~/.sortie/<id>/artifacts/`. Select **Artifacts** to list regular files, preview UTF-8 text, or download original bytes. The remote host needs Python 3. The reader skips symbolic links, multiply linked files, and directories deeper than 16 levels. A missing artifacts directory appears as an empty list.
+Let the work write its files to `~/.sortie/<id>/artifacts/` on the machine. **Artifacts** lists them. **Preview text** shows the start of a UTF-8 text, up to 32 KiB, without a line that was cut, and with known forms of credentials redacted. **Download** saves the file as it is, not redacted, up to 4 MiB. For larger files or a whole directory, use `sortie artifacts pull ID DEST`.
 
-The list is capped at 250 files and 20,000 directory entries scanned. Preview reads up to 32 KiB, drops a partial final line when truncated, and redacts recognized credential patterns. Downloads are attachments capped at 4 MiB per file and carry the original bytes. Use `sortie artifacts pull ID DEST` for larger files or to collect a directory.
+The list has at most 250 files, and the manager looks at up to 20,000 directory entries, 16 levels deep. It shows regular files only: no symbolic links, and no file with a second hard link. If the directory does not exist, the list is empty. The machine needs Python 3.
 
-The authenticated route is `GET /api/sessions/ID/artifacts`. It accepts `mode=list`, `mode=preview&path=relative/path`, or `mode=download&path=relative/path`. Artifact paths travel via SSH stdin. The reader opens files relative to the session's artifacts directory and rejects traversal and symlinks at every path component. `~/.sortie` itself may be a symbolic link.
+`GET /api/sessions/ID/artifacts` takes `mode=list`, `mode=preview&path=relative/path` or `mode=download&path=relative/path`, and needs the session cookie. The path goes to the machine on the standard input of SSH. The reader opens each part of the path below the artifacts directory, and refuses `..` and symbolic links in every part. Only `~/.sortie` itself may be a symbolic link.
 
 ## Paseo
 
-When the daemon supports structured agent lists, the running Paseo profile shows its detected version, active agent total and running count. The manager queries remote loopback over SSH and returns only counts, including background agents and excluding archived ones. Missing counts may indicate an older build or a pending daemon response.
-
-Use **Start Paseo forward** to connect a local client. See [Fleet operations](operations.md#paseo) for the loopback and shutdown behavior.
+See [Paseo](operations.md#paseo) in Fleet operations.

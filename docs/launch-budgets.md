@@ -1,22 +1,34 @@
-# Local launch budgets
+# Launch budgets
 
-Set either environment variable before starting sortie-manager. Leaving both unset preserves the default launch behavior.
+Two settings limit what the manager may launch. Without them, only the [limits of the queue](fleet-provisioning.md#limits) apply. They take effect at the next start of the manager.
 
-| Variable | Value | Enforcement |
+| Variable | Value | Effect |
 | --- | --- | --- |
-| `SORTIE_MANAGER_MAX_MACHINES` | Integer from 1 to 10,000 | The manager admits launches only when saved local sessions and reserved copies fit within this ceiling. |
-| `SORTIE_MANAGER_MAX_TTL_SECONDS` | Integer from 1 to 2,592,000 | Detached workloads get this lifetime by default. A request may select a shorter lifetime. |
+| `SORTIE_MANAGER_MAX_MACHINES` | 1 to 10,000 | A launch is refused if it would bring the saved sessions and the copies under way above this number |
+| `SORTIE_MANAGER_MAX_TTL_SECONDS` | 1 to 2,592,000 (30 days) | Every launch gets this lifetime. A launch may ask for a shorter one |
 
-The machine budget counts all saved local sessions, including stopped ones, via `sortie -o json info`. The manager serializes admission across both launch APIs and the terminal launch route, reserving slots for queued and provisioning copies. A saved session with a pending request may temporarily count twice (saved and reserved). Insufficient capacity returns HTTP 429. A missing or unreadable count returns HTTP 503. The budget covers one manager process and its local sortie store. Direct CLI launches and other managers can change the store independently.
+They limit this manager only. The `sortie` command line and other managers launch without asking it.
+
+## Number of machines
+
+The manager counts all sessions that `sortie` has saved on this computer, the stopped ones too, with `sortie -o json info`. It adds the copies that wait or are being set up. Every way to launch goes through this check, one launch after the other. A session that was just saved can count twice for a moment, once as saved and once as under way.
+
+| Answer | Reason |
+| --- | --- |
+| 429 `Local machine budget is N saved sessions including pending launches` | No room. Remove sessions that you no longer need |
+| 429 `Machine budget checks are busy. Try again shortly.` | Too many launches wait for the check |
+| 503 `Cannot read the local sortie session count. Launch blocked by the machine budget.` | `sortie info` failed. Nothing is launched without a count |
 
 ## Workload lifetime
 
-Use **Workload lifetime in seconds** in the Launch dialog, or set the integer `spec.ttlSeconds` on `POST /api/provisioning` or `POST /api/launch`. Unsupported or out-of-range requests return HTTP 400 before scheduling. The setting applies to each copy individually. Without an explicit lifetime or a configured default, the manager omits `--ttl`.
+A machine with a lifetime is removed when its work ends, or when the time is over. Set it in the launch form under **Session**, in **Workload lifetime in seconds**, or as the whole number `spec.ttlSeconds` in `POST /api/provisioning` or `POST /api/launch`. It counts for each copy. A value out of range gets HTTP 400, and nothing starts.
 
-TTL needs a sortie build that advertises `run --ttl` (the schema is the capability probe; no OS-name gate). It applies to detached runnable profiles. The shell profile, **Keep** and `/ws/launch` are unsupported with TTL. For a single timed machine the UI uses the queue, where the session ID appears once provisioning finishes. TTL values are entered per submission.
+A launch with a lifetime
 
-The manager passes `--ttl=<seconds>s` before the profile name. Sortie starts the deadline at launch and uses its local supervisor to request ordinary removal on completion or expiry. The deadline depends on the supervisor running and reaching the machine. Ordinary removal can fail or refuse cleanup, for example when work has yet to be pulled. Inspect the fleet and use `sortie supervisor status` to check outstanding monitors. TTL never implies forced removal.
+- needs a `sortie` that has `run --ttl`. The manager reads that from `sortie schema`;
+- goes to the queue and starts without a terminal, also for one machine;
+- cannot use the `shell` profile or **Keep the VM after the profile exits**.
 
-## Resource rates
+If `SORTIE_MANAGER_MAX_TTL_SECONDS` is set, every launch has a lifetime, so the manager refuses launches with `shell`, with that box ticked, or in a terminal. Without the variable and without a value in the form, the manager does not pass `--ttl`.
 
-Open **Resources** to sort by disk read, disk write, network receive or network send. Values come from the existing telemetry rate counters, shown in bytes per second with IEC prefixes. A zero rate means no measured activity. Missing rates show as `n/a` and sort last in either direction.
+The manager passes `--ttl=<seconds>s` to `sortie run`. The time starts with the launch. A supervisor of `sortie` on this computer asks for the removal, so it must be running and must reach the machine. It is an ordinary removal and never a forced one: it can fail, or `sortie` can refuse it, for example because work has not been pulled yet. Look at the fleet, and at `sortie supervisor status` for what is still open.

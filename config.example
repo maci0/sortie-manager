@@ -1,50 +1,53 @@
-# sortie-manager placeholders only. This template never loads. Copy needed lines to your
-# shell or a .env beside the checkout. Bun loads .env from the working directory before
-# startup. The real environment wins. SORTIE_MANAGER_OTLP_TOKEN is the only secret here. Each
-# start mints a session token, never read from the environment. Invalid values or unknown SORTIE_MANAGER_* names
-# stop startup and identify the variable.
+# Settings of sortie-manager, with example values. Nothing reads this file. Copy the
+# lines you need into your shell or into a .env file beside the checkout: Bun loads .env
+# from the working directory before the server starts, and the real environment wins.
+# An invalid value or an unknown SORTIE_MANAGER_* name stops the start and is named.
+# SORTIE_MANAGER_OTLP_TOKEN is the only secret here. The session token is not a setting:
+# each start makes a new one and never reads it from the environment.
 
-# Port to bind on 127.0.0.1. Default 7777, range 1..65535.
+# Port on 127.0.0.1, 1 to 65535. Default 7777.
 SORTIE_MANAGER_PORT=7777
 
-# sortie executable: a PATH name or an absolute path. Default "sortie".
+# The sortie program: a name on PATH or an absolute path. Default "sortie".
 SORTIE_MANAGER_SORTIE=sortie
 
-# Seconds between telemetry samples on each watched machine. Default 2, range 1..60.
+# Seconds between two telemetry readings of a machine, 1 to 60. Default 2.
 SORTIE_MANAGER_INTERVAL=2
 
-# Directory holding custom launch-profile scripts. Default:
-# $XDG_CONFIG_HOME/sortie-manager/profiles (absolute path required; an
-# existing file there stops startup naming this variable). Deleted profiles
-# land in <dir>/.trash; back the whole directory up off-host (docs/recovery.md).
-# Left commented so the default above applies: an active line here relocates
-# profiles verbatim, so a copied `/home/you/...` placeholder would create and
-# use that other path instead of your own default profiles dir.
+# Directory of your launch scripts, an absolute path. Default:
+# $XDG_CONFIG_HOME/sortie-manager/profiles. If it exists, it must be a directory that
+# only you can read (mode 0700). Deleted profiles are in its .trash, so back up all of
+# it (docs/recovery.md). Leave this line out to use the default: a copied
+# "/home/you/..." would create and use that path.
 #SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
 
-# For the manager, only relocates the default profiles dir above; validated only
-# when SORTIE_MANAGER_PROFILES_DIR is unset. sortie inherits it and reads its
-# config.yaml from $XDG_CONFIG_HOME/sortie. Default $HOME/.config. HOME is
-# validated the same way when XDG_CONFIG_HOME is unset. Leave commented
-# while SORTIE_MANAGER_PROFILES_DIR above is set: the manager ignores it then, so
-# editing this line alone moves no profiles (unset the line above first).
+# Moves the default directory above, and has no effect on it while
+# SORTIE_MANAGER_PROFILES_DIR is set. An absolute path. Default $HOME/.config, and then
+# HOME must be an absolute path. sortie inherits it too, and reads its config.yaml from
+# $XDG_CONFIG_HOME/sortie.
 #XDG_CONFIG_HOME=/home/you/.config
 
-# Optional features, off unless set. Uncomment and fill in to enable:
+# The features below are off until you set them.
+
+# Nomad job catalog (docs/nomad.md).
 #SORTIE_MANAGER_NOMAD=/absolute/path/to/jobs.json
-# Ingest secret (never commit a real value): 43 to 128 base64url characters,
-# for example `openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`.
-# Protect it as an ingest secret; rotate by replacing it here and restarting
-# the manager and every exporter that sends it (no hot-reload). See docs/agents.md.
+
+# Secret that lets agents send traces (docs/agents.md): 43 to 128 base64url characters.
+# This makes one: openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
+# Never commit a real one. To change it, replace it here, then restart the manager and
+# every exporter that sends it.
 #SORTIE_MANAGER_OTLP_TOKEN=<43-to-128-base64url-characters>
+
+# Metric history, a SQLite file in a private directory (docs/metric-history.md).
 #SORTIE_MANAGER_HISTORY=/home/you/.local/state/sortie-manager/metrics.sqlite
-# Background collection watch list (up to 16 comma-separated session IDs).
-# Requires SORTIE_MANAGER_HISTORY above; a present but empty value stops
-# startup naming the variable — leave commented for no background collection.
+# Session IDs to record also without a browser, up to 16, separated by commas.
 #SORTIE_MANAGER_HISTORY_WATCH=20261211-122115
-# Alert destinations when alerts fire: history, log, or both. With history on,
-# an explicitly empty value stops startup (it selects no destination); leave
-# the line commented for the `history` default.
+# Where alerts go: history (the default), log, or history,log.
 #SORTIE_MANAGER_ALERT_ROUTES=history
+# Both need SORTIE_MANAGER_HISTORY. If one is set to nothing, the start stops: leave the
+# line out instead.
+
+# Launch budgets (docs/launch-budgets.md): the most machines, and the longest lifetime
+# in seconds, which every launch then gets.
 #SORTIE_MANAGER_MAX_MACHINES=100
 #SORTIE_MANAGER_MAX_TTL_SECONDS=86400

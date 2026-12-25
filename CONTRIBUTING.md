@@ -1,53 +1,79 @@
 # Contributing
 
-## Setup (clean clone)
-
-Install `make` and the exact `bun` in `.bun-version` (mise/asdf read `.tool-versions`). `make install` rejects other versions and gives installation instructions if missing. Typechecking, linting and formatting use Bun 1.5's built-in tools (`bun check`, `bun lint` via `bunfig.toml`, `bun fmt`). Development and tests need no `sortie`. Tests use `tests/fixtures/fake-sortie` and need `python3`, `curl`, `openssl`, `bash` and `git` on `PATH` (`make check`/`test`/`verify` name all five through `check-tools`; without `python3` the desktop-fallback and JSON-depth suites fail naming the missing tool, without `openssl` the Nomad mTLS suite fails naming it, without `bash` the probe/journal/scrape sections die with a bare ENOENT, without `git` the changelog/tag guards SKIP green locally while CI runs them blocking, and every remaining premise skip prints a `SKIP …` line to stderr). `make test-browser` also needs `uv` and a Chromium executable (see [docs/browser-e2e.md](docs/browser-e2e.md)); it is not part of `make verify`.
+## Set up a clean clone
 
 ```sh
-make install     # bun install --frozen-lockfile only (a mismatch fails naming the deliberate lock regen; CI sets MAKE_INSTALL_FROZEN_ONLY=1), after the bun version check
+make install
 ```
 
-`make` lists all tasks (`make help`).
+You need:
 
-## Edit-test loop
+- `make`, and Bun in exactly the version that `.bun-version` names. mise and asdf read it from `.tool-versions`. Every `make` target that uses Bun refuses another version and says how to install the right one.
+- `python3`, `curl`, `openssl`, `bash` and `git` for the tests. `make check`, `make test` and `make verify` stop and name one that is missing. If you call `bun test` directly, a missing tool shows as failed tests, and without `git` the tests of the changelog and the version tags are skipped, while CI runs them.
+- `uv` and Chromium only for `make test-browser` ([Browser tests](docs/browser-e2e.md)).
+
+You do not need `sortie`: the tests use `tests/fixtures/fake-sortie`, and `make demo` uses `scripts/demo-sortie`. The type checker, the linter and the formatter come with Bun (`bun check`, `bun lint` with the rules in `bunfig.toml`, `bun fmt`).
+
+`make install` deletes `node_modules` and installs exactly what `bun.lock` says. If `package.json` and the lockfile do not agree, it fails and prints the command that writes a new lockfile. Look at that diff before you commit it. CI sets `MAKE_INSTALL_FROZEN_ONLY=1`. Targets that need `node_modules` stop without it and name `make install`.
+
+`make` alone lists all targets.
+
+## Edit and test
 
 ```sh
-make test-one FILE=tests/text.test.ts   # one file; FILE=tests/text, FILE=text, FILE=text.test or FILE=text.test.ts also matches (pure suites run before make install; page-building suites refuse naming it; bare `bun test` names it via tests/preload.ts; a name matching several files refuses naming them, a no-match names itself; TEST_ARGS="-t <regex>" filters within the file)
-make test                                # all tests (needs make install first)
-make test TEST_ARGS="-t <name-regex>"   # only tests whose name matches (for example, -t tails)
+make demo                                # the page with made-up machines, without sortie
 make typecheck                           # bun check --no-script
-make demo                                # run the UI against scripts/demo-sortie (no sortie needed)
+make test-one FILE=tests/text.test.ts    # one test file
+make test                                # all tests
+make test TEST_ARGS="-t <name-regex>"    # only the tests whose name matches
 ```
 
-Add `tests/<name>.test.ts` beside the code it covers. `bun test` (via `make test` / `make check`) discovers it automatically. Wait with `until` (`tests/fixtures/until.ts`), not with a deadline of your own: these commands end a test after 60 s.
+`make test-one` also takes `tests/text`, `text`, `text.test` or `text.test.ts`, and `TEST_ARGS="-t <regex>"`. It refuses a name that matches several files, or none. It works before `make install` for tests that do not build the page.
 
-Run `make test-browser` for the Chromium suite. See the [browser walkthrough](docs/browser-e2e.md) for setup and screenshots.
+Add `tests/<name>.test.ts` for the code it covers. `bun test` finds it by its name. A test that cannot run on this computer must say so with a line `SKIP …` on stderr. To wait for something, use `until` from `tests/fixtures/until.ts` and set no time limit of your own: these commands end a test after 60 seconds.
 
-## Before committing
-
-Run the full gate before committing.
+## Before a commit
 
 ```sh
-make verify   # tests, bun lint validation and SBOM (everything CI runs)
+make verify
 ```
 
-At minimum, run `make check` (`bun check --no-script`, all tests, `bun audit`, `bash -n` on the three shell scripts and `shellcheck` when installed; CI installs pinned shellcheck 0.10.0 and runs it blocking). Without `node_modules`, `make check`/`test`/`typecheck`/`validate`/`run`/`demo`/`test-browser`/`sbom` point to `make install` and stop; `bun run check`/`typecheck`/`validate`/`test`/`demo`/`sbom`/`start` name `make install` too, and `bun run verify` chains `check`+`validate`+`sbom` like `make verify` (the `demo`/`sbom`/`verify`/`start`/`test-one`/`shellcheck` scripts mirror the make targets; `test-one`/`shellcheck` delegate to the Makefile so `FILE=` normalization and `SHELL_SCRIPTS` stay single-sourced there); `bun run check`/`test` also name missing `python3`/`curl`/`openssl`/`bash`/`git` like `check-tools`, and `bun run check`/`test`/`typecheck`/`validate`/`sbom` refuse a non-pinned bun like `check-bun` (only `make` did before, so a wrong-version `bun run check` could pass locally and fail CI); `make test-one` still runs pure suites before install. For a nonexistent path-like `FILE=`, `make test-one` names the path instead of Bun’s “no tests found”. Every `src/`/`web/` commit also touches `CHANGELOG.md` `[Unreleased]` in the same commit, and route/control changes update `docs/THREAT_MODEL.md` (see `AGENTS.md`); a release also appends one row to `docs/provenance.md`. Never silently skip a gate or weaken it to pass. CI runs `make check`, `make validate` and `make sbom` on pushes to `main` and release tags and on pull requests. Failures block merge. `make clean` removes the generated `sbom.cdx.json`, `dist/sortie-manager`, browser-e2e screenshot dirs and the gate suites' `.scratch/` state (uv/playwright caches, test profiles) without touching `node_modules`.
+It runs the three gates that CI runs, `make check`, `make validate` and `make sbom`. Never skip a gate in silence, and never weaken one to pass it.
+
+| Gate | Runs |
+| --- | --- |
+| `make check` | `bun check --no-script`, all tests, `bun audit`, `bash -n` on the three shell scripts, a syntax check of `tests/browser/run.py`, and `shellcheck` if you have it. CI always runs `shellcheck` 0.10.0 |
+| `make validate` | `bun lint` without any warning |
+| `make sbom` | Writes the list of components, `sbom.cdx.json` |
+
+Run at least `make check` before a commit. `bun run check`, `validate`, `sbom`, `verify`, `test`, `typecheck` and `demo` do the same as the targets, with the same checks of versions and tools. `bun run test-one` and `bun run shellcheck` call `make`.
+
+In the same commit:
+
+- a change in `src/` or `web/` adds an entry under `[Unreleased]` in `CHANGELOG.md`. A test checks that;
+- a change of a route or a control updates `docs/THREAT_MODEL.md`.
+
+[AGENTS.md](AGENTS.md) has the rules in full.
+
+CI runs on every push to `main`, on release tags and on pull requests, on Linux and macOS. A failure blocks the merge. After a change in `web/`, also run `make test-browser`, which CI does not run.
+
+`make clean` removes `sbom.cdx.json`, `dist/sortie-manager` and what the tests left in `.scratch/`: screenshots, the caches of uv and Playwright, and test profiles. `node_modules` stays.
 
 ## Releasing
 
-Pre-1.0: `package.json` `version` is the single source of truth, and a
-minor bump may carry breaking changes (each marked **Breaking** in
-`CHANGELOG.md` with before/after and the migration). Only the current
-release line is supported (`SECURITY.md`); there is no backport promise.
+`version` in `package.json` is the one source of the version. Before 1.0, a
+minor release may break something. Each such change is marked **Breaking** in
+`CHANGELOG.md`, with what was before, what is now, and how to move over. Only
+the current release line is supported (`SECURITY.md`), and nothing is promised
+for older ones.
 
-1. Move `[Unreleased]` under a new `## [X.Y.Z] - YYYY-MM-DD` heading (UTC
-   date) and bump `package.json` `version` in the same commit. Update the
-   prose copies in `SECURITY.md` (`running version (X.Y.Z)`) and
-   `docs/THREAT_MODEL.md` (`at release X.Y.Z`) in that commit — a test
-   fails when they drift (`tests/release.test.ts`). Append the release's
-   row to `docs/provenance.md` there too.
-2. Run `make verify`. Cut the tag only after this passes.
+1. In one commit: move the entries of `[Unreleased]` under a new heading
+   `## [X.Y.Z] - YYYY-MM-DD` (UTC date), change `version` in `package.json`,
+   and change the version where the text repeats it: `running version (X.Y.Z)`
+   in `SECURITY.md` and `at release X.Y.Z` in `docs/THREAT_MODEL.md`.
+   `tests/release.test.ts` fails if they differ. Add the release's row to
+   `docs/provenance.md`.
+2. Run `make verify`. Make the tag only after it passes.
 3. Tag the bump commit `vX.Y.Z` and, before pushing, run
    `make test-one FILE=tests/release.test.ts`: only at a tagged HEAD does it
    check that `[Unreleased]` is empty and the tag matches the manifest.
