@@ -91,14 +91,39 @@ export function historyConfig(file: string | undefined, watch: string | undefine
  * The open is readonly, so a live file is never restamped or checkpointed under a running
  * manager, and nothing is created beside a file that has no `-wal`. Throws the first failure.
  */
+function assertPrivateFile(stat: Stats): void {
+  if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
+    throw new Error("SORTIE_MANAGER_HISTORY needs a private, user-owned database file");
+  }
+}
+
+/** Verifies integrity, foreign keys, and schema version; returns true when a version-0 pre-pin file is accepted. */
+function checkDatabase(db: Database, checkPrefix: string, schemaPrefix: string, allowPrePin: boolean, restoreHint: boolean): boolean {
+  const bad = db.query<(string | number), []>("PRAGMA quick_check").all()
+    .map((r) => Object.values(r)[0])
+    .filter((v) => v !== "ok");
+  if (bad.length) throw new Error(`${checkPrefix} failed integrity check: ${String(bad[0])}`);
+  // An orphan `history_workload` row (a partial restore, or another tool's delete) passes
+  // `quick_check`.
+  const fk = db.query("PRAGMA foreign_key_check").get();
+  if (fk) throw new Error(`${checkPrefix} failed foreign key check: ${String(Object.values(fk)[0])}`);
+  const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+  if (version === HISTORY_SCHEMA_VERSION) return false;
+  const prePin = allowPrePin
+    && version === 0
+    && db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
+      .map((row) => row.name).join(",") === PRE_PIN_TABLES.join(",");
+  if (prePin) return true;
+  const suffix = restoreHint ? "; restore a snapshot written by this build" : "";
+  throw new Error(`${schemaPrefix} schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}${suffix}`);
+}
+
 export function verifyHistoryFile(path: string): void {
   if (!isAbsolute(path) || path.includes("\0")) throw new Error("history verify source must be an absolute path");
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
-      throw new Error("SORTIE_MANAGER_HISTORY needs a private, user-owned database file");
-    }
+    assertPrivateFile(stat);
     if ((stat.mode & 0o600) !== 0o600) throw new Error("history verify source is read-only: a restore needs mode 0600");
     if (stat.size === 0) throw new Error("history verify source is empty");
   } finally { closeSync(fd); }
@@ -108,19 +133,7 @@ export function verifyHistoryFile(path: string): void {
   const db = existsSync(`${path}-wal`) ? new Database(path, { readonly: true })
     : new Database(`${pathToFileURL(path).href}?immutable=1`, sqlite.SQLITE_OPEN_READONLY | sqlite.SQLITE_OPEN_URI);
   try {
-    const bad = db.query<(string | number), []>("PRAGMA quick_check").all()
-      .map((r) => Object.values(r)[0])
-      .filter((v) => v !== "ok");
-    if (bad.length) throw new Error(`history verify failed integrity check: ${String(bad[0])}`);
-    const fk = db.query("PRAGMA foreign_key_check").get();
-    if (fk) throw new Error(`history verify failed foreign key check: ${String(Object.values(fk)[0])}`);
-    const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-    const prePin = version === 0
-      && db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
-        .map((row) => row.name).join(",") === PRE_PIN_TABLES.join(",");
-    if (version !== HISTORY_SCHEMA_VERSION && !prePin) {
-      throw new Error(`history verify schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}; restore a snapshot written by this build`);
-    }
+    checkDatabase(db, "history verify", "history verify", true, true);
   } finally { db.close(); }
 }
 
@@ -131,9 +144,7 @@ function privateDatabase(path: string, ts?: () => number): Database {
   // Closed before SQLite opens the file: closing any descriptor of a file drops every POSIX lock the process holds on it. Without
   // SQLite's lock, another program that opens and closes the database takes the live `-wal` away, and the readings written after that.
   try { stat = fstatSync(fd); } finally { closeSync(fd); }
-  if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
-    throw new Error("SORTIE_MANAGER_HISTORY needs a private, user-owned database file");
-  }
+  assertPrivateFile(stat);
   const db = new Database(path);
   try {
     // Apple's SQLite keeps `-wal` and `-shm` after the last close unless told not to: a stopped database is one file.
@@ -142,23 +153,7 @@ function privateDatabase(path: string, ts?: () => number): Database {
     // corrupt file whose reads fail later, and new rows in a damaged file make it harder to
     // recover. `quick_check` verifies the b-tree structure, not every index row.
     if (stat.size > 0) {
-      const bad = db.query<(string | number), []>("PRAGMA quick_check").all()
-        .map((r) => Object.values(r)[0])
-        .filter((v) => v !== "ok");
-      if (bad.length) throw new Error(`SORTIE_MANAGER_HISTORY database failed integrity check: ${String(bad[0])}`);
-      // An orphan `history_workload` row (a partial restore, or another tool's delete) passes
-      // `quick_check`.
-      const fk = db.query("PRAGMA foreign_key_check").get();
-      if (fk) throw new Error(`SORTIE_MANAGER_HISTORY database failed foreign key check: ${String(Object.values(fk)[0])}`);
-      // The schema pin: see HISTORY_SCHEMA_VERSION.
-      const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-      if (version !== HISTORY_SCHEMA_VERSION) {
-        const prePin = version === 0
-          && db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
-            .map((row) => row.name).join(",") === PRE_PIN_TABLES.join(",");
-        if (!prePin) {
-          throw new Error(`SORTIE_MANAGER_HISTORY schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}; restore a snapshot written by this build`);
-        }
+      if (checkDatabase(db, "SORTIE_MANAGER_HISTORY database", "SORTIE_MANAGER_HISTORY", true, true)) {
         db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
         logLine("warn", "history database adopted: pre-pin schema restamped", { file: path, fromVersion: 0, toVersion: HISTORY_SCHEMA_VERSION }, undefined, ts);
       }
@@ -410,14 +405,7 @@ export class MetricHistory {
       fd = -1;
       const verify = new Database(dest, { readonly: true });
       try {
-        const bad = verify.query<(string | number), []>("PRAGMA quick_check").all()
-          .map((r) => Object.values(r)[0])
-          .filter((v) => v !== "ok");
-        if (bad.length) throw new Error(`history backup failed integrity check: ${String(bad[0])}`);
-        const fk = verify.query("PRAGMA foreign_key_check").get();
-        if (fk) throw new Error(`history backup failed foreign key check: ${String(Object.values(fk)[0])}`);
-        const version = verify.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-        if (version !== HISTORY_SCHEMA_VERSION) throw new Error(`history backup schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}`);
+        checkDatabase(verify, "history backup", "history backup", false, false);
       } finally {
         try { verify.close(); } catch (closeErr) {
           logLine("warn", "history backup verify close failed", { dest, ...errFields(closeErr) }, undefined, this.ts);

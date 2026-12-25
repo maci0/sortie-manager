@@ -169,7 +169,7 @@ function since(iso: string): string {
   if (at === null) return na;
   // A `duration` day is 86400 s, though a day with a clock change has 23 or 25 h. ServerClock takes
   // out this browser's skew; the clamp to 0 is for a machine whose clock runs ahead of the server's.
-  return duration(Math.max(0, (serverClock.now(browserClocks.wall(), browserClocks.mono()) - at) / 1000));
+  return duration(Math.max(0, (nowMs() - at) / 1000));
 }
 
 const nowMs = () => serverClock.now(browserClocks.wall(), browserClocks.mono());
@@ -283,17 +283,21 @@ function publishViews(topoHost: HTMLElement, scopeHost: HTMLElement) {
   drawScope();
 }
 
+/** Imports a chunk once; a failed load clears the cached promise so the next call retries. */
+function lazyModule<T>(load: () => Promise<T>, onLoad?: (mod: T) => void): () => Promise<T> {
+  let pending: Promise<T> | null = null;
+  return () => (pending ??= load().then((mod) => {
+    onLoad?.(mod);
+    return mod;
+  }).catch((e: unknown) => {
+    pending = null;
+    throw e;
+  }));
+}
+
 /** The Canvas 2D renderer (`web/viz/potato.ts`) in its own chunk, out of the entry. In auto mode it draws until the GPU renderer has loaded, and after that has failed. `src/server.ts` preloads the chunk at low priority, so the map does not wait for another round trip. */
 type PotatoModule = typeof import("./viz/potato.ts");
-let potatoPromise: Promise<PotatoModule> | null = null;
-/** The module, imported once; a failed load clears the cache, so the next mount tries again. */
-function potatoModule(): Promise<PotatoModule> {
-  potatoPromise ??= import("./viz/potato.ts").catch((e: unknown) => {
-    potatoPromise = null;
-    throw e;
-  });
-  return potatoPromise;
-}
+const potatoModule = lazyModule(() => import("./viz/potato.ts"));
 
 /** Draws the map and the live charts with the Canvas 2D renderer once its chunk has landed. Never throws for a chunk that does not load: the status line names it. */
 async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: number): Promise<void> {
@@ -908,18 +912,8 @@ function setFilter(text: string) {
 // `hideWall` has nothing to stop. If it fails to load, the card says so in place of the wall.
 type WallModule = typeof import("./wall.ts");
 type WallDeps = Parameters<WallModule["wallCard"]>[0];
-let wallPromise: Promise<WallModule> | null = null;
 let wallMod: WallModule | null = null;
-function wallModule(): Promise<WallModule> {
-  wallPromise ??= import("./wall.ts").then((mod) => {
-    wallMod = mod;
-    return mod;
-  }).catch((e: unknown) => {
-    wallPromise = null;
-    throw e;
-  });
-  return wallPromise;
-}
+const wallModule = lazyModule(() => import("./wall.ts"), (mod) => { wallMod = mod; });
 function hideWall() {
   wallMod?.hideWall();
 }
@@ -938,14 +932,7 @@ async function wallCardDeps(): Promise<HTMLElement> {
 let stopWorkload = () => {};
 
 /** Imported once, as each fleet poll draws the dashboard; a failed load clears the cache, so the next poll tries again. */
-let insightsPromise: Promise<typeof import("./insights.ts")> | null = null;
-function insightsModule(): Promise<typeof import("./insights.ts")> {
-  insightsPromise ??= import("./insights.ts").catch((e: unknown) => {
-    insightsPromise = null;
-    throw e;
-  });
-  return insightsPromise;
-}
+const insightsModule = lazyModule(() => import("./insights.ts"));
 
 function renderDashboard() {
   const box = $("dashboard");
@@ -990,7 +977,7 @@ async function paintDashboard({ firstSteps, overview }: typeof import("./insight
   // The dashboard does not wait for the wall, whose chunk can be slow or fail. The wall comes
   // after it, unless the dashboard has been hidden by then.
   const cards = shown.length ? overview(shown, {
-    view: view.value, now: serverClock.now(browserClocks.wall(), browserClocks.mono()), duration, since,
+    view: view.value, now: nowMs(), duration, since,
     setFilter, select, shortName, hubOf, runs, fleet, readAt: runsAt, tokRate, tok, outcomes, linesChanged, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
     nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono()),
     monoMs: browserClocks.mono,
@@ -1113,7 +1100,6 @@ const BULK_BTN: Record<BulkVerb, string> = { pull: "bulk-pull", release: "bulk-r
 async function bulk(verb: BulkVerb, retry?: Item[]) {
   if (bulking) {
     // Say why the press did nothing.
-    setStatus("bulk-status", "");
     setStatus("bulk-status", "A bulk action is already running. Wait for it to finish.", "bad");
     return;
   }
@@ -1297,7 +1283,7 @@ async function refreshGauntlet() {
   if (gen !== gauntletGen) return;
   pollOk(gauntletPoll);
   runs = r.machines;
-  runsAt = serverClock.now(browserClocks.wall(), browserClocks.mono());
+  runsAt = nowMs();
   const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
   dropStoppedRuns();
   agentTraces = r.traces;
@@ -1460,7 +1446,7 @@ function open(id: string, focusDetail: boolean) {
   paseo?.connection();
   pollOk(probePoll);
   void probe(id, i.profile);
-  if (stopProbePoll) stopProbePoll();
+  stopProbePoll?.();
   stopProbePoll = everyMs(browserTimers, () => { if (selected === id && !document.hidden && pollDue(probePoll)) void probe(id, i.profile); }, PROBE_POLL_MS);
 }
 
@@ -1481,7 +1467,7 @@ function deselect() {
   pendingSample = null;
   statsWS?.close();
   statsWS = null;
-  if (stopProbePoll) stopProbePoll();
+  stopProbePoll?.();
   selected = null;
   $("fleet").querySelector("[aria-current]")?.removeAttribute("aria-current");
   $("machine").scrollTop = 0;
@@ -2122,10 +2108,7 @@ async function boot() {
     }
     renderFleet();
   });
-  $("bulk-pull").addEventListener("click", () => void bulk("pull"));
-  $("bulk-release").addEventListener("click", () => void bulk("release"));
-  $("bulk-check").addEventListener("click", () => void bulk("check"));
-  $("bulk-update").addEventListener("click", () => void bulk("update"));
+  for (const [verb, id] of Object.entries(BULK_BTN) as [BulkVerb, string][]) $(id).addEventListener("click", () => void bulk(verb));
   $("bulk-cancel").addEventListener("click", () => {
     bulkCancel?.abort();
     syncBulk();
@@ -2201,20 +2184,18 @@ async function boot() {
     pruneBtn.disabled = true;
     pruneBtn.setAttribute("aria-busy", "true");
     pruneBtn.textContent = "Pruning…";
+    let sent = false;
     try {
       if (!(await ask("Prune old sessions?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys. Running machines are not touched.", "Prune old sessions"))) { setStatus("fleet-action-status", "Prune cancelled. Nothing pruned. Press Prune old sessions to forget archived or cancelled sessions."); return; }
-      try {
-        const r = await api<{ removed: string[]; failed?: string }>("prune", { method: "POST", headers: { "idempotency-key": submitKey(pruneSubmits, "prune", "{}") } });
-        clearSubmitKey(pruneSubmits, "prune");
-        const pruned = r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "No archived or cancelled sessions";
-        if (r.failed) setStatus("fleet-action-status", `${pruned}. Others could not be checked or pruned: ${r.failed}`, "bad");
-        else setStatus("fleet-action-status", pruned, "good");
-      } catch (e) {
-        releaseSubmitKey(pruneSubmits, "prune", e);
-        setStatus("fleet-action-status", `Could not prune old sessions: ${errMessage(e)}. Press Prune old sessions to try again.`, "bad");
-      }
+      sent = true;
+      const r = await api<{ removed: string[]; failed?: string }>("prune", { method: "POST", headers: { "idempotency-key": submitKey(pruneSubmits, "prune", "{}") } });
+      clearSubmitKey(pruneSubmits, "prune");
+      const pruned = r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "No archived or cancelled sessions";
+      if (r.failed) setStatus("fleet-action-status", `${pruned}. Others could not be checked or pruned: ${r.failed}`, "bad");
+      else setStatus("fleet-action-status", pruned, "good");
     } catch (e) {
-      console.error("sortie-manager: prune action failed", e);
+      if (sent) releaseSubmitKey(pruneSubmits, "prune", e);
+      else console.error("sortie-manager: prune action failed", e);
       setStatus("fleet-action-status", `Could not prune old sessions: ${errMessage(e)}. Press Prune old sessions to try again.`, "bad");
     } finally {
       pruneBtn.disabled = false;

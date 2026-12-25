@@ -46,7 +46,7 @@ function extractFrames(buf: string, scanFrom = 0): { frames: Sections[]; rest: s
 /** Splits collector output into complete frames and the unconsumed tail. */
 export function splitFrames(buf: string): { frames: Sections[]; rest: string } {
   // Normalize CRLF pairs only: a lone CR is content (progress overwrites), not a line break.
-  if (buf.includes("\r\n")) buf = buf.replaceAll("\r\n", "\n");
+  if (buf.includes("\r") && buf.includes("\r\n")) buf = buf.replaceAll("\r\n", "\n");
   return extractFrames(buf);
 }
 
@@ -65,7 +65,7 @@ export class FrameSplitter {
 
   push(chunk: string): Sections[] {
     if (!chunk) return [];
-    const norm = chunk.includes("\r\n") ? chunk.replaceAll("\r\n", "\n") : chunk;
+    const norm = chunk.includes("\r") && chunk.includes("\r\n") ? chunk.replaceAll("\r\n", "\n") : chunk;
     let joined: string;
     let boundary: number;
     if (this.buf.endsWith("\r") && norm.startsWith("\n")) {

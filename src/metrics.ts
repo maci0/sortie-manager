@@ -100,16 +100,24 @@ function promTs(ts: string): string {
  * line to parseSample. It accepts what SAMPLE accepts, less a repeated label name.
  * `extraPrefix` is the injected labels, joined (`machine="…",`), or "".
  */
-function fastSeries(line: string, extraPrefix: string, extraNoComma: string, conflict: ReadonlySet<string>): { series: string; value: string; ts: string } | null {
+function fastSeries(
+  line: string,
+  extraPrefix: string,
+  extraNoComma: string,
+  conflict: ReadonlySet<string>,
+  own: string[],
+  seenList: string[],
+  credMemo: Map<string, boolean>,
+): { name: string; series: string; value: string; ts: string } | null {
   NAME_AT.lastIndex = 0;
   const name = NAME_AT.exec(line)?.[0];
   if (!name) return null;
   let pos = NAME_AT.lastIndex;
-  const own: string[] = [];
+  own.length = 0;
+  seenList.length = 0;
   const skipSep = (): void => { while (line[pos] === " " || line[pos] === "\t") pos++; };
   if (line[pos] === "{") {
     pos++;
-    const seenList: string[] = [];
     let seenSet: Set<string> | undefined;
     let renderedSeen: Set<string> | undefined;
     for (;;) {
@@ -129,7 +137,13 @@ function fastSeries(line: string, extraPrefix: string, extraNoComma: string, con
       if (valEnd < 0) return null;
       const val = line.slice(valStart, valEnd);
       const dup = seenSet ? seenSet.has(key) : seenList.includes(key);
-      if (dup || key === "__name__" || NEEDS_REESCAPE.test(val) || mayHoldCredential(val) || isCredentialLabel(key)) return null;
+      if (dup || key === "__name__" || NEEDS_REESCAPE.test(val) || mayHoldCredential(val)) return null;
+      let isCred = credMemo.get(key);
+      if (isCred === undefined) {
+        isCred = isCredentialLabel(key);
+        credMemo.set(key, isCred);
+      }
+      if (isCred) return null;
       if (seenSet) {
         seenSet.add(key);
       } else {
@@ -167,7 +181,7 @@ function fastSeries(line: string, extraPrefix: string, extraNoComma: string, con
   if (value === undefined || !inRange(value)) return null;
   // Braces even with no labels at all, as the slow path renders them.
   const series = `${name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraNoComma}}`;
-  return { series, value, ts: promTs(ts) };
+  return { name, series, value, ts: promTs(ts) };
 }
 
 type Sample = { name: string; labels: [string, string][]; value: string; ts: string };
@@ -238,6 +252,9 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
   const extraNoComma = extra.join(",");
   const extraPrefix = extraNoComma ? `${extraNoComma},` : "";
   const conflict = new Set(Object.keys(labels));
+  const ownBuf: string[] = [];
+  const seenBuf: string[] = [];
+  const credMemo = new Map<string, boolean>();
   // A tail without "\n" is a torn last line and is dropped.
   let current = "";
   const fam = (name: string) => {
@@ -273,12 +290,10 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
         continue;
       }
     }
-    const fast = fastSeries(line, extraPrefix, extraNoComma, conflict);
+    const fast = fastSeries(line, extraPrefix, extraNoComma, conflict, ownBuf, seenBuf, credMemo);
     if (fast) {
-      const braceAt = fast.series.indexOf("{");
-      const nm = braceAt >= 0 ? fast.series.slice(0, braceAt) : fast.series;
-      const owner = familyOwner(nm, current);
-      if (skipPrefix && (nm.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
+      const owner = familyOwner(fast.name, current);
+      if (skipPrefix && (fast.name.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
       const f = fam(owner);
       f.seen ??= new Set();
       if (f.seen.has(fast.series)) continue;
@@ -394,6 +409,73 @@ export function render(page: Page): string {
   return out.length ? `${out.join("\n")}\n` : "";
 }
 
+/** Fast sticky scan for `counterSum`; returns matched value string, `false` for clean non-match, or `undefined` to fall back to `parseSample`. */
+function fastCounterValue(
+  text: string,
+  pos0: number,
+  end: number,
+  nameLen: number,
+  whereMap: Map<string, string> | null,
+  seenList: string[],
+): string | false | undefined {
+  let pos = pos0 + nameLen;
+  let hits = 0;
+  let mismatch = false;
+  const skipSep = (): void => { while (pos < end && (text[pos] === " " || text[pos] === "\t")) pos++; };
+  if (text[pos] === "{") {
+    pos++;
+    seenList.length = 0;
+    let seenSet: Set<string> | undefined;
+    for (;;) {
+      skipSep();
+      if (text[pos] === "}") { pos++; break; }
+      LABEL_NAME_AT.lastIndex = pos;
+      const key = LABEL_NAME_AT.exec(text)?.[0];
+      if (!key || LABEL_NAME_AT.lastIndex > end) return undefined;
+      pos = LABEL_NAME_AT.lastIndex;
+      skipSep();
+      if (text[pos] !== "=") return undefined;
+      pos++;
+      skipSep();
+      if (text[pos] !== '"') return undefined;
+      const valStart = pos + 1;
+      const valEnd = text.indexOf('"', valStart);
+      if (valEnd < 0 || valEnd >= end) return undefined;
+      const val = text.slice(valStart, valEnd);
+      if (val.includes("\\") || val.includes("\u0000") || key === "__name__") return undefined;
+      const dup = seenSet ? seenSet.has(key) : seenList.includes(key);
+      if (dup) return false;
+      if (seenSet) {
+        seenSet.add(key);
+      } else {
+        seenList.push(key);
+        if (seenList.length === 8) seenSet = new Set(seenList);
+      }
+      if (whereMap && !mismatch) {
+        const want = whereMap.get(key);
+        if (want !== undefined) {
+          if (val !== want && normText(val) !== want) mismatch = true;
+          else hits++;
+        }
+      }
+      pos = valEnd + 1;
+      skipSep();
+      if (text[pos] === ",") { pos++; continue; }
+      if (text[pos] === "}") { pos++; break; }
+      return undefined;
+    }
+  }
+  const sepStart = pos;
+  skipSep();
+  if (pos === sepStart || pos >= end) return undefined;
+  const line = text.slice(pos, end);
+  VALUE_AT.lastIndex = 0;
+  const value = VALUE_AT.exec(line)?.[1];
+  if (value === undefined) return undefined;
+  if (mismatch || (whereMap && hits !== whereMap.size)) return false;
+  return value;
+}
+
 /** Sum of a counter's samples on one machine's page whose labels include every `where` pair; null when it has none.
  *  Both sides compare as addPage folds them: unescaped, in NFC, and with U+FFFD for a lone surrogate,
  *  which is what a page decoded from UTF-8 has in its place. */
@@ -401,6 +483,7 @@ export function counterSum(text: string, name: string, where: Record<string, str
   let sum: number | null = null;
   const whereEntries = Object.entries(where);
   const whereMap = whereEntries.length ? new Map(whereEntries.map(([k, v]) => [k, normText(v)])) : null;
+  const seenBuf: string[] = [];
   // One forward pass. Only a line that opens with the name and then `{`, a space, or a tab is parsed.
   const n = name.length;
   for (let pos = 0; pos < text.length; ) {
@@ -409,28 +492,35 @@ export function counterSum(text: string, name: string, where: Record<string, str
     const end = end0 > pos && text[end0 - 1] === "\r" ? end0 - 1 : end0;
     const sep = text[pos + n];
     if (text.startsWith(name, pos) && (sep === "{" || sep === " " || sep === "\t")) {
-      const s = parseSample(text.slice(pos, end));
-      if (s && s.name === name) {
-        let matched = true;
-        if (whereMap) {
-          let hits = 0;
-          for (let i = 0; i < s.labels.length; i++) {
-            const [lk, lv] = defined(s.labels[i]);
-            const want = whereMap.get(lk);
-            if (want === undefined) continue;
-            if (normText(unescapeLabel(lv)) !== want) { matched = false; break; }
-            hits++;
-            if (hits === whereMap.size) break;
+      const fastVal = fastCounterValue(text, pos, end, n, whereMap, seenBuf);
+      let matchedValue: string | null = null;
+      if (fastVal !== undefined) {
+        if (fastVal !== false) matchedValue = fastVal;
+      } else {
+        const s = parseSample(text.slice(pos, end));
+        if (s && s.name === name) {
+          let matched = true;
+          if (whereMap) {
+            let hits = 0;
+            for (let i = 0; i < s.labels.length; i++) {
+              const [lk, lv] = defined(s.labels[i]);
+              const want = whereMap.get(lk);
+              if (want === undefined) continue;
+              if (normText(unescapeLabel(lv)) !== want) { matched = false; break; }
+              hits++;
+              if (hits === whereMap.size) break;
+            }
+            if (matched && hits !== whereMap.size) matched = false;
           }
-          if (matched && hits !== whereMap.size) matched = false;
+          if (matched) matchedValue = s.value;
         }
-        if (matched) {
-          const v = Number(s.value);
-          // A counter is never negative or infinite: a page saying so has no usable total.
-          if (!Number.isFinite(v) || v < 0) return null;
-          sum = (sum ?? 0) + v;
-          if (!Number.isFinite(sum)) return null;
-        }
+      }
+      if (matchedValue !== null) {
+        const v = Number(matchedValue);
+        // A counter is never negative or infinite: a page saying so has no usable total.
+        if (!Number.isFinite(v) || v < 0) return null;
+        sum = (sum ?? 0) + v;
+        if (!Number.isFinite(sum)) return null;
       }
     }
     if (nl < 0) break;

@@ -208,10 +208,10 @@ test("a failed cleanup is named beside the first error", () => {
 // download whose `link.click()` throws still revokes its blob URL.
 test("view disposal, backup verification, read cancel and downloads finish their cleanup and name what failed", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(gpu).toContain("GPU topology dispose step failed");
-  expect(gpu).toContain("GPU scope dispose step failed");
-  expect(gpu).toContain("GPU topology renderer dispose failed");
-  expect(gpu).toContain("GPU scope renderer dispose failed");
+  expect(gpu).toContain("GPU $" + "{kind} dispose step failed");
+  expect(gpu).toContain("GPU $" + "{kind} renderer dispose failed");
+  expect(gpu).toContain('await disposeGpuView("topology",');
+  expect(gpu).toContain('await disposeGpuView("scope",');
   expect(gpu).toContain("if (failure !== undefined) throw failure;");
   const nomadSrc = readFileSync("src/nomad.ts", "utf8");
   expect(nomadSrc).not.toContain("await reader.cancel().catch(() => {});");

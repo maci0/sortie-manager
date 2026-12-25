@@ -4,6 +4,15 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Fixed
+
+- [Fixed] `hangupIgnored()` in `src/server.ts` probes inherited `SIGHUP` via POSIX `/bin/sh` on non-Linux platforms instead of `ps -o sigignore=` (which Apple's `ps(1)` does not support), so closing a terminal stops the server on macOS as it does on Linux while still honoring `nohup`.
+
+### Changed
+
+- [Changed] Server hot-path optimizations: `src/frames.ts` guards `includes("\r\n")` with `includes("\r")`; `src/gauntlet.ts` parses the journal tail with `readJournalFrame()` over bounded `Int32Array` ring buffers instead of splitting all events and memoizes `keyReview` and `parseInstantMs(e.ts)`; `src/redact.ts` hoists `headOnly` and hint regexes to module scope and guards all 17 global `.replace()` passes with necessary-condition checks; `src/metrics.ts` reuses `ownBuf`/`seenBuf` scratch arrays, memoizes `isCredentialLabel()` per `addPage()`, and adds a sticky `fastCounterValue()` scanner in `counterSum()`.
+- [Changed] Internal deduplication across `src/history.ts` (`assertPrivateFile()` and `checkDatabase()`), `src/nomad.ts` (`placementCounts()`), `web/viz/gpu.ts` (`materialCache()` and `disposeGpuView()`), `web/app.ts` (`lazyModule()`, `BULK_BTN` loop, flattened `prune`, `nowMs()` reuse), and `web/alerts.ts` (`el()` conversions and dropped `ToastTimers`/`REAL_TOAST_TIMERS` aliases), with matching test updates.
+
 ## [0.18.1] - 2026-12-25
 
 ### Fixed

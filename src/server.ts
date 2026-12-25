@@ -2615,13 +2615,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 }
 
 
-/** Whether this process was started with SIGHUP ignored, by its bit in the mask of ignored signals. Unreadable counts as ignored. */
+/** Whether this process was started with SIGHUP ignored. Linux reads `/proc/self/status` with zero spawns; other platforms probe via POSIX `/bin/sh` because Apple's `ps(1)` has no `sigignore` field. Unreadable or failed probes count as ignored. */
 async function hangupIgnored(): Promise<boolean> {
   try {
-    const mask = process.platform === "linux"
-      ? /^SigIgn:\s*([0-9a-f]+)$/m.exec(await Bun.file("/proc/self/status").text())?.[1]
-      : /^\s*([0-9a-f]+)\s*$/i.exec(Bun.spawnSync(["ps", "-o", "sigignore=", "-p", String(process.pid)], { ...GROUP_SPAWN, env: childEnv(process.env), timeout: 2000 }).stdout.toString())?.[1];
-    return mask === undefined || (Number.parseInt(mask.slice(-2), 16) & 1) === 1;
+    if (process.platform === "linux") {
+      const mask = /^SigIgn:\s*([0-9a-f]+)$/m.exec(await Bun.file("/proc/self/status").text())?.[1];
+      return mask === undefined || (Number.parseInt(mask.slice(-2), 16) & 1) === 1;
+    }
+    return Bun.spawnSync(["/bin/sh", "-c", 'trap "exit 1" HUP; kill -HUP $$; exit 0'], {
+      ...GROUP_SPAWN, stdin: "ignore", stdout: "ignore", stderr: "ignore", env: childEnv(process.env), timeout: 2000,
+    }).exitCode !== 1;
   } catch { return true; }
 }
 

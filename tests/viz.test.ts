@@ -298,7 +298,7 @@ test("a lost GPU is told once, and not after the view is gone", () => {
   expect(gpu).toContain("disposed = true;");
   expect(gpu).toContain("await r.dispose();"); // three's dispose is async: awaited so the context is freed before a successor mounts
   expect(gpu).toContain("await disposeRenderer().catch(");
-  expect(gpu.match(/await disposeRenderer\(\)\.catch\(/g)?.length).toBe(2); // a failure in either view leaves the rest to be freed
+  expect(gpu.match(/await disposeRenderer\(\)\.catch\(/g)?.length).toBe(1); // in `disposeGpuView`, which both views call
   expect(gpu.match(/\br\.dispose\(\)/g)?.length).toBe(1);
 });
 

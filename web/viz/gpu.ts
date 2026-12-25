@@ -305,6 +305,34 @@ function free(old: Object3D[]): void {
   }
 }
 
+function materialCache(): {
+  once: (key: string, make: () => MeshBasicNodeMaterial) => MeshBasicNodeMaterial;
+  dispose: (step: (run: () => void) => void) => void;
+} {
+  const map = new Map<string, MeshBasicNodeMaterial>();
+  return {
+    once(key, make) {
+      let m = map.get(key);
+      if (!m) map.set(key, m = make());
+      return m;
+    },
+    dispose(step) {
+      for (const m of map.values()) step(() => m.dispose());
+    },
+  };
+}
+
+/** A step that throws (e.g. a lost WebGPU device) must not skip the remaining teardown; the first failure is rethrown. */
+async function disposeGpuView(kind: "topology" | "scope", unwatchScale: () => void, scene: Scene, materials: ReturnType<typeof materialCache>, disposeRenderer: () => Promise<void>): Promise<void> {
+  let failure: unknown;
+  const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn(`sortie-manager: GPU ${kind} dispose step failed`, e); } };
+  step(unwatchScale);
+  step(() => free(scene.children));
+  materials.dispose(step);
+  await disposeRenderer().catch((e: unknown) => { failure ??= e; console.warn(`sortie-manager: GPU ${kind} renderer dispose failed`, e); });
+  if (failure !== undefined) throw failure;
+}
+
 export function createGpuTopology(host: HTMLElement, onLost: () => void): Promise<TopologyView> {
   return makeGpuView("topology", (partial) => createGpuTopologyLive(host, onLost, partial));
 }
@@ -337,12 +365,8 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
   const routeFlow = flowUniform(0);
   const climbFlow = flowUniform(0);
   const linkScale = flowUniform(1);
-  const materials = new Map<string, MeshBasicNodeMaterial>();
-  const once = (key: string, make: () => MeshBasicNodeMaterial): MeshBasicNodeMaterial => {
-    let m = materials.get(key);
-    if (!m) materials.set(key, m = make());
-    return m;
-  };
+  const materials = materialCache();
+  const { once } = materials;
   const painted = (deep: boolean) => once(deep ? "solid" : "front", () => {
     const m = flat(deep);
     m.positionNode = blend(attribute<"vec3">("from", "vec3"), positionLocal, grown);
@@ -554,15 +578,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       sleep();
       for (const type of ["pointerleave", "focusout"]) host.removeEventListener(type, resume);
       if (hasDocEvents) document.removeEventListener("visibilitychange", onVisible);
-      // A step that throws (a WebGPU device already lost, for example) must not skip the later ones or the
-      // renderer's teardown. The first failure is thrown once all of them ran.
-      let failure: unknown;
-      const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn("sortie-manager: GPU topology dispose step failed", e); } };
-      step(unwatchScale);
-      step(() => free(scene.children));
-      for (const m of materials.values()) step(() => m.dispose());
-      await disposeRenderer().catch((e: unknown) => { failure ??= e; console.warn("sortie-manager: GPU topology renderer dispose failed", e); });
-      if (failure !== undefined) throw failure;
+      await disposeGpuView("topology", unwatchScale, scene, materials, disposeRenderer);
     },
   };
 }
@@ -656,12 +672,8 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
   // Pixels, y down: the renderers share the geometry.
   const camera = new OrthographicCamera(0, 1, 0, -1, -1, 1);
   const scale = flowUniform(1);
-  const materials = new Map<string, MeshBasicNodeMaterial>();
-  const once = (key: string, make: () => MeshBasicNodeMaterial): MeshBasicNodeMaterial => {
-    let m = materials.get(key);
-    if (!m) materials.set(key, m = make());
-    return m;
-  };
+  const materials = materialCache();
+  const { once } = materials;
   const painted = () => once("flat", () => {
     const m = flat(false);
     m.colorNode = attribute<"vec3">("color", "vec3");
@@ -734,13 +746,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       ro.disconnect();
       if (hasDocEvents) document.removeEventListener("visibilitychange", onVisible);
       offPaper();
-      let failure: unknown;
-      const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn("sortie-manager: GPU scope dispose step failed", e); } };
-      step(unwatchScale);
-      step(() => free(scene.children));
-      for (const m of materials.values()) step(() => m.dispose());
-      await disposeRenderer().catch((e: unknown) => { failure ??= e; console.warn("sortie-manager: GPU scope renderer dispose failed", e); });
-      if (failure !== undefined) throw failure;
+      await disposeGpuView("scope", unwatchScale, scene, materials, disposeRenderer);
     },
   };
 }

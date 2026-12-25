@@ -6,7 +6,6 @@
  */
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
-import { splitFrames } from "./frames.ts";
 import { redact } from "./redact.ts";
 import { requireSessionId } from "./session.ts";
 import { headGraphemes, replaceLoneSurrogates } from "./text.ts";
@@ -132,16 +131,73 @@ function intCount(v: unknown): number {
 /** NFC, grapheme-capped, lone-surrogate-replaced and redacted agent key. */
 const cleanAgentKey = (name: string): string => redact(replaceLoneSurrogates(headGraphemes(name, MAX_AGENT_CHARS).normalize("NFC")));
 
+/** Scan the first frame keeping only the last `MAX_EVENTS` `@@reviews` lines so huge frames do not allocate discarded strings. */
+function readJournalFrame(output: string): { sections: Map<string, string[]>; reviewCount: number } | null {
+  const buf = output.includes("\r") && output.includes("\r\n") ? output.replaceAll("\r\n", "\n") : output;
+  let end: number;
+  for (let from = 0; ;) {
+    const at = buf.indexOf("@@end\n", from);
+    if (at < 0) return null;
+    if (at === 0 || buf[at - 1] === "\n") { end = at; break; }
+    from = at + 1;
+  }
+  const sections = new Map<string, string[]>();
+  let cur: string[] | undefined;
+  let inReviews = false;
+  let reviewCount = 0;
+  const revStarts = new Int32Array(MAX_EVENTS);
+  const revEnds = new Int32Array(MAX_EVENTS);
+  let pos = 0;
+  while (pos < end) {
+    const nl = buf.indexOf("\n", pos);
+    const lineEnd = nl < 0 || nl > end ? end : nl;
+    if (buf.charCodeAt(pos) === 64 && buf.charCodeAt(pos + 1) === 64) {
+      const name = buf.slice(pos + 2, lineEnd).trim();
+      if (name === "reviews") {
+        cur = undefined;
+        inReviews = true;
+        reviewCount = 0;
+      } else {
+        inReviews = false;
+        cur = [];
+        sections.set(name, cur);
+      }
+    } else if (lineEnd > pos) {
+      if (inReviews) {
+        const slot = reviewCount % MAX_EVENTS;
+        revStarts[slot] = pos;
+        revEnds[slot] = lineEnd;
+        reviewCount++;
+      } else if (cur) {
+        cur.push(buf.slice(pos, lineEnd));
+      }
+    }
+    pos = lineEnd + 1;
+  }
+  const kept = Math.min(reviewCount, MAX_EVENTS);
+  if (kept > 0) {
+    const reviews: string[] = [];
+    const first = reviewCount > MAX_EVENTS ? reviewCount - MAX_EVENTS : 0;
+    for (let i = first; i < reviewCount; i++) {
+      const slot = i % MAX_EVENTS;
+      reviews.push(buf.slice(defined(revStarts[slot]), defined(revEnds[slot])));
+    }
+    sections.set("reviews", reviews);
+  }
+  return { sections, reviewCount };
+}
+
 /** Null when the probe answered no frame. */
 export function parseJournal(output: string): RunStats | { error: string } | null {
-  const s = splitFrames(output).frames[0];
-  if (!s) return null;
+  const frame = readJournalFrame(output);
+  if (!frame) return null;
+  const { sections: s, reviewCount } = frame;
   const moved = s.get("moved") ?? [];
   if (moved.length) return { error: `the run's env file sets ${[...new Set(moved)].join(" and ")}, which moves gauntlet's journal out of ~/.local/state/gauntlet` };
   const now = Number(s.get("now")?.[0]); // `date -u +%s`
   const lines = s.get("journal") ?? [];
   const reviews = s.get("reviews") ?? [];
-  for (let i = Math.max(0, reviews.length - MAX_EVENTS); i < reviews.length; i++) lines.push(defined(reviews[i]));
+  for (const r of reviews) lines.push(r);
   const st: RunStats = {
     started: null,
     reviews: 0,
@@ -162,13 +218,15 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     // Null prototype: an agent named __proto__ or constructor is data, not a prototype to mutate.
     byAgent: Object.create(null) as Record<string, AgentCounts>,
     // `journalScript` sends one event more than is kept when the journal has more.
-    truncated: reviews.length > MAX_EVENTS,
+    truncated: reviewCount > MAX_EVENTS,
   };
   // A retried attempt starts again without an end, so only a review's latest start can be open.
   const open = new Map<string, number>();
-  // Per-call memos: runs typically repeat a handful of dir and agent strings across thousands of events.
+  // Per-call memos: runs typically repeat a handful of dir, review, agent, and timestamp strings.
   const dirMemo = new Map<string, string>();
+  const reviewMemo = new Map<string, string>();
   const agentMemo = new Map<string, string>();
+  const tsMemo = new Map<string, number | null>();
   /** Tokens by span of RATE_WINDOW_S, newest first. */
   const spans = Array.from({ length: TREND_SPANS }, () => 0);
   /** Seconds since the first review that ended, and since the first the journal lists. */
@@ -200,7 +258,15 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       }
       keyDir = cached;
     }
-    const keyReview = typeof e.review === "string" ? replaceLoneSurrogates(e.review).normalize("NFC") : "";
+    let keyReview = "";
+    if (typeof e.review === "string") {
+      let cached = reviewMemo.get(e.review);
+      if (cached === undefined) {
+        cached = replaceLoneSurrogates(e.review).normalize("NFC");
+        reviewMemo.set(e.review, cached);
+      }
+      keyReview = cached;
+    }
     // The lane tells two passes of one review apart: `-r sec,sec --jobs 2` runs both at once.
     const key = `${keyDir}|${finiteNum(e.loop)}|${finiteNum(e.lane)}|${keyReview}`;
     const attempt = typeof e.attempt === "number" && Number.isFinite(e.attempt) ? e.attempt : 1;
@@ -250,7 +316,16 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       const a = (st.byAgent[agentKey] ??= { reviews: 0, tokens: 0 });
       a.reviews++;
       a.tokens += t;
-      const atMs = parseInstantMs(e.ts);
+      let atMs: number | null = null;
+      if (typeof e.ts === "string") {
+        const cachedTs = tsMemo.get(e.ts);
+        if (cachedTs !== undefined) {
+          atMs = cachedTs;
+        } else {
+          atMs = parseInstantMs(e.ts);
+          tsMemo.set(e.ts, atMs);
+        }
+      }
       const at = atMs === null ? NaN : atMs / 1000;
       // A future stamp (machine clock ahead) is outside the window, not recent: without the lower bound it would count at every probe.
       const age = now - at;

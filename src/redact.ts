@@ -210,9 +210,14 @@ export function redactDeep(v: unknown): unknown {
 /** False only for text that `redact` leaves as it is, but for its escape sequences: `metrics.ts` copies such a label unread. */
 export const mayHoldCredential = (text: string): boolean => REDACT_HINT.test(text);
 
+const headOnly = (_m: string, head: string): string => `${head}[redacted]`;
+const AUTH_HINT = /authorization/i;
+const BEARER_HINT = /bearer/i;
+const BARE_HINT = /gh[opusr]_|github_pat_|sk-|xox[bpras]-|AKIA|ASIA|xai-|tskey-|AIza|glpat-|npm_|hf_/;
+
 /** Redact credential values in displayed remote/log text, and drop its terminal escape sequences. */
 export function redact(text: string): string {
-  const line = withoutEscapes(text);
+  let line = withoutEscapes(text);
   if (!REDACT_HINT.test(line)) return line;
   // An unquoted value reads on to the next space, past a comma or quote and the name of a second
   // credential behind it. So the quoted shapes run first, and those written with a space before
@@ -221,25 +226,31 @@ export function redact(text: string): string {
   // `[redacted]` glued to what followed (`--token "a b"rest` → `--token [redacted]rest`). So a
   // pattern whose value reads on to the next space tries the literal `[redacted]` first, or the
   // second pass would take the text after it along.
-  const headOnly = (_m: string, head: string) => `${head}[redacted]`;
-  return line
-    .replace(SECRET_PRIVATE_KEY, "[redacted]") // first: `KEY=-----BEGIN …` is a named value of one word to the others
-    .replace(SECRET_BLOCK, (_m, head: string, indent: string) => `${head}${indent}  [redacted]`)
-    .replace(SECRET_JSON, (_m, head: string, tail: string | undefined) => `${head}[redacted]${tail ?? ""}`)
-    .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
-    .replace(SECRET_QUOTED_HEADER, headOnly)
-    .replace(SECRET_QUOTED_FLAG, headOnly)
-    .replace(SECRET_QUOTED_ASSIGN, (_m, quote: string, head: string) => `${quote}${head}[redacted]`)
-    .replace(SECRET_QUOTED_USER, (_m, quote: string, head: string) => `${quote}${head}[redacted]`)
-    .replace(SECRET_HEADER, headOnly)
-    .replace(SECRET_JSON_NUMBER, headOnly)
-    .replace(SECRET_COLON, headOnly)
-    .replace(SECRET_BARE_HEADER, headOnly)
-    .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)
-    .replace(SECRET_ASSIGN, headOnly)
-    .replace(SECRET_BEARER, headOnly)
-    .replace(SECRET_BARE, "[redacted]")
-    .replace(SECRET_CURL_USER, (_m, lead: string, flag: string, user: string) => `${lead}${flag}${user}:[redacted]`);
+  const hasDoubleQuote = line.includes('"');
+  const hasQuote = hasDoubleQuote || line.includes("'");
+  const hasColon = line.includes(":");
+  const hasEquals = line.includes("=");
+  const hasDash = line.includes("-");
+  const hasFlagPrefix = hasDash || line.includes("/:_");
+  const hasAuth = AUTH_HINT.test(line);
+  if (line.includes("-----BEGIN ")) line = line.replace(SECRET_PRIVATE_KEY, "[redacted]"); // first: `KEY=-----BEGIN …` is a named value of one word to the others
+  if (hasColon && line.includes("\n")) line = line.replace(SECRET_BLOCK, (_m, head: string, indent: string) => `${head}${indent}  [redacted]`);
+  if (hasDoubleQuote && hasColon) line = line.replace(SECRET_JSON, (_m, head: string, tail: string | undefined) => `${head}[redacted]${tail ?? ""}`);
+  if (line.includes("://") && line.includes("@")) line = line.replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`);
+  if (hasAuth && hasQuote) line = line.replace(SECRET_QUOTED_HEADER, headOnly);
+  if (hasFlagPrefix && hasQuote) line = line.replace(SECRET_QUOTED_FLAG, headOnly);
+  if (hasQuote && hasEquals && (line.includes("[") || line.includes(","))) line = line.replace(SECRET_QUOTED_ASSIGN, (_m, quote: string, head: string) => `${quote}${head}[redacted]`);
+  if (hasQuote && hasColon && hasDash) line = line.replace(SECRET_QUOTED_USER, (_m, quote: string, head: string) => `${quote}${head}[redacted]`);
+  if (hasAuth && (hasColon || hasEquals)) line = line.replace(SECRET_HEADER, headOnly);
+  if (hasQuote && hasColon) line = line.replace(SECRET_JSON_NUMBER, headOnly);
+  if (hasColon) line = line.replace(SECRET_COLON, headOnly);
+  if (hasAuth && hasColon) line = line.replace(SECRET_BARE_HEADER, headOnly);
+  if (hasFlagPrefix) line = line.replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`);
+  if (hasEquals) line = line.replace(SECRET_ASSIGN, headOnly);
+  if (BEARER_HINT.test(line)) line = line.replace(SECRET_BEARER, headOnly);
+  if (BARE_HINT.test(line)) line = line.replace(SECRET_BARE, "[redacted]");
+  if (hasDash && hasColon) line = line.replace(SECRET_CURL_USER, (_m, lead: string, flag: string, user: string) => `${lead}${flag}${user}:[redacted]`);
+  return line;
 }
 
 /** `redact` for the lines of one text, still as many. A line of a private key is known only by the BEGIN line above it, or the END line below. */

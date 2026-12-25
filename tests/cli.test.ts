@@ -204,6 +204,14 @@ test("closing the terminal window stops the server like Ctrl-C, unless nohup ask
   }
 }, 60_000);
 
+test("the portable /bin/sh SIGHUP probe distinguishes default from ignored SIGHUP", () => {
+  const probe = 'trap "exit 1" HUP; kill -HUP $$; exit 0';
+  const plain = Bun.spawnSync(["/bin/sh", "-c", probe], { ...GROUP_SPAWN, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 2000 });
+  const ignored = Bun.spawnSync(["/bin/sh", "-c", `trap "" HUP; exec /bin/sh -c '${probe}'`], { ...GROUP_SPAWN, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 2000 });
+  expect(plain.exitCode).toBe(1);
+  expect(ignored.exitCode).toBe(0);
+});
+
 test("a port this user may not listen on is a bind failure too", async () => {
   if (process.platform !== "linux" || process.getuid?.() === 0 || Number(readFileSync("/proc/sys/net/ipv4/ip_unprivileged_port_start", "utf8")) <= 80) return;
   const dir = mkdtempSync(join(tmpdir(), "manager-bind-denied-"));

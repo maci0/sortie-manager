@@ -94,14 +94,11 @@ export function troubles(m: Health, prevOomKills: number | null, carry?: Readonl
   return out;
 }
 
-type ToastTimers = BrowserTimers;
-const REAL_TOAST_TIMERS: ToastTimers = REAL_BROWSER_TIMERS;
-
 /** Owns #activity and #toasts; `select` is called with an id still in the fleet. */
 export class Activity {
   private readonly select: (id: string) => void;
   private readonly atMs: () => number;
-  private readonly timers: ToastTimers;
+  private readonly timers: BrowserTimers;
   private prev: FleetEntry[] | null = null;
   private log: Logged[] = [];
   private unseen = 0;
@@ -117,7 +114,7 @@ export class Activity {
     /** Epoch ms for the stamps. The page passes its server-anchored clock (`ServerClock`), so that they agree with the ages (`since`). */
     atMs: () => number = () => Date.now(),
     /** Times the toasts; a test passes simulated ones. */
-    timers: ToastTimers = REAL_TOAST_TIMERS,
+    timers: BrowserTimers = REAL_BROWSER_TIMERS,
   ) {
     this.select = select;
     this.atMs = atMs;
@@ -200,17 +197,16 @@ export class Activity {
   }
 
   private renderList(present: Set<string>) {
+    const now = this.atMs();
     this.list.replaceChildren(
       ...this.log.map((l) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.append(...entry(l, this.atMs()));
-        b.disabled = !present.has(l.event.id.normalize("NFC"));
-        if (b.disabled) b.setAttribute("aria-label", `${l.event.name}: ${describe(l.event)}, no longer in the fleet`);
-        b.addEventListener("click", () => this.select(l.event.id));
-        const li = document.createElement("li");
-        li.append(b);
-        return li;
+        const disabled = !present.has(l.event.id.normalize("NFC"));
+        return el("li", {}, el("button", {
+          type: "button",
+          disabled,
+          ...(disabled ? { "aria-label": `${l.event.name}: ${describe(l.event)}, no longer in the fleet` } : {}),
+          onclick: () => this.select(l.event.id),
+        }, ...entry(l, now)));
       }),
     );
   }
@@ -283,20 +279,9 @@ export class Activity {
 
 /** The lamp of the new state (stopped when gone), name, change and time, which is clipped first. All text goes in as `textContent`. Without a usable clock reading (`at` null) there is no time. */
 function entry({ at, event }: Logged, now: number): Node[] {
-  const time = document.createElement("time");
-  if (at !== null) {
-    time.dateTime = at.toISOString();
-    time.textContent = when(at.getTime(), now);
-  }
-  const lamp = document.createElement("span");
-  lamp.className = `lamp ${event.kind === "disappeared" ? "idle" : lampOf(event.to)}`;
-  lamp.setAttribute("aria-hidden", "true");
-  const name = document.createElement("span");
-  name.className = "activity-name";
-  name.textContent = event.name;
+  const time = el("time", at !== null ? { dateTime: at.toISOString() } : {}, ...(at !== null ? [when(at.getTime(), now)] : []));
+  const lamp = el("span", { className: `lamp ${event.kind === "disappeared" ? "idle" : lampOf(event.to)}`, "aria-hidden": "true" });
+  const name = el("span", { className: "activity-name" }, event.name);
   name.title = event.name;
-  const what = document.createElement("span");
-  what.className = "activity-what";
-  what.textContent = describe(event);
-  return [lamp, name, what, time];
+  return [lamp, name, el("span", { className: "activity-what" }, describe(event)), time];
 }

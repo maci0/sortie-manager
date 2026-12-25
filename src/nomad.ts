@@ -357,13 +357,13 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   // Name order before the caps: which 32 groups and 8 reasons stay must not depend on the order
   // Nomad gives them in.
   const byKey = <T>(entries: [string, T][]): [string, T][] => entries.sort(([a], [b]) => codepoint(a, b));
+  const placementCounts = (map?: Record<string, number>): PlacementCount[] =>
+    byKey(Object.entries(map ?? {})).slice(0, 8).map(([reason, count]) => ({ reason: description(reason), count: finite(count) }));
   const failures = placement && byKey(Object.entries(placement)).slice(0, 32).map(([group, metrics]) => ({
     group: description(group),
     exhausted: finite(metrics.NodesExhausted),
-    constraints: byKey(Object.entries(metrics.ConstraintFiltered ?? {})).slice(0, 8)
-      .map(([reason, count]) => ({ reason: description(reason), count: finite(count) })),
-    resources: byKey(Object.entries(metrics.DimensionExhausted ?? {})).slice(0, 8)
-      .map(([reason, count]) => ({ reason: description(reason), count: finite(count) })),
+    constraints: placementCounts(metrics.ConstraintFiltered),
+    resources: placementCounts(metrics.DimensionExhausted),
   }));
   return {
     allocations, total: list?.length ?? 0,
