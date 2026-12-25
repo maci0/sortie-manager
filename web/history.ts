@@ -11,8 +11,8 @@ adoptStyles(panels);
 type Result = {
   sessions: { id: string }[];
   workloads: { name: string }[];
-  /** `value` is the average of the bucket, `peak` its highest reading. */
-  points: { id: string; bucket: number; value: number | null; peak: number | null }[];
+  /** `value` is the average of the `count` readings in the bucket, `peak` the highest. */
+  points: { id: string; bucket: number; count: number; value: number | null; peak: number | null }[];
   events: { at: number; id: string; kind: "disk-full" | "memory-pressure" | "oom" | "disconnect"; detail: string }[];
   start: number;
   step: number;
@@ -212,8 +212,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       }
       // The server lists the latest reading first, so its order changes from load to load: rows must not move under the pointer.
       const listed = new Set([...result.sessions.map(({ id }) => id), ...ids]);
-      const kept = [...sessions.options].map((o) => o.value);
-      const choices = kept.length === listed.size && kept.every((id) => listed.has(id)) ? kept : [...listed];
+      const choices = [...new Set([...[...sessions.options].map((o) => o.value).filter((id) => listed.has(id)), ...listed])];
       options(sessions, choices.map((id) => [id, nameOf(id)]), ids);
       const group = workload.value;
       const groups = [...new Set([...result.workloads.map(({ name }) => name), ...(group ? [group] : [])])];
@@ -237,11 +236,11 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       // (and a second spread-max scanned again). Mean, count and peak fold in the same
       // walk, fed only finite values exactly as the filter above kept them.
       const byId = new Map<string, { count: number; mean: number; peak: number }>();
-      for (const { id: pid, value, peak } of points) {
+      for (const { id: pid, count, value, peak } of points) {
         const v = defined(value);
         const agg = byId.get(pid) ?? { count: 0, mean: 0, peak: -Infinity };
-        agg.mean = meanStep(agg.mean, agg.count + 1, v);
-        agg.count++;
+        agg.count += count;
+        agg.mean = meanStep(agg.mean, agg.count / count, v); // by its share of the readings: the first and last bucket are cut short
         agg.peak = Math.max(agg.peak, peak !== null && Number.isFinite(peak) ? peak : v);
         byId.set(pid, agg);
       }

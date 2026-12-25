@@ -497,7 +497,7 @@ test("a refused artifact says what to do instead of pressing the same button aga
   const said = async (r: Response, button?: string) => { g.fetch = async () => r; if (button) dom.get(button).click(); else openArtifacts("20261211-122115", null, fakeTimers()); await new Promise((done) => setTimeout(done)); return (dom.get("artifacts").querySelector("[role=status]") as FakeElement).textContent; };
   const refusal = (status: number, message: string) => Response.json({ error: { message } }, { status });
   try {
-    expect(await said(listing)).toBe("Only the first 2 artifacts are listed. sortie artifacts pull fetches them all.");
+    expect(await said(listing)).toBe("Not all artifacts are listed. sortie artifacts pull fetches them all.");
     dom.get("artifact-file").value = "out/model.bin";
     expect(await said(refusal(415, "Preview requires a UTF-8 text file"), "artifact-read")).toBe("Could not preview model.bin: Preview requires a UTF-8 text file. Download it instead.");
     expect(await said(refusal(413, "Artifact exceeds 4 MiB. Use sortie artifacts pull for larger files."), "artifact-download")).toBe("Could not download model.bin: Artifact exceeds 4 MiB. Use sortie artifacts pull for larger files.");
@@ -589,7 +589,7 @@ test("the history dialog keeps its rows in place, names the highest reading as t
   const net = heldApi();
   mountHistory(net.api)();
   const [a, b] = ["20261211-122115", "20261211-130000"];
-  const answer = (ids: string[], points: { id: string; bucket: number; value: number; peak: number }[] = []) =>
+  const answer = (ids: string[], points: { id: string; bucket: number; count: number; value: number; peak: number }[] = []) =>
     net.answer({ sessions: ids.map((id) => ({ id })), workloads: [], events: [], start: 0, step: 30_000, buckets: 121, points });
   const [sessions, , , metric] = dom.document.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement, FakeElement];
   const status = () => (dom.document.querySelector("[role=status]") as FakeElement).textContent;
@@ -604,16 +604,25 @@ test("the history dialog keeps its rows in place, names the highest reading as t
   second.selected = true;
   metric.value = "diskRead";
   sessions.fire("change");
-  await answer([b, a], [{ id: b, bucket: 1, value: 30 * 1048576, peak: 80 * 1048576 }, { id: b, bucket: 2, value: 50 * 1048576, peak: 60 * 1048576 }]);
+  await answer([b, a], [{ id: b, bucket: 1, count: 3, value: 30 * 1048576, peak: 80 * 1048576 }, { id: b, bucket: 2, count: 1, value: 50 * 1048576, peak: 60 * 1048576 }]);
   expect(sessions.options).toEqual([first, second]);
   expect(sessions.selectedOptions).toEqual([second]);
   expect(status()).toEndWith("Disk read, scale 0 to 50 MiB/s");
-  expect((dom.document.querySelector(".history-list") as FakeElement).textContent).toContain(`${b} · average 40 MiB/s · peak 80 MiB/s`);
+  expect((dom.document.querySelector(".history-list") as FakeElement).textContent).toContain(`${b} · average 35 MiB/s · peak 80 MiB/s`);
 
   second.selected = false;
   sessions.fire("change");
   await answer([b, a]);
   expect(status()).toBe("Select a session to see its readings.");
+
+  // One machine came and one left: the others stay where they are.
+  const c = "20261211-140000";
+  sessions.fire("change");
+  await answer([c, b, a]);
+  expect(rows()).toEqual([a, b, c]);
+  sessions.fire("change");
+  await answer([c, b]);
+  expect(rows()).toEqual([b, c]);
 });
 
 test("the history dialog names machines and draws percentages against 100", async () => {
@@ -622,7 +631,7 @@ test("the history dialog names machines and draws percentages against 100", asyn
   const net = heldApi();
   const [id, old] = ["20261211-122115", "20261211-130000"];
   mountHistory(net.api, (x) => x === id ? `ledger (${id})` : x)();
-  const answer = (value: number) => net.answer({ sessions: [{ id }, { id: old }], workloads: [], events: [{ at: 0, id, kind: "oom", detail: "out of memory" }], start: 0, step: 30_000, buckets: 121, points: [{ id, bucket: 1, value, peak: value }] });
+  const answer = (value: number) => net.answer({ sessions: [{ id }, { id: old }], workloads: [], events: [{ at: 0, id, kind: "oom", detail: "out of memory" }], start: 0, step: 30_000, buckets: 121, points: [{ id, bucket: 1, count: 4, value, peak: value }] });
   await answer(40);
   await answer(40);
   const [sessions, , , metric] = dom.document.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement, FakeElement];
@@ -648,6 +657,11 @@ test("Read log shows the end of the log, and closing Nomad forgets the last outc
   await settle();
   expect(log.textContent).toBe("[Earlier output left out]\nlast line\n");
   expect(log.scrollTop).toBe(900);
+  // One line alone is longer than what is read of a log: there is output, only none to show.
+  dom.get("nomad-read-log").click();
+  n.last().answer.resolve({ text: "", truncated: true });
+  await settle();
+  expect(log.textContent).toBe("[Earlier output left out]\n");
 
   dom.get("nomad-run").click();
   await n.confirm(false);

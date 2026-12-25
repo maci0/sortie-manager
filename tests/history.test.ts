@@ -324,7 +324,7 @@ test("a history bucket gives its highest reading, and is no shorter than the tel
     store.sample(a, t, { ...m, cpuPct: 10 });
     store.sample(a, t + 60_000, { ...m, cpuPct: 90 });
     const day = store.read(query({ range: "24h" }), t + 61_000).points;
-    expect(day.map(({ value, peak }) => [value, peak])).toEqual([[50, 90]]);
+    expect(day.map(({ count, value, peak }) => [count, value, peak])).toEqual([[2, 50, 90]]);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
   // Readings a little more than one interval apart, for an hour: no bucket between two of them stays empty.
   for (const interval of [2, 15, 30, 40, 60, 300]) {

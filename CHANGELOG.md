@@ -55,6 +55,14 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The launch form names a profile or backend that is no longer offered, such as a deleted script. It showed another one in its place without a word. So does a preset that was deleted in another tab.
 - [Fixed] A queued launch whose answer was lost says that it may be running and how to send it again without starting it twice. It asked to correct the form, which starts a second one.
 - [Fixed] A stopped machine that is opened no longer raises an error notice about its telemetry, and one that is started again gets its telemetry back. Its run state is not kept from before the change.
+- [Fixed] Ctrl+Alt+Shift leaves a desktop also where Alt+Shift switches the keyboard layout or Alt and the Windows key are swapped. Focus stays in the pane when the desktop ends by itself, and the line about the way out goes when it no longer applies. On a touch screen, **Keyboard** says that it is for a connected one.
+- [Fixed] A desktop that did not finish connecting within a minute says so. It blamed the login or the version of the VNC server.
+- [Fixed] **Send clipboard** says that some VNC servers get `?` for characters outside Western Europe.
+- [Fixed] A launch terminal that loses its connection says that the launch may still be running. It advised to try again.
+- [Fixed] A terminal tab picked while the terminals are folded unfolds them. Nothing was to be seen of it.
+- [Fixed] The average in **History** counts every reading once. It was the average of time buckets, in which one reading of a bucket that had just begun weighed as much as twenty of a full one.
+- [Fixed] The sessions in **History** keep their places when a machine joins or leaves.
+- [Fixed] An artifact list that is not complete says only that. The reason may be the depth of a folder, not the number of files. A Nomad log whose last line is too long to show no longer reads "No log output."
 - [Fixed] Keyboard focus stays on the page when the open machine leaves the fleet, and in the bulk bar when **Cancel** or **Retry** goes away. A preset or profile that cannot be saved marks the field that is wrong, not always the name.
 - [Fixed] A machine whose agent has finished, and one that sortie could not ask, can be opened, read and updated as long as it answers. Only running machines could; `stopped`, `failed` and `refused` ones still say why an action is not possible.
 - [Fixed] A launch that ends while you look at another machine leaves that machine open and says what was launched. A form filled in meanwhile is kept.

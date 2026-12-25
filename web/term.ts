@@ -261,7 +261,7 @@ export class Dock {
     this.fold(false);
     const entry: Tab = { tab, pane, shown: () => {}, dispose };
     this.tabs.set(n, entry);
-    select.addEventListener("click", () => this.activate(n));
+    select.addEventListener("click", () => { this.fold(false); this.activate(n); }); // the strip stays in view when folded
     close.addEventListener("click", () => this.close(n));
     return { n, pane, entry };
   }
@@ -440,8 +440,8 @@ export class Dock {
         const cut = code === null || e.code === 1011;
         const why = cut ? (e.reason || (opened ? `connection closed (${e.code})` : "sortie-manager did not accept the connection")) : `exited ${code}`;
         // A components update the server took is detached from its tab (keepOnClose), and a second one is refused while it runs.
-        const detached = opened && code === null && e.code !== 1011 && params.kind === "components" && params.mode !== "check";
-        const hint = detached ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : cut ? " Close this tab and try again." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
+        const lost = opened && code === null && e.code !== 1011;
+        const hint = lost && params.kind === "components" && params.mode !== "check" ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : lost && path === "/ws/launch" ? " The launch may still be running. Look for the machine in the fleet before you launch it again." : cut ? " Close this tab and try again." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
         put(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         resolve(code);

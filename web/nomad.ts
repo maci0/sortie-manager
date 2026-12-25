@@ -141,7 +141,7 @@ export function mountNomad(
     try {
       const r = await api<{ text: string; truncated: boolean }>(`nomad?${query}`);
       if (request === logRequest && dialog.open) {
-        logText.textContent = (r.truncated ? "[Earlier output left out]\n" : "") + (r.text || "No log output.");
+        logText.textContent = (r.truncated ? "[Earlier output left out]\n" : "") + (r.text || (r.truncated ? "" : "No log output."));
         logText.scrollTop = logText.scrollHeight;
       }
     } catch (e) {

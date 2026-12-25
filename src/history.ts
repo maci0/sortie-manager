@@ -289,7 +289,8 @@ export function parseHistoryQuery(q: URLSearchParams): HistoryQuery | null {
 export type HistoryResult = {
   sessions: { id: string; at: number }[];
   workloads: { name: string }[];
-  points: { id: string; bucket: number; value: number | null; peak: number | null }[];
+  /** `count` readings make up `value`, their average. */
+  points: { id: string; bucket: number; count: number; value: number | null; peak: number | null }[];
   events: { at: number; id: string; kind: AlertKind; detail: string }[];
   start: number;
   step: number;
@@ -670,7 +671,7 @@ export class MetricHistory {
       ) GROUP BY id ORDER BY at DESC, id LIMIT 100`).all(cutoff, cutoff);
     const workloads = ids.length ? this.db.query<HistoryResult["workloads"][number], (string | number)[]>(`SELECT name FROM history_workload WHERE session IN (${slots}) AND at >= ? GROUP BY name ORDER BY COUNT(*) DESC, name LIMIT 50`).all(...ids, since) : [];
     const points = ids.length ? this.db.query<HistoryResult["points"][number], (string | number)[]>(`
-      SELECT session AS id, CAST((at - ?) / ? AS INTEGER) AS bucket, AVG(${query.field}) AS value, MAX(${query.field}) AS peak
+      SELECT session AS id, CAST((at - ?) / ? AS INTEGER) AS bucket, COUNT(${query.field}) AS count, AVG(${query.field}) AS value, MAX(${query.field}) AS peak
       FROM ${workload ? "history_workload" : "history_host"}
       WHERE session IN (${slots}) AND at >= ? AND at <= ? ${workload ? "AND name = ?" : ""}
       GROUP BY session, bucket ORDER BY session, bucket

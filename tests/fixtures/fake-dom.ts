@@ -208,6 +208,7 @@ export class FakeDocument {
   readonly head: FakeElement;
   hidden = false;
   activeElement: FakeElement;
+  hasFocus(): boolean { return true; }
   /** Extra "not rendered" rule a stylesheet would supply. */
   concealed: (e: FakeElement) => boolean = () => false;
   private readonly events: FakeElement;

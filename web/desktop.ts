@@ -101,15 +101,35 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
   const bar = document.createElement("div");
   bar.className = "desktop-bar";
   // noVNC takes its canvas out of the tab order and then keeps every key, Tab too: a button leads in, a chord leads out.
-  const keyboard = tool("Keyboard", (c) => { refused.textContent = "Typing goes to the desktop. Press Ctrl+Alt+Shift to come back here."; c.focus(); });
+  // Its canvas is no text field, so a touch device keeps its on-screen keyboard closed.
+  const typingNote = `${matchMedia("(hover: none) and (pointer: coarse)").matches ? "Typing on a connected keyboard goes to the desktop; the on-screen keyboard does not open for it." : "Typing goes to the desktop."} Press Ctrl+Alt+Shift to come back here.`;
+  const keyboard = tool("Keyboard", (c) => { refused.textContent = typingNote; c.focus(); });
+  // The keys themselves, as their meaning may be another: where Alt+Shift switches the layout, the second one is no Alt or Shift.
+  const down = new Set<string>();
+  const modifier = (e: KeyboardEvent) => /^(Control|Alt|Shift|Meta)(?=Left$|Right$|$)/.exec(e.code || e.key)?.[0];
   let leaving = false;
-  screen.addEventListener("keydown", (e) => { leaving = e.ctrlKey && e.altKey && e.shiftKey && ["Control", "Alt", "Shift"].includes(e.key); }, true);
+  screen.addEventListener("keydown", (e) => {
+    const key = modifier(e);
+    if (key) down.add(key);
+    // AltGr counts as Ctrl+Alt on Windows.
+    leaving = Boolean(key) && down.size === 3 && !down.has("Meta") && !e.getModifierState("AltGraph");
+  }, true);
   screen.addEventListener("keyup", (e) => {
-    if (!leaving || e.ctrlKey || e.altKey || e.shiftKey) return;
+    down.delete(modifier(e) ?? "");
+    if (!leaving || down.size) return;
     leaving = false;
     // After noVNC has passed on the last key going up: the machine would hold it down.
-    timers.setTimeout(() => { refused.textContent = ""; keyboard.focus({ preventScroll: true }); }, 0);
+    timers.setTimeout(() => keyboard.focus({ preventScroll: true }), 0);
   }, true);
+  // Kept when noVNC takes its canvas away with the focus, which then has nowhere to go.
+  let typing = false;
+  screen.addEventListener("focusin", () => { typing = true; });
+  screen.addEventListener("focusout", (e) => {
+    if (e.relatedTarget) typing = false;
+    leaving = false;
+    down.clear(); // a key that goes up elsewhere is not told here
+    if (document.hasFocus() && refused.textContent === typingNote) refused.textContent = ""; // with another window in front, it stays here
+  });
   let connect = () => {};
   reconnect.addEventListener("click", () => {
     if (!disposed && !rfb) connect();
@@ -127,7 +147,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
           if (rfb !== c) { refused.textContent = "The desktop disconnected before the clipboard was read. Nothing was sent. Press Reconnect, then Send clipboard."; return; }
           if (!text) { refused.textContent = "The clipboard holds no text. Nothing was sent."; return; }
           c.clipboardPasteFrom(text);
-          refused.textContent = "Clipboard text sent to the machine.";
+          refused.textContent = `Clipboard text sent to the machine.${/[^\0-\xff]/.test(text) ? " A VNC server that takes only Western European characters gets ? for the others." : ""}`;
         },
         (e: unknown) => { console.warn("sortie-manager: desktop clipboard read refused", e); refused.textContent = "The browser refused to read the clipboard. Nothing was sent. Allow clipboard access, then press Send clipboard to try again."; },
       );
@@ -173,13 +193,14 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         socket.addEventListener("message", () => { heard = true; }, { once: true });
         // noVNC's disconnect event has no reason. The server names one in its close frame.
         let why = "";
-        let typing = false;
-        // Runs before noVNC's own listener, which removes its focused canvas and drops focus to the page.
-        socket.addEventListener("close", (e) => { why ||= e.reason; typing = screen.contains(document.activeElement); });
+        socket.addEventListener("close", (e) => { why ||= e.reason; });
         const client = new Client(screen, socket, { shared: true });
         rfb = client;
         // A server that accepts and then says nothing would leave "Connecting…" for good.
-        const deadline = timers.setTimeout(() => client.disconnect(), CONNECT_MS);
+        const deadline = timers.setTimeout(() => {
+          if (heard) why ||= "the VNC server did not finish connecting within a minute";
+          client.disconnect();
+        }, CONNECT_MS);
         client.scaleViewport = true;
         client.background = COLORS.night;
         client.viewOnly = thumbnail;
@@ -213,7 +234,8 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
           if (mine !== attempt) return;
           if (rfb === client) rfb = null; // ended attempts stay available for Reconnect, and hold no reference here
           // The pane, not Reconnect: the next Space or Enter was meant for the desktop.
-          if (typing) target.focus({ preventScroll: true });
+          if (typing && (!document.activeElement || document.activeElement === document.body)) target.focus({ preventScroll: true });
+          typing = false;
           const cause = dropPeriod(why);
           if (!connected) ended(`No desktop${thumbnail ? " preview" : ""}: ${cause || (heard ? "the VNC server uses a login or a version this page does not support" : opened ? "the machine's VNC server did not answer" : "sortie-manager did not accept the connection")}.${thumbnail ? "" : " Press Reconnect to try again."}`);
           else ended(thumbnail ? "Preview ended." : `Desktop disconnected${cause && `: ${cause}`}. Press Reconnect to reconnect.`);

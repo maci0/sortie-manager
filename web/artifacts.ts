@@ -87,7 +87,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
         if (closed.signal.aborted) return;
         files.replaceChildren(...result.entries.map(file =>
           new Option(`${file.path} (${file.size.toLocaleString()} bytes)`, file.path)));
-        status.textContent = result.truncated ? `Only the first ${result.entries.length.toLocaleString()} artifacts are listed. sortie artifacts pull fetches them all.` : result.entries.length ? "" : "No artifacts available for this session yet. Files appear here once the run writes them.";
+        status.textContent = result.truncated ? "Not all artifacts are listed. sortie artifacts pull fetches them all." : result.entries.length ? "" : "No artifacts available for this session yet. Files appear here once the run writes them.";
       } else if (mode === "preview") {
         const result: Preview = await res.json();
         if (closed.signal.aborted) return;

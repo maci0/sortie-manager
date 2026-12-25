@@ -102,6 +102,17 @@ function dock(gpu = () => false) {
   };
 }
 
+test("a tab picked in the folded dock unfolds it", () => {
+  const k = dock();
+  for (const title of ["one", "two"]) k.d.desktop(title, "20261211-122115");
+  const root = dom.document.querySelector(".dock") as FakeElement;
+  dom.get("dock-toggle").click();
+  expect(root.classList.contains("folded")).toBe(true);
+  k.select("one");
+  expect(root.classList.contains("folded")).toBe(false);
+  expect([k.shown(), dom.get("dock-toggle").textContent]).toEqual([["one"], "Hide terminals"]);
+});
+
 test("closing a background tab keeps the shown one in front and focus in the strip", () => {
   const k = dock();
   for (const title of ["one", "two", "three"]) k.d.desktop(title, "20261211-122115");
@@ -358,8 +369,8 @@ test("a terminal the server refuses says why, and only an update it started is s
   spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
   const wrote = spyOn(Terminal.prototype, "write").mockImplementation(() => {});
   const k = dock();
-  const ending = (params: Record<string, string>, opened: boolean, exit: number | null, close: { code: number; reason: string }) => {
-    void k.d.open("tab", "/ws/term", params);
+  const ending = (params: Record<string, string>, opened: boolean, exit: number | null, close: { code: number; reason: string }, path = "/ws/term") => {
+    void k.d.open("tab", path, params);
     const ws = Socket.all.at(-1);
     if (opened) ws?.fire("open");
     if (exit !== null) ws?.fire("message", { data: JSON.stringify({ t: "exit", code: exit }) });
@@ -377,6 +388,9 @@ test("a terminal the server refuses says why, and only an update it started is s
   // A stalled reader: the server ends the update with its socket.
   expect(ending(update, true, null, { code: 1011, reason: "terminal reader stalled" })).toEqual(["terminal reader stalled", again]);
   expect(ending(update, true, null, { code: 1006, reason: "" })).toEqual(["connection closed (1006)", " The update keeps running without this tab"]);
+  // The server lets a launch run on, too: pressing Launch again at once would look for trouble.
+  expect(ending({ idem: "k" }, true, null, { code: 1006, reason: "" }, "/ws/launch")).toEqual(["connection closed (1006)", " The launch may still be running"]);
+  expect(ending({ idem: "k" }, true, -1, { code: 1011, reason: "cannot run sortie" }, "/ws/launch")).toEqual(["cannot run sortie", again]);
   expect(ending({ kind: "shell" }, true, 1, { code: 1000, reason: "process exited" })).toEqual(["exited 1", " See the output above; close this tab when done"]);
 });
 
@@ -464,6 +478,14 @@ test("a VNC server that did answer is not said to be silent", async () => {
   Socket.all.at(-1)?.fire("message");
   Client.last.tell("disconnect", { clean: false });
   expect(d.note()).toBe("No desktop: the VNC server uses a login or a version this page does not support. Press Reconnect to try again.");
+  // The limit is another cause.
+  d.button("Reconnect").click();
+  await new Promise((r) => setTimeout(r));
+  Socket.all.at(-1)?.fire("open");
+  Socket.all.at(-1)?.fire("message");
+  d.timers.advance(60_000);
+  Client.last.tell("disconnect", { clean: true });
+  expect(d.note()).toBe("No desktop: the VNC server did not finish connecting within a minute. Press Reconnect to try again.");
 });
 
 test("the keyboard gets into the desktop with a button and out with Ctrl+Alt+Shift", async () => {
@@ -479,22 +501,62 @@ test("the keyboard gets into the desktop with a button and out with Ctrl+Alt+Shi
   keyboard.click();
   expect(dom.document.activeElement).toBe(canvas);
   expect(d.said()).toBe("Typing goes to the desktop. Press Ctrl+Alt+Shift to come back here.");
-  const none = { ctrlKey: false, altKey: false, shiftKey: false };
-  const all = { ctrlKey: true, altKey: true, shiftKey: true };
+  let altGr = false;
+  const press = (type: "keydown" | "keyup", ...codes: string[]) => {
+    // With `grp:alt_shift_toggle` the second of the two comes under another name: only the code tells the key.
+    for (const code of codes) canvas.fire(type, { code, key: code === "ShiftLeft" ? "ISO_Next_Group" : code, getModifierState: () => altGr });
+    d.timers.advance(1);
+  };
+  const chord = ["ControlLeft", "AltLeft", "ShiftLeft"];
   // A shortcut of the remote desktop that holds the three as well is not the way out.
-  canvas.fire("keydown", { key: "Shift", ...all });
-  canvas.fire("keydown", { key: "R", ...all });
-  canvas.fire("keyup", { key: "R", ...all });
-  canvas.fire("keyup", { key: "Shift", ...none });
-  d.timers.advance(1);
+  press("keydown", ...chord, "KeyR");
+  press("keyup", "KeyR", ...chord);
   expect(dom.document.activeElement).toBe(canvas);
-  canvas.fire("keydown", { key: "Shift", ...all });
-  canvas.fire("keyup", { key: "Shift", ...all, shiftKey: false });
-  d.timers.advance(1);
+  press("keydown", ...chord, "MetaLeft");
+  press("keyup", ...chord, "MetaLeft");
+  expect(dom.document.activeElement).toBe(canvas);
+  // On Windows, AltGr comes as Ctrl and Alt.
+  altGr = true;
+  press("keydown", ...chord);
+  press("keyup", ...chord);
+  expect(dom.document.activeElement).toBe(canvas);
+  altGr = false;
+  press("keydown", ...chord);
+  press("keyup", "ShiftLeft", "AltLeft");
   expect(dom.document.activeElement).toBe(canvas); // the others are still down
-  canvas.fire("keyup", { key: "Control", ...none });
-  d.timers.advance(1);
+  press("keyup", "ControlLeft");
   expect(dom.document.activeElement).toBe(keyboard);
+  expect(d.said()).toBe("");
+  // A key that goes up in another window is not told here, and does not lock the way out.
+  keyboard.click();
+  press("keydown", "AltLeft");
+  keyboard.focus();
+  expect(d.said()).toBe("");
+  keyboard.click();
+  press("keydown", "ShiftRight", "ControlRight", "AltLeft");
+  press("keyup", "ShiftRight", "ControlRight", "AltLeft");
+  expect(dom.document.activeElement).toBe(keyboard);
+});
+
+test("on a touch screen, Keyboard says that it is for a connected one", async () => {
+  (globalThis as { matchMedia: unknown }).matchMedia = (query: string) => ({ matches: query === "(hover: none) and (pointer: coarse)", addEventListener() {} });
+  const d = await desktop();
+  Client.last.tell("connect");
+  d.button("Keyboard").click();
+  expect(d.said()).toBe("Typing on a connected keyboard goes to the desktop; the on-screen keyboard does not open for it. Press Ctrl+Alt+Shift to come back here.");
+});
+
+test("Send clipboard says what becomes of characters that VNC has no place for", async () => {
+  const d = await desktop();
+  Client.last.tell("connect");
+  for (const [text, said] of [["caf\u00e9", ""], ["\u20ac 5 \u4f60", " A VNC server that takes only Western European characters gets ? for the others."]] as const) {
+    clipboard = Promise.withResolvers<string>();
+    d.button("Send clipboard").click();
+    clipboard.resolve(text);
+    await settle();
+    expect(Client.last.pasted.at(-1)).toBe(text);
+    expect(d.said()).toBe(`Clipboard text sent to the machine.${said}`);
+  }
 });
 
 test("Send clipboard says when there is no text in it", async () => {
@@ -551,9 +613,9 @@ test("a desktop that ends while it is being typed into keeps keyboard focus in i
   d.pane.querySelector(".desktop-screen")?.append(canvas);
   canvas.focus();
   expect(dom.document.activeElement).toBe(canvas);
-  Socket.all.at(-1)?.fire("close", { code: 1011, reason: "" });
-  // noVNC takes its canvas down before it reports the end.
+  // noVNC takes its canvas down before it reports the end, and, where it ends the connection itself, before the socket closes.
   canvas.remove();
+  Socket.all.at(-1)?.fire("close", { code: 1011, reason: "" });
   Client.last.tell("disconnect", { clean: true });
   expect(dom.document.activeElement).toBe(d.pane);
 });
