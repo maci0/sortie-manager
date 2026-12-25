@@ -93,7 +93,7 @@ test("health toasts fire once per ongoing condition and when OOM count increases
   // across the gap still toasts.
   expect(history.record({ ...sample, uptimeS: 24 }, { ...stressed, oomKills: null })).toEqual([]);
   expect(history.record({ ...sample, uptimeS: 26 }, { ...stressed, oomKills: 2 })).toEqual([
-    "the kernel killed a process for memory, 2 since boot",
+    "the kernel killed a process to free memory, 2 since boot",
   ]);
 });
 test("summary mean stays finite for opposite-signed extremes instead of overflowing to missing", () => {

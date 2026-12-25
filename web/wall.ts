@@ -3,11 +3,9 @@ import { el } from "./dom.ts";
 import type { Item } from "./types.ts";
 
 /**
- * The desktops wall: live view-only previews on the start page. Lazy-loaded by
- * `app.ts` on the first dashboard paint and kept out of the entry chunk (every
- * visit parses that before first paint; no wall stream connects until the user
- * presses "Show desktops"). All fleet state arrives as injected deps, so this
- * leaf never imports the entry back.
+ * The desktops wall: live view-only previews on the start page. `app.ts` loads it with the first dashboard,
+ * outside the entry chunk that every visit parses before its first paint. No stream connects until "Show desktops"
+ * is pressed. The fleet comes in through these functions, so this module never imports the entry back.
  */
 export type WallDeps = {
   checked: Set<string>;
@@ -45,15 +43,9 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
     const running = (checked.size ? items().filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => isUp(i.machine));
     for (const i of running.slice(0, WALL_MAX)) {
-      // Thumbnails are view-only previews; the Open button beside each names it. The
-      // stream (incl. noVNC's focusable canvas) must leave tab order and the AT tree
-      // together: inert covers the canvas noVNC appends after this div is built,
-      // aria-hidden alone would hide focusable content (WCAG 4.1.2). showDesktop
-      // sets inert on its own screen; this wrapper keeps the wall tile inert too.
-      // No `aria-hidden` on the tile (WCAG 4.1.2): `inert` removes the focusable
-      // canvas from tab order and AT; the sibling "Open desktop" button is the
-      // tile's only stop, and its name is the text alternative (thumbnail stream
-      // is unlabelled bitmap, WCAG 1.1.1).
+      // `inert` takes the focusable canvas that noVNC adds later out of the tab order and hides it from screen
+      // readers. `aria-hidden` would leave it focusable (WCAG 4.1.2). The button under it is the tile's only stop,
+      // and its name is the text alternative of the picture (WCAG 1.1.1).
       const screen = el("div", { className: "wall-screen", tabIndex: -1, inert: true });
       const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
       open.setAttribute("aria-label", `Open desktop of ${shortName(i)}`);
@@ -78,24 +70,23 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
         (e: unknown) => {
           ended = true;
           console.warn("sortie-manager: desktop view failed to load", e);
-          // The tile stays a black box with a working button and no reason: say the
-          // thumbnail failed and name the way in (the button, which loads the full view).
-          screen.replaceChildren(el("p", { className: "hint" }, `Desktop preview unavailable. Press “Open desktop of ${shortName(i)}” below to open it.`));
+          // The button still works: it loads the full view.
+          screen.inert = false; // for a screen reader to find these words
+          screen.replaceChildren(el("p", { className: "hint" }, "Desktop preview unavailable. Press the button below for the full desktop."));
         },
       );
     }
     if (!running.length) {
-      // Empty-state retry in place: Hide first (so the toggle's end-count guard
-      // reads the empty wall), then press Show.
+      // Hides first: the toggle shows desktops only while `wall.ends` is empty.
       const checkAgain = el("button", { type: "button", className: "mini" }, "Check again");
       checkAgain.addEventListener("click", () => {
         hideWall(); toggle.click();
         // The pressed button is gone: focus its replacement, or the toggle once desktops show.
         (grid.querySelector<HTMLElement>(".mini") ?? toggle).focus({ preventScroll: true });
       });
-      grid.append(el("p", { className: "hint" }, checked.size ? "None of the ticked machines is running. Tick one that is, or clear the ticks, then press Check again." : "No running machine in the fleet list. Start a machine, then press Check again."), checkAgain);
+      grid.append(el("p", { className: "hint" }, checked.size ? "None of the ticked machines is running. Tick one that is, or clear the ticks, then press Check again." : "No running machine in the fleet list. Launch a machine, then press Check again."), checkAgain);
     }
-    else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `Showing the first ${WALL_MAX} of ${running.length} running machines. Tick or filter in the fleet list to wall the others.`));
+    else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `Showing the first ${WALL_MAX} of ${running.length} running machines. Tick or filter in the fleet list to show the others.`));
     toggle.textContent = "Hide desktops";
     toggle.disabled = false;
     toggle.removeAttribute("aria-busy");

@@ -9,14 +9,12 @@ import { COLORS } from "./viz/model.ts";
 
 /** Xterm's stylesheet, loaded with this chunk so the first paint does not pay for it. */
 let xtermCssLoaded = false;
-/** Whether the stylesheet failed: a failed load left every terminal unstyled with no trace (the chunk itself loaded fine, so no caller saw an error). Set once, named on the next terminal open. */
+/** Whether the stylesheet failed: the next terminal to open says so. */
 let xtermCssFailed = false;
 function loadXtermCss(): void {
   if (xtermCssLoaded) return;
   xtermCssLoaded = true;
-  // `app.ts` `warmDock` may have started this stylesheet in parallel with the
-  // chunk: adopt it (its dataset carries a pre-construction failure) instead
-  // of injecting a second copy.
+  // `warmDock` in `app.ts` may have asked for it already; its dataset then says whether that failed.
   const warmed = document.querySelector<HTMLLinkElement>('link[href$="xterm.css"]');
   if (warmed) {
     if (warmed.dataset.xtermCssFailed) xtermCssFailed = true;
@@ -35,8 +33,8 @@ function loadXtermCss(): void {
 
 /**
  * xterm writes the rules of its DOM renderer and scrollbar into style blocks, which this page's policy
- * (`style-src 'self'`) blocks: text had no monospace font, colors, cursor or selection. The policy allows
- * an adopted sheet, so one carries the same text. Returns the function that removes it.
+ * (`style-src 'self'`) blocks: text would have no monospace font, colors, cursor or selection. The policy
+ * allows an adopted sheet, so one carries the same text. Returns the function that removes it.
  */
 function adoptXtermStyles(screen: Element): () => void {
   const sheet = new CSSStyleSheet();
@@ -68,8 +66,8 @@ const patched = new WeakSet<object>();
 
 /**
  * xterm's DOM renderer writes 24-bit colors into `style` attributes, which the policy blocks too. It allows
- * the same text set through `style`. For inverse text it also checks the contrast of the foreground color where it
- * draws the background color, which turned dark text on white gray, so it is given the color that it draws.
+ * the same text set through `style`. For inverse text xterm checks the contrast of the foreground color where it
+ * draws the background color, and turns dark text on white gray: it is given the color that it draws.
  * The patched prototype serves every later renderer. Call it after `open`.
  */
 function allowXtermColors(term: Terminal): void {
@@ -91,7 +89,7 @@ function allowXtermColors(term: Terminal): void {
 /** The emoji that programs count as two cells (glibc `wcwidth`). A flag is two of these characters, one cell each. */
 const WIDE_EMOJI = /(?!\p{RI})\p{Emoji_Presentation}/u;
 
-/** xterm's width table is Unicode 6 and gives an emoji one cell, so the rest of its line stood left of where the program had it. */
+/** xterm's width table is Unicode 6 and gives an emoji one cell, which would put the rest of its line left of where the program has it. */
 function widenEmoji(term: Terminal): void {
   const table = (term as unknown as { _core?: { unicodeService?: { _activeProvider?: { wcwidth: (c: number) => number } } } })._core?.unicodeService?._activeProvider;
   if (!table) return;
@@ -103,10 +101,10 @@ function widenEmoji(term: Terminal): void {
 const BACKLOG_BYTES = 8_000_000;
 
 /**
- * Remote output controls terminal links. xterm’s default OSC 8 handler prompts once without
- * checking schemes. Clicking javascript: or data: from a machine or its workloads could
- * execute in this origin with the session cookie. Open only http(s) in a new tab with
- * noopener to sever the opener. Ignore all other schemes. Exported for tests.
+ * Remote output controls the links in a terminal. xterm's own OSC 8 handler asks once and does not
+ * check the scheme, so a javascript: or data: link from a machine or its workload could run in
+ * this origin with the session cookie. Only http(s) opens, in a new tab with noopener; every
+ * other scheme is ignored. Exported for tests.
  */
 export function openTerminalLink(uri: string): boolean {
   let url: URL;
@@ -120,9 +118,8 @@ export function openTerminalLink(uri: string): boolean {
   return true;
 }
 
-// Every ANSI slot is a cockpit-plate paint: xterm's stock VOODOO defaults would
-// leak a second (framework) palette into remote output. Bright slots reuse
-// their normal slots; brightBlack takes the idle step.
+// Every ANSI slot has a color of the page: a slot left out would take xterm's own. Bright slots
+// repeat the normal ones; brightBlack is the idle color.
 const THEME = {
   background: COLORS.night,
   foreground: COLORS.text,
@@ -133,7 +130,7 @@ const THEME = {
   green: COLORS.green,
   yellow: COLORS.amber,
   blue: COLORS.cyan,
-  magenta: COLORS.route, // terminal ANSI 13 slot; the paint is the periwinkle route
+  magenta: COLORS.route, // the page has no magenta: periwinkle
   cyan: COLORS.cyan,
   white: COLORS.text,
   brightBlack: COLORS.idle,
@@ -150,7 +147,7 @@ const DOM_THEME = { ...THEME, selectionForeground: COLORS.text };
 
 /**
  * The size in px at which the browser draws text of `size`. Its minimum font size applies to the letters of the DOM
- * renderer, but not to the canvas where xterm measures a cell, so larger letters stood in cells for the smaller size.
+ * renderer, but not to the canvas where xterm measures a cell, and larger letters would stand in cells for the smaller size.
  */
 function drawnSize(size: number): number {
   const line = el("div", {}, "0");
@@ -192,13 +189,12 @@ export class Dock {
     this.gpu = gpu;
     loadXtermCss();
     toggle.addEventListener("click", () => this.fold(!root.classList.contains("folded")));
-    // APG tabs: arrows/Home/End move focus; Enter/Space activate (a button's native keys).
-    // Roaming focus without activating lets a keyboard user inspect tabs without a
-    // terminal's focus() stealing the input and its output (WCAG 2.1.1, 3.2.1).
+    // APG tabs: arrows, Home and End move the focus; Enter and Space, a button's own keys, open the
+    // tab. Opening on focus would put the next key into that terminal (WCAG 2.1.1, 3.2.1).
     this.tablist.addEventListener("keydown", (e) => {
       const keys = [...this.tabs.keys()];
-      // Step from the focused tab, not the selected one: after arrows move focus without
-      // activating, selected-based stepping would bounce between two tabs (WCAG 2.1.1).
+      // From the focused tab: the arrows do not move the selected one, so from that one they would go
+      // back and forth between two tabs (WCAG 2.1.1).
       const focused = (e.target as HTMLElement).closest<HTMLElement>("[id^='tab-']")?.id;
       const cur = focused ? keys.findIndex((k) => `tab-${k}` === focused) : keys.findIndex((k) => this.tabs.get(k)?.tab.querySelector(".tab-select")?.getAttribute("aria-selected") === "true");
       if (cur < 0 || !keys.length) return;
@@ -220,8 +216,7 @@ export class Dock {
 
   private fold(on: boolean) {
     this.root.classList.toggle("folded", on);
-    // Name the count so a folded strip with tabs still open does not read as "no
-    // terminals": the user path back is this button, and its label is the only cue.
+    // The count says that a folded strip still has terminals.
     const open = this.tabs.size;
     this.toggle.textContent = !on ? "Hide terminals" : open === 1 ? "Show 1 terminal" : open ? `Show ${open} terminals` : "Show terminals";
     this.toggle.setAttribute("aria-expanded", String(!on));
@@ -261,8 +256,7 @@ export class Dock {
     select.tabIndex = -1;
     select.id = `tab-${n}`;
     select.setAttribute("aria-controls", pane.id);
-    // No aria-labelledby on the tab itself: self-reference collapses the name in
-    // some AT (WCAG 4.1.2) — the tab's text is its accessible name.
+    // No aria-labelledby on the tab: some screen readers find no name in one that points at itself (WCAG 4.1.2). Its text is its name.
     select.append(lamp("busy"), title);
     pane.setAttribute("aria-labelledby", `tab-${n}`);
     pane.tabIndex = -1;
@@ -304,18 +298,16 @@ export class Dock {
         dispose = d;
       }, live, quiet);
     } catch (e) {
-      // A setup throw (xterm open, fit, WebSocket construct) must not leave a blank
-      // tab whose close button disposes a no-op: the error reaches the caller
-      // (guard/status), and no tab or terminal leaks.
+      // Else a blank tab would stay, with a close button that does nothing. The caller shows the error.
       this.close(n);
       throw e;
     }
   }
 
   private openTerm(title: string, n: number, pane: HTMLElement, entry: Tab, path: string, params: Record<string, string>, setDispose: (d: () => void) => void, live: WebSocket | undefined, quiet: boolean): Promise<number | null> {
-    // A failed stylesheet leaves the terminal usable but unstyled (xterm layout helpers gone): say so at the top of the pane instead of letting it read as a broken terminal. The hint survives term.open (xterm appends its own nodes, it does not clear the pane).
+    // Without the sheet the terminal works, but looks broken: say so above it. `term.open` adds to the pane and keeps this.
     if (xtermCssFailed) pane.append(el("p", { className: "hint" }, "Terminal styles failed to load, so this terminal is unstyled. Reload the page to retry."));
-    // 13px terminal face is --step--1 (0.8125rem) in the pinned mono, like potato labels; xterm takes a number, so quote the step's px.
+    // 13 px is --step--1 (0.8125rem); xterm takes a number.
     // Several ANSI slots share a paint (blue and cyan), and programs set one on the other: 4.5:1 keeps such text readable (WCAG 1.4.3).
     const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: drawnSize(13), minimumContrastRatio: 4.5, theme: DOM_THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
     const fit = new FitAddon();
@@ -325,10 +317,7 @@ export class Dock {
     const dropStyles = adoptXtermStyles(screen);
     allowXtermColors(term);
     widenEmoji(term);
-    // Xterm's off-screen helper textarea is the keyboard/IME stop for the pane;
-    // its bare "Terminal input" name does not say which machine it drives, so
-    // name it after the tab (WCAG 4.1.2). The pane itself stays the labeled
-    // tabpanel; this only disambiguates the one stop inside it.
+    // Keys go to a textarea that xterm keeps out of sight, named only "Terminal input": say which terminal it is (WCAG 4.1.2).
     const field = pane.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea");
     field?.setAttribute("aria-label", `Terminal input for ${title}`);
     // With its accessibility tree on, xterm drops text that comes without a key: from an emoji picker, or dictated.
@@ -353,8 +342,7 @@ export class Dock {
       try {
         const webgl = new WebglAddon();
         webgl.onContextLoss(() => {
-          // xterm's WebGL renderer disposes itself on a lost context and the DOM renderer takes over
-          // (same session). Log the switch once: a silent fallback would read as a frozen terminal.
+          // The DOM renderer takes over in the same session; the console says so.
           try {
             webgl.dispose();
           } finally {
@@ -440,8 +428,7 @@ export class Dock {
             console.warn("sortie-manager: terminal frame is not JSON, ignored", e.data);
             return;
           }
-          // A JSON scalar/null frame carries no command; reading .t of null would throw
-          // out of the listener (the server twin guards this shape the same way).
+          // "null" and "42" are valid JSON too.
           if (typeof m !== "object" || m === null) return;
           if (m.t === "exit") code = m.code ?? null;
           return;
@@ -452,14 +439,12 @@ export class Dock {
         put(new Uint8Array(e.data as ArrayBuffer));
       });
       ws.addEventListener("error", () => {
-        // The close event that follows already reports the failure in the pane;
-        // this handler only keeps the browser from logging an unhandled ws error.
+        // The close event that follows writes the reason into the pane.
         console.warn("sortie-manager: terminal websocket error");
       });
       ws.addEventListener("close", (e) => {
-        // `e.reason` carries the server's refusal (for example, "too many live streams");
-        // a bare numeric code tells the user nothing about what to do next. With 1011 the server
-        // refused or ended the stream, so an exit code before it is no process's.
+        // `e.reason` is the server's own refusal (such as "too many live streams"), where a code says
+        // nothing. With 1011 the server refused or ended the stream, so an exit code before it is no process's.
         const cut = code === null || e.code === 1011;
         const why = cut ? (e.reason || (opened ? `connection closed (${e.code})` : "sortie-manager did not accept the connection")) : `exited ${code}`;
         // A components update the server took is detached from its tab (keepOnClose), and a second one is refused while it runs.

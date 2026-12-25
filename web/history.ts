@@ -72,10 +72,7 @@ export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
   const height = canvas.clientHeight;
   if (!Number.isFinite(width) || width <= 0) return;
   if (!Number.isFinite(height) || height <= HEADROOM) return;
-  // Capped finite scale like the viz canvases (canvasScale, viz/model.ts): a non-finite ratio
-  // reads as 1, never as a bitmap size. Round the bitmap like potato's fit(): a fractional
-  // width*scale truncated by the canvas coerces the bitmap short of the CSS size, skewing
-  // every x after the first fractional column.
+  // The bitmap is rounded: a canvas cuts a fractional size short, and the picture would be stretched over the rest.
   const scale = canvasScale();
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
@@ -90,7 +87,7 @@ export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
   ctx.fillStyle = COLORS.night;
   ctx.fillRect(0, 0, width, height);
 
-  // A non-finite value plots at NaN and breaks the stroke past it: both scope renderers skip such samples too.
+  // A value that is not finite counts as no reading, as in the telemetry charts.
   const points = lane.points.flatMap((point) => point.value === null || !Number.isFinite(point.value) ? [] : [{ bucket: point.bucket, value: point.value, peak: point.peak !== null && Number.isFinite(point.peak) ? point.peak : point.value }]);
   const runs: (typeof points)[] = [];
   for (const point of points) {
@@ -262,11 +259,8 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
   });
 
   const observer = new ResizeObserver(() => paint?.());
-  // Disconnect on close, re-observe on open (the opener below): a disconnected
-  // observer never revives on its own, so a second open without re-observing
-  // would silently lose graph repaints on resize. The scale watcher follows the
-  // same span: a display-scale change fires no ResizeObserver, so without it the
-  // bitmap kept the old scale (stretched soft) until the next load or resize.
+  // Both watchers rest while the dialog is closed, and the opener below starts them again: a disconnected observer
+  // does not come back by itself. `watchScale` says why the observer alone is not enough.
   let unwatch: (() => void) | undefined;
   dialog.addEventListener("close", () => { revision++; observer.disconnect(); unwatch?.(); unwatch = undefined; });
 
@@ -306,8 +300,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
     let ids = chosen();
     status.className = "status-line";
     status.textContent = "Reading history…";
-    // In-flight label like Doctor/Resources/Operations: the status line alone
-    // left a slow Refresh reading as a click that changed nothing on the button.
+    // The button changes too: with the status line alone, a click on a slow Refresh would seem to do nothing.
     const refreshLabel = "Refresh";
     refresh.disabled = true;
     refresh.setAttribute("aria-busy", "true");
@@ -335,12 +328,9 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       const group = workload.value;
       const groups = [...new Set([...result.workloads.map(({ name }) => name), ...(group ? [group] : [])])];
       options(workload, [["", "Whole machine"], ...groups.map((name): [string, string] => [name, name])], [group]);
-      // Non-finite points name no scale or average (SQLite AVG of extremes can
-      // overflow to Infinity): they read as missing, never "Infinity".
+      // Points that are not finite count as missing: SQLite's AVG of extreme readings can overflow to Infinity.
       const points = result.points.filter(({ value }) => value !== null && Number.isFinite(value));
       let max = percents.has(metric.value) ? 100 : 1;
-      // One pass over points groups them per id: filtering per id was O(ids x points).
-      // Mean, count and peak fold in the same walk, fed only finite values exactly as the filter above kept them.
       const byId = new Map<string, { count: number; mean: number; peak: number; values: Map<number, number>; points: Result["points"] }>();
       newest = 0;
       for (const point of points) {
@@ -361,7 +351,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       if (kept !== null && (kept < result.start || kept > result.start + last() * result.step)) kept = null;
       status.textContent = points.length
         ? `${time(result.start)} to ${time(result.start + last() * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0 to ${reading(metric.value, max)}`
-        : !choices.length ? "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then Refresh." : !ids.length ? "Select a session to see its readings." : "No readings for the selected sessions, metric and range. Pick another session, metric or range, then Refresh.";
+        : !choices.length ? "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then press Refresh." : !ids.length ? "Tick a session to see its readings." : "No readings for the selected sessions, metric and range. Pick another session, metric or range.";
       const marks = (id: string) => result.events.filter((e) => e.id === id).map((e) => ({ at: along(e.at), grave: grave(e.kind) })).sort((a, b) => Number(a.grave) - Number(b.grave));
       rows = ids.map((id) => {
         const agg = byId.get(id);

@@ -1,12 +1,10 @@
 import { el } from "./dom.ts";
 
-// Polls rebuild the dashboard. Preserve only the user's choices for this tab.
+// Polls rebuild the dashboard: what the user folded stays folded, for as long as this page is open.
 const folded = new Set<string>();
 
 export function disclosure(title: string, ...content: HTMLElement[]): HTMLDetailsElement {
-  // The folded-memory key folds to NFC, like every other identity comparison in the page
-  // (`groupByBackend`, `breakdown`, preset names): a title spelled NFD on one rebuild and
-  // NFC on the next is the same card, so its folded choice carries across.
+  // In NFC, so that a title spelled in NFD the next time is still the same card.
   const key = title.normalize("NFC");
   const heading = el("h3", {}, title);
   heading.style.display = "inline";

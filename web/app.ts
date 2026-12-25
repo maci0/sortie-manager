@@ -64,55 +64,45 @@ class ApiError extends Error {
 
 const serverClock = new ServerClock();
 
-/** The one browser timer queue: production real timers; a seeded harness substitutes its simulated queue so polls, the api() timeout and revoke timers replay from one seed (`web/timers.ts`). */
+/** The page's timer queue. What takes a `BrowserTimers` gets this one here, and in a test one with simulated time (`web/timers.ts`). */
 const browserTimers: BrowserTimers = REAL_BROWSER_TIMERS;
 
-/** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. A read gets two server probe bounds (SSH_PROBE_TIMEOUT_MS 60 s each). An action (any call naming a method) gets the server's longest bound, a 20 min pull (PULL_TIMEOUT_MS), plus a minute: giving up sooner called a running pull failed and unlocked Release over it. A caller passing its own signal keeps it too: joined through `AbortSignal.any`, never replaced, so the call still times out and still cancels with the caller. */
+/** After this long without a reply, a call fails as "network". A read gets two server probe bounds (SSH_PROBE_TIMEOUT_MS, 60 s each). An action (any call naming a method) gets the server's longest bound, a 20 min pull (PULL_TIMEOUT_MS), plus a minute: a shorter one would call a running pull failed and unlock Release over it. */
 const API_TIMEOUT_MS = 120_000;
 const ACTION_TIMEOUT_MS = 21 * 60_000;
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const timeout = new AbortController();
   const timeoutMs = init?.method ? ACTION_TIMEOUT_MS : API_TIMEOUT_MS;
   const timer = browserTimers.setTimeout(() => timeout.abort(), timeoutMs);
-  // Join caller and timeout signals: spreading `init` after an own `signal`
-  // key would silently drop the timeout for any caller passing a signal,
-  // letting that call hang forever.
+  // Both signals count: a caller's own `signal` must not replace the timeout.
   const signal = init?.signal ? AbortSignal.any([init.signal, timeout.signal]) : timeout.signal;
   let res: Response;
+  // The browser's abort message does not say that the time ran out.
+  const ranOut = () => (timeout.signal.aborted && init?.signal?.aborted !== true ? new ApiError(`${path}: timed out after ${timeoutMs / 1000}s`, "network") : null);
   try {
-    // A bodyless GET carries no headers at all: the head preloads /api/meta with no custom
-    // headers, and a fetch bearing one cannot reuse that preload, so boot would download meta
-    // twice. Requests with a body or a mutating method keep the JSON content-type they had;
-    // a caller's own headers still replace the default.
+    // A GET without a body sets no headers: the page head preloads /api/meta, and a fetch
+    // with an extra header cannot reuse that preload, so it would download meta twice.
     const method = init?.method?.toUpperCase();
     const headers = init?.headers ?? (init?.body || method === "POST" || method === "PUT" || method === "DELETE" ? { "content-type": "application/json" } : undefined);
     res = await fetch(`/api/${path}`, { ...init, signal, ...(headers ? { headers } : {}) });
-    // Anchor elapsed ages (`since`) to the server's own clock: the stamps they
-    // age were minted remotely, so the browser wall clock is the wrong clock
-    // whenever this device is skewed or stepped (see ServerClock in time.ts).
-    // HTTP-date only (GMT forms in `parseHttpDateMs`): a zone-less spelling must
-    // not anchor by the browser's zone, and a valid epoch-0 header must anchor
-    // (hence null, never a falsy-default idiom).
+    // Ages (`since`) count from the server's clock: the stamps come from other machines, and
+    // this device's clock can be off (see ServerClock in time.ts). Null means no valid
+    // HTTP-date; an epoch of 0 is valid.
     serverClock.observe(parseHttpDateMs(res.headers.get("date")), browserClocks.mono());
   } catch (e) {
     browserTimers.clearTimeout(timer);
-    // Name a timeout distinctly: an aborted fetch otherwise reads as a
-    // generic network failure, indistinguishable from a dead server.
-    const timedOut = timeout.signal.aborted && init?.signal?.aborted !== true;
-    throw new ApiError(timedOut ? `${path}: timed out after ${timeoutMs / 1000}s` : `${path}: ${errMessage(e)}`, "network");
+    throw ranOut() ?? new ApiError(`${path}: ${errMessage(e)}`, "network");
   }
   let body: T & { error?: { kind: string; message: string } };
   try {
-    // The timer stays armed across the body read: headers already arrived, but a
-    // server wedged mid-body would otherwise hang the poll forever unbounded.
+    // The timer still runs here: a server can stall in the middle of a body.
     body = (await res.json()) as typeof body;
   } catch (e) {
     browserTimers.clearTimeout(timer);
-    throw new ApiError(`${path}: HTTP ${res.status} with no JSON body (${(e as Error).message})`, "protocol");
+    throw ranOut() ?? new ApiError(`${path}: HTTP ${res.status} with no JSON body (${(e as Error).message})`, "protocol");
   }
   browserTimers.clearTimeout(timer);
-  // A JSON scalar/null body ("null", "42") parses fine but is not the envelope every
-  // caller reads fields off: name it here instead of a TypeError downstream.
+  // "null" and "42" are valid JSON too, but callers read fields off the body.
   if (typeof body !== "object" || body === null) throw new ApiError(`${path}: HTTP ${res.status} with a non-object JSON body`, "protocol");
   if (!res.ok || body.error) throw new ApiError(body.error?.message ?? `HTTP ${res.status}`, body.error?.kind ?? "http", res.status);
   return body;
@@ -137,17 +127,12 @@ function storeSet(k: string, v: string): boolean {
   }
 }
 
-/**
- * One field sample of how this page actually loaded on this device: Navigation Timing, sent
- * once after the load event to `/api/perf`, which logs it. No fleet data; a failed send warns
- * in the console only.
- */
+/** Sends this page load's Navigation Timing to `/api/perf` once, after the load event; the server logs it. No fleet data. A failed send warns in the console only. */
 function reportLoadTiming(): void {
   const run = () => {
     try {
       const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-      // No response, or load not yet fired (end 0 falls through to start 0): the sample
-      // never reached the work, so sending the starts would pass an unloaded page as fast.
+      // Without a response, or before the load event ends, the times are 0 and would read as a fast load.
       if (!nav?.responseStart || !nav.loadEventEnd) return;
       const sample = {
         ttfb: Math.round(nav.responseStart),
@@ -156,16 +141,15 @@ function reportLoadTiming(): void {
         transfer: nav.transferSize,
         encoded: nav.encodedBodySize,
         decoded: nav.decodedBodySize,
-        // `nextHopProtocol` verbatim ("http/1.1", "http/2", "h2", …); server admits those.
+        // As the browser spells it: "http/1.1", "http/2", "h2" and so on.
         type: nav.transferSize === 0 ? "cache" : nav.nextHopProtocol || "http",
         saveData: (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ?? false,
       };
-      // A stalled perf POST must not pin the keepalive slot past unload: bound it
-      // like the sibling artifact fetch (65 s), well inside the api() timeout.
+      // A POST that never ends would hold its keepalive slot past unload.
       const deadline = withDeadline(browserTimers, 65_000);
       void fetch("/api/perf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample), keepalive: true, signal: deadline.signal }).finally(() => deadline.disarm()).catch((e: unknown) => console.warn("sortie-manager: timing report failed", e));
     } catch (e) {
-      // No measurement: the page is already usable; reporting must never delay or break it.
+      // Reporting must never delay or break the page.
       console.warn("sortie-manager: timing unavailable", e);
     }
   };
@@ -179,13 +163,12 @@ const na = "n/a";
 const linesChanged = (s: { linesAdded: number | null; linesRemoved: number | null }): string =>
   s.linesAdded === null && s.linesRemoved === null ? na : `+${s.linesAdded?.toLocaleString() ?? na} / -${s.linesRemoved?.toLocaleString() ?? na}`;
 function since(iso: string): string {
-  // Only a zone-bearing stamp names an instant. A naive one must not be read in this browser's
-  // zone (it would shift by hours, and a fall-back hour is ambiguous); it shows as n/a.
+  // A stamp without a zone names no instant: read in this browser's zone it would be hours off,
+  // and ambiguous in the hour a clock change repeats.
   const at = parseInstantMs(iso);
   if (at === null) return na;
-  // Measure absolute elapsed time. A `duration` day is 86400 s, though matching wall times
-  // across DST can be 23 or 25 h apart. Use ServerClock (HTTP Date plus monotonic elapsed)
-  // to exclude browser skew. Clamp future stamps to 0 only for genuine machine/server skew.
+  // A `duration` day is 86400 s, though a day with a clock change has 23 or 25 h. ServerClock takes
+  // out this browser's skew; the clamp to 0 is for a machine whose clock runs ahead of the server's.
   return duration(Math.max(0, (serverClock.now(browserClocks.wall(), browserClocks.mono()) - at) / 1000));
 }
 
@@ -226,11 +209,7 @@ function report(text: string) {
   else setStatus("action-status", text, "bad");
 }
 
-/**
- * Set by boot's meta fetch; `undefined` until it lands. Fleet rendering reads it
- * only for the version suffix, so boot fetches meta and sessions in parallel
- * (the head preloads meta) and the fleet paints without waiting on meta.
- */
+/** Set by boot's meta fetch, `undefined` until then. The fleet does not wait for it: it needs meta only for the version. */
 let meta: Meta | undefined;
 let items: Item[] = [];
 /** False until the first successful fleet poll: an empty list before that means "not loaded yet", not "no machines". */
@@ -278,10 +257,10 @@ let mode = storeGet(MODE_KEY) === "potato" ? "potato" : "auto";
 const setMode = (to: string) => { mode = to; storeSet(MODE_KEY, to); };
 const gpuAllowed = () => mode === "auto" && (topo?.renderer ?? "") !== "Canvas 2D";
 
-/** Bumped on every mountGraphics call: a mount superseded while awaiting the GPU module must not publish over its successor. */
+/** Counts the mountGraphics calls: a mount that a later one overtook while it waited for a module must not publish. */
 let graphicsGen = 0;
 
-/** Visual-only canvases: hosts already carry the accessible name/live text, so hide the bitmaps from AT (WCAG 1.1.1). */
+/** The hosts carry the accessible name and the live text, so assistive technology skips the bitmaps (WCAG 1.1.1). */
 function hideCanvases(host: HTMLElement) {
   for (const c of host.querySelectorAll("canvas")) {
     c.setAttribute("aria-hidden", "true");
@@ -290,7 +269,7 @@ function hideCanvases(host: HTMLElement) {
   }
 }
 
-/** Publish the mounted views (`topo`/`scope`): hide the bitmaps from AT, name the renderer, paint. */
+/** Shows the mounted views (`topo` and `scope`), named after their renderer. */
 function publishViews(topoHost: HTMLElement, scopeHost: HTMLElement) {
   hideCanvases(topoHost);
   hideCanvases(scopeHost);
@@ -299,10 +278,10 @@ function publishViews(topoHost: HTMLElement, scopeHost: HTMLElement) {
   drawScope();
 }
 
-/** Canvas 2D renderer module (`web/viz/potato.ts`), split from the entry chunk (98,051 B raw / 33,392 B gzip): every auto-mode visit needs it as the interim/fallback paint, but statically importing it priced that paint into the first-interactive entry. Waiting one round trip for it would only waterfall the map behind the fleet poll, so `src/server.ts` modulepreloads it low beside the entry (like lanes/telemetry/wall) — the bytes still arrive before first paint on a warm connection, and a chunk failure names itself instead of silently losing the map (the canvas hosts keep their accessible live text). */
+/** The Canvas 2D renderer (`web/viz/potato.ts`) in its own chunk, out of the entry. In auto mode it draws until the GPU renderer has loaded, and after that has failed. `src/server.ts` preloads the chunk at low priority, so the map does not wait for another round trip. */
 type PotatoModule = typeof import("./viz/potato.ts");
 let potatoPromise: Promise<PotatoModule> | null = null;
-/** The potato module, imported once and reused; a rejected load clears the cache so the next mount retries and names the failure again. */
+/** The module, imported once; a failed load clears the cache, so the next mount tries again. */
 function potatoModule(): Promise<PotatoModule> {
   potatoPromise ??= import("./viz/potato.ts").catch((e: unknown) => {
     potatoPromise = null;
@@ -311,7 +290,7 @@ function potatoModule(): Promise<PotatoModule> {
   return potatoPromise;
 }
 
-/** Paints the topology/scope with the Canvas 2D renderers, once their chunk lands. Superseded mounts (gen mismatch) dispose what they built instead of publishing over their successor. */
+/** Draws the map and the live charts with the Canvas 2D renderer once its chunk has landed. Never throws for a chunk that does not load: the status line names it. */
 async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: number): Promise<void> {
   let mod: PotatoModule;
   try {
@@ -330,11 +309,9 @@ async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: n
 
 async function mountGraphics(picked = false) {
   const gen = ++graphicsGen;
-  // Awaited: GPU dispose is async three.js teardown — a successor mounts on the same
-  // hosts only after the old context is freed and its canvas listener dropped.
-  // Both disposes run even when the first rejects (a WebGPU device already lost can throw):
-  // an unguarded await stranded the second view's live context/canvas in the host and,
-  // with the gen already bumped, left no mounted view at all.
+  // The GPU views dispose asynchronously, and the next mount needs the same hosts, so this waits
+  // until their context is free and their canvas listener gone. The second view is disposed even
+  // when the first throws (a WebGPU device already lost can).
   const disposeStep = async (run: (() => void | Promise<void>) | null | undefined) => {
     try {
       await run?.();
@@ -349,43 +326,31 @@ async function mountGraphics(picked = false) {
   document.body.classList.toggle("potato", mode === "potato");
   const topoHost = $("topology");
   const scopeHost = $("scope");
-  // Potato first so the map paints without waiting on the GPU chunk; the GPU
-  // path below replaces it in place on success (or leaves it on failure).
-  // Awaited only to join its failure naming (mountPotato never throws on a
-  // chunk failure — it names it on the status line — so this mount's later
-  // GPU attempt still runs; it just finds no interim paint to replace).
+  // Canvas 2D first: the map shows while the GPU chunk loads, which then replaces it in place.
   if (mode === "auto") await mountPotato(topoHost, scopeHost, gen);
   if (mode === "auto") {
     try {
-      // The GPU chunk is the largest lazy transfer (~209 KB brotli); potato already
-      // painted, so fetch it at idle instead of competing with the fleet poll and
-      // font/CSS downloads for the first interactive moment. Fallback timers keep
-      // it arriving in browsers without requestIdleCallback (timeout caps the wait).
+      // At 185 KB brotli this is the largest lazy chunk, so it loads when the page is idle,
+      // after 2 s at the latest. Without requestIdleCallback it loads at once.
       await new Promise<void>((done) => {
         const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
         if (ric) ric.call(window, done, { timeout: 2000 });
         else browserTimers.setTimeout(done, 0);
       });
       if (gen !== graphicsGen) return;
-      // Data-saver and slow (2g/3g) connections keep the potato paint: the GPU chunk is a ~259 KB gz (1 MB raw) upgrade for a map potato already drew, and the user asked the browser to save data / is on a connection where that download dwarfs the first paint. Full picked in the Graphics radios (`picked`) fetches it all the same.
+      // To save data, or on a slow connection, the map stays in Canvas 2D, unless Full was just picked in the Graphics radios (`picked`).
       const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
       if (!picked && (connection?.saveData || connection?.effectiveType === "2g" || connection?.effectiveType === "3g")) return;
-      // No WebGL2 and no WebGPU means the GPU chunk (~209 KB brotli) can only fall
-      // back to the potato paint already on screen: probe before paying for it.
-      // A probe context is cheap and its failure is the same answer the chunk's
-      // own renderer init would give, one download later.
+      // Without WebGL2 and WebGPU the chunk could only fail: ask before downloading it.
       const gpuCapable = "gpu" in navigator || (() => {
         try {
           const probe = document.createElement("canvas").getContext("webgl2");
-          // Free the probe context at once: a live-but-unreachable context still counts against the
-          // browser's WebGL context quota, and an over-quota browser force-loses the oldest context —
-          // which could be a real renderer's, not this probe's.
+          // Free it at once: it counts against the browser's quota of WebGL contexts, and over
+          // the quota the oldest context is lost, which can be a real renderer's.
           probe?.getExtension("WEBGL_lose_context")?.loseContext();
           return probe !== null;
         } catch (e) {
-          // A throwing probe (blocked canvas, quota) reads as "no GPU" below:
-          // name it, or a browser that could render GPU stays on potato with
-          // no trace — the import-failure catch further down never sees it.
+          // Said here: the catch below sees only a failed import or renderer.
           console.warn("sortie-manager: WebGL2 probe failed, staying on Canvas 2D", e);
           return false;
         }
@@ -405,8 +370,7 @@ async function mountGraphics(picked = false) {
         await newTopo.dispose();
         return;
       }
-      // GPU replaces the interim potato paint only once both views exist, so a
-      // half-mounted GPU never blanks the map potato already drew.
+      // The Canvas 2D views go only once both GPU views exist, so a half-made pair never blanks the map.
       let newScope: ScopeView;
       try {
         newScope = await gpu.createGpuScope(scopeHost, lost);
@@ -430,7 +394,7 @@ async function mountGraphics(picked = false) {
     } catch (e) {
       console.warn("GPU renderer unavailable, using Canvas 2D", e);
       if (gen !== graphicsGen) return;
-      // Potato already painted above; fall through to the final mount, which is a no-op redraw.
+      // Canvas 2D is still on screen; the mount below only draws it again.
     }
   }
   if (gen !== graphicsGen) return;
@@ -442,7 +406,7 @@ function syncModeRadios() {
 }
 
 let lastGraph: Graph | null = null;
-/** The lanes chunk (places the machines on the map and holds their buttons), imported once and reused by every draw. */
+/** Places the machines on the map and holds their buttons. */
 let lanesPromise: Promise<typeof import("./lanes.ts")["lanes"]> | null = null;
 
 function drawTopology() {
@@ -464,10 +428,7 @@ function drawTopology() {
     activity: selected ? (telemetry?.networkActivity() ?? null) : null,
   };
   lastGraph = g;
-  // Cache the lanes import: drawTopology runs on every fleet poll, pick and
-  // sample, and a fresh import() each time re-walks the module graph (and, on
-  // failure, re-promises) for a chunk that is already loaded. A rejected load
-  // clears the cache so the next draw retries, matching dock()'s shape.
+  // Imported once: this runs on every poll, pick and sample. After a failed load the next draw tries again.
   lanesPromise ??= import("./lanes.ts").then(
     ({ lanes }) => lanes,
     (e: unknown) => {
@@ -498,7 +459,7 @@ const view = $<HTMLSelectElement>("fleet-view");
 let activeView = "";
 
 function changeView(profile: string) {
-  if (bulking) { view.value = activeView; setStatus("bulk-status", "a bulk action is already running; wait for it to finish", "bad"); return; }
+  if (bulking) { view.value = activeView; setStatus("bulk-status", "A bulk action is already running. Wait for it to finish.", "bad"); return; }
   activeView = profile;
   view.value = profile;
   visibleMemo = null;
@@ -528,19 +489,16 @@ let activity: Activity;
 const sshHostOf = (i: Item) => (i.backend === "ssh" ? (i.host ?? "") : "");
 const hubOf = (i: Item) => [i.backend, sshHostOf(i)].filter(Boolean).join(" ");
 const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
-/** Case-fold for matching: lone surrogates clean to U+FFFD first, like stored text (`truncateUtf8`
- * on the server), NFC (so NFD input matches NFC fields), full folding via upper+lower
- * (ß folds to ss; the round runs twice so capital ẞ folds to ss too), and final sigma to σ.
- * İ still folds to i̇, so ASCII "i" does not match it. Invisible format characters
- * (zero-width space/joiners, bidi marks, word joiner, soft hyphen, variation selectors, BOM:
- * none removed by `trim()` mid-string) are dropped on both sides like the server log fold.
- * Kept in step with `src/log-search.ts`. */
+/** Folds text for matching, in step with `src/log-search.ts`. Lone surrogates become U+FFFD, like
+ * stored text (`truncateUtf8` on the server). NFC, so NFD input matches NFC fields. Upper then
+ * lower case, twice, so that ß and capital ẞ both become ss; final sigma becomes σ. İ becomes i̇,
+ * so ASCII "i" does not match it. Invisible format characters (zero-width space and joiners, bidi
+ * marks, word joiner, soft hyphen, variation selectors, BOM) go, as `trim()` leaves them inside
+ * a text. */
 const fold = (s: string): string => s.toWellFormed().normalize("NFC").replace(/(?:[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]|[\ufe00-\ufe0f])/gu, "").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
 
-/** Folded search fields per item, keyed by the item object: `items` is replaced wholesale on
- * each poll and never mutated in place, so identity is a sound memo key. Folding is
- * normalize+upper+lower per field; one render folds every field several times over
- * (queried, visibleItems, chips) and pays it again on every 15 s poll. */
+/** Folded search fields per item, as one render reads them several times. `items` is replaced as
+ * a whole on each poll and never changed in place, so the item object is a sound key. */
 const foldedFields = new WeakMap<Item, (string | null)[]>();
 function foldFields(i: Item): (string | null)[] {
   let hit = foldedFields.get(i);
@@ -551,11 +509,9 @@ function foldFields(i: Item): (string | null)[] {
   return hit;
 }
 
-/** The text filter alone: a case-insensitive substring over the fields a row shows. The
- * profile scope folds NFC like every other profile identity here (`groupOf`, the custom-profile
- * match below): one machine reporting NFD and another NFC — a macOS-written sortie config — is
- * one profile, so the view option (NFC, built in `refreshFleet`) scopes both spellings instead
- * of hiding the NFD fleet behind an identical-looking twin option. */
+/** The machines in the profile scope that match the text filter: a case-insensitive substring of a
+ * field. Profiles compare in NFC, as in `groupOf` and in the options of `refreshFleet`: a sortie
+ * config written on macOS can report the same name in NFD. */
 function queried(): Item[] {
   const q = fold(fleetQuery.trim());
   const scope = view.value ? items.filter((i) => i.profile.normalize("NFC") === view.value.normalize("NFC")) : items;
@@ -563,8 +519,7 @@ function queried(): Item[] {
 }
 
 const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
-  // By instant, not by string: offsets and fractional seconds make lexicographic order differ
-  // from chronological order (for example, `12:21:15.500Z` sorts before `12:21:15Z` as text).
+  // By instant: as text, `12:21:15.500Z` sorts before `12:21:15Z`.
   created: (a, b) => compareCreated(a.created, b.created, true),
   oldest: (a, b) => compareCreated(a.created, b.created),
   name: (a, b) => natural(shortName(a), shortName(b)),
@@ -572,13 +527,10 @@ const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
   rate: (a, b) => (tokRate(b.id) ?? -1) - (tokRate(a.id) ?? -1) || SORTERS.created(a, b),
 };
 
-/** The filtered and sorted fleet, memoized on its inputs: one render asks several times
- * (list, topology, bulk bar, dashboard), and each ask re-sorted O(n log n) and re-folded
- * the query. `items` is replaced wholesale per poll; `runs` is replaced wholesale per
- * gauntlet poll (visibleItems reads rates only under the rate sorter, so the memo keys on
- * `runs` only there); query, chip, sort and the profile view (`queried()` scopes by it,
- * and the Clear-filters remedy resets it without going through `changeView`) are the
- * remaining inputs. */
+/** The filtered and sorted fleet, kept while its inputs are the same, as one render asks several
+ * times (list, map, bulk bar, dashboard). `items` and `runs` are replaced as a whole by their
+ * polls. `runs` counts only under the rate sort, the one that reads it. The profile view counts
+ * too: Clear filters resets it without `changeView`. */
 let visibleMemo: { items: Item[]; runs: typeof runs; q: string; state: Lamp | null; sort: SortBy; view: string; out: Item[] } | null = null;
 function visibleItems(): Item[] {
   const keyRuns = sortBy === "rate" ? runs : null;
@@ -652,9 +604,8 @@ async function refreshFleet(withStats = false) {
   let was: Item | undefined;
   try {
     const body = await api<{ items: Item[]; warnings?: string[] }>("sessions");
-    // A missing/non-array `items` is a protocol failure, not an empty fleet:
-    // `?? []` here would blank `items`, prune checked/submits/collapsed state
-    // below, and announce "0 machines" for a server that answered garbage.
+    // An answer without `items` is an error, not an empty fleet: as empty it would clear the
+    // ticks, submit keys and folded groups below.
     if (!Array.isArray(body.items)) throw new ApiError("sessions: response has no items array", "protocol");
     const fresh = body.items;
     await released(browserTimers);
@@ -677,9 +628,7 @@ async function refreshFleet(withStats = false) {
     $("sync-time").textContent = `Updated ${when(fleetRead, fleetRead, true)}`;
   } catch (e) {
     if (gen < fleetShown) return; // not `!== fleetGen`: while every read hangs, a newer one is always under way
-    // A boot failure stops the polls that would retry, so the list must stop
-    // claiming it is still reading: say so and name the reload. A live poll
-    // keeps retrying on its own, so "Reading…" there means in-flight.
+    // After a failed boot no poll runs, so the list must not say that it is still reading.
     fleetFailed = bootFailed || !fleetLoaded;
     $("sync-time").textContent = "Refresh failed";
     if (fleetFailed) renderFleet();
@@ -689,15 +638,12 @@ async function refreshFleet(withStats = false) {
     return;
   }
   showFleetCount();
-  // One id set per poll: membership per checked id was O(checked x fleet) on every 15 s poll.
   const present = new Set(items.map((i) => i.id));
-  // A failed release keeps its submit key for the retry; once the machine leaves
-  // the fleet there is nothing left to retry, so its entry goes with it. Pull
-  // scopes are bare ids and kill scopes are `kill:<id>` (see `submitKey` calls).
+  // A failed release keeps its submit key for the retry, until the machine has left the fleet.
+  // Pull scopes are bare ids, kill scopes `kill:<id>` (see the `submitKey` calls).
   for (const kept of [checked, releaseSubmits, updateSubmits]) for (const id of kept.keys()) if (!present.has(id)) kept.delete(id);
   for (const scope of pullSubmits.keys()) if (!present.has(scope.startsWith("kill:") ? scope.slice(5) : scope)) pullSubmits.delete(scope);
-  // Collapsed groups are panel state, not fleet state: drop names no current group produces,
-  // or the set only grows across groupBy switches and repo renames for the page life.
+  // Forget the names no group has now, or the set grows with each regrouping and renamed repo.
   if (collapsed.size) {
     const groupsNow = new Set(items.map(groupOf));
     for (const name of collapsed) if (!groupsNow.has(name)) collapsed.delete(name);
@@ -707,8 +653,7 @@ async function refreshFleet(withStats = false) {
     const held = $("machine").contains(document.activeElement);
     deselect();
     if (held) $("machine-title").focus({ preventScroll: true }); // what had the focus went with the machine
-    // The machine vanished mid-watch (released elsewhere, pruned, or a failed poll that dropped it):
-    // say so where the detail was, instead of silently landing on the summary.
+    // The machine was released elsewhere or pruned: say so where its detail was.
     const name = was ? shortName(was) : "That machine";
     activity.toast(`${name} is no longer in the fleet`);
     $("machine-hint").textContent = `${name} left the fleet.`;
@@ -765,15 +710,12 @@ function fleetRow(i: Item): HTMLLIElement {
   });
   const b = el("button", { type: "button", className: "pick" });
   b.setAttribute("aria-label", `${i.name || i.repo || i.id}, ${i.id}, ${i.machine}, ${rate !== null && lamp === "running" ? `${tok(rate)} tok/s, ` : ""}${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}${i.labels?.length ? `, labels ${i.labels.join(", ")}` : ""}`);
-  // No title on the pick button: it duplicated the aria-label on hover (WCAG 4.1.2),
-  // like the End button; the clipped-spans tooltip below stays on non-interactive text.
+  // No `title`: it would repeat the `aria-label` on hover (WCAG 4.1.2).
   b.dataset.id = i.id;
   b.dataset.focusKey = `pick:${i.id}`;
   if (i.id === selected) b.setAttribute("aria-current", "true");
   const state = el("span", { className: "visually-hidden" }, ` (${i.machine})`);
-  // A clipped .repo/.profile/.rate span hid more than the row tooltip (hover-only,
-  // unreachable by touch/keyboard): the full line rides `title` on the clipped
-  // element itself, like the resources row label (resources.ts).
+  // The spans can be cut, so each has its full text as `title`, like the row label in resources.ts.
   const repoSpan = el("span", { className: "repo" }, shortName(i));
   repoSpan.title = shortName(i);
   const rateSpan = el("span", { className: `rate ${lamp}` }, ...(rate !== null && lamp === "running" ? [el("b", {}, tok(rate)), " tok/s"] : [lamp === "running" && i.profile === "gauntlet" ? na : i.machine]));
@@ -799,7 +741,7 @@ function emptyFleetText() {
 
 function renderFleet() {
   const all = queried();
-  // One pass counts every chip: filtering per chip is O(chips x fleet) on each keystroke and poll.
+  // One pass for all chips: this runs on each keystroke and poll.
   const lampCounts = new Map<string, number>();
   for (const i of all) lampCounts.set(lampOf(i.machine), (lampCounts.get(lampOf(i.machine)) ?? 0) + 1);
   for (const chip of $("state-chips").querySelectorAll<HTMLButtonElement>("button")) {
@@ -844,7 +786,7 @@ function renderFleet() {
   const hint = $("machine-hint");
   if (!items.length && hint.textContent === PICK_HINT) hint.textContent = "";
   else if (items.length && !selected && !hint.textContent) hint.textContent = PICK_HINT;
-  const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : emptyFleetText());
+  const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the current filters." : emptyFleetText());
   // With nothing to sort, group or tick, the summary's first steps are what to do.
   for (const tools of document.querySelectorAll<HTMLElement>(".fleet-tools, .fleet-head")) tools.hidden = fleetLoaded && !items.length;
   $("fleet-scope").hidden = !(fleetQuery || view.value || stateFilter);
@@ -852,8 +794,7 @@ function renderFleet() {
   $("fleet").replaceChildren(...(rows.length ? rows : [emptyNote]));
   refocus(listFocus, $("fleet"), $("machine-title"));
   syncBulk();
-  // Announce only when the count changed (polls rebuild every 2 s; re-setting identical text
-  // would re-announce the same count forever) and only while the filter holds focus.
+  // Only when the count changed, as each poll comes through here, and only while the filter has the focus.
   if (document.activeElement === $("fleet-filter")) {
     const countText = shown.length === items.length ? `${items.length} machine${items.length === 1 ? "" : "s"} shown` : `Showing ${shown.length} of ${items.length} machines`;
     const live = $("fleet-live");
@@ -868,11 +809,9 @@ function setFilter(text: string) {
   filter.value = fleetQuery = text;
   renderFleet();
 }
-// The desktops wall is painted on the first dashboard, but its streams connect only on
-// "Show desktops": keep its code (and the desktop lazy-load it drives) out of the entry
-// chunk, which every visit parses before first paint. `hideWall` stays a synchronous
-// no-op until the chunk lands (there is nothing to stop before it does), and a failed
-// chunk load is named in the card placeholder in place of the wall, never silent.
+// The desktops wall is on the first dashboard, but connects only on "Show desktops", so its
+// code (and the desktop view it loads) stays out of the entry chunk. Until the chunk lands
+// `hideWall` has nothing to stop. If it fails to load, the card says so in place of the wall.
 type WallModule = typeof import("./wall.ts");
 type WallDeps = Parameters<WallModule["wallCard"]>[0];
 let wallPromise: Promise<WallModule> | null = null;
@@ -904,7 +843,7 @@ async function wallCardDeps(): Promise<HTMLElement> {
 }
 let stopWorkload = () => {};
 
-/** The dashboard chunk is painted on every fleet poll while visible, so the module is imported once and reused; a failed load clears the cache so the next poll retries instead of replaying the rejection. */
+/** Imported once, as each fleet poll draws the dashboard; a failed load clears the cache, so the next poll tries again. */
 let insightsPromise: Promise<typeof import("./insights.ts")> | null = null;
 function insightsModule(): Promise<typeof import("./insights.ts")> {
   insightsPromise ??= import("./insights.ts").catch((e: unknown) => {
@@ -929,12 +868,12 @@ function emptyDashboard(): HTMLElement {
   const clear = el("button", { type: "button", className: "mini" }, "Clear filters");
   clear.dataset.focusKey = "clear-filters";
   clear.addEventListener("click", clearFilters);
-  return el("p", { className: "hint" }, "No machines match the current filter, profile view or state. ", clear);
+  return el("p", { className: "hint" }, "No machines match the current filters. ", clear);
 }
 
 function clearFilters() {
   if (bulking) {
-    setStatus("bulk-status", "a bulk action is already running; wait for it to finish", "bad");
+    setStatus("bulk-status", "A bulk action is already running. Wait for it to finish.", "bad");
     return;
   }
   stateFilter = null;
@@ -946,30 +885,16 @@ function clearFilters() {
 async function paintDashboard({ firstSteps, overview }: typeof import("./insights.ts"), fleet: typeof fleetTotals) {
   const box = $("dashboard");
   if (box.hidden) return;
-  // `stopSampling` is owned by `profile-views.ts`, already in this chunk's graph:
-  // bind it from its owner directly (cached, so stopping stays synchronous)
-  // instead of through an `insights.ts` re-export facade.
-  // A failed load leaves `stopWorkload` a no-op: name it, or a dashboard paint
-  // that cannot stop the workload sampler reads as a healthy stop when the
-  // sampler keeps polling after the dashboard hides (a transitory chunk error
-  // was indistinguishable from an intentional no-op, unlike every sibling lazy
-  // import in this file, which names its failure).
+  // Bound here, so that stopping is synchronous. If the module does not load, `stopWorkload`
+  // stays a no-op and the workload sampler goes on after the dashboard hides: warn.
   void import("./profile-views.ts").then(({ stopSampling }) => { stopWorkload = stopSampling; }).catch((e: unknown) => {
     console.warn("sortie-manager: profile-views import failed, workload sampler stop unavailable", e);
   });
   const dashFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const shown = visibleItems();
   if (!shown.length) stopWorkload();
-  // Paint the dashboard without awaiting the semi-optional wall chunk: the
-  // insights cards are first paint, the wall rides after (its deps resolve
-  // from a low modulepreload, so the hop costs no extra round trip once the
-  // preload lands; a cold or failed fetch must not blank the dashboard).
-  // The wall appends itself when it resolves, guarded by the same hidden
-  // check: a paint superseded while it loaded must not append to a dashboard
-  // a newer paint replaced (replaceChildren below would drop it, but the
-  // wall card is a singleton — see wallCardDeps — so dropping it here would
-  // orphan the card from every later paint). hideWall() on hide covers a
-  // wall that landed and then hides.
+  // The dashboard does not wait for the wall, whose chunk can be slow or fail. The wall comes
+  // after it, unless the dashboard has been hidden by then.
   box.replaceChildren(...(shown.length ? overview(shown, {
     view: view.value, now: serverClock.now(browserClocks.wall(), browserClocks.mono()), duration, since,
     setFilter, select, shortName, hubOf, runs, fleet, readAt: runsAt, tokRate, tok, outcomes, linesChanged, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
@@ -991,9 +916,9 @@ async function paintDashboard({ firstSteps, overview }: typeof import("./insight
 }
 
 type BulkVerb = "pull" | "release" | "check" | "update";
-/** True while a bulk action runs: a second click (or a second verb during the first) must not re-run updates/releases on the same fleet. */
+/** True while a bulk action runs: a second one must not act on the same fleet. */
 let bulking = false;
-/** What the single-machine pull or release in progress says, "" without one: a second click must not stack a second pull or release (bulk already guards). */
+/** What the single-machine pull or release in progress says, "" without one: a second click must not start another. */
 let acting = "";
 function setActing(text: string) {
   acting = text;
@@ -1029,9 +954,7 @@ function syncBulk() {
   const hiddenChecked = checked.size - visibleChecked;
   const selection = `${visibleChecked} of ${shown.length} visible selected${hiddenChecked ? `, plus ${hiddenChecked} hidden` : ""}`;
   $("bulk-count").replaceChildren(`${visibleChecked} of ${shown.length} visible selected`, ...(hiddenChecked ? [el("strong", {}, `, plus ${hiddenChecked} hidden`)] : []));
-  // The wrapping label's text is the accessible name, so the count rides on it:
-  // a screen reader landing on the box otherwise hears only "mixed" with no
-  // number and no total (WCAG 4.1.2). `indeterminate` already voices "mixed".
+  // The count belongs in the name: from the box alone a screen reader hears only "mixed" (WCAG 4.1.2).
   all.setAttribute("aria-label", checked.size ? `Select all visible machines, ${selection}` : "Select all visible machines");
   const ticked = items.filter((i) => checked.has(i.id));
   const gauntlet = ticked.filter((i) => i.profile === "gauntlet");
@@ -1040,9 +963,8 @@ function syncBulk() {
   const check = $<HTMLButtonElement>("bulk-check");
   const update = $<HTMLButtonElement>("bulk-update");
   const release = $<HTMLButtonElement>("bulk-release");
-  // `aria-disabled`, not `disabled`: bulk-hint explains why each gate is shut, and a
-  // natively disabled button leaves the tab order so that reason is unreachable (WCAG 2.1.1).
-  // bulk() re-checks `bulking` and bulkOnce() re-checks targets, so inertness holds without `disabled`.
+  // `aria-disabled` keeps the button in the tab order, so that its reason (bulk-hint) can be
+  // reached (WCAG 2.1.1). bulk() and bulkOnce() check again before they act.
   for (const [btn, off] of [[pull, bulking || gauntlet.length === 0], [check, bulking || runningGauntlet.length === 0], [update, bulking || runningGauntlet.length === 0], [release, bulking || ticked.length === 0]] as const) {
     btn.setAttribute("aria-disabled", String(off));
   }
@@ -1056,18 +978,14 @@ function syncBulk() {
   retry.hidden = !bulkRetry || bulkTargets(bulkRetry.verb, bulkRetry.targets).length === 0; // none left: released elsewhere
   retry.setAttribute("aria-disabled", String(bulking));
   if (held) (!cancel.disabled ? cancel : !retry.hidden ? retry : all).focus();
-  // Only selected machines expose the bulk buttons. The dynamic gate reason goes
-  // in the aria-describedby hint (read by AT + touch), never `title` alone
-  // (WCAG 3.3.1); mouse hover gets the same hint text. Gate reasons also live in
-  // #bulk-status when a button is activated while gated (bulkOnce names the
-  // missing selection there).
+  // Why a button is off stands in the hint that `aria-describedby` names, never in `title` alone:
+  // touch and screen readers do not get a title (WCAG 3.3.1). bulk() and bulkOnce() say it in
+  // #bulk-status too, when such a button is pressed.
   const wait = bulking ? "Wait for the running bulk action to finish." : "";
   const needsRunning = runningGauntlet.length ? "" : "Check and Update need a ticked gauntlet machine that is not stopped or failed.";
   const pullReason = wait || (gauntlet.length ? "" : ticked.length ? "Pull needs a ticked gauntlet machine." : "Tick machines first, then Pull.");
   const releaseReason = wait || (ticked.length ? "" : "Tick machines first, then Release.");
-  // Name the exact missing step in the hint itself while gated, so a screen-reader
-  // user who lands on an aria-disabled button hears its reason without activating it.
-  // A shared reason (one bulk action running) is said once.
+  // A reason that several buttons share (one bulk action running) is said once.
   const dynamic = [...new Set([wait, needsRunning, pullReason, releaseReason])].filter(Boolean).join(" ");
   $("bulk-hint").textContent = `Pull, Check and Update work on gauntlet machines (Check and Update not on stopped or failed ones); Release works on any ticked machine.${dynamic ? ` ${dynamic}` : ""}`;
   $("bulk-why").textContent = dynamic;
@@ -1078,19 +996,16 @@ const BULK_BTN: Record<BulkVerb, string> = { pull: "bulk-pull", release: "bulk-r
 /** Pulls, releases, checks or updates every ticked machine, a few at a time, and reports each failure by machine. */
 async function bulk(verb: BulkVerb, retry?: Item[]) {
   if (bulking) {
-    // A second bulk click during a run must say why nothing happened, not just return:
-    // the first line clears any stale success from the previous run so the busy
-    // reason below is the line the user reads, not a leftover outcome.
+    // Say why the press did nothing.
     setStatus("bulk-status", "");
-    setStatus("bulk-status", "a bulk action is already running; wait for it to finish", "bad");
+    setStatus("bulk-status", "A bulk action is already running. Wait for it to finish.", "bad");
     return;
   }
   bulking = true;
-  syncBulk(); // aria-disables the sibling bulk buttons for the run; bulk() re-checks `bulking`, so a second click says why instead of queuing
+  syncBulk(); // the other verbs become `aria-disabled`; bulk() checks `bulking` for a press on them
   const btn = $(BULK_BTN[verb]);
   btn.setAttribute("aria-busy", "true");
   btn.setAttribute("aria-disabled", "true");
-  // finally below clears the guard on every exit, including a cancelled confirm.
   try { await bulkOnce(verb, retry); } catch (e) {
     setStatus("bulk-status", `Could not complete the bulk action: ${errMessage(e)}. Tick the machines again and retry.`, "bad");
   } finally {
@@ -1105,13 +1020,12 @@ async function bulk(verb: BulkVerb, retry?: Item[]) {
 async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
   const targets = bulkTargets(verb, retry);
   if (!targets.length) {
-    setStatus("bulk-status", verb === "release" ? "Select at least one machine to release" : verb === "pull" ? "Select a gauntlet machine to pull work from" : "Select a gauntlet machine that is not stopped or failed", "bad");
+    setStatus("bulk-status", verb === "release" ? "Tick a machine to release" : verb === "pull" ? "Tick a gauntlet machine to pull work from" : "Tick a gauntlet machine that is not stopped or failed", "bad");
     return;
   }
   if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Machines: ${targets.map(nameAndId).join(", ")}.`, "Release", true))) { setStatus("bulk-status", `Release cancelled. ${targets.length} machine${targets.length === 1 ? " is" : "s are"} kept. Press Release to release ${targets.length === 1 ? "it" : "them"}.`); return; }
   if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { setStatus("bulk-status", `Update cancelled. Nothing sent to ${targets.length} machine${targets.length === 1 ? "" : "s"}. Press Update to install the latest gauntlet and microagent.`); return; }
-  // Import before asking would fail atomically; after the confirm, a failed chunk
-  // must still name itself, or the generic catch below reads as a fleet failure.
+  // A chunk that does not load gets its own words: the catch in bulk() asks to tick the machines again.
   let runBulk: typeof import("./bulk.ts")["runBulk"];
   try {
     ({ runBulk } = await import("./bulk.ts"));
@@ -1120,7 +1034,7 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
     setStatus("bulk-status", "The bulk actions failed to load. Reload the page and try again.", "bad");
     return;
   }
-  const [doing, did] = { pull: ["pulling", "Pulled"], release: ["releasing", "Released"], check: ["checking", "Checked"], update: ["updating", "Updated"] }[verb];
+  const [doing, did] = { pull: ["Pulling", "Pulled"], release: ["Releasing", "Released"], check: ["Checking", "Checked"], update: ["Updating", "Updated"] }[verb];
   let done = 0;
   let behind = 0;
   const behindNames: string[] = [];
@@ -1137,8 +1051,7 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
   meter.hidden = false;
   const progress = () => {
     meter.value = done + failed.length;
-    // Native <progress> semantics are enough (WCAG 4.1.2); valuetext mirrors the
-    // status line so AT that reads only the bar hears "3 of 12", not a bare percent.
+    // Else a screen reader that reads the bar hears a percentage, not "3 of 12" (WCAG 4.1.2).
     meter.setAttribute("aria-valuenow", String(meter.value));
     meter.setAttribute("aria-valuetext", `${meter.value} of ${targets.length}`);
     setStatus("bulk-status", `${cancel.signal.aborted ? "Stopping after active requests" : doing}: ${meter.value} of ${targets.length}`);
@@ -1168,8 +1081,7 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
       if (verb === "update") doneNames.push(nameAndId(i));
       if (verb === "release") checked.delete(i.id);
     } catch (e) {
-      // A lost response keeps its submit key (see releaseSubmitKey): the bulk
-      // Retry button replays that machine instead of re-running its action.
+      // After a lost answer the key stays, so Retry asks for the same action again, not for a second one.
       if (verb === "update") releaseSubmitKey(updateSubmits, i.id, e);
       else if (verb === "release") releaseSubmitKey(releaseSubmits, i.id, e);
       else if (verb === "pull") releaseSubmitKey(pullSubmits, i.id, e);
@@ -1204,7 +1116,7 @@ function dropStoppedRuns() {
   for (const i of items) if (i.machine !== "running") delete runs[i.id];
 }
 
-/** Token counts/rates: the shared compact formatter in `bytes.ts` (`formatCount`). */
+/** Token counts and rates in the page's compact form. */
 const tok = formatCount;
 
 /** "X ok, Y failed, …" omits zero counts. */
@@ -1236,7 +1148,7 @@ async function refreshGauntlet() {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
   } catch (e) {
     if (gen !== gauntletGen) return;
-    totalsNote(`Could not read gauntlet stats: ${errMessage(e)}. They retry every minute; if this persists, check the manager logs.`, "bad");
+    totalsNote(`Could not read gauntlet stats: ${errMessage(e)}. They are read again every minute; if this persists, check the manager logs.`, "bad");
     for (const id of ids) runs[id] ??= { error: errMessage(e) }; // no answer is on its way
     if (selected) renderRunCard();
     if (fleetTotals === undefined) {
@@ -1273,18 +1185,11 @@ function stoppedReason(i: Item): string {
   return `${shortName(i)} is ${i.machine}; this needs a running machine.`;
 }
 
-/** Verb + object for each template action, so the accessible name names the page's subject (WCAG 4.1.2).
- * The full help (what Attach vs Shell vs Clone does, Release stops the run)
- * rides aria-describedby=#machine-action-hint, not title-only hover (WCAG 1.3.1/4.1.2). */
 /**
- * The closed machine-action set, once: `act()`'s arms, the live-machine gate, the
- * live-needing aria hints, the accessible names (`ACTION_VERB`) and the `[data-act]`
- * loop all read this table, so a new action cannot be wired in one place and missed
- * in another — the failure that let check/update reach a stopped machine through
- * act() while their buttons were hidden. `live` means the action ssh's into the
- * machine and so needs it running (check/update included: they run the components
- * terminal over ssh). Exhaustiveness is by construction: `act()` switches on
- * `MachineAction` with no default arm, and `syncGauntletActions` iterates this list.
+ * Every action of a machine: its accessible name, which must name what it acts on (WCAG 4.1.2),
+ * and whether it is `live`, that is, reaches the machine over ssh and so needs it running. Check
+ * and update run the components terminal over ssh. act(), the refusals and the buttons all read
+ * this table. What an action does stands in #machine-action-hint.
  */
 const MACHINE_ACTIONS = {
   attach: { verb: "Attach a terminal to the run on", live: true },
@@ -1301,7 +1206,6 @@ const MACHINE_ACTIONS = {
   dmesg: { verb: "Follow the kernel log of", live: true },
 } as const;
 type MachineAction = keyof typeof MACHINE_ACTIONS;
-/** Live-needing actions, precomputed once for the stopped-machine gate/hints below. */
 const LIVE_ACTIONS: ReadonlySet<string> = new Set(Object.entries(MACHINE_ACTIONS).filter(([, a]) => a.live).map(([k]) => k));
 const ACTION_VERB: Record<MachineAction, string> = Object.fromEntries(Object.entries(MACHINE_ACTIONS).map(([k, a]) => [k, a.verb])) as Record<MachineAction, string>;
 
@@ -1315,11 +1219,9 @@ function syncGauntletActions(i: Item) {
   }
   const hintText = [i.repo, i.repo && i.branch, hubOf(i), i.id].filter(Boolean).join(" · ");
   if ($("machine-hint").textContent !== hintText) $("machine-hint").textContent = hintText;
-  // Name each action for this machine (WCAG 4.1.2): the visible label stays short,
-  // but a screen reader listing terse verbs (Shell, Clone) cannot tell which machine
-  // they act on. A stopped machine says why the action refuses, in the name and by
-  // aria-describedby (#troubles, the visible reason), not only in `title`, which touch
-  // and keyboard users never reach (WCAG 3.3.1/4.1.2). The press still answers.
+  // The visible label stays short; the name says which machine it acts on (WCAG 4.1.2). For a
+  // stopped machine the name and #troubles say why the action refuses, never `title` alone, which
+  // touch and keyboard do not reach (WCAG 3.3.1). A press still answers.
   const needsLive = isGone(i.machine) ? stoppedReason(i) : null;
   for (const actName of Object.keys(MACHINE_ACTIONS) as MachineAction[]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${actName}"]`);
@@ -1361,7 +1263,7 @@ function readStatus(id: string) {
       if (id !== selected || gen !== statusGen) return;
       lastStatus ??= {} as Status;
       renderFacts(lastStatus);
-      report(`Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; press Refresh fleet, under the map, to ask again.`);
+      report(`Could not read this machine's status: ${errMessage(e)}. Press Refresh fleet, under the map, to ask again.`);
     },
   );
 }
@@ -1389,15 +1291,13 @@ function open(id: string, focusDetail: boolean) {
   const timelineStatus = document.getElementById("job-timeline-status");
   if (timelineStatus) timelineStatus.textContent = "";
   syncGauntletActions(i); // names the heading before it takes focus
-  // Keyboard selection (map Enter, dashboard/launch flows) moves focus to the detail heading so the
-  // new content is in reading order; a plain fleet-row click keeps focus on the row the user is on (WCAG 2.4.3).
+  // A pick by keyboard, or from the dashboard or a launch, moves the focus to the detail; a click
+  // on a fleet row leaves it on the row (WCAG 2.4.3).
   if (focusDetail) $("machine-title").focus();
   $("machine-body").hidden = !page;
   $("machine-actions").hidden = false;
-  // On a stacked (small-viewport) page the detail sits below the fleet/map: a tap
-  // that changes nothing visible reads as a missed tap. Bring it into view; on
-  // desktop the panels are side by side and the page never scrolls, so stay put.
-  // prefers-reduced-motion: an instant jump, never the smooth scroll (WCAG 2.3.3).
+  // Stacked, the detail sits below the fleet and the map, and a tap would seem to do nothing. Side
+  // by side the page does not scroll. With prefers-reduced-motion it jumps (WCAG 2.3.3).
   if (window.matchMedia("(max-width: 60rem), (max-height: 42rem)").matches) $("machine").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   $<HTMLButtonElement>("back-to-summary").hidden = false;
   void renderDashboard();
@@ -1471,7 +1371,7 @@ function watchStats(id: string) {
   drawScope();
   drawTopology();
   const picked = items.find((i) => i.id === id);
-  setStatus("telemetry-state", picked && isGone(picked.machine) ? `Telemetry unavailable while machine is ${picked.machine}` : "Opening telemetry…");
+  setStatus("telemetry-state", picked && isGone(picked.machine) ? `No telemetry while this machine is ${picked.machine}` : "Opening telemetry…");
   if (picked && isGone(picked.machine)) return;
   let live = false; // a sample has come since the stream was last down
   function disconnected(message: string) {
@@ -1499,8 +1399,7 @@ function watchStats(id: string) {
       console.warn("sortie-manager: bad telemetry frame", err);
       return;
     }
-    // A JSON scalar/null frame carries no command; reading .t of null would throw
-    // out of the listener (the server twin guards this shape the same way).
+    // "null" and "42" are valid JSON too.
     if (typeof msg !== "object" || msg === null) return;
     if (msg.t === "info" && msg.info) page?.host(msg.info);
     if (msg.t === "m" && msg.m) {
@@ -1512,8 +1411,7 @@ function watchStats(id: string) {
       disconnected(`${live ? "Stream lost" : "No telemetry"}, retrying${secs > 0 ? ` in ${secs}s` : ""}: ${msg.message ?? ""}`);
     }
   });
-  // Name a socket that never opened (refused stream) distinctly from a live
-  // stream lost mid-read: "closed" reads as an ended stream when nothing ever ran.
+  // A stream that never opened (refused) is not one that closed: tell them apart.
   let opened = false;
   ws.addEventListener("open", () => { opened = true; });
   ws.addEventListener("close", () => {
@@ -1530,11 +1428,7 @@ const killing = new Set<string>();
 async function endProcess(pid: number, started: number, comm: string) {
   const i = current();
   if (!i || !(await ask(`End ${comm} (pid ${pid}) on ${shortName(i)}?`, "Sends SIGTERM. The process may ignore it; nothing is restarted.", "End process", true))) {
-    // Like every other declined confirm, name what did not happen; silence here
-    // read as if the press had been lost (the process panel stays put either way).
-    // Name the control by its accessible name, not its × glyph: AT announces
-    // "End <comm>, pid <pid>", so "its × button" sends a screen-reader user
-    // hunting for a control that never says × (WCAG 2.4.6, 4.1.2).
+    // Name the button by its accessible name: a screen reader user finds "End cc1, pid 41", not "×" (WCAG 2.4.6, 4.1.2).
     if (i && selected === i.id) tell(`End cancelled. ${comm} (pid ${pid}) keeps running on ${shortName(i)}. Press End ${comm}, pid ${pid} to end it.`);
     return;
   }
@@ -1547,10 +1441,8 @@ async function endProcess(pid: number, started: number, comm: string) {
   };
   syncBtn(true);
   try {
-    // The row's starttime rides along: if this pid was recycled while the confirm was open,
-    // the server refuses instead of signalling the new process that inherited the number.
-    // One key per clicked kill, held across a failure retry (see `submitKey`): a lost
-    // response retried replays the settled kill instead of signalling again.
+    // The start time goes along: if the pid now names another process, the server refuses. The key
+    // stays the same for a retry, so an answer that was lost is replayed, not a second signal sent.
     const killPayload = JSON.stringify({ pid, started });
     await api(`sessions/${encodeURIComponent(i.id)}/kill`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, `kill:${i.id}`, killPayload) }, body: killPayload });
     clearSubmitKey(pullSubmits, `kill:${i.id}`);
@@ -1565,7 +1457,7 @@ async function endProcess(pid: number, started: number, comm: string) {
 }
 
 function endButton(pid: number, started: number, comm: string): HTMLElement {
-  // No title: it duplicated the aria-label on hover and is invisible to keyboard/touch (WCAG 4.1.2).
+  // No `title`: it would repeat the `aria-label` on hover (WCAG 4.1.2).
   const b = el("button", { type: "button", className: "close" }, icon("M6 6l12 12M18 6 6 18"));
   b.setAttribute("aria-label", `End ${comm}, pid ${pid}`);
   b.dataset.focusKey = `end-${pid}`;
@@ -1598,7 +1490,7 @@ function renderMetrics(m: Metrics, counted = false) {
   drawTopology();
 }
 
-/** Bumped per probe ask: the 30 s interval can overlap a slow probe, and only the newest may paint. */
+/** Counts the probes: the 30 s timer can start one while a slow one runs, and only the newest may draw. */
 let probeGen = 0;
 let paseo: ReturnType<typeof import("./paseo.ts").mountPaseo> | undefined;
 
@@ -1621,7 +1513,7 @@ async function probe(id: string, profile: string) {
       if (id !== selected || gen !== probeGen || paseo?.pending(id)) return;
       paseo ??= mountPaseo(api, current, () => { ++probeGen; }, setStatus, errMessage);
       paseo.connection(state.localPort);
-      cards = [{ kind: "kv", title: "Paseo daemon", rows: [["Version", state.version ?? "Unavailable"], ["Agents", state.agents ? `${state.agents.running} running · ${state.agents.total} total` : "Unavailable"]] }];
+      cards = [{ kind: "kv", title: "Paseo daemon", rows: [["Version", state.version ?? "n/a"], ["Agents", state.agents ? `${state.agents.running} running · ${state.agents.total} total` : "n/a"]] }];
     } else {
       ({ cards } = await api<{ cards: Card[] }>(`sessions/${encodeURIComponent(id)}/probe?profile=${encodeURIComponent(profile)}`));
     }
@@ -1636,15 +1528,12 @@ async function probe(id: string, profile: string) {
 
 // Terminals and desktops load on first use: xterm and noVNC are heavy, and most visits only watch the fleet.
 let dockPromise: Promise<Dock> | null = null;
-/* Warm the terminal chunk (~476 KB raw / ~125 KB gzip) on intent (hover/focus of a terminal action) so the click does not pay its download serially after it. Fired once per page; a failed warm clears both flags so the click retries and names the failure, like dock() itself. The GPU chunk stays idle-gated instead: at ~1 MB raw it is never worth warming on a hover. */
+/* Loads the terminal chunk (480 KB raw, 126 KB gzip) when a terminal action is hovered or focused, so that the click does not wait for it. Once per page; a failed load may be tried again. The GPU chunk is too large for that and waits until the page is idle. */
 let dockWarmed = false;
 function warmDock(): void {
   if (dockWarmed) return;
   dockWarmed = true;
-  // Start /xterm.css beside the chunk, not after it parses: that dependency
-  // was serial, so a warmed click still waited chunk-download + parse + css.
-  // The stylesheet is adopted (and its failure named) by the Dock when the
-  // chunk lands; a chunk failure clears both flags so the retry re-warms both.
+  // The sheet loads beside the chunk, not after it. The Dock takes it over and names its failure.
   const css = document.querySelector<HTMLLinkElement>('link[href$="xterm.css"]');
   if (!css) {
     const link = document.createElement("link");
@@ -1658,7 +1547,7 @@ function warmDock(): void {
     dockWarmed = false; document.querySelector('link[href$="xterm.css"]')?.remove();
   });
 }
-/* Bind hover/focus warming to every terminal/desktop action button (machine actions + dock toggle): the first pointer dwell or keyboard focus on any of them starts the chunk fetch behind the click. */
+/* Every button that opens a terminal or a desktop, and the dock's own. */
 function warmDockOnIntent(): void {
   const targets = document.querySelectorAll<HTMLButtonElement>('[data-act="attach"], [data-act="logs"], [data-act="shell"], [data-act="session-shell"], [data-act="dmesg"], [data-act="desktop"], #dock-toggle');
   for (const b of targets) {
@@ -1667,8 +1556,7 @@ function warmDockOnIntent(): void {
   }
 }
 function dock(): Promise<Dock> {
-  // Drop a rejected load so the next terminal open retries instead of failing forever
-  // on one transient chunk error (callers already report "did not load" per attempt).
+  // After a failed load the next open tries again; the callers say that it did not load.
   dockPromise ??= import("./term.ts")
     .then(({ Dock }) => new Dock(defined(document.querySelector(".dock")), $("tabs"), $("panes"), $<HTMLButtonElement>("dock-toggle"), gpuAllowed))
     .catch((e: unknown) => {
@@ -1682,11 +1570,10 @@ function openDesktop(title: string, id: string) {
     (d) => d.desktop(title, id),
     (e: unknown) => {
       console.warn("sortie-manager: desktop dock import failed", e);
-      setStatus("action-status", "The desktop import failed. Reload the page to try again.", "bad");
+      setStatus("action-status", "The desktop view did not load. Reload the page to try again.", "bad");
     },
   ).catch((e: unknown) => {
-    // A throw inside the success arm (`d.desktop(...)`) otherwise becomes an
-    // unhandled rejection past the two-arg `then` above.
+    // The rejection handler above does not see an error of `d.desktop(...)`.
     console.warn("sortie-manager: desktop open failed", e);
     setStatus("action-status", "The desktop view failed to open. Reload the page to try again.", "bad");
   });
@@ -1705,7 +1592,7 @@ async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boole
 function term(kind: string, extra: Record<string, string> = {}, i = current()) {
   if (!i) return Promise.resolve(null);
   const name = shortName(i);
-  // Null prototype: a stray kind (`constructor`, `toString`) must fall through to the kind itself, never an inherited member stringified into the terminal title.
+  // No prototype, so that `constructor` or `toString` is not found as a title.
   const titles: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { attach: "attach", logs: "logs", shell: "shell", "session-shell": "session shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" });
   return dock().then((d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra })).catch(() => {
     setStatus("action-status", "Could not open the terminal, so nothing ran. Reload the page, then press the terminal button again.", "bad");
@@ -1716,10 +1603,8 @@ function term(kind: string, extra: Record<string, string> = {}, i = current()) {
 async function act(what: MachineAction, opener?: HTMLElement | null) {
   const i = current();
   if (!i) return;
-  // Terminals, desktops and telemetry need a live machine; shelling into a stopped one
-  // only surfaces a raw ssh refusal minutes later. Block here with the state named.
-  // check/update run the components terminal over ssh too, so they need a live machine
-  // as well: hiding their buttons is not a gate once the machine stops after selection.
+  // A press answers at once here: ssh to a stopped machine fails only minutes later. Check and
+  // Update can still be pressed when the machine stops after it was picked.
   if (LIVE_ACTIONS.has(what) && isGone(i.machine)) {
     tell(stoppedReason(i), "bad");
     return;
@@ -1750,8 +1635,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       return;
     case "update":
       if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { if (selected === i.id) tell(`Update cancelled. Nothing sent to ${shortName(i)}. Press Update to install the latest gauntlet and microagent.`); return; }
-      // One key per clicked update, held across a lost-socket reopen (like the HTTP
-      // twin): a retried socket replays the settled outcome instead of installing twice.
+      // The key stays the same for a retry: after a lost socket the server replays the result, not the install.
       void term("components", { mode: "update", idem: submitKey(updateSubmits, i.id, JSON.stringify({ mode: "update" })) }, i).then((code) => { if (code === 0) clearSubmitKey(updateSubmits, i.id); refreshFleet(); });
       return;
     case "pull": {
@@ -1810,7 +1694,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
   }
 }
 
-/** Generation of the latest profiles fetch: a slow earlier answer must not overwrite a newer one. */
+/** Counts the reads of the profiles: a slow earlier answer must not replace a newer one. */
 let customsGen = 0;
 /** Reads the saved scripts. Null when a newer read owns them now. */
 async function readCustoms(): Promise<ProfileList | null> {
@@ -1818,11 +1702,9 @@ async function readCustoms(): Promise<ProfileList | null> {
   const r = await api<ProfileList>("profiles");
   return gen === customsGen ? r : null;
 }
-/** Boot's meta fetch; dialogs read it through `needMeta()` so an early click awaits rather than crashing on unset meta. */
+/** Boot's meta fetch. Dialogs reach it through `needMeta()`, which waits for it. */
 let bootMeta: Promise<boolean> | null = null;
-// A failed boot meta is terminal for dialogs (no poll refetches it and the fleet
-// count owns the Retry button), so the click that cannot open names that retry
-// instead of asking the user to try again in a moment forever.
+// Nothing fetches meta again after startup, so this names the Retry in the header, not another try.
 const META_LOAD_FAILED = "Could not load the manager settings. Press Retry in the header, or reload the page.";
 async function needMeta(otherwise: string): Promise<Meta | null> {
   if ((await bootMeta) && meta) return meta;
@@ -1849,11 +1731,11 @@ function setupNomad(jobs: string[]) {
 }
 
 /**
- * Idempotency keys per logical submit, held across retries: a lost response retried
- * by pressing the button again reuses the same key (server replays), while a changed
- * payload or a completed submit mints a new one.
+ * One idempotency key per submit, kept until the submit has ended: pressing the button again after
+ * a lost answer sends the same key, and the server replays the result. A changed payload gets a new
+ * key. Release and update scopes are session ids, dropped once that machine leaves the fleet
+ * (`refreshFleet`).
  */
-// Release and update scopes are session ids, dropped once that machine leaves the fleet (`refreshFleet`).
 const releaseSubmits = new Map<string, { key: string; payload: string }>();
 const updateSubmits = new Map<string, { key: string; payload: string }>();
 const pullSubmits = new Map<string, { key: string; payload: string }>();
@@ -1861,9 +1743,8 @@ const pruneSubmits = new Map<string, { key: string; payload: string }>();
 // Nomad scopes are `nomad:<job>`: no session id, so never in a map a fleet poll prunes. Submit and stop share one, like a profile's save and delete below.
 const nomadSubmits = new Map<string, { key: string; payload: string }>();
 
-/** Production submit-key mint (see `submitKey`). */
 const mintSubmitKey: () => string = () => crypto.randomUUID();
-/** Test/simulation seam: pass a counter `mint` to `submitKey` so one seed replays every key. Production omits it and mints from `crypto.randomUUID()`; the key is never a credential (the session token is minted server-side). */
+/** The key for `payload` in `scope`: the kept one, or a new one. A test passes its own `mint`. The key is no credential; the server mints the session token. */
 function submitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string, payload: string, mint: () => string = mintSubmitKey): string {
   const entry = map instanceof Map ? (map.get(scope) ?? { key: "", payload: "" }) : map;
   if (!entry.key || entry.payload !== payload) {
@@ -1881,11 +1762,9 @@ function clearSubmitKey(map: Map<string, { key: string; payload: string }> | { k
   }
 }
 /**
- * Release a held submit key after a failed attempt only when the failure proves the
- * server never executed: an `ApiError` of kind `network` or `protocol` may mean the
- * response was lost after the operation ran, so the key stays held and the retry
- * replays server-side instead of executing twice. Any other failure (an HTTP error
- * reply, a local throw) settled without running, so the next submit mints fresh.
+ * Drops the key after a failed attempt, unless the answer was lost (`network`, `protocol`): then
+ * the action may have run, and the retry must reach the server with the same key. Any other failure
+ * is an answer, so that attempt is over and the next submit gets a new key.
  */
 function releaseSubmitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string, error: unknown): void {
   if (!answerLost(error)) clearSubmitKey(map, scope);
@@ -1992,23 +1871,17 @@ async function boot() {
   }
   logDetails.addEventListener("toggle", loadOperations);
   timelineDetails.addEventListener("toggle", loadOperations);
-  // Activity stamps read the same server-anchored instant as `since` ages: the browser wall clock alone would stamp a fleet event by its skew (see ServerClock).
+  // Stamped with the server's clock, like `since`, so that this device's skew does not show.
   activity = new Activity((id) => { if (id === selected) $("machine-title").focus(); else select(id, true); }, () => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers);
-  // Meta and the fleet fetch in parallel: the head preloads both, but boot used to await meta before
-  // the first sessions poll below, waterfalling the fleet behind a response it does not need.
-  // Fleet rendering tolerates meta unset (version suffix omitted until it lands); dialogs that
-  // read meta await this promise first. A failed meta is fatal only here: no later poll refetches
-  // it, so boot still stops with the retry rather than installing timers that would crash on read.
+  // Meta and the fleet load side by side. The fleet is drawn without the version until meta lands;
+  // dialogs wait for it. If meta fails, startup ends here with Retry: nothing fetches it later.
   const metaReady = (async (): Promise<boolean> => {
     try {
       meta = await api<Meta>("meta");
       showFleetCount();
       if (meta.metricHistory) {
         const button = el("button", { type: "button", id: "open-history" }, icon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2"), "History");
-        // Mount once, like Nomad/Resources/Provisioning: a remount per first
-        // click would append a fresh dialog (and its ResizeObserver, which
-        // disconnects only on close) to the body on every reopen cycle the
-        // button reset survived, accumulating one orphan dialog per mount.
+        // Mounted once: each mount adds a dialog to the body.
         let openHistory: ((opener?: HTMLElement | null) => void) | undefined;
         button.onclick = async () => {
           button.disabled = true;
@@ -2028,7 +1901,7 @@ async function boot() {
       bootFailed = true;
       fleetFailed = true;
       renderFleet();
-      // A failed boot never installs the poll timers, so this is a dead end unless the page says how onward: reload (the startup link's cookie, if still valid, signs straight back in).
+      // No timer runs after a failed startup, so the only way on is a reload; a cookie that is still valid signs in again.
       const retry = el("button", { type: "button", className: "mini" }, "Retry");
       retry.addEventListener("click", () => location.reload());
       $("fleet-count").replaceChildren("Startup failed ", retry);
@@ -2045,13 +1918,11 @@ async function boot() {
       void mountGraphics(true).catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
     });
   }
-  // Fleet first: the GPU chunk (three.js, ~208 KB brotli) must not hold the fleet list
-  // hostage. Paint potato immediately, then upgrade in place when (if) the GPU chunk lands;
-  // renderFleet also draws the topology against whatever renderer is mounted.
+  // Not awaited: the fleet list must not wait for the renderer.
   const graphics = mountGraphics();
   void graphics;
   warmDockOnIntent();
-  // dataset.act is the DOM boundary (a string); the cast names the closed set act() switches on, so a bad data-act fails tsc at a new arm instead of silently falling through.
+  // `data-act` is any text to the compiler: the page markup may name only what act() knows.
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void guard(act(b.dataset.act as MachineAction, b), "action-status"));
   const filter = $<HTMLInputElement>("fleet-filter");
   $("clear-filters").addEventListener("click", clearFilters);
@@ -2111,13 +1982,13 @@ async function boot() {
   $("bulk-retry").addEventListener("click", () => {
     if (bulkRetry) void bulk(bulkRetry.verb, bulkRetry.targets);
   });
-  // "/" jumps to the filter, Escape clears it, and the arrow keys walk the list from there.
   // A held Enter would press what the first press opened: the launch form, a question.
   document.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.repeat && (e.target as Element).closest("button, input")) e.preventDefault();
   }, true);
+  // "/" jumps to the filter, Escape clears it, and the arrow keys walk the list from there.
   document.addEventListener("keydown", (e) => {
-    // Single-character shortcut (WCAG 2.1.4): never hijack a modified keystroke (Ctrl+/ etc.).
+    // A single-character shortcut must leave Ctrl+/ and the like alone (WCAG 2.1.4).
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const t = e.target as HTMLElement;
     if (e.key === "/" && !t.closest("input, textarea, select, dialog, .dock, [contenteditable]")) {
@@ -2127,9 +1998,7 @@ async function boot() {
       const hadQuery = Boolean(fleetQuery);
       filter.value = fleetQuery = "";
       renderFleet();
-      // The hint promises Escape clears (index.html fleet-filter-hint): name the clear
-      // when it removed a query, so a cleared filter reads as an action, not a vanished
-      // list with no reason in its live line (fleet-live already speaks for renderFleet).
+      // Say why the list has changed: renderFleet writes only the count.
       if (hadQuery) $("fleet-live").prepend("Filter cleared. "); // a view or state may still hide machines: keep the count behind it
     } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (t === filter || t.classList.contains("pick"))) {
       const picks = [...$("fleet").querySelectorAll<HTMLButtonElement>(".pick")];
@@ -2181,7 +2050,7 @@ async function boot() {
     pruneBtn.setAttribute("aria-busy", "true");
     pruneBtn.textContent = "Pruning…";
     try {
-      if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys. Running machines are not touched.", "Prune old sessions"))) { setStatus("fleet-action-status", "Prune cancelled. Nothing pruned. Press Prune old sessions to forget archived or cancelled sessions."); return; }
+      if (!(await ask("Prune old sessions?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys. Running machines are not touched.", "Prune old sessions"))) { setStatus("fleet-action-status", "Prune cancelled. Nothing pruned. Press Prune old sessions to forget archived or cancelled sessions."); return; }
       try {
         const r = await api<{ removed: string[]; failed?: string }>("prune", { method: "POST", headers: { "idempotency-key": submitKey(pruneSubmits, "prune", "{}") } });
         clearSubmitKey(pruneSubmits, "prune");
@@ -2202,8 +2071,7 @@ async function boot() {
       void refreshFleet();
     }
   });
-  // First fleet paint runs alongside meta (above); timers install only once meta lands, so a
-  // meta-less page never polls into a crashing render.
+  // The first fleet read runs beside meta. The timers start only after meta has landed: a failed startup does not poll.
   const fleetReady = refreshFleet();
   if (!(await metaReady)) return;
   await fleetReady;
@@ -2223,9 +2091,8 @@ async function boot() {
     if (id !== selected && items.some((i) => i.id === id)) select(id);
     else if (selected) history.replaceState(null, "", `#${selected}`);
   });
-  // Hidden tabs do not poll or re-render: ticks check visibility, and returning
-  // refreshes at once so a long-hidden page never shows a stale fleet. Notify is
-  // the exception: a notification is for a page out of sight.
+  // Hidden pages do not poll, and read at once when they return. With Notify on they do poll: a
+  // notification is for a page out of sight.
   everyMs(browserTimers, () => {
     if (watching()) void refreshFleet().then(() => { opened ||= bookmarked(); });
   }, FLEET_POLL_MS);
@@ -2253,7 +2120,7 @@ async function boot() {
   });
 }
 
-/** Event-handler promises: a rejection they do not handle themselves is shown, not dropped as an unhandled rejection. A `background` one runs at every redraw and leaves a line in use alone. */
+/** Shows the error of an event handler's promise. A `background` one runs at every redraw and leaves a line in use alone. */
 async function guard(p: Promise<unknown>, statusId?: string, background = false) {
   try {
     await p;
@@ -2265,5 +2132,5 @@ async function guard(p: Promise<unknown>, statusId?: string, background = false)
 
 void boot().catch((e: unknown) => {
   console.error("sortie-manager: startup failed", e);
-  $("fleet-count").textContent = `startup failed: ${errMessage(e)}`;
+  $("fleet-count").textContent = `Startup failed: ${errMessage(e)}`;
 });

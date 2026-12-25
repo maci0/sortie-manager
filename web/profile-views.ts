@@ -16,7 +16,7 @@ import { REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.
 const REAL_FALLBACK_TIMERS: BrowserTimers = REAL_BROWSER_TIMERS;
 
 const metrics = {
-  cpu: "CPU", memory: "RAM", gpu: "GPU", vram: "VRAM", temperature: "GPU temp",
+  cpu: "CPU", memory: "Memory", gpu: "GPU", vram: "VRAM", temperature: "GPU temp",
   disk: "Root disk", read: "Read", write: "Write", receive: "Net in", send: "Net out",
 };
 type Metric = keyof typeof metrics;
@@ -96,7 +96,7 @@ const profiles: Record<string, Focus> = {
   paseo: { title: "Agent hosts", metrics: ["cpu", "memory", "receive"], probe: true,
     fields: [
       { name: "Agents", say: (_, { daemon }) => (daemon?.agents ? { text: `${daemon.agents.running} running`, sub: `of ${daemon.agents.total}` } : { text: "n/a" }) },
-      { name: "Daemon", say: (_, { daemon }) => ({ text: daemon?.version ?? "n/a", sub: daemon ? daemon.localPort ? `localhost:${daemon.localPort}` : "no tunnel" : "" }) },
+      { name: "Daemon", say: (_, { daemon }) => ({ text: daemon?.version ?? "n/a", sub: daemon ? daemon.localPort ? `localhost:${daemon.localPort}` : "no forward" : "" }) },
     ],
     lead: (answers, workers) => {
       const agents = answers.flatMap((r) => r.daemon?.agents ?? []), add = (key: "running" | "total") => agents.reduce((n, a) => n + a[key], 0);
@@ -122,7 +122,7 @@ const profiles: Record<string, Focus> = {
 const MEASURED = /^([+-]?[\d.,]{1,12}[kMBT]?)(?:\s*([a-zA-Z%°µ].{0,11}))?$/;
 /** A name such as `cpu_sha256_1_thread` in words, so that it can wrap. */
 const spaced = (key: string) => key.replaceAll("_", " ");
-const REVIEWS = ["In flight", "Completed", "Passed", "Failed", "Timed out", "Skipped"] as const;
+const REVIEWS = ["In flight", "Done", "Ok", "Failed", "Timed out", "Skipped"] as const;
 const script: Focus = { title: "Script runs", metrics: ["cpu", "memory", "write"], probe: true, results: 3, fields: [CHECKOUT, RUN], lead: runs };
 /** What the workload measured, without the name of its own profile. */
 const resultsOf = (r: Reading, profile: string) => (cardOf(r, "Result")?.rows ?? []).filter(([key, value]) => key !== "profile" || value !== profile);
@@ -139,9 +139,8 @@ function network(): { card: HTMLElement; observe: (seen: ReadonlyMap<string, num
     "aria-label": "Controller and Tailscale gateway connect directly to workers over UDP. Encrypted worker traffic uses the EC2 peer relay in us-east-1 on UDP 40000, with public DERP fallback." });
   diagram.style.minWidth = "37rem";
   diagram.style.maxHeight = "13rem";
-  // Diagram faces quote the cockpit scale in viewBox px (780 wide): name at --step--1 (13px),
-  // detail/edge captions at --step--2 (11px); CSS var() sizes resolve against the rendered
-  // width, not the viewBox, so they would not hold the plate proportions.
+  // Text sizes are viewBox units, like the boxes: a size of the style sheet follows the browser's text size, and the
+  // words would outgrow their boxes.
   function label(x: number, y: number, text: string, color: string, size = 11) {
     const node = svg("text", { x, y, fill: color, "text-anchor": "middle", "font-size": size });
     node.textContent = text;
@@ -186,11 +185,11 @@ function network(): { card: HTMLElement; observe: (seen: ReadonlyMap<string, num
 export type Sampling = {
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
   interval: number;
-  /** Epoch-ms source for the panel's "Checked" stamp: the server-anchored clock (`ServerClock` in app.ts). The browser wall clock would stamp the scan by its skew (see web/time.ts). Called at report time, never a paint-time snapshot. (`nowMs`, not `now`: insights' Context carries a paint-time `now` number and extends this type.) */
+  /** Epoch ms on the server's clock (`ServerClock` in `time.ts`): the browser's own would put its skew into the "Checked" time. Not named `now`: the `Context` of `insights.ts` extends this type, and its `now` is the time of the paint. */
   nowMs: () => number;
-  /** Monotonic-ms source for the scan throttle (`performance.now()` in production via app.ts); a seeded harness passes its simulated monotonic clock so one seed replays the throttle. */
+  /** Monotonic ms, for the pause between two scans: `performance.now()` on the page, a simulated clock in a seeded test. */
   monoMs: () => number;
-  /** Timer queue for the probe deadline, the scan throttle and the stats-sample window; production real timers via app.ts, a seeded harness its simulated queue (`web/timers.ts`). Optional so a `Sampling` built before the seam still compiles: a missing queue reads as real timers only at the deadline sites below. */
+  /** Timers for the deadline of a probe, the start of a scan and the wait for samples (`timers.ts`). The real ones when left out. */
   timers?: BrowserTimers;
   /** What a machine runs on: its backend, and its host where it has one. */
   hubOf: (item: Item) => string;
@@ -263,8 +262,8 @@ function scaleOf(average: number, values: readonly number[], max: number): HTMLE
 }
 
 export function compareReading(a: number | null | undefined, b: number | null | undefined, ascending: boolean): number {
-  // A non-finite reading is a missing reading (`metric` renders it "n/a"): last in
-  // both directions, like null. `a - b` on NaN would poison the comparator.
+  // A reading that is not finite is shown as n/a and sorts like null: last in both directions. `a - b` on a NaN
+  // would leave the table unsorted.
   const am = a === null || a === undefined || !Number.isFinite(a);
   const bm = b === null || b === undefined || !Number.isFinite(b);
   if (am || bm) return Number(am) - Number(bm);
@@ -273,8 +272,7 @@ export function compareReading(a: number | null | undefined, b: number | null | 
 
 function trend(key: Metric, values: (number | null)[]): SVGElement {
   const rates = RATES.has(key);
-  // A non-finite scan average names no peak (it would make every height NaN);
-  // it labels n/a below like a missing scan.
+  // An average that is not finite counts as missing: as the peak it would make every height NaN.
   const finite = values.map(v => v !== null && Number.isFinite(v) ? v : null);
   const peak = Math.max(rates || key === "temperature" ? 1 : 100, ...finite.map(v => v ?? 0));
   const labels = finite.map(v => v === null ? "n/a" : rates ? formatRate(v) : v.toFixed(1) + (key === "temperature" ? " °C" : "%"));
@@ -284,7 +282,6 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
   title.textContent = description;
   chart.append(title);
   if (values.length < 6) {
-    // --step--2 (0.6875rem=11px) in the 120-unit trend plate.
     const count = svg("text", { x: 114 - 12 * values.length, y: 19, "text-anchor": "end", fill: "var(--dim)", "font-size": 11 });
     count.textContent = `${values.length} scans`;
     chart.append(count);
@@ -292,8 +289,7 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
   const step = Math.min(12, 120 / values.length);
   finite.forEach((value, index) => {
     if (value === null) return;
-    // Ratio first: `26 * value` overflows to Infinity for a finite rate past ~7e306 (the peak
-    // itself), which drew an infinite rect instead of a full-height one.
+    // The ratio first: `26 * value` is Infinity for a rate past about 7e306.
     const height = Math.max(1, 26 * (value / peak));
     chart.append(svg("rect", { x: 120 - (values.length - index) * step, y: 27 - height, width: step - 2, height,
       fill: index === values.length - 1 ? "var(--cyan)" : "var(--wash)" }));
@@ -328,15 +324,12 @@ function reviewCells(run: Run, mixed: boolean): HTMLElement[] {
 type Choice = { sort: Metric | "progress" | undefined; ascending: boolean; filter: string };
 let active: { profile: string; choice: () => Choice | undefined; seen: Item[]; reorder: (items: Item[]) => void; panel: HTMLElement; plan?: HTMLElement; controller: AbortController; update: () => void } | undefined;
 
-/** The fields the board rebuild keys on, in one tuple per item. `name`/`host` are optional
- *  on the wire type, so absent reads exactly like the JSON this replaced spelled it (`null`). */
+/** What a board is built from: it is built again when one of these changes. A name or host that is absent counts as null. */
 const boardKey = (i: Item): readonly unknown[] => [i.id, i.created, i.profile, i.machine, i.name ?? null, i.host ?? null, i.backend, i.repo, i.branch, i.labels?.join("\0") ?? ""];
 
-/** Order-insensitive equality of two boards' key fields: same length, and every position
- *  equal in place, or the same tuples sorted. The in-place pass is the common poll shape
- *  (visibleItems() re-sorts deterministically); the sorted pass keeps a reorder a reuse,
- *  exactly as the old sorted-string key did. Tuples compare element-wise, never joined:
- *  a separator join could collide across field boundaries. */
+/** Whether two fleets need the same board, in whatever order they come. Most polls keep the order, so the fields are
+ *  first compared in place; only a changed order costs the sort. That compares JSON, since fields joined with a
+ *  separator could read the same with their edges in other places. */
 function sameBoard(prev: readonly Item[], items: readonly Item[]): boolean {
   if (prev.length !== items.length) return false;
   let inPlace = true;
@@ -359,11 +352,7 @@ export function stopSampling(): void {
 }
 
 export function profilePanel(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling): HTMLElement[] {
-  // Snapshot copies, not the caller's array: items are replaced wholesale per poll, but a
-  // caller-owned array/row could be mutated in place between draws, and a snapshot keeps
-  // the comparison honest where the old serialised string always re-read current values.
-  // The stringify-per-item + sort over the fleet is paid only on a reorder now (sameBoard);
-  // the common same-order poll compares fields in place with no allocation.
+  // Copies: if the caller changed its array or a row in place between two draws, the comparison would miss it.
   const seen = items.map((i) => ({ ...i }));
   if (!active || !sameBoard(active.seen, seen) || profile === "gauntlet") {
     const kept = active?.profile === profile ? active.choice() : undefined;
@@ -415,8 +404,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     none.hidden = visible !== 0;
   }
   function updateFilters() {
-    const names = cluster ? ["", "Peer relay", "Direct", "DERP", "Offline", "Idle", "Unknown", "No path data", "Probe unavailable", "Not running"]
-      : ["", "Frames started", "Waiting for first frame", "No frame range", "Probe unavailable", "Not running"];
+    const names = cluster ? ["", "Peer relay", "Direct", "DERP", "Offline", "Idle", "Unknown", "No path data", "Probe unavailable", "Did not answer", "Not running"]
+      : ["", "Frames started", "Waiting for first frame", "No frame range", "Probe unavailable", "Did not answer", "Not running"];
     const counts = new Map<string, number>();
     const observations = new Map<string, number>();
     for (const tags of states.values()) {
@@ -462,7 +451,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     const counted = reviews && run && !("error" in run) ? run : undefined;
     const lamp = lampOf(i.machine);
     const identity = el("td", { className: "who", role: "cell" }, el("div", {}, el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }), button),
-      el("div", { className: "hint" }, el("span", { className: `state ${lamp}` }, i.machine), ` · ${[context.hostOf(context.hubOf(i)), ...(name === i.id ? [] : [i.id]), ...(counted?.truncated ? ["recent reviews only"] : [])].join(" · ")}`));
+      el("div", { className: "hint" }, el("span", { className: `state ${lamp}` }, i.machine), ` · ${[context.hostOf(context.hubOf(i)), ...(name === i.id ? [] : [i.id]), ...(counted?.truncated ? ["newest reviews only"] : [])].join(" · ")}`));
     const unread = el("td", { className: "missing", role: "cell", colSpan: REVIEWS.length + 1 }, "Review data n/a");
     const said = focus.fields.map((f) => td(f.name, f.num ? "num" : ""));
     const cells = focus.metrics.map((k) => td(metrics[k], "num missing", "n/a"));
@@ -514,11 +503,10 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   summary.after(tools);
   if (cluster || profile === "blender") {
     filters.disabled = true;
-    // The disabled reason is visible text, not title-only hover: a keyboard/SR user
-    // landing on the disabled select hears why via this note, and sighted users see it
-    // (WCAG 3.3.1/4.1.2). `status` already announces the scan; this names the filter.
+    // Why the filter is disabled stands in a visible note that belongs to it, not in a tip: the keyboard and a
+    // screen reader get it too (WCAG 3.3.1, 4.1.2). `status` announces the scan itself.
     filters.setAttribute("aria-describedby", "worker-paths-checking");
-    const checking = el("p", { className: "hint", id: "worker-paths-checking" }, "Checking workers. Paths appear here when the check finishes.");
+    const checking = el("p", { className: "hint", id: "worker-paths-checking" }, "Checking workers. This filter opens when the check finishes.");
     filters.append(new Option("Checking workers", kept?.filter ?? ""));
     filters.onchange = () => {
       filterWorkers();
@@ -534,9 +522,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   const headers = sortable.map((key) => {
     const cell = defined(heads.get(key));
     const label = key === "progress" ? "Frame progress" : metrics[key];
-    // Name from creation, not only after the first click: a screen reader listing the
-    // sort controls before any click must hear each one's purpose (WCAG 4.1.2). The
-    // style sheet draws the direction from `aria-sort`, so no glyph can join the name.
+    // Named from the start, not only once it sorts: a screen reader that lists the buttons must say what each one
+    // does (WCAG 4.1.2). The style sheet draws the direction from `aria-sort`, so no glyph joins the name.
     const button = el("button", { type: "button", className: "mini", "aria-label": `Sort by ${label}` }, label);
     button.dataset.focusKey = `metric:${key}`;
     cell.replaceChildren(button);
@@ -571,15 +558,12 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     current = new AbortController();
     const signal = AbortSignal.any([lifetime, current.signal]);
     refresh.disabled = true;
-    // In-flight label like Resources/Doctor (see ux.test "resources refresh"): a disabled
-    // "Refresh readings" alone read as silence for the whole multi-second scan.
+    // A scan takes seconds, and a disabled button alone does not say that one is running.
     const refreshLabel = refresh.textContent;
     refresh.textContent = "Checking…";
     refresh.setAttribute("aria-busy", "true");
-    // A failure above the per-worker catches (render, fleet read) must re-enable
-    // Refresh and name itself in the status line: the bare `void scan()` callers
-    // would otherwise strand a disabled "Checking…" button with no trace — the
-    // same guard resources.ts scan() carries (`failScan`).
+    // For a failure outside the catch of each worker. Nobody handles the promise of `scan()`, so without this the
+    // button would stay disabled at "Checking…" and nothing would say why.
     const failScan = (e: unknown) => {
       refresh.disabled = false;
       refresh.removeAttribute("aria-busy");
@@ -591,9 +575,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     };
     try {
     let count = 0;
-    // Running mean, not a sum: two finite 1e308 readings sum to Infinity (reading n/a
-    // though their mean is finite). Each step divides before subtracting, so no
-    // intermediate overflows; a non-finite reading still folds to a non-finite mean.
+    // Running means, since a sum of finite readings can overflow (`meanStep`).
     const sums = focus.metrics.map(() => ({ mean: 0, count: 0 }));
     function report() {
       status.textContent = count !== workers.length ? `Checking ${count} / ${workers.length}` : `Checked ${when(context.nowMs(), context.nowMs(), true)}`;
@@ -633,9 +615,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       let deadline: ReturnType<typeof withDeadline> | undefined;
       try {
         const path = `sessions/${encodeURIComponent(i.id)}`;
-        // The 65 s probe deadline runs on the injected queue, not the real clock a
-        // seeded replay cannot advance (same rule as `src/nomad.ts`); disarmed
-        // when the probe settles so a completed read never aborts after the fact.
+        // On the given timers, so a seeded test can advance the deadline. Disarmed once the probe settles.
         deadline = withDeadline(context.timers ?? REAL_FALLBACK_TIMERS, 65000, signal);
         const init = { signal: deadline.signal };
         if (profile === "paseo") reading.daemon = await context.api<Daemon>(`${path}/paseo`, init);
@@ -662,10 +642,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       readings.set(i.id, { ...readings.get(i.id), progress: frame ? frame.done / frame.total : null });
       complete(i.id);
     });
-    // Failed samples name themselves in the status line, like the probe queue
-    // above and resources.ts's scan: a console-only warning left the cells
-    // reading n/a-indistinguishable from an idle machine, and the averages
-    // below quietly excluded the dead machine as if it reported nothing.
+    // Named in the status line: their cells say only n/a, and the averages leave these machines out.
     const failedSamples: string[] = [];
     const samples = runBulk(workers, focus.probe ? 4 : 8, signal, async ({ i, cells }) => {
       const sample = await sampleMachine(i.id, (context.interval * 2 + 10) * 1000, signal, true, context.timers).catch((e: unknown) => {
@@ -691,10 +668,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       complete(i.id);
     });
     await Promise.all([probes, samples]);
-    // Name after the queues settle: report() above overwrites status on every
-    // completion ("Checked …"), so a failure note written per-worker would be
-    // clobbered by the last completion. The abort re-entry below reschedules
-    // unsettled work only when not aborted; a settled failure stays named here.
+    // Written once both queues are done: `report()` writes the status line at every completion and would replace it.
     if (!signal.aborted && failedSamples.length) status.textContent = `Could not sample ${failedSamples.join(", ")}. Shown as n/a. Press Refresh readings to try again.`;
     if (!signal.aborted && (cluster || profile === "blender")) updateFilters();
     if (!signal.aborted && sort) reorder(fleetOrder);

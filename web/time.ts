@@ -1,11 +1,11 @@
-/** Browser twin: the strict parser lives once in root `instant.ts`, shared with the server (`web/` never imports `src/`). */
+/** Times on the page. The strict parser is in `instant.ts`, shared with the server, as `web/` never imports `src/`. */
 import { DATE_MAX_MS } from "../instant.ts";
 export { parseInstantMs } from "../instant.ts";
 
-/** Production browser clocks: the wall and monotonic sources, read at call time. A seeded harness constructs `ServerClock` with its own pair instead, so one seed replays every age and stamp. */
+/** The browser's wall clock and its monotonic one. A test gives `ServerClock` its own pair. */
 export const browserClocks = { wall: (): number => Date.now(), mono: (): number => performance.now() } as const;
 
-/** The `Date` naming `ms`, or `null` when `ms` names no instant a `Date` can hold (non-finite, or past ±`DATE_MAX_MS`, where `toISOString()` throws RangeError). The one guard every browser stamp formats through, like `logLine`'s on the server (`src/log.ts`): a skewed/stepped clock reading must degrade to "no time", never throw mid-render. */
+/** The `Date` at `ms`, or `null` where there is none (not finite, or past ±`DATE_MAX_MS`, where `toISOString()` throws). Every stamp on the page is made here, so a broken clock reading shows no time and the page is still drawn. */
 export function dateOf(ms: number): Date | null {
   return Number.isFinite(ms) && Math.abs(ms) <= DATE_MAX_MS ? new Date(ms) : null;
 }
@@ -35,15 +35,14 @@ export function whenShort(ms: number, now: number): string {
 }
 
 const HTTP_MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 } as const;
-// RFC 9110 HTTP-date, the only three forms a `Date` header may carry (IMF-fixdate, RFC 850,
-// asctime). `Date.parse` is not used for it: engines accept zone-less and ISO spellings there,
-// reading a zone-less stamp in the browser's zone (off by the zone offset, and ambiguous in a
-// fall-back hour) and anchoring every age by the wrong offset. Each form is read as UTC here.
+// The three forms a `Date` header may have (RFC 9110: IMF-fixdate, RFC 850, asctime), all in UTC.
+// `Date.parse` also takes ISO text and text without a zone, which it reads in the browser's zone,
+// and every age would then be off by that zone.
 const IMF_FIXDATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
 const RFC850_DATE = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
 const ASCTIME_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
 
-/** Epoch ms for one HTTP-date header value, or `null` when it names no valid GMT instant. Day/time fields are range-checked like `parseInstantMs` (no rollover: Feb 30, hour 24). A two-digit RFC 850 year reads as 2000s below 70 and 1900s from 70 (RFC 9110 §5.1.1). */
+/** Epoch ms of an HTTP-date header value, or `null` when it names no valid instant: Feb 30 or hour 24 does not roll over. A two-digit RFC 850 year is 2000s below 70 and 1900s from 70 (RFC 9110 §5.1.1). */
 export function parseHttpDateMs(header: string | null): number | null {
   if (header === null) return null;
   const s = header.trim();
@@ -67,20 +66,17 @@ export function parseHttpDateMs(header: string | null): number | null {
   }
   if (hh > 23 || mm > 59 || ss > 59) return null;
   const ms = Date.UTC(year, mon, day, hh, mm, ss);
-  // Reject rollover (Feb 30 -> Mar 2): the read-back fields must name the parsed date. (Years
-  // 0-99 map to 1900s in Date.UTC; HTTP years are modern, and the check still catches overflow.)
+  // `Date.UTC` turns Feb 30 into Mar 2: the fields read back must be those of the header. It also reads
+  // the years 0 to 99 as 1900 to 1999, which this refuses.
   const back = new Date(ms);
   return back.getUTCFullYear() === year && back.getUTCMonth() === mon && back.getUTCDate() === day ? ms : null;
 }
 
 /**
- * "Now" for elapsed ages, anchored to the server's HTTP `Date` header plus
- * monotonic elapsed time since that reply, never the browser wall clock: a
- * laptop clock stepped or skewed by hours would otherwise age every remote
- * `created` stamp by the skew, including clamping a new machine to `0m ago`
- * when the browser runs ahead. `performance.now()` only advances, so an NTP
- * step in the tab cannot move an age backwards. Until a reply anchors it
- * (and when no header parses) this is the wall clock.
+ * "Now" for ages: the `Date` header of the last reply plus the monotonic time since. By the
+ * browser's own clock, one that is hours off would shift the age of every `created` stamp, and one that
+ * runs ahead of the machines' would show each new machine at `0m ago`. A step of that clock does
+ * not move an age either. Before the first valid header this is the wall clock.
  */
 export class ServerClock {
   private anchorEpochMs: number | null = null;
@@ -93,7 +89,7 @@ export class ServerClock {
     this.anchorMonoMs = monoMs;
   }
 
-  /** Epoch ms now, or `wallMs` when unanchored. A reply's header is in whole seconds, so `monoMs` carries the sub-second part. A header near the double limit plus a positive elapsed overflows the sum to `Infinity`, so non-finite sums name no instant either and fall back to `wallMs`, as every other unusable reading does. A sum past the last instant a `Date` can hold names no such instant either (`new Date(it).toISOString()` throws RangeError there, which would break the activity log's rendering on one hostile or broken `Date` header), so it falls back the same way. */
+  /** Epoch ms now. `wallMs` while there is no header yet, and where the readings give no instant that a `Date` can hold: a broken header must not make `toISOString()` throw in the activity log. */
   now(wallMs: number, monoMs: number): number {
     if (this.anchorEpochMs === null || !Number.isFinite(monoMs)) return wallMs;
     const elapsed = monoMs - this.anchorMonoMs;

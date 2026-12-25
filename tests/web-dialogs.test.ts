@@ -380,9 +380,9 @@ test("a rebuild waits for the release of what is pressed, two seconds at most", 
 
 test("a dead provisioning endpoint is announced once and keeps its retry button and focus", async () => {
   const p = provisioning();
-  expect(p.status.textContent).toBe("Reading provisioning jobs…");
+  expect(p.status.textContent).toBe("Reading the queue…");
   await p.net.fail("HTTP 502");
-  expect(p.status.textContent).toBe("Could not load provisioning jobs: HTTP 502. Press Retry loading jobs to try again.");
+  expect(p.status.textContent).toBe("Could not read the queue: HTTP 502. Press Retry to try again.");
   expect(p.status.classList.contains("bad")).toBe(true);
   p.retry.focus();
   p.watch();
@@ -395,7 +395,7 @@ test("a dead provisioning endpoint is announced once and keeps its retry button 
   expect(dom.document.activeElement).toBe(p.retry);
   // Pressing the button answers at once, and a good answer leaves focus in the dialog.
   p.retry.click();
-  expect(p.status.textContent).toBe("Reading provisioning jobs…");
+  expect(p.status.textContent).toBe("Reading the queue…");
   await p.net.answer({ jobs: [] });
   expect(p.retry.hidden).toBe(true);
   expect(p.dialog.contains(dom.document.activeElement)).toBe(true);
@@ -723,7 +723,7 @@ test("the desktop wall button's name contains its visible label in every state, 
   };
   expect(checkAgain()).toBe("Check again");
   const reason = () => (card.querySelector(".wall .hint") as FakeElement).textContent;
-  expect(reason()).toBe("No running machine in the fleet list. Start a machine, then press Check again.");
+  expect(reason()).toBe("No running machine in the fleet list. Launch a machine, then press Check again.");
   if (item) visible.push(item);
   // The ticks decide, whatever the list shows.
   checked.add("20261211-000000");
@@ -788,7 +788,7 @@ test("the history dialog keeps its rows in place, names the highest reading as t
 
   h.tick(1, false);
   await h.answer([b, a]);
-  expect(h.status()).toBe("Select a session to see its readings.");
+  expect(h.status()).toBe("Tick a session to see its readings.");
   expect(h.one(".recorder").hidden).toBe(true);
 
   // One machine came and one left: the others stay where they are.
@@ -941,7 +941,7 @@ test("the Paseo buttons wait for the state, and a poll neither repeats the line 
   paseo.connection(6767);
   paseo.connection(6767);
   expect(off()).toEqual([true, false]);
-  expect(said.filter(Boolean)).toEqual(["Paseo on this host: 127.0.0.1:6767"]);
+  expect(said.filter(Boolean)).toEqual(["Paseo forward: 127.0.0.1:6767"]);
 
   dom.get("paseo-disconnect").click();
   await net.fail("busy");

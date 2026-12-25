@@ -75,7 +75,7 @@ test("a board has a column for each reading of its workload, and its figure says
     [exit("1"), kv("Worker", [["Kubelet health", "[-]etcd failed"]])],
     null,
   ]);
-  expect(b.heads).toEqual(["Machine", "Kubelet", "Peer paths", "Run", "CPU", "RAM", "Net in", "Net out"]);
+  expect(b.heads).toEqual(["Machine", "Kubelet", "Peer paths", "Run", "CPU", "Memory", "Net in", "Net out"]);
   expect([b.read(0, "Kubelet"), b.read(0, "Peer paths"), b.read(0, "Run")]).toEqual([["ok"], ["1 peer relay, 1 DERP", "1 offline"], ["running"]]);
   // Trouble is red, and only trouble: a lost probe is missing, not failed.
   expect([0, 1, 2].map((n) => ["Kubelet", "Run"].map((name) => b.cell(n, name).className))).toEqual([["", ""], ["failed", "failed"], ["missing", "missing"]]);
@@ -115,8 +115,8 @@ test("a busy or well used machine keeps the color of a measured value; what the 
   // The bars turned amber at 75 %, so a healthy fleet at work looked like trouble.
   stats = { s0: busy(94, 89, 9), s1: busy(40, 90, 10), s2: busy(94, 20, null) };
   const b = await board("devcontainer", [[], [], []]);
-  expect([0, 1, 2].map((n) => ["CPU", "RAM", "Root disk"].map((name) => tone(b.cell(n, name))))).toEqual([["", "", ""], ["", "caution", "failed"], ["", "", ""]]);
-  expect(b.cell(1, "RAM").textContent).toBe("40%pressure 10%");
+  expect([0, 1, 2].map((n) => ["CPU", "Memory", "Root disk"].map((name) => tone(b.cell(n, name))))).toEqual([["", "", ""], ["", "caution", "failed"], ["", "", ""]]);
+  expect(b.cell(1, "Memory").textContent).toBe("40%pressure 10%");
   // The same bounds as "Needs attention", from one place.
   const named = (disk: number, psi: number) => [...troubles({ fs: [{ mount: "/", sizeKiB: 100, usedKiB: disk }], psiMemory: psi, oomKills: 0 }, 0).keys()].length;
   expect([named(DISK_FULL_PCT - 1, MEMORY_PRESSURE_PCT - 1), named(DISK_FULL_PCT, MEMORY_PRESSURE_PCT)]).toEqual([0, 2]);

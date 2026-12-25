@@ -1,6 +1,6 @@
 import { DISK_FULL_PCT, pctOf } from "../pct.ts";
 
-/** Locale-aware numeric comparator shared by fleet sorting (`dashboard.ts` breakdown ties keep it here so `resources.ts`/`lanes.ts` need no dashboard import for sorting). */
+/** Compares two texts for a list: numbers by value, case and accents ignored. */
 export const natural: (a: string, b: string) => number = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
 /** `text` without one final period, for error text whose caller adds its own; an ellipsis stays. */
@@ -33,7 +33,7 @@ export function fillRows(id: string, rows: HTMLElement[]): void {
 /** Whether the lines are the process columns of `processCard` (`src/probes.ts`). */
 export const isProcessList = (lines: string[]): boolean => /^ *PID +AGE +COMMAND$/.test(lines[0] ?? "");
 
-/** The element with id `id`, typed as `T` (the cast is unverifiable: the page markup is the contract). Throws when absent — every caller names an id its own markup just inserted. */
+/** The element `id`, as `T`: the cast is not checked. Throws when there is none, as each caller names an id of the page or of markup it has just added. */
 export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
   if (!found) throw new Error(`missing #${id}`);
@@ -104,17 +104,14 @@ export function keepFocus(): void {
 }
 
 /**
- * Runs `fn` (which opens `dialog` via showModal) and restores focus to the opener on
- * close (WCAG 2.4.3). Native showModal only auto-restores when opened synchronously
- * from the opener's handler; lazy-loaded panels open after awaits, stranding focus.
- * A poll that rebuilt the opener meanwhile left its successor under the same focus key.
- * Restores only when focus is inside the closing dialog or nowhere; focus moved
- * deliberately elsewhere while open stays put.
+ * Runs `fn`, which opens `dialog` with showModal, and gives the focus back to the opener on close
+ * (WCAG 2.4.3): a dialog that opens after an await has no opener for the browser to return to. If a
+ * poll rebuilt the opener, its successor with the same focus key gets it. Focus that has gone
+ * elsewhere while the dialog was open stays there.
  */
 export async function withRestoredFocus<T>(dialog: HTMLDialogElement, fn: () => T | Promise<T>, openerArg?: HTMLElement | null): Promise<T> {
   const opener = openerArg instanceof HTMLElement ? openerArg : document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  // Register before fn runs: fn may await the close itself (ask), so a listener added
-  // after the await would miss the close event entirely.
+  // Added before `fn` runs, as `fn` can last until the dialog has closed (`ask`).
   const restore = () => {
     const active = document.activeElement;
     if (opener && (!active || active === document.body || dialog.contains(active))) {
@@ -134,9 +131,7 @@ export async function withRestoredFocus<T>(dialog: HTMLDialogElement, fn: () => 
 /** Guarded showModal: captures the opener before opening, restores it on close (WCAG 2.4.3). */
 export function showDialogRestoringFocus(dialog: HTMLDialogElement, openerArg?: HTMLElement | null): void {
   if (dialog.open) return;
-  // A showModal throw (already open in another top layer, invalid state) must
-  // name itself: bare `void` made it an unhandled rejection with no trace of
-  // which dialog never opened.
+  // showModal can throw, for example when the dialog is not in the page.
   void withRestoredFocus(dialog, () => {
     dialog.showModal();
     focusDialogFirstControl(dialog);
@@ -146,15 +141,10 @@ export function showDialogRestoringFocus(dialog: HTMLDialogElement, openerArg?: 
 }
 
 /**
- * Lands initial focus inside a freshly opened dialog (WCAG 2.4.3): browsers
- * focus the first focusable element (often a Close button in the header) or
- * the dialog itself, so a keyboard/screen-reader user who just activated
- * "Open…" hears nothing about the dialog's purpose and tabs from the wrong
- * end. Targets the explicit `data-autofocus` control, else the first enabled
- * non-hidden input/select/textarea, else the first enabled control that is
- * not a header Close, else the first enabled control. Synchronous after
- * showModal, so it wins deterministically. Returns the element focused, or
- * null when the dialog holds no usable control.
+ * Puts the focus on the first field of a dialog that was just opened (WCAG 2.4.3); the browser
+ * would take the first control, often Close. In this order: `data-autofocus`, the first input,
+ * select or textarea, the first control that is not a Close, the first control, each only if it is
+ * enabled and visible. Returns what got the focus, or null.
  */
 export function focusDialogFirstControl(dialog: HTMLDialogElement): HTMLElement | null {
   const usable = [...dialog.querySelectorAll<HTMLElement>("input, select, textarea, button, [tabindex]")].filter((e) => {
@@ -180,10 +170,7 @@ export function svg(tag: string, attrs: Record<string, string | number>): SVGEle
   return node;
 }
 
-// Marks remote/log text (lang und + dir auto, WCAG 3.1.2 / 1.3.2): the page
-// voice must not read machine output in the page language, and a line in
-// another script or an RTL log must not flow into the surrounding page order.
-// One helper so every module that renders remote text spells it identically.
+/** Marks remote or log text as of unknown language and direction (WCAG 1.3.2, 3.1.2). */
 export function remoteText<E extends HTMLElement>(e: E, label?: string): E {
   e.setAttribute("lang", "und");
   e.setAttribute("dir", "auto");

@@ -48,10 +48,8 @@ const MAX_STEP_MS = 100;
 /** `cubic-bezier(0.2, 0.8, 0.2, 1)` closely enough, for `t` in 0..1. */
 const ease = (t: number): number => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
 /**
- * Return CSS pixels or null to retain the last picture for zero (@4) or non-finite sizes
- * (@3). Live clientWidth/clientHeight are finite, but guard projected floats before setSize,
- * camera and buffer geometry. !NaN is true while NaN <= 0 is false, so a range check alone
- * can corrupt the frame.
+ * The host's size in CSS pixels, or null when it is zero or not finite: the caller then keeps the last
+ * picture. Such a size would corrupt the drawing buffer, the camera and the geometry.
  */
 function hostSize(host: HTMLElement): { w: number; h: number } | null {
   const w = host.clientWidth;
@@ -60,16 +58,15 @@ function hostSize(host: HTMLElement): { w: number; h: number } | null {
 }
 
 /**
- * One MediaQueryList for the animation loop's lifetime: matchMedia() allocates a fresh list
- * per call, and the loop called it every frame at 30 fps. `.matches` stays live, so a
- * preference change is seen next frame.
+ * One MediaQueryList for the page's life: `matchMedia()` allocates a list per call, and the loop asks
+ * every frame. `.matches` stays live, so a changed preference is seen at the next frame.
  */
 const reducedMotionQuery: MediaQueryList | null = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 const reducedMotion = () => reducedMotionQuery?.matches ?? false;
 /**
- * Pulses auto-start and loop past 5 s with no stop: WCAG 2.2.2 requires a way to pause
- * motion that is not essential, started alongside other content. Pausing on hover or
- * host focus (the topology host is the keyboard stop) gives that way without a control.
+ * The pulses start by themselves and loop for longer than 5 s, so WCAG 2.2.2 asks for a way to pause them.
+ * They rest while the pointer or the focus is on the map, whose machine buttons are the keyboard stops: no
+ * control is needed.
  */
 function pulsesPaused(host: HTMLElement): boolean {
   return host.matches(":hover") || host.contains(document.activeElement);
@@ -86,13 +83,12 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   r.outputColorSpace = SRGBColorSpace;
   r.toneMapping = NoToneMapping;
   r.setPixelRatio(canvasScale());
-  // The canvas is opaque (alpha:false): a transparent clear would composite unpredictably over the panel.
-  // Clear to the panel token, not pure black: the plain canvas fills itself with it, and either
-  // renderer must read as the same night plate inside the map panel.
+  // Clear to opaque: a transparent clear on a canvas without alpha would composite unpredictably over the panel.
+  // The color is `--night`, which the plain canvas fills itself with, so the map stands on the same plate in both.
   r.setClearColor(`#${COLORS.night.slice(1)}`, 1);
-  // Keep three's handler: it sets the lost flag that makes later renders no-ops. Replacing it left renders submitting to a dead device.
-  // Fire the caller's fallback once: a dispose destroys the device, which reports 'destroyed' as a loss on WebGPU, and
-  // both views share one callback, so a disposed or successor renderer must not switch the page to potato again.
+  // Three's own handler stays: it sets the lost flag that makes later renders no-ops. Without it they go on to a dead device.
+  // The caller's fallback fires once, and never for a disposed renderer: a dispose destroys the device, which WebGPU
+  // reports as a loss ('destroyed'), and both views share one callback, so the page would go to potato again.
   let lostFired = false;
   let disposed = false;
   const fireLost = () => {
@@ -101,16 +97,15 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
     console.warn("sortie-manager: GPU device/context lost, using Canvas 2D");
     onLost();
   };
-  // Three's defaults are prototype methods that set flags on `this` (lost: `_isDeviceLost`), so they
-  // must stay bound: called unbound in strict-mode modules they throw, `_isDeviceLost` never sets (later
-  // renders keep submitting to the dead device), and the fireLost below never runs.
+  // Three's handlers are prototype methods that set flags on `this` (lost: `_isDeviceLost`). Called unbound in a
+  // module they throw: the flag is never set, and the fireLost below never runs.
   const threeLost = r.onDeviceLost.bind(r);
   r.onDeviceLost = (info) => {
     threeLost(info);
     fireLost();
   };
-  // A link/compile failure on one material variant leaves that variant drawing nothing (WebGL2) or a
-  // validation error per frame (WebGPU): never present it — drop to the potato path, which draws correctly.
+  // A material variant that fails to compile or link draws nothing (WebGL2) or raises a validation error every
+  // frame (WebGPU): go to potato, which draws it correctly.
   r.debug.onShaderError = () => fireLost();
   const threeError = r.onError.bind(r);
   r.onError = (info) => {
@@ -118,9 +113,8 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
     fireLost();
   };
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", width: "100%", height: "100%" })) r.domElement.style.setProperty(k, v);
-  // Visual-only bitmap (WCAG 1.1.1/4.1.2): the focusable host carries the name
-  // and the live text, so hide the canvas from AT at mount, not only after
-  // publishViews sweeps — a lost/successor mount must never expose it.
+  // The canvas is only a picture (WCAG 1.1.1, 4.1.2): the text and buttons over it carry the names. It is hidden
+  // from AT here already, since `publishViews` in `app.ts` hides the canvases only once both views exist.
   r.domElement.setAttribute("aria-hidden", "true");
   r.domElement.setAttribute("focusable", "false");
   r.domElement.tabIndex = -1;
@@ -129,30 +123,22 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   canvasHost.prepend(r.domElement);
   const backend = r.backend as { isWebGPUBackend?: boolean; isWebGLBackend?: boolean };
   const name = backend.isWebGPUBackend === true ? "WebGPU" : backend.isWebGLBackend === true ? "WebGL2" : "GPU";
-  // Views dispose through this so a later loss report from the destroyed device stays silent.
-  // Awaited: three's dispose is async (WebGL backend frees the context and drops its
-  // webglcontextlost listener only at the end; WebGPU destroys the device) — the old
-  // fire-and-forget left a live context + canvas listener per remount against the quota.
-  // The canvas leaves the host here too, not only in each view's dispose: a half-built
-  // renderer disposed through `partial` (a factory throw after init) previously stranded
-  // its blank canvas in the host under the fallback paint on every retry — two stacked
-  // canvases, the dead one still presenting its clear colour over potato's strokes.
+  // Views dispose through this, so a later loss report from the destroyed device stays silent.
+  // Three's dispose is async and must be awaited: WebGPU destroys the device, and WebGL frees the context and drops
+  // its `webglcontextlost` listener only at the end. Each dispose nobody waits for can leave a context counted
+  // against the browser's quota.
+  // The canvas goes even when the teardown rejects. Nothing else removes it, and a blank one left in the host
+  // would stack on the picture of the fallback.
   const dispose = async () => {
     disposed = true;
-    // Remove the canvas even if renderer teardown rejects: the view-level
-    // disposers do `domElement.remove()` after this await, but the partial
-    // (half-built) path reaches only this fn, so a reject here stranded the
-    // canvas in the host on every failed mount retry.
     try {
       await r.dispose();
     } finally {
       r.domElement.remove();
     }
   };
-  // Hand the live half-built renderer to the caller the moment it exists: a
-  // throw anywhere after `r.init()` (label layer, geometry, observer) used to
-  // propagate with the renderer unreachable, leaking its WebGL/WebGPU context
-  // against the browser quota and its canvas in the host on every retry.
+  // The caller can dispose the half-built view from here on: a later throw (geometry, observer) would otherwise
+  // leave the renderer unreachable, its context counted against the browser's quota and its canvas in the host.
   if (partial) partial.dispose = dispose;
   return { r, name, dispose, fireLost };
 }
@@ -278,9 +264,8 @@ function ground(sheet: Sheet, L: Layout, climbs: Shape[]): void {
 const groundDepth = (L: Layout): number => Math.min(L.climb, 130);
 
 /**
- * Build one GPU view, disposing a half-built renderer on failure: a throw after
- * the renderer exists strands it (the caller never receives the view), and a
- * dispose failure is secondary, named beside the build cause.
+ * Build one GPU view. When the build throws after the renderer exists, the caller has no view to dispose, so
+ * the renderer is disposed here. A failure of that dispose is only logged, beside the error of the build.
  */
 async function makeGpuView<V>(kind: "topology" | "scope", make: (partial: { dispose: (() => Promise<void>) | null }) => Promise<V>): Promise<V> {
   const partial: { dispose: (() => Promise<void>) | null } = { dispose: null };
@@ -461,15 +446,15 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     eyeTo = eye;
     picked = g.selected;
     settle();
-    // Present here, not on the loop's next tick: setSize cleared the canvas, and the next tick can be a
-    // painted frame away, which showed the map blank on every rebuild.
+    // Drawn here, not on the loop's next tick: setSize cleared the canvas, and the browser can paint before
+    // that tick, which would show a blank map at every rebuild.
     r.render(scene, camera);
     free(old);
     wake();
   }
 
-  // A rebuild failure must drop to potato like a frame failure: render() and onFocus() call rebuild outside
-  // the animation loop's try, so an uncaught throw there left the stale picture presented forever with no fallback.
+  // A failed rebuild goes to potato like a failed frame. render() and onFocus() call it outside the loop's try:
+  // a throw there would leave the old picture up for good.
   const rebuildSafe = () => {
     try {
       rebuild();
@@ -500,7 +485,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       if (!(climbing || flowing || sinceData < GROW_MS || sincePick < PICK_MS)) sleep();
     } catch (e) {
       console.warn("sortie-manager: GPU topology frame failed, using Canvas 2D", e);
-      fireLost(); // a failed frame must not present as a stale picture or kill the loop silently
+      fireLost(); // or the loop would die in silence and leave a stale picture
     }
   };
   /** Pulses run at a measured rate: none on the way to a machine that reports nothing. */
@@ -534,16 +519,12 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       traced = id;
       rebuildSafe();
     },
-    // Awaited: the renderer dispose is async three teardown — free the context (WebGL)
-    // and drop its contextlost listener before a successor mounts on the same host.
+    // `mountGraphics` in `app.ts` awaits this before it mounts the next views.
     async dispose() {
       sleep();
       for (const type of ["pointerleave", "focusout"]) host.removeEventListener(type, resume);
-      // Each step guarded: one throwing dispose (e.g. a WebGPU device already
-      // lost) must not skip the remaining frees or the renderer teardown, and the
-      // first failure still surfaces after all of them ran, named beside the
-      // caller's operation. mountGraphics awaits this before a successor mounts and
-      // nulls the view refs after; an unguarded throw here stranded the successor mount.
+      // A step that throws (a WebGPU device already lost, for example) must not skip the later ones or the
+      // renderer's teardown. The first failure is thrown once all of them ran.
       let failure: unknown;
       const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn("sortie-manager: GPU topology dispose step failed", e); } };
       step(unwatchScale);
@@ -598,10 +579,7 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
   const idx: number[] = [];
   const half = widthPx / 2;
   const last = points.length - 1;
-  // Plain index loop, not forEach: no per-point closure call in this per-sample loop.
-  // Tangent state and scratch are invariant-sized locals reused across points: one allocation
-  // per ribbon, not one Vector2 per point. Vector2.normalize leaves a zero vector finite
-  // (divideScalar(1 / length || 1)), and the length check below still guards every use.
+  // Runs for every sample of a trace: the vectors are allocated once per ribbon, and no closure is called per point.
   const prevT = new Vector2(1, 0);
   const into = new Vector2();
   const t = new Vector2();
@@ -610,14 +588,14 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
     const b = defined(points[Math.min(i + 1, last)]);
     into.copy(prevT);
     t.set(b.x - a.x, b.y - a.y); // zero at the last point, which keeps its segment's direction
-    // Finite check must cover the squared length too: a huge finite tangent squares to
-    // Infinity (which passes > 0) and normalizes to (0, 0), flipping the ribbon corner
-    // to the sample point; a subnormal tangent squares to 0 and must reuse prevT as well.
+    // The squared length is checked too: that of a huge finite tangent is Infinity, which passes `> 0` and
+    // normalizes to (0, 0), so the corner would fall onto the sample point. A subnormal tangent squares to 0 and
+    // reuses prevT.
     const lsq = t.lengthSq();
     if (lsq > 0 && Number.isFinite(lsq) && Number.isFinite(t.x) && Number.isFinite(t.y)) prevT.copy(t.normalize());
     else t.copy(prevT);
-    // Miter corner: both segments keep their width up to it. Without the lengthening a spike's segments
-    // pinched at the corner, and the line bent between its samples.
+    // Miter corner: lengthened, so both segments keep their width up to it. Otherwise a spike would thin at its
+    // corner and bend between its samples.
     t.add(i > 0 ? into : prevT);
     const c = Math.max(t.dot(prevT), 1e-6); // 1 + cosine of the turn
     const reach = half * Math.min(1 / c, MITER_LIMIT / Math.sqrt(2 * c)); // past the limit a spike narrows instead of growing a tip
@@ -687,13 +665,12 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       free(old);
     } catch (e) {
       console.warn("sortie-manager: GPU scope frame failed, using Canvas 2D", e);
-      fireLost(); // drop the failed frame (render or geometry build) to potato instead of leaving a stale scope picture
+      fireLost(); // or the old picture would stay
     }
   };
   const ro = new ResizeObserver(() => last && draw(...last));
   ro.observe(host);
-  // A display-scale change alone fires no ResizeObserver: without the watcher the drawing buffer stays at
-  // the old scale (stretched soft or clipped) until the next telemetry redraw. draw() re-reads canvasScale().
+  // draw() reads canvasScale() again: see `watchScale` for why the ResizeObserver is not enough.
   const again = () => { if (last) draw(...last); };
   const unwatchScale = watchScale(again);
   const offPaper = onPaper(host, again);
@@ -704,13 +681,10 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       last = args;
       draw(...args);
     },
-    // Awaited teardown: see topology dispose — free the context before a successor mounts.
+    // As in the topology view: awaited, and no step skips the ones after it.
     async dispose() {
       ro.disconnect();
       offPaper();
-      // Same each-step-guarded teardown as the topology view: one throwing
-      // dispose must not skip the remaining frees or the renderer teardown,
-      // and the first failure still surfaces after all steps ran.
       let failure: unknown;
       const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn("sortie-manager: GPU scope dispose step failed", e); } };
       step(unwatchScale);

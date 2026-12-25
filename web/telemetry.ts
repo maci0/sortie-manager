@@ -159,18 +159,13 @@ export class TelemetryHistory {
       this.breakTrace();
       this.oomKills = null;
     }
-    // One percent rule (`pctOf`, root leaf): a non-finite or missing operand is missing, never a false 0%.
     const mem = pctOf(m.memUsedKiB, m.memTotalKiB);
-    // A non-finite reading is missing, never a charted sample: `summary()` and
-    // `networkActivity()` already skip/guard these, but `charts()` hands the raw
-    // values to the renderers, which would have to guess. Null here keeps the
-    // invariant at the store, like `mem`/`vram` below.
+    // A reading that is not finite is stored as missing, since `charts()` gives the renderers what is stored.
     const known = (v: number | null | undefined): number | null => (finite(v) ? v : null);
     const point = { at: m.uptimeS, values: {
       cpu: known(m.cpuPct), iowait: known(m.iowaitPct), mem, rx: known(m.netRxBps), tx: known(m.netTxBps),
       rd: known(m.diskReadBps), wr: known(m.diskWriteBps), gpu: known(m.gpuPct),
-      // Clamp like `mem` above: used past total (a stale/counter-reset read) or a
-      // negative used reading must not chart as 150%/-50% VRAM on a 0-100 axis.
+      // Clamped by `pctOf`: a stale reading above the total, or a negative one, must not leave the axis of 0 to 100.
       vram: pctOf(m.gpuMemoryUsedMiB, m.gpuMemoryTotalMiB),
     } };
     if (last?.at === m.uptimeS) this.points[this.points.length - 1] = point;
@@ -179,9 +174,8 @@ export class TelemetryHistory {
     const active = troubles(health, this.oomKills, new Set(this.health.keys()));
     const alerts = [...active].filter(([key]) => !this.health.has(key)).map(([, message]) => message);
     this.health = new Map([...active].map(([key, message]) => [key, message || (this.health.get(key) ?? "")]));
-    // A null oom read is unknown, not a reset: keep the last count, like the
-    // psi carry above and `MetricHistory.sample` (`src/history.ts`), so a kill
-    // counted across a missing vmstat frame still toasts.
+    // A missing count is no reset. The last one is kept, as in `MetricHistory.sample` (`src/history.ts`), so a kill
+    // that is counted while a sample has no figure still gets its toast.
     if (health.oomKills !== null) this.oomKills = health.oomKills;
     return alerts;
   }
@@ -194,9 +188,8 @@ export class TelemetryHistory {
   networkActivity(): number | null {
     const values = this.points.at(-1)?.values;
     if (!values || values.rx === null || values.tx === null) return null;
-    // A non-finite or negative rate names no activity (missing telemetry is null
-    // end to end): one NaN rate must not poison the ratio to NaN, which the caller
-    // reads as a pulse phase, and a negative must not cancel a positive leg.
+    // No activity from a rate that is not finite or negative: a NaN would end up in the phase of the map's pulses,
+    // and a negative one would cancel the other direction.
     if (!Number.isFinite(values.rx) || !Number.isFinite(values.tx) || values.rx < 0 || values.tx < 0) return null;
     let peak = NET_FLOOR_BPS;
     for (const p of this.points) {
@@ -212,9 +205,7 @@ export class TelemetryHistory {
     let seconds = 0;
     let samples = 0;
     let previous: Point | null = null;
-    // One pass over the points accumulates every key's online mean alongside
-    // seconds/samples: the per-key mean() loops below walked the same array nine
-    // times per draw (drawScope runs on every telemetry frame).
+    // One pass for all nine keys, since this runs at every sample.
     const counts: Record<Key, number> = { cpu: 0, iowait: 0, mem: 0, rx: 0, tx: 0, rd: 0, wr: 0, gpu: 0, vram: 0 };
     const averages: Record<Key, number> = { cpu: 0, iowait: 0, mem: 0, rx: 0, tx: 0, rd: 0, wr: 0, gpu: 0, vram: 0 };
     const keys: Key[] = ["cpu", "iowait", "mem", "rx", "tx", "rd", "wr", "gpu", "vram"];
@@ -271,7 +262,7 @@ function table(id: string, name: string, columns: string[]): HTMLTableElement {
 /** Percent text for a meter value labeled in words (filesystem used): whole percent, or n/a when missing (never zero). */
 export function pctText(v: number): string {
   if (!Number.isFinite(v)) return na;
-  // `v * 100` overflows for a ratio past ~1e306 (malformed df counters): saturate instead of printing "Infinity% full".
+  // `v * 100` is Infinity for a ratio past about 1.8e306 (malformed `df` figures): a large number stands in for it.
   const p = v * 100;
   return `${Math.round(Number.isFinite(p) ? p : v > 0 ? Number.MAX_SAFE_INTEGER : 0)}% full`;
 }

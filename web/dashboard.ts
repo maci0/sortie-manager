@@ -27,10 +27,7 @@ export function breakdown<T extends { machine: string }>(items: T[], keyOf: (i: 
     row.lamps[lampOf(i.machine)]++;
     rows.set(key, row);
   }
-  // `natural` is base-sensitivity (case/accent-insensitive): keys it calls equal
-  // ("Cafe"/"cafe", "cafe"/"café") would keep Map insertion order, making the
-  // rendered order depend on fleet order for the same groups. Break such ties by
-  // code point so the rows are a pure function of the group set.
+  // `natural` ignores case and accents: without the last step "Cafe" and "cafe" would stand in the order of the fleet.
   return [...rows.values()].sort((a, b) => b.total - a.total || natural(a.key, b.key) || codepoint(a.key, b.key));
 }
 

@@ -91,11 +91,11 @@ export function mountDoctor({ api, needMeta, current, sshHostOf }: {
     if (states.length) status.after(stateBar(states));
   }
 
-  // The fields name what was checked; changing any of them makes the rows on screen stale: say so, or a
-  // passing row for one backend reads as checked for the next one before Run checks is pressed again.
+  // The rows are about the choices that were checked: once one changes, say so, or a passed check
+  // reads as one of the new choice.
   function markStale() {
     if (running || !list.querySelector("li") || choices() === checked) return;
-    // `input` fires per keystroke: announce once until a run clears the rows, not per character.
+    // Once per run: `input` fires with every key.
     if (list.querySelector("li.stale")) return;
     say("Checks are stale. Press Run checks to check the current choices.");
     for (const row of list.querySelectorAll("li")) {

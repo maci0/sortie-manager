@@ -63,7 +63,7 @@ test("a machine that is gone names the way on, and promises no pull that needs i
 test("a run that is nowhere on its machine is told as such, not as a quiet one", () => {
   const [first, ...more] = attention(item(), status("gone"), run(), [], "");
   expect(more).toEqual([]);
-  expect([first?.tone, first?.text]).toEqual(["caution", "This machine has no run: neither a session nor an exit code."]);
+  expect([first?.tone, first?.text]).toEqual(["caution", "This machine has no run: neither a tmux session nor an exit code."]);
   expect(words(item(), status("gone"), run(), "5h 0m")).toBe("Running for 5h 0m · no run found");
   expect(attention(item(), status("unknown (ssh: timed out)"), run(), [], "").map((t) => t.text)).toEqual(["The state of the run could not be read: ssh: timed out."]);
 });

@@ -7,10 +7,9 @@ const timelineMarkup = `<ol id="job-timeline-results" class="records"></ol>
 <p id="job-timeline-status" class="status-line" role="status"></p>
 <button type="button" class="mini" id="job-timeline-refresh">Refresh</button>`;
 
-// No maxlength on q/rid: the browser counts UTF-16 units while the server caps q at 256
-// UTF-8 bytes of its folded form and rid at 64 ASCII chars (`logQuery` in src/log-search.ts),
-// so maxlength="256" would stop a typist at 128 astral characters yet still admit 200
-// two-byte characters the server then refuses wholesale. The server validation is the authority.
+// No maxlength on q and rid: the browser counts UTF-16 units, the server UTF-8 bytes of the folded q
+// (256) and ASCII characters of rid (64; `logQuery` in src/log-search.ts). maxlength="256" would let
+// 200 two-byte characters through, which the server refuses.
 const logMarkup = `<form id="log-search-form">
   <label>Text <input type="search" name="q"></label>
   <label>Request ID <input type="text" name="rid"></label>
@@ -34,10 +33,7 @@ const TONES: Record<string, "failed" | "caution"> = { error: "failed", warn: "ca
 export function mountOperations(api: Api, selected: () => string | null, localTime: (iso: string) => string): void {
   const logs = defined(document.querySelector<HTMLDetailsElement>("#log-search"));
   const timeline = defined(document.querySelector<HTMLDetailsElement>("#job-timeline"));
-  // Mounted once: re-opening a panel must not stack duplicate forms and listeners
-  // (the app removes its own toggle listener before calling here; a retry after
-  // a failed dynamic import re-calls this mount, and a second mount into live
-  // markup would leave duplicate forms plus listeners per reopen).
+  // Mounted once: a second mount would double the form and its listeners.
   if (document.getElementById("log-search-form")) return;
   logs.insertAdjacentHTML("beforeend", logMarkup);
   timeline.insertAdjacentHTML("beforeend", timelineMarkup);
@@ -58,8 +54,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     logResults.replaceChildren();
     logStatus.classList.remove("bad");
     logStatus.textContent = "Searching…";
-    // In-flight label like Doctor/Resources: a submit that changes nothing on the
-    // button left the click reading as silence for the whole round-trip.
+    // The button says that it is working.
     searchBtn.disabled = true;
     searchBtn.textContent = "Searching…";
     searchBtn.setAttribute("aria-busy", "true");

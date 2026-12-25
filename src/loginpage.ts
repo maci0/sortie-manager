@@ -3,7 +3,7 @@
  * Auth, routing and relaxed CSP headers (`loginHeaders`) stay there.
  *
  * The printed `/login#<token>` keeps the credential out of requests for the page, logs and
- * Referer headers, unlike query login. The inline script reads `location.hash`, clears the
+ * Referer headers, where a query string would put it. The inline script reads `location.hash`, clears the
  * fragment and posts the token in one same-origin fetch to `/login`, which sets the cookie
  * and redirects to `/`. Nonce-free `script-src 'self'` would block it. Only this page allows
  * `script-src 'unsafe-inline'`, retaining `default-src 'none'` and bans on framing and
@@ -132,11 +132,10 @@ ${HELP}`)}<script>
   // A startup link pasted into this tab's address bar only changes the fragment, which
   // loads nothing: reload so the new token is read, and cleared from the address bar.
   addEventListener("hashchange", function () { location.reload(); });
-  // Clear the fragment token from the address bar before it can be copied or
-  // left in history; a strip failure leaves a credential in the URL, so it is
-  // named in the status line instead of swallowed.
+  // The token leaves the address bar before it can be copied or stay in the history.
+  // When that fails, the URL still holds a credential, and the page says so.
   try { history.replaceState(null, "", location.pathname); } catch (e) {
-    show("bad lost", "Close this tab", "Could not clear the sign-in token from the address bar. Close this tab and use a fresh startup link.");
+    show("bad lost", "Close this tab", "Could not clear the sign-in token from the address bar. Close this tab, restart sortie-manager and open its new link.");
     return;
   }
   if (!t) { show("ask", "This address has no token", "Paste the whole link that sortie-manager printed at startup into the address bar, with its token: /login#…token…"); return; }
@@ -144,8 +143,8 @@ ${HELP}`)}<script>
   function signIn() {
     retryBtn.hidden = true;
     show("wait", "Signing in…", "");
-    // Bounded like every /api call: a wedged server must fail as a network error
-    // naming the retry, not hang on "Signing in…" forever or misname the refusal.
+    // A server that does not answer in 15 s counts as unreachable, so that the page
+    // offers the retry instead of "Signing in…" forever.
     var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
     if (ctl) setTimeout(function () { ctl.abort(); }, 15000);
     fetch("/login", {
@@ -158,7 +157,7 @@ ${HELP}`)}<script>
       // The same 401 while the server refuses all sign-ins after too many wrong ones.
       fail("This link was refused", "This sign-in link has expired or was mistyped. Open the link printed at startup, or restart sortie-manager and open its new one.\\n\\nAfter ten failed attempts the right link is refused as well: wait a minute, then press Try again.");
     }).catch(function () {
-      fail("No answer from sortie-manager", "Could not reach sortie-manager to sign in. Check that it is still running, then press Try again. If it was restarted, open its new link.");
+      fail("No answer from sortie-manager", "Check that it is still running, then press Try again. If it was restarted, open its new link.");
     });
   }
 })();
@@ -169,8 +168,8 @@ ${HELP}`)}<script>
 
 type Refusal = "signedOut" | "sessionOver" | "crossSite";
 const REFUSED: Record<Refusal, readonly [title: string, status: string, next: string]> = {
-  signedOut: ["Sign in with the printed link", "To sign in, open the link that sortie-manager printed at startup.", HELP],
-  sessionOver: ["This session is over", "Sign-ins end after 7 days. Restart sortie-manager and open the new link it prints.", HELP],
+  signedOut: ["Sign in with the printed link", "Open the link that sortie-manager printed at startup.", HELP],
+  sessionOver: ["This sign-in has ended", "Sign-ins end after 7 days. Restart sortie-manager and open the new link it prints.", HELP],
   crossSite: ["This visit came from another site", "A link on another site led here. Nothing was opened or changed.", '<a href="/">Open sortie manager</a>'],
 };
 

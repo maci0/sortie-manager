@@ -30,7 +30,7 @@ const markup = `<dialog id="profiles" aria-labelledby="profiles-title">
         <ul id="custom-profiles" class="profile-list"></ul>
         <h3>Built in</h3>
         <p id="builtin-profiles"></p>
-        <p class="hint">Your scripts are offered in the Launch form too, and launch as the profile path.</p>
+        <p class="hint">The Launch form lists your scripts too. sortie gets each one as the path of its file.</p>
       </div>
       <div class="profile-edit">
         <label>Name <input name="name" pattern="[a-z0-9][a-z0-9\\-]{0,39}" aria-describedby="profile-name-hint" autocomplete="off" spellcheck="false" placeholder="my-profile"></label>
@@ -59,7 +59,7 @@ export function mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubm
   // Scopes are names. A save and a delete share one, so either drops a lost answer's key of the other: the server would replay it.
   const submits: Submits = new Map();
 
-  /** The script/name as last loaded or saved; null means the blank starter. Dirty edits name themselves here. */
+  /** The script as last loaded or saved; null is the blank starter. What differs from it is unsaved. */
   let loaded: { name: string; script: string } | null = null;
   /** The scripts on the server, by folded name. Only one of these can be deleted. */
   let saved = new Set<string>();
@@ -119,10 +119,7 @@ export function mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubm
             const b = el("button", { type: "button" }, c.name);
             if (keepEdit && nameEl.value.normalize("NFC") === c.name.normalize("NFC")) b.setAttribute("aria-current", "true");
             b.addEventListener("click", async () => {
-              // Loading another profile replaces the editor; unsaved edits are lost silently otherwise.
-              // A native confirm prompt cannot run inside the modal Profiles dialog (focus is trapped
-              // behind it and the return path is inconsistent), so use the styled ask() dialog,
-              // which stacks above it and returns focus to this button (WCAG 2.1.1, 2.4.3).
+              // `ask` opens above this dialog and gives the focus back to this button (WCAG 2.1.1, 2.4.3).
               if (syncUnsaved() && !(await ask("Discard unsaved profile edits and load this profile?", "The unsaved edits to the profile in the editor are lost.", "Discard edits", true))) { setStatus("profile-status", `Load cancelled. The unsaved profile edits are kept. Press ${c.name} again to load it and discard them.`); return; }
               loaded = { name: c.name, script: c.script };
               nameEl.value = c.name;
@@ -145,8 +142,8 @@ export function mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubm
     if (busy) return;
     const name = nameEl.value.trim();
     const script = scriptEl.value;
-    // Save is a button click, so the name pattern never runs natively (unlike the launch submit path): name the first
-    // failure in the live status and mark the field, instead of round-tripping a server reject (WCAG 3.3.1/3.3.3).
+    // Save submits no form, so the browser does not check the name: say its first fault here and mark
+    // the field (WCAG 3.3.1, 3.3.3).
     if (!remove && (!name || !nameEl.checkValidity())) {
       const why = !name || nameEl.validity.valueMissing ? "is required"
         : nameEl.validity.patternMismatch ? "must be lowercase letters, digits and hyphens, up to 40 characters, starting with a letter or digit"
@@ -170,7 +167,7 @@ export function mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubm
     };
     try {
       if (remove) {
-        if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); setStatus("profile-status", `Delete cancelled. The profile ${name} is kept. Press Delete profile to delete it.`); return; }
+        if (!(await ask(`Delete the profile ${name}?`, "The script file moves to .trash in your profiles directory.", "Delete", true))) { unbusy(); setStatus("profile-status", `Delete cancelled. The profile ${name} is kept. Press Delete profile to delete it.`); return; }
         const delPayload = "{}";
         await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "idempotency-key": submitKey(submits, name, delPayload) }, body: delPayload });
         clearSubmitKey(submits, name);
@@ -192,8 +189,7 @@ export function mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubm
         saved.add(p.name.normalize("NFC"));
       }
     } catch (e) {
-      // A lost response keeps its key, so the retry replays instead of re-trashing
-      // (save) or re-deleting (delete) past the restore point.
+      // After a lost answer the key stays: the server replays the result, and does not trash or delete again.
       releaseSubmitKey(submits, name, e);
       setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile: ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
       // The name was checked above, so the server refused something else: the focus stays on the button for the retry.
@@ -201,7 +197,7 @@ export function mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubm
       return;
     }
     unbusy();
-    // Stay in the editor with the saved script; closing first would strand the user at the fleet.
+    // Stay in the editor with the saved script.
     await open(true).catch((e: unknown) => {
       setStatus("profile-status", `${remove ? `Deleted ${name}` : `Saved ${name}`}, but the list of profiles could not be read again: ${errMessage(e)}. Close this dialog and press Profiles to try again.`, "bad");
     });

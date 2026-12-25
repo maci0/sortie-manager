@@ -3,7 +3,7 @@ import { defined } from "../../defined.ts";
 import { COLORS, LAMP_COLOR, type Graph, type Lamp, type MachineNode } from "./model.ts";
 
 export type Point = { x: number; y: number };
-/** `chars`, `caption` and `short` are the letters of the name, of the line under it and of what stands beside it where there is no such line: a station takes the room they need, up to twice its least. */
+/** `chars`, `caption` and `short` count the letters of the name, of the line under it, and of what stands beside it where there is no such line. A station takes the room they need, up to twice its least width. */
 export type Group = { name: string; machines: MachineNode[]; chars?: number; caption?: number; short?: number };
 
 /** Rise over run of the edge of the mark, about 52 degrees: every turn of a route. */
@@ -327,7 +327,7 @@ export interface TopologyView {
   render(g: Graph, L: Layout): void;
   /** Light the route to the machine under the pointer or the keyboard. */
   onFocus(id: string | null): void;
-  /** Awaited: GPU teardown is async three.js dispose (frees the WebGL context / destroys the WebGPU device); potato has nothing to free. */
+  /** Await it: three.js frees the WebGL context or destroys the WebGPU device asynchronously. The plain views are done when it returns. */
   dispose(): void | Promise<void>;
 }
 
@@ -424,7 +424,7 @@ export function advancePhase(phase: number, dtMs: number, cyclesPerSecond: numbe
   const wrapped = Number.isFinite(phase) ? ((phase % 1) + 1) % 1 : 0;
   if (!Number.isFinite(dtMs) || !Number.isFinite(cyclesPerSecond) || !Number.isFinite(pulsesPerLink) || dtMs <= 0) return wrapped;
   const next = (wrapped + (dtMs / 1000) * cyclesPerSecond * pulsesPerLink) % 1;
-  // Huge finite factors can overflow the product to Infinity (`% 1` is then NaN): hold the phase instead of poisoning it.
+  // Huge finite factors can overflow the product to Infinity, whose `% 1` is NaN: the phase then stays where it was.
   if (!Number.isFinite(next)) return wrapped;
   return next < 0 ? next + 1 : next;
 }

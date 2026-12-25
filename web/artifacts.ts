@@ -41,8 +41,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
   let busy = false;
   let listFailed = false;
 
-  // In-flight labels like Doctor/Resources: a click that only disabled the
-  // buttons read as silence for the whole round-trip (up to 65 s).
+  // Each button says what it is doing: a request can take up to 65 s.
   const idleLabels = new Map([[show, "Preview text"], [download, "Download"], [retry, "Retry listing"]]);
   const busyLabel = (mode: "list" | "preview" | "download") => mode === "list" ? "Reading…" : mode === "preview" ? "Reading…" : "Downloading…";
   const controls = (mode?: "list" | "preview" | "download") => {
@@ -54,8 +53,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
       if (busy && b === active && mode !== undefined) { b.textContent = busyLabel(mode); b.setAttribute("aria-busy", "true"); }
       else { b.textContent = idleLabels.get(b) ?? b.textContent; b.removeAttribute("aria-busy"); }
     }
-    // The retry is the only way onward after a failed listing (every other control
-    // stays disabled with no entries): visible only then, and never while reading.
+    // After a failed listing every other control is off.
     retry.hidden = !listFailed;
     retry.disabled = busy;
   };
@@ -63,9 +61,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
     const query = new URLSearchParams({ mode, ...(path !== undefined ? { path } : {}) });
     const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/artifacts?${query}`, { signal });
     if (!res.ok) {
-      // Name the HTTP status when the error body carries no message (a proxy/
-      // truncated 502 body): a bare "Artifact request failed" left the user
-      // unable to tell a 502 from a 404 or a network cut.
+      // Without a message in the body the HTTP status is all there is to say.
       const body = await res.json().catch((e: unknown) => {
         console.warn("sortie-manager: artifact error body unreadable", e);
         return null;
@@ -85,7 +81,6 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
     status.classList.remove("bad");
     status.textContent = mode === "list" ? "Reading artifacts…" : mode === "preview" ? `Reading ${path}…` : `Downloading ${path.split("/").at(-1) ?? "artifact"}…`;
     // Until the body is read, not only the headers: an answer that stops halfway would leave the dialog busy for good.
-    // On the injected queue, as a seeded replay cannot advance the real clock (same rule as `src/nomad.ts`).
     const deadline = withDeadline(timers, 65_000, closed.signal);
     try {
       const res = await request(mode, deadline.signal, mode === "list" ? undefined : path);
@@ -107,8 +102,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
         const blob = await res.blob();
         if (closed.signal.aborted) return;
         const url = URL.createObjectURL(blob);
-        // The revoke timer is armed in `finally` (like the desktop screenshot):
-        // a `link.click()` throw otherwise leaks this URL for the page's life.
+        // In `finally`, so that a click() that throws does not keep the URL.
         try {
           const link = document.createElement("a");
           link.href = url;
@@ -121,8 +115,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
       }
     } catch (e) {
       if (mode === "list") listFailed = true;
-      // A non-Error throw reads as the bare fallback below, so warn with the
-      // value: nothing else on that path names what actually failed.
+      // The dialog has only a general text for this: put the value in the console.
       if (!(e instanceof Error)) console.warn(`sortie-manager: artifact ${mode} failed (non-Error)`, e);
       if (closed.signal.aborted) return;
       const refused = (e as { status?: unknown } | null)?.status;

@@ -7,7 +7,7 @@ const markup = `<div class="row">
   <button type="button" id="paseo-connect" data-focus-key="paseo-forward" aria-describedby="paseo-connect-hint">Start Paseo forward</button>
   <button type="button" id="paseo-disconnect" data-focus-key="paseo-forward" disabled>Stop Paseo forward</button>
 </div>
-<p class="hint" id="paseo-connect-hint">The forward needs a running machine and a free port on this host.</p>
+<p class="hint" id="paseo-connect-hint">The forward needs a running machine and a free port on the computer that runs sortie-manager.</p>
 <p id="paseo-status" class="status-line" role="status"></p>`;
 
 type API = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -35,9 +35,7 @@ export function mountPaseo(
     $<HTMLInputElement>("paseo-port").disabled = !canStart;
     const connectBtn = $<HTMLButtonElement>("paseo-connect");
     connectBtn.disabled = !canStart;
-    // In-flight label on the pressed button like Doctor/Resources: the
-    // disabled pair alone left a slow start/stop reading as silence there.
-    // `message` names which verb is running, so only that button relabels.
+    // The pressed button says what it is doing. `message` tells which of the two it is.
     const disconnectBtn = $<HTMLButtonElement>("paseo-disconnect");
     const starting = busy && message.startsWith("Starting Paseo forward");
     const stopping = busy && message.startsWith("Stopping Paseo forward");
@@ -45,10 +43,10 @@ export function mountPaseo(
     if (starting) connectBtn.setAttribute("aria-busy", "true"); else connectBtn.removeAttribute("aria-busy");
     disconnectBtn.textContent = stopping ? "Stopping…" : "Stop Paseo forward";
     if (stopping) disconnectBtn.setAttribute("aria-busy", "true"); else disconnectBtn.removeAttribute("aria-busy");
-    // Reason stays in visible text (#paseo-connect-hint), not title: keyboard and
-    // touch users never see title, and AT exposes it inconsistently (WCAG 4.1.2, 3.3.1).
+    // What the forward needs stands in `#paseo-connect-hint`, not in a tip: keyboard and touch never show one, and
+    // screen readers do not all read it (WCAG 4.1.2, 3.3.1).
     disconnectBtn.disabled = busy || !port;
-    const line = message || (port ? `Paseo on this host: 127.0.0.1:${port}` : gone ? `Paseo forward unavailable: this machine is ${item.machine}.` : "");
+    const line = message || (port ? `Paseo forward: 127.0.0.1:${port}` : gone ? `Paseo forward unavailable: this machine is ${item.machine}.` : "");
     if (shown === `${item.id} ${line}`) return;
     shown = `${item.id} ${line}`;
     setStatus("paseo-status", line);
@@ -59,8 +57,8 @@ export function mountPaseo(
     if (i?.profile !== "paseo" || (start && isGone(i.machine)) || paseoPending.has(i.id)) return;
     const input = $<HTMLInputElement>("paseo-port");
     if (start && !input.checkValidity()) {
-      // reportValidity()'s bubble is visual-only and invisible to AT; name the field in the
-      // live status, mark it invalid, and focus it (WCAG 3.3.1/3.3.3/4.1.3), keeping the hint.
+      // A screen reader does not get the bubble of `reportValidity()`: the status line names the field, which is
+      // marked invalid and focused (WCAG 3.3.1, 3.3.3, 4.1.3) and keeps its hint.
       const why = input.validity.valueMissing ? "is required" : input.validity.rangeOverflow ? `must be at most ${input.max || "65535"}` : input.validity.rangeUnderflow ? `must be at least ${input.min || "1"}` : "needs a whole number";
       setStatus("paseo-status", `Local Paseo port ${why}. Fix it, then start the forward again.`, "bad");
       input.setAttribute("aria-invalid", "true");

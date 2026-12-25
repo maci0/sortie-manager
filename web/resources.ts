@@ -21,7 +21,7 @@ const markup = `<dialog id="resources" aria-labelledby="resources-title">
     <h2 id="resources-title">Fleet resources</h2>
     <form method="dialog"><button class="shut">Close</button></form>
   </div>
-  <div class="dialog-body" tabindex="0" role="region" aria-label="Resource readings for filtered machines">
+  <div class="dialog-body" tabindex="0" role="region" aria-label="Resource readings of the listed machines">
     <table class="readings" role="table">
       <thead role="rowgroup"><tr role="row">${heading("name", "Machine")}${READINGS.map(([field, name]) => heading(field, name)).join("")}</tr></thead>
       <tbody role="rowgroup"></tbody>
@@ -46,9 +46,7 @@ export function resourceSample(value: unknown): Measure {
   const rate = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
   const m = value as { diskReadBps?: unknown; diskWriteBps?: unknown; netRxBps?: unknown; netTxBps?: unknown; cpuPct?: unknown; gpuPct?: unknown; memUsedKiB?: number; memTotalKiB?: number; fs?: { mount: string; sizeKiB: number; usedKiB: number }[] };
   const root = Array.isArray(m.fs) ? m.fs.find((f) => f?.mount === "/") : undefined;
-  // Both operands must be finite, like the telemetry/history shares: an infinite
-  // total divides to a finite 0, which percent() would read as a real "0% used"
-  // instead of missing. Missing telemetry is null end to end, never a false zero.
+  // Both figures must be finite: of an infinite total the share is 0, which would read as a measured 0%.
   const disk = root && Number.isFinite(root.sizeKiB) && root.sizeKiB > 0 && Number.isFinite(root.usedKiB) ? percent(100 * (root.usedKiB / root.sizeKiB)) : null;
   const memory = typeof m.memUsedKiB === "number" && typeof m.memTotalKiB === "number" && Number.isFinite(m.memUsedKiB) && Number.isFinite(m.memTotalKiB) && m.memTotalKiB > 0
     ? percent(100 * (m.memUsedKiB / m.memTotalKiB)) : null;
@@ -62,11 +60,10 @@ export function sortResources(rows: ResourceRow[], field: ResourceSort, ascendin
   const direction = ascending ? 1 : -1;
   return rows.toSorted((a, b) => {
     const av = a[field], bv = b[field];
-    // A non-finite measure is missing (resourceSample never mints one, but an
-    // overflowing upstream average could): last in both directions, like null.
+    // A measure that is not finite sorts like null: last in both directions.
     const am = av === null || (typeof av === "number" && !Number.isFinite(av));
     const bm = bv === null || (typeof bv === "number" && !Number.isFinite(bv));
-    // Codepoint tie-break, not localeCompare: equal rows must not swap with the browser locale.
+    // Equal rows go by the codepoints of the ID: the browser's locale must not swap them.
     if (am || bm) return Number(am) - Number(bm) || codepoint(a.id, b.id);
     const order = typeof av === "number" && typeof bv === "number" ? av - bv : natural(String(av), String(bv));
     return order * direction || codepoint(a.id, b.id);
@@ -93,12 +90,9 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
       ws.close();
       resolve(sample);
     };
-    // A window that closes on no usable frame (stall before the server's first
-    // sample, or only malformed frames) is a failure the caller must name, not
-    // an all-missing machine: resolving `empty` here made a wedged stream read
-    // exactly like a machine with no telemetry (n/a, no warning). Abort is the
-    // caller cancelling and keeps the last-good settle above; timeout with a
-    // partial sample keeps it too (a slow first frame still sampled).
+    // No usable frame in time (a stalled stream, or only malformed frames) is a failure for the caller to name: an
+    // empty snapshot would read like a machine without telemetry. A partial sample still resolves, and so does an
+    // abort, which is the caller's own.
     const expire = () => {
       if (settled) return;
       settled = true;
@@ -107,8 +101,7 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
       if (count === 0 && !signal.aborted) reject(new Error(`stats stream for ${id} timed out after ${timeout} ms with no sample`));
       else resolve(sample);
     };
-    // The window deadline runs on the injected queue: a seeded harness advances
-    // simulated time to expire a silent stream instead of waiting real `timeout` ms.
+    // On the given timers, so a seeded test can expire a silent stream without waiting.
     const timer = timers.setTimeout(expire, timeout);
     signal.addEventListener("abort", finish, { once: true });
     ws.addEventListener("open", () => { opened = true; });
@@ -117,10 +110,8 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
       settled = true;
       timers.clearTimeout(timer);
       signal.removeEventListener("abort", finish);
-      // A socket that closed with no sample is a failure, before opening or after: the
-      // server opens a stream past its cap only to close it with the reason, and an
-      // empty snapshot reads exactly like a machine with no telemetry (n/a, no warning).
-      // No error listener: a close event always follows an error and settles it here.
+      // Closed without a sample is a failure too, before it opened or after: past its cap the server opens a stream
+      // only to close it with the reason. An error needs no listener, since a close event always follows it.
       if (count === 0 && !signal.aborted) reject(new Error(`stats stream for ${id} closed before ${opened ? "a sample" : "opening"}${event.reason ? `: ${event.reason}` : ""}`));
       else resolve(sample);
     }, { once: true });
@@ -128,12 +119,8 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
       try {
         const frame = JSON.parse(String(event.data)) as { t?: string; m?: unknown; message?: unknown } | null;
         if (frame?.t === "down") {
-          // The server's `down` names why the stream failed (spawn failure,
-          // stall, streaming cap). Resolving the empty snapshot here discarded
-          // that cause and read as a machine with no telemetry (n/a). Reject
-          // with it when no sample arrived yet; a sample already in hand stays
-          // the answer (same partial rule as the timeout above). Abort wins:
-          // a caller-cancelled scan settles, never rejects into its catch.
+          // `down` says why the stream failed (spawn failure, stall, stream cap). As at the timeout, this rejects only
+          // without a sample in hand, and never after an abort.
           if (!settled && count === 0 && !signal.aborted) {
             settled = true;
             timers.clearTimeout(timer);
@@ -148,20 +135,15 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
         const m = frame.m as { gpuMemoryUsedMiB?: number; gpuMemoryTotalMiB?: number; gpuTemperatureC?: number; psi?: { memory?: unknown } } | undefined;
         sample = { ...resourceSample(m) };
         const used = m?.gpuMemoryUsedMiB, total = m?.gpuMemoryTotalMiB;
-        // Both operands finite, like resourceSample/telemetry: 8/Infinity is a
-        // finite 0 here and would read as a real "0% VRAM" instead of missing.
-        // Ratio first, like disk/memory above: `100 * used` overflows to Infinity for a finite
-        // used past ~1.8e306 (used = total = 1e308), and Infinity/total settled vram as Infinity
-        // ("Infinity%") on a fully-used GPU instead of 100.
+        // Both finite, as in `resourceSample`. The ratio first: `100 * used` is Infinity past about 1.8e306, and a full
+        // GPU would read "Infinity%".
         if (typeof used === "number" && typeof total === "number" && Number.isFinite(used) && Number.isFinite(total) && total > 0 && used >= 0 && used <= total) sample.vram = 100 * (used / total);
         if (typeof m?.gpuTemperatureC === "number" && Number.isFinite(m.gpuTemperatureC)) sample.temperature = m.gpuTemperatureC;
         const pressure = m?.psi?.memory;
         if (typeof pressure === "number" && Number.isFinite(pressure)) sample.pressure = pressure;
         if (++count >= 2 || (sample.cpu !== null && sample.read !== null && sample.write !== null && sample.receive !== null && sample.send !== null)) finish();
       } catch (e) {
-        // Ignore malformed frames until the bounded sample window closes, but
-        // count them: a stream sending only garbage otherwise reads as a
-        // machine whose telemetry is merely missing (n/a, no warning).
+        // Malformed frames are skipped until the window closes. The first one is logged.
         if (++malformed === 1) console.warn(`sortie-manager: malformed stats frame for ${id}`, e);
       }
     });
@@ -169,10 +151,8 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
 }
 
 export function formatRate(value: number | null): string {
-  // A negative rate is missing, never a reading: the sample guards already drop
-  // those, so this names only an overflowing average upstream.
+  // `resourceSample` lets none of these through, but an average over machines can overflow.
   if (value === null || !Number.isFinite(value) || value < 0) return "n/a";
-  // One formatter owns the promotion rule (web/bytes.ts); `/s` rides as suffix.
   return formatBytes(value, "/s");
 }
 
@@ -219,12 +199,9 @@ export function resourceOverview(fleet: () => Machine[], total: () => number, in
   }
 
   const refreshBtn = defined(dialog.querySelector<HTMLButtonElement>("[data-refresh]"));
-  // Captured once at mount, never per scan: a scan that supersedes a still-settling one
-  // would capture the "Sampling…" text the older scan set, and its `done()` would then
-  // restore that as the permanent label.
+  // Read once: a scan that starts while another one ends would read "Sampling…" and put that back for good.
   const refreshLabel = refreshBtn.textContent;
-  // Bumped per scan: a superseded scan's `done()` settles after the newer scan started and
-  // must not re-enable the button or repaint the label mid-scan.
+  // Counts the scans: one that was overtaken still ends, and must not touch the button while the newer one runs.
   let scanGen = 0;
   async function scan() {
     const gen = ++scanGen;
@@ -237,9 +214,8 @@ export function resourceOverview(fleet: () => Machine[], total: () => number, in
     refreshBtn.setAttribute("aria-busy", "true");
     refreshBtn.textContent = "Sampling…";
     const done = () => { if (gen !== scanGen) return; refreshBtn.disabled = false; refreshBtn.removeAttribute("aria-busy"); refreshBtn.textContent = refreshLabel; };
-    // A scan failure above the per-machine catch (render, fleet read) must re-enable
-    // the button and name itself in the status line: the bare `void scan()` callers
-    // would otherwise strand a disabled "Sampling…" button with no trace.
+    // For a failure outside the catch of each machine: without this the button would stay disabled at "Sampling…"
+    // and nothing would say why.
     const failScan = (e: unknown) => {
       done();
       if (!cancel.signal.aborted) {
@@ -253,15 +229,13 @@ export function resourceOverview(fleet: () => Machine[], total: () => number, in
     const targets = rows.filter((row) => isUp(row.machine));
     let next = 0, finished = 0;
     const failedNames: string[] = [];
-    const report = () => { status.classList.remove("bad"); status.textContent = targets.length ? finished < targets.length ? `Sampling: ${finished} of ${targets.length} machines answered` : `Sampled ${targets.length} of ${rows.length} ${rows.length < total() ? "listed " : ""}${rows.length === 1 ? "machine" : "machines"}${rows.length > targets.length ? ". The others are not running or did not answer sortie" : ""}` : rows.length < total() ? "None of the listed machines is running. Clear the filter, then press Refresh samples." : "No running machines to sample. Start a machine, then press Refresh samples."; };
+    const report = () => { status.classList.remove("bad"); status.textContent = targets.length ? finished < targets.length ? `Sampling: ${finished} of ${targets.length} machines answered` : `Sampled ${targets.length} of ${rows.length} ${rows.length < total() ? "listed " : ""}${rows.length === 1 ? "machine" : "machines"}${rows.length > targets.length ? ". The others are not running or did not answer sortie" : ""}` : rows.length < total() ? "None of the listed machines is running. Clear the filter, then press Refresh samples." : "No running machines to sample. Launch a machine, then press Refresh samples."; };
     report();
     render();
     await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
       while (!cancel.signal.aborted && next < targets.length) {
         const row = defined(targets[next++]);
-        // A failed sample paints as missing metrics (n/a), never zero; name the
-        // machine and cause so a dead probe is not indistinguishable from idle
-        // machines once the dialog closes.
+        // A failed sample is shown as n/a, so the machine and the cause go to the status line and the console.
         const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal, false, timers).catch((e: unknown) => {
           if (!cancel.signal.aborted) {
             console.warn(`sortie-manager: resource sample failed for ${row.id}`, e);

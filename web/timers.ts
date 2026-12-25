@@ -1,10 +1,8 @@
 /**
- * Browser timer seam, mirroring `CollectTimers` in `src/timers.ts` and
- * `ToastTimers` in `web/alerts.ts` (`web/` never imports `src/`): production
- * is the real timers; a seeded harness passes its simulated queue so one
- * seed replays deadlines, polls and throttles instead of waiting real time.
- * `setInterval`/`clearInterval` are optional like the server seam: a queue
- * modeling only one-shots re-arms through `setTimeout` (see `everyMs`).
+ * Timers of the page, as `CollectTimers` (`src/timers.ts`) are for the server; `web/` never imports
+ * `src/`. The page passes the real ones. A test passes a simulated queue and replays deadlines and
+ * polls without waiting. A queue without `setInterval` and `clearInterval` repeats through
+ * `setTimeout` (see `everyMs`).
  */
 export interface BrowserTimers {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -13,7 +11,7 @@ export interface BrowserTimers {
   clearInterval?: (timer: ReturnType<typeof setInterval>) => void;
 }
 
-/** The production timer queue, for callers with no injected queue in reach. */
+/** The browser's own timers. */
 export const REAL_BROWSER_TIMERS: BrowserTimers = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (t) => clearTimeout(t),
@@ -21,11 +19,7 @@ export const REAL_BROWSER_TIMERS: BrowserTimers = {
   clearInterval: (t) => clearInterval(t),
 };
 
-/**
- * A repeating tick over either queue shape: native `setInterval` where the
- * seam carries it, else a self-re-arming `setTimeout`. The disarmer clears
- * through the same seam the arm used, so close/stop settles it on either path.
- */
+/** Runs `fn` every `ms`, by `setInterval` where the queue has it, else by a `setTimeout` that sets itself again. Returns the function that stops it. */
 export function everyMs(timers: BrowserTimers, fn: () => void, ms: number): () => void {
   if (timers.setInterval && timers.clearInterval) {
     const handle = timers.setInterval(fn, ms);
@@ -55,11 +49,9 @@ export async function released(timers: BrowserTimers): Promise<void> {
 }
 
 /**
- * `AbortSignal.timeout(ms)` over an injected queue: the native form runs on
- * the real clock a simulated replay cannot advance (same rule as
- * `src/nomad.ts`). The returned disarmer clears the armed deadline; call it
- * once the raced work settles, exactly where `clearTimeout` sat before.
- * The signal's `reason` keeps the native timeout shape (`TimeoutError` DOMException when available).
+ * `AbortSignal.timeout(ms)` on the given timers; the native one runs on the real clock, which a
+ * test cannot advance. It aborts with any of `signals` too. Call `disarm` once the work has
+ * settled. The `reason` of a timeout is a `TimeoutError` DOMException where that exists.
  */
 export function withDeadline(timers: BrowserTimers, ms: number, ...signals: AbortSignal[]): { signal: AbortSignal; disarm: () => void } {
   const ctl = new AbortController();

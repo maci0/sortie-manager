@@ -352,7 +352,7 @@ test("a11y round 11: profile scan status, visible checking reason, single import
   expect(profileViews).not.toContain("filters.title");
   expect(profileViews).toContain('id: "worker-paths-checking"');
   expect(profileViews).toContain('aria-describedby", "worker-paths-checking"');
-  expect(profileViews).toContain("Checking workers. Paths appear here when the check finishes.");
+  expect(profileViews).toContain("Checking workers. This filter opens when the check finishes.");
   // Import presets is one keyboard stop (the visible button), not the button plus an
   // invisible 1px stop with no ring (WCAG 2.1.1/2.4.7): the input leaves tab order.
   expect(app).toContain("presetImport.tabIndex = -1");
@@ -370,7 +370,7 @@ test("a11y round 6: selection announced, scroll regions focusable, bulk gates re
   expect(machine).toContain('"aria-label": "Machine output"');
   // Every machine fits on the map at any size of it: it has no scroll region to reach by keyboard.
   expect(readFileSync("web/branches.css", "utf8")).not.toMatch(/(?:#lanes|\.lane|\.topology)[^{}]*\{[^}]*overflow[^:]*:\s*(?:auto|scroll)/);
-  expect(readFileSync("web/resources.ts", "utf8")).toContain('tabindex="0" role="region" aria-label="Resource readings for filtered machines"');
+  expect(readFileSync("web/resources.ts", "utf8")).toContain('tabindex="0" role="region" aria-label="Resource readings of the listed machines"');
   expect(profileViews).toContain('"aria-label": "k0s network diagram"');
   expect(html).toContain('id="bulk-pull" aria-disabled="true"');
   expect(app).toContain('btn.setAttribute("aria-disabled", String(off))');
@@ -740,7 +740,7 @@ test("a text that names many machines or files does not push what is below it ou
   // One warning per unreadable session file: ten took 565px. The machines Check updates names: 41 took 415px.
   // Machines out of reach in Resources and in a profile view: 41 took 565px and 791px.
   // The texts scroll instead; those above the machine list by keyboard in every browser (WCAG 2.1.1).
-  expect(readFileSync("web/branches.css", "utf8")).toContain('#fleet-warnings, #bulk-status, #resources > .status-line, .readings > [role="status"] { max-height: 6rem; overflow: auto; }');
+  expect(readFileSync("web/branches.css", "utf8")).toContain('#fleet-warnings, #bulk-status, #resources .status-line, .readings > [role="status"] { max-height: 6rem; overflow: auto; }');
   expect(readFileSync("web/resources.ts", "utf8")).toContain('<p class="status-line" role="status"></p>');
   expect(readFileSync("web/profile-views.ts", "utf8")).toContain('className: "row readings" }, status, refresh)');
   expect(html).toContain('id="fleet-warnings" role="status" tabindex="0"');

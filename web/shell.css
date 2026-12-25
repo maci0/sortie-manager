@@ -19,7 +19,7 @@
 /* Work that is under way or still to come is an open ring, as nothing is known of its end. */
 .lamp:is(.busy, .queued) { border: 2px solid var(--route); border-radius: 50%; background: none; }
 .lamp.queued { border-color: var(--hair); }
-/* Over the end of the word, in no one's way: the bar moves nothing when it comes and goes. */
+/* Laid over the end of the word, so that nothing in the bar moves when it comes and goes. */
 .badge { position: absolute; top: calc(50% - 1.3125rem); right: 0.125rem; display: flex; align-items: center; color: var(--text); font-size: var(--step--2); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .badge[hidden] { display: none; }
 .badge.failed { color: var(--red); }

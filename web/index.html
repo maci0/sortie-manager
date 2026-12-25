@@ -26,7 +26,7 @@
 <header class="bar">
   <div class="brand">
     <h1 class="mark"><a id="home" href="/"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="currentColor"><path d="M2 18 13 4h17L19 18h-7l7.857-10h-3L9 18zM7.429 20h10l-6.286 8h-10z"/></svg><span class="mark-name">sortie <span>manager</span></span></a></h1>
-    <p class="fleet-count" id="fleet-count" role="status">Reading the fleet</p>
+    <p class="fleet-count" id="fleet-count" role="status">Reading the fleet…</p>
     <button type="button" id="alarm" aria-pressed="false" hidden></button>
   </div>
   <div class="bar-actions" role="group" aria-label="Fleet actions">
@@ -36,7 +36,7 @@
     <button type="button" id="open-profiles">Profiles</button>
     <button type="button" hidden id="open-nomad">Nomad</button>
     <button type="button" id="open-doctor" aria-describedby="open-doctor-hint">Preflight</button>
-    <p class="visually-hidden" id="open-doctor-hint">Check a backend and profile can launch from a checkout.</p>
+    <p class="visually-hidden" id="open-doctor-hint">Checks whether a backend and profile can launch from a checkout.</p>
   </div>
   <button type="button" class="primary" id="open-launch"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>Launch<span> machine</span></button>
 </header>
@@ -50,7 +50,7 @@
       </div>
     </div>
     <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
-    <span class="visually-hidden" id="fleet-filter-hint">Matching is case-insensitive over name, labels, repo, profile, backend, branch, gauntlet version, host and id. Press slash to jump here, Escape to clear. The clear button inside the search box only clears the text.</span>
+    <span class="visually-hidden" id="fleet-filter-hint">Searches name, labels, repo, branch, profile, backend, host, state, gauntlet version and id, in upper or lower case. Press slash to jump here, Escape to clear. The clear button inside the search box only clears the text.</span>
     <div class="search"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" aria-keyshortcuts="/" placeholder="Search machines…"><kbd aria-hidden="true">/</kbd></div>
     <p class="visually-hidden" id="fleet-live" role="status"></p>
     <div class="fleet-tools">
@@ -63,7 +63,7 @@
         <option value="state">By state</option>
       </select>
       <select id="fleet-sort" aria-label="Sort">
-        <option value="state">Priority first</option>
+        <option value="state">Failed first</option>
         <option value="created">Newest first</option>
         <option value="oldest">Oldest first</option>
         <option value="rate">Fastest first</option>
@@ -88,8 +88,8 @@
     </div>
     <div class="row">
       <progress id="bulk-progress" class="js-progress-skin" aria-label="Bulk action progress" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0 of 0" value="0" max="0" hidden></progress>
-      <button type="button" id="bulk-cancel" disabled>Cancel queued targets</button>
-      <button type="button" id="bulk-retry" hidden>Retry failed targets</button>
+      <button type="button" id="bulk-cancel" disabled>Cancel the rest</button>
+      <button type="button" id="bulk-retry" hidden>Retry failed machines</button>
     </div>
     <p class="status-line" id="bulk-status" role="status" tabindex="0"></p>
     <p class="status-line" id="fleet-action-status" role="status"></p>
@@ -116,7 +116,7 @@
         <option value="profile">Workloads</option>
         <option value="backend">Backends</option>
         <option value="repo">Repositories</option>
-        <option value="state">Health</option>
+        <option value="state">States</option>
         <option value="links">Connections</option>
       </select>
       <fieldset class="render-mode">

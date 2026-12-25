@@ -1,9 +1,7 @@
 import { defined } from "../defined.ts";
 export async function runBulk<T>(targets: readonly T[], parallel: number, signal: AbortSignal, run: (target: T) => Promise<void>): Promise<{ failed: T[]; skipped: number }> {
-  // A parallelism that is not a positive integer could never settle as asked:
-  // `Array.from({length: 0.5})` starts no worker (every target silently
-  // skipped), a fraction truncates, and Infinity starts every target at once.
-  // Refuse it like the server-side sibling `bounded()` (`src/concurrency.ts`).
+  // `Array.from({length: 0.5})` starts no worker and skips every target, a fraction is cut off, and
+  // Infinity starts them all at once. `bounded()` in `src/concurrency.ts` refuses the same.
   if (!Number.isSafeInteger(parallel) || parallel < 1) throw new Error(`parallel must be a positive integer, got ${parallel}`);
   let next = 0;
   const failed = new Set<number>();

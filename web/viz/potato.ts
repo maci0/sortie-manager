@@ -12,8 +12,7 @@ function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: num
   const dpr = canvasScale();
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
-  // A zero-size drawable: keep the last bitmap and picture; the ResizeObserver redraws at the next real size.
-  // Non-finite sizes hold the picture too (`!NaN` is true, but `NaN <= 0` checks and `Math.round(NaN)` would poison the bitmap).
+  // A size of zero, or one that is not finite, keeps the last bitmap: the next real size draws again.
   if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr);
@@ -100,7 +99,7 @@ export class PotatoScope implements ScopeView {
     };
     this.ro = new ResizeObserver(again);
     this.ro.observe(host);
-    this.unwatchScale = watchScale(again); // a display-scale change alone re-sizes the bitmap
+    this.unwatchScale = watchScale(again); // a new display scale fires no ResizeObserver
     this.offPaper = onPaper(host, again);
   }
 

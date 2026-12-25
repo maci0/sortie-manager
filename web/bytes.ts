@@ -1,59 +1,41 @@
 /**
- * Byte sizes (`B`, `KiB`, …) and compact counts (`1.5k`, `2.5M`, …) shared by
- * the entry (`formatBytes`/`tok` in `app.ts`) and the resources panel
- * (`formatRate` in `resources.ts`, `/s` suffix, negative reads missing).
- * One promotion rule owns both: a value that rounds to the top of its unit
- * (1024 bytes, 1000 count) is promoted to `1.0` of the next unit, never
- * printed at the top number (the last unit excepted: EiB/T).
- *
- * The running mean (`meanStep`) is a statistic, not a format: it lives in
- * `web/mean.ts`, so formatting consumers never import it through here.
+ * Byte sizes (`B`, `KiB`, …) and compact counts (`1.5k`, `2.5M`, …). A number that rounds to the
+ * top of its unit (1024 of bytes, 1000 of counts) reads `1.0` of the next one, except in the last
+ * unit (EiB, T).
  */
 
-// Ceiling: the last byte unit (EiB) has no promotion target, so a value rounding to
-// 1024 EiB (~2^70 bytes, past any real counter) prints in full; add ZiB/YiB to extend.
+// EiB has no next unit: from 1024 EiB (2^70 bytes) on the number is printed in full.
 const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] as const;
 
 /**
- * Format `value` bytes with `suffix` appended after the unit. `startUnit`
- * indexes `BYTE_UNITS` (0 = B); callers passing KiB counters use 1 so a huge
- * count never forms through a multiplication. Missing/non-finite reads `n/a`.
- * A negative value keeps its sign (deltas); callers that treat negative as
- * missing guard before calling.
+ * `value` in the unit that fits, with `suffix` after it. `startUnit` is the index in `BYTE_UNITS`
+ * of the unit `value` comes in (0 = B): KiB counters pass 1, since a huge one times 1024
+ * overflows. Missing or non-finite reads `n/a`. A negative value keeps its sign, for deltas; a
+ * caller for whom negative means missing checks before the call.
  */
 export function formatBytes(value: number | null, suffix = "", startUnit = 0): string {
   if (value === null || !Number.isFinite(value)) return "n/a";
-  // Fold -0 (and a tiny negative that rounds to it below): "-0 B" names a negative zero bytes that never existed.
+  // Never "-0 B"; the `replace` below does the same for a small negative that rounds to it.
   let v = value === 0 ? 0 : value;
-  // An out-of-range startUnit (past EiB, negative, fractional) names no unit:
-  // clamp to the valid unit range so the label never reads `undefined`.
+  // A `startUnit` that is no index would print `undefined` as the unit.
   let index = Number.isInteger(startUnit) ? Math.min(BYTE_UNITS.length - 1, Math.max(0, startUnit)) : 0;
   while (Math.abs(v) >= 1024 && index < BYTE_UNITS.length - 1) {
     v /= 1024;
     index++;
   }
-  // 1023.9 B would round to "1024 B"; promote so the displayed unit matches the number.
+  // Four digits of bytes do not appear: 1000 B reads "1.0 KiB".
   if (index === 0 && Math.abs(v) >= 999.5) return `${(v / 1024).toFixed(1)} KiB${suffix}`;
   const shown = (v === 0 ? 0 : v).toFixed(Math.abs(v) < 10 && index > 0 ? 1 : 0).replace(/^-0(\.0)?$/, "0$1");
-  // Rounding at the top unit (1048575 B = "1024 KiB") still names the next unit's number.
+  // 1048575 B rounds to "1024 KiB", so it reads "1.0 MiB".
   if (index < BYTE_UNITS.length - 1 && Math.abs(Number(shown)) >= 1024) return `${(v / 1024).toFixed(1)} ${BYTE_UNITS[index + 1]}${suffix}`;
-  // At the last unit there is no next unit to promote to: a value that rounds to
-  // 1024 there is printed in full EiB (1023.9 EiB reads "1024 EiB", never a
-  // one-decimal "1024.0 EiB" that overshoots the same boundary from above).
   return `${shown} ${BYTE_UNITS[index]}${suffix}`;
 }
 
-/** KiB starting at the KiB unit, so a huge malformed counter never forms `v * 1024` (Infinity past ~1e308, which read n/a). Zero stays "0 B": 0 KiB is 0 bytes either way. */
+/** `v` KiB; from the KiB unit, as `v * 1024` overflows near 1e308. Zero reads "0 B". */
 export const formatKiB = (v: number | null): string => (v === 0 ? formatBytes(0) : formatBytes(v, "", 1));
 export const formatPct = (v: number | null): string => (v === null || !Number.isFinite(v) ? "n/a" : `${v.toFixed(0)}%`);
 
-/**
- * Decimal compact count (`999`, `1.5k`, `2.5M`, `1.0B`, `1.0T`) for token
- * totals/rates: the same promotion rule in base 1000. Fleet totals pass 1e9
- * (each agent line is capped at the safe-integer ceiling), so without the
- * B/T rungs `999999999` read "1000.0M". T is the ceiling unit: past it the
- * full figure prints. Non-finite reads `n/a`.
- */
+/** A decimal count (`999`, `1.5k`, `2.5M`, `1.0B`, `1.0T`), for tokens. Non-finite reads `n/a`. */
 export function formatCount(n: number): string {
   if (!Number.isFinite(n)) return "n/a";
   const a = Math.abs(n);
@@ -63,15 +45,15 @@ export function formatCount(n: number): string {
   }
   if (a >= 1e6) {
     const shown = (n / 1e6).toFixed(1);
-    // 999950000 rounds to "1000.0M"; show it in the next unit instead.
+    // 999950000 rounds to "1000.0M", so it reads "1.0B".
     return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e9).toFixed(1)}B` : `${shown}M`;
   }
   if (a >= 1e3) {
     const shown = (n / 1e3).toFixed(a >= 1e5 ? 0 : 1);
-    // 999999 rounds to "1000k"; show it in the next unit instead.
+    // 999999 rounds to "1000k", so it reads "1.0M".
     return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e6).toFixed(1)}M` : `${shown}k`;
   }
-  // Same -0 fold as formatBytes: "-0" names a negative zero no counter holds.
+  // Never "-0".
   const shown = n.toFixed(0).replace(/^-0$/, "0");
   return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e3).toFixed(1)}k` : shown;
 }

@@ -21,9 +21,8 @@ const NAMED = 9;
 const NAMES = 12;
 
 export function sessionAges(items: { created: string }[], now: number): number[] {
-  // A non-finite clock names no age: `now - at` would be NaN/Infinity, and a NaN
-  // age poisons the median and breaks the sort ordering below (comparators
-  // returning NaN are treated as 0, leaving ages unsorted). No ages, like no dates.
+  // Without a finite clock there are no ages: a NaN one would spoil the median, and a comparator that returns NaN
+  // leaves the list unsorted.
   if (!Number.isFinite(now)) return [];
   const ages: number[] = [];
   for (const i of items) {
@@ -43,10 +42,7 @@ const machines = (n: number): string => `${n} ${n === 1 ? "machine" : "machines"
 const lampMark = (lamp: Lamp) => el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" });
 const dim = (text: string) => el("span", { className: "dim" }, text);
 
-// Overflow rows beyond DASH_ROWS expand in place, like the lanes tiles (`lanes.ts`):
-// a plain "and N more" hint was a dead end — the rows it counted were reachable only by
-// clearing filters and scanning the fleet list by eye. The choice is kept across poll
-// rebuilds, like the disclosure folded-memory in `disclosure.ts`.
+/** Titles of the lists whose folded rows are shown: kept here, since every poll builds the lists again. */
 const dashExpanded = new Set<string>();
 let overflowSeq = 0;
 
@@ -178,7 +174,7 @@ function rateChart(trend: readonly (number | null)[] | null, ran: number, { read
     // A label at the left edge would hang over it.
     timeAxis(ticks.filter((t) => at(t.at) > 0.09), at));
 
-  const spoken = (n: number) => { const v = values[n]; return `${typeof v === "number" ? `${tok(v)} tok/s` : `n/a, ${n >= values.length - ran ? "a cut journal no longer covers it" : "no run had started"}`}, ${span(n)}`; };
+  const spoken = (n: number) => { const v = values[n]; return `${typeof v === "number" ? `${tok(v)} tok/s` : `n/a, ${n >= values.length - ran ? "a long journal is not read that far back" : "no run had started"}`}, ${span(n)}`; };
   const rest = () => {
     cursor.hidden = true;
     says.replaceChildren(...(peak > 0 ? ["Peak ", el("b", {}, tok(peak)), ` tok/s, ${span(values.indexOf(peak))}`] : ["No tokens from a finished review yet"]));
@@ -210,7 +206,7 @@ function rateChart(trend: readonly (number | null)[] | null, ran: number, { read
   plot.addEventListener("pointerleave", () => { if (rateAt === null) rest(); else show(on); });
   plot.tabIndex = 0;
   plot.dataset.focusKey = "chart:rate";
-  for (const [name, value] of Object.entries({ role: "slider", "aria-label": `Rate by ten minutes, ${range}, peak ${tok(peak)} tok/s`, "aria-valuemin": "0", "aria-valuemax": String(newest) })) plot.setAttribute(name, value);
+  for (const [name, value] of Object.entries({ role: "slider", "aria-label": `Rate in ten-minute steps, ${range}, peak ${tok(peak)} tok/s`, "aria-valuemin": "0", "aria-valuemax": String(newest) })) plot.setAttribute(name, value);
   stand(on);
   plot.addEventListener("keydown", (e) => {
     const to = { ArrowRight: on + 1, ArrowUp: on + 1, ArrowLeft: on - 1, ArrowDown: on - 1, PageUp: on + 6, PageDown: on - 6, Home: 0, End: newest }[e.key];
@@ -378,7 +374,7 @@ function sessions(items: Item[], ctx: Context): HTMLElement {
   const count = ages.length;
   const order = [...items].sort((a, b) => sorters.oldest(a, b) || codepoint(a.id, b.id));
   if (!count) {
-    card.append(el("p", { className: "hint" }, "Creation times unavailable"), folding(title, "dash-list", order.map((i) => machineRow(title, i, "n/a", ctx)), DASH_ROWS, (rest) => `and ${rest} more`));
+    card.append(el("p", { className: "hint" }, "Start times n/a"), folding(title, "dash-list", order.map((i) => machineRow(title, i, "n/a", ctx)), DASH_ROWS, (rest) => `and ${rest} more`));
     return card;
   }
   const oldest = Math.max(60, defined(ages[0]));
@@ -440,7 +436,7 @@ function sessions(items: Item[], ctx: Context): HTMLElement {
     cursor.setAttribute("x1", String(fraction * 600));
     cursor.setAttribute("x2", String(fraction * 600));
     const newest = order[created - 1];
-    detail.textContent = `${label(age)} · ${created} of ${count} already created${newest ? `, last ${ctx.shortName(newest)}` : ""}`;
+    detail.textContent = `${label(age)} · ${created} of ${count} already started${newest ? `, last ${ctx.shortName(newest)}` : ""}`;
   };
   const leave = () => { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); };
   plot.onpointermove = (e) => {
@@ -453,7 +449,7 @@ function sessions(items: Item[], ctx: Context): HTMLElement {
   const chart = el("div", { className: "plot", role: "img" }, counts, plot);
   chart.tabIndex = 0;
   chart.dataset.focusKey = "chart:starts";
-  chart.setAttribute("aria-label", `${count} current sessions created between ${label(defined(ages[0]))} and ${label(defined(ages[count - 1]))}. Median age ${middle}. Arrow keys move through the starts.`);
+  chart.setAttribute("aria-label", `${count} sessions started between ${label(defined(ages[0]))} and ${label(defined(ages[count - 1]))}. Median age ${middle}. Arrow keys move through the starts.`);
   chart.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); showAt(fraction + 1 / 40); }
     else if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); showAt(fraction - 1 / 40); }

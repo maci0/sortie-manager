@@ -27,19 +27,17 @@ export function reading(text: string): (Node | string)[] {
 }
 
 export function fillSelect(sel: HTMLSelectElement, values: [string, string][], chosen?: string): void {
-  // Option labels from sortie/preset names are remote text of unknown language
-  // (WCAG 3.1.2): mark undetermined + auto direction, as profile output does.
+  // Names of backends, hosts and presets are remote text in an unknown language (WCAG 3.1.2).
   sel.replaceChildren(...values.map(([v, label]) => el("option", { value: v, selected: v === chosen, lang: "und", dir: "auto" }, label)));
 }
 
-/** The schema value to pre-select: the saved choice when sortie still offers it, else the preferred one, else the first offered. A remembered choice from an older sortie (a removed backend) must not leave the spec naming a value the select does not hold. Saved/preferred match NFC-folded (stored choices and presets are hand/imported text, possibly NFD, while option values come from `sortie ls` NFC) and the offered spelling is returned, so the select actually holds it. */
+/** The value to select first: the saved one while sortie still offers it, else the preferred one, else the first. An older sortie may have offered a backend that is gone, and the form must not name a value its select does not hold. Names compare in NFC, as stored and imported text can be NFD; the offered spelling comes back. */
 export function pickOption(values: readonly string[], saved: string | undefined, preferred?: string): string {
   const folded = (want: string | undefined): string | undefined => (want === undefined ? undefined : values.find((v) => v.normalize("NFC") === want.normalize("NFC")));
   return folded(saved) ?? folded(preferred) ?? values[0] ?? "";
 }
 
-// Point a field at its status line without dropping a static hint it already carries
-// (WCAG 3.3.1/1.3.1): a plain set would overwrite e.g. #profile-name-hint.
+// Adds the status line to what describes the field, keeping a hint such as #profile-name-hint (WCAG 1.3.1, 3.3.1).
 export function describeByStatus(field: HTMLElement, statusId: string): void {
   const ids = new Set((field.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean));
   ids.add(statusId);
@@ -71,10 +69,7 @@ const question = `<dialog id="confirm" aria-labelledby="confirm-title">
   </form>
 </dialog>`;
 
-/** Styled yes/no replacement for browser confirm. The submit button always carries the
- *  caller's verb (Release, Discard edits, …): a bare "OK" here would be the one control
- *  in the cockpit that does not name what it does, so an empty label falls back to
- *  "Confirm", never to the library default. */
+/** The yes/no question. The caller's verb (Release, Discard edits) is on the submit button, "Confirm" if it is empty: "OK" would not say what the button does. */
 export function ask(title: string, text: string, okLabel: string, danger = false, opener?: HTMLElement | null): Promise<boolean> {
   const $ = byId;
   const d = mountDialog("confirm", question);

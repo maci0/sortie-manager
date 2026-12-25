@@ -350,8 +350,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     try {
       last = savedFields(LAUNCH_KEY);
     } catch (e) {
-      // a corrupt saved launch is the same as none; JSON.parse is the only thing that throws here.
-      // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
+      // Only JSON.parse throws here, and text that is no JSON counts as no saved launch.
       console.warn("sortie-manager: invalid launch choices", e);
     }
     // A draft from a previous close reopens verbatim. After a launch there is none, and the remembered last one fills the form.
@@ -372,8 +371,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     if (unread && profile?.startsWith("custom:")) offers.push([profile, profile.slice(7)]);
     fillSelect($("launch-profile"), offers, pickOption(offers.map(([v]) => v), profile, "gauntlet"));
     if (meta.rendezvous?.length) fillSelect($("launch-rendezvous"), [["", "Default"], ...meta.rendezvous.map((v) => [v, v] as [string, string])], "");
-    // The budget setup creates the TTL input, so it runs before the draft fill below can
-    // restore a saved lifetime into it (and must not clear a restored value).
+    // This adds the lifetime field, so it comes before the loop that fills it from the draft.
     launchPresets.setupLaunchBudget(form, meta, syncLaunchCount);
     for (const k of LAUNCH_DRAFT_FIELDS) {
       const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
@@ -405,9 +403,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     const backend = s("backend");
     const profile = s("profile");
     const count = Number(d.get("count") ?? 1);
-    // NFC-folded like the clone lookup above: the select value is built from the current
-    // `customs` names, but a value carried in from a preset/clone spelling (NFD) must still
-    // resolve to its profileFile instead of launching with neither profile nor file.
+    // Compared in NFC: a value from a preset can be in NFD, and the launch would go without its script.
     const custom = profile.startsWith("custom:") ? customs.find((c) => `custom:${c.name}`.normalize("NFC") === profile.normalize("NFC")) : undefined;
     return {
       dir: s("dir"),
@@ -546,8 +542,6 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
       const text = "Could not launch: the terminal failed to load, so nothing was started. Reload the page, then launch again.";
       return explain(sent, text, text);
     }
-    // One key per submit, held across retries (see `submitKey`): a reconnected or
-    // retried socket for this submit is refused server-side instead of provisioning twice.
     const payload = JSON.stringify(spec);
     const answer = await askLaunch(payload, keyFor(payload));
     if (answer === "unreached") {
@@ -590,8 +584,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
       const cancelled = code === 130;
       const lost = code === null || (code > 127 && !cancelled);
       if (!lost) freeKey();
-      // The terminal tab already shows the launch output; name it here too, or a refused
-      // launch reads as nothing happened.
+      // Said here too: the terminal tab shows it, but may not be in view.
       setStatus("fleet-action-status", lost ? `Launch outcome unknown: the terminal closed without reporting. ${added.length ? `New in the fleet since: ${added.map(nameAndId).join(", ")}. If that is not it` : "If no new machine is listed"}, press Launch machine and submit the form unchanged, which cannot start it twice.` : `${cancelled ? "Launch cancelled." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`}${added.length ? ` New in the fleet since: ${added.map(nameAndId).join(", ")}. If the terminal says that the cleanup is not complete, release it.` : ""}`, "bad");
       return;
     }
@@ -647,13 +640,12 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
   }
 
   function syncLaunchCount() {
-    // attaching follows one machine's terminal tab; copies have none. The label says
-    // why the checkbox is dimmed (WCAG 3.3.1), so a disabled control is never unexplained.
+    // Attach follows the terminal tab of one machine; copies have none.
     const many = Number($<HTMLInputElement>("launch-count").value) > 1;
     const attach = $<HTMLInputElement>("launch-attach");
     const timed = Boolean(meta?.launchLimits?.maxTtlSeconds || document.querySelector<HTMLInputElement>("#launch-ttl")?.value);
     attach.disabled = many || timed;
-    // The hint explains the dimmed state (WCAG 3.3.1); describe it only while shown, or every SR hears it at count=1.
+    // The hint says why the box is off (WCAG 3.3.1). It describes the box only then, or it would be read with one machine too.
     if (attach.disabled) attach.setAttribute("aria-describedby", "launch-attach-hint");
     else attach.removeAttribute("aria-describedby");
     const hint = $("launch-attach-hint");
@@ -668,7 +660,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     if (!(await openLaunch(opener))) return;
     // sortie never lists a script's path: `run` shows "custom", Compose the service's `profile_name`. A saved script of that name need not be this one.
     const script = i.profile === "custom";
-    const custom = script || meta?.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile);
+    const custom = script || meta?.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name.normalize("NFC") === i.profile.normalize("NFC"));
     const profile = custom ? `custom:${custom.name}` : i.profile;
     for (const [k, v] of Object.entries({
       dir: i.dir ?? "",
@@ -699,8 +691,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
 
   const presetRow = launchPresets.mountPresets({ ask, guard, setStatus, describeByStatus, storeGet, storeSet, fillSelect, notOffered, syncLaunchCount, syncLaunchFields, unread: () => unread, browserTimers });
   $("launch-count").addEventListener("input", syncLaunchCount);
-  // A hidden-only field left filled when the backend/profile changes is dropped by launchSpec:
-  // name it (and clear it when resolved) instead of surfacing the loss only as a server-side error at launch.
+  // `launchSpec` drops a field that the backend or profile hides: say so before the launch.
   const syncLaunchStale = () => {
     syncLaunchFields();
     const stale = (["host", "provider", "rendezvous", "envFile", "image", "message", "args"] as const).filter((k) => {

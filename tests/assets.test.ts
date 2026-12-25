@@ -345,7 +345,7 @@ test("a failed distro chunk names the missing mark instead of losing it silently
   const src = readFileSync(new URL("../web/machine.ts", import.meta.url), "utf8");
   expect(src).toContain("distro marks failed to load");
   // Beside the name of the system, which stays.
-  expect(src).toContain('if (os.isConnected) os.append(el("span", { className: "unit" }, ", mark unavailable"));');
+  expect(src).toContain('if (os.isConnected) os.append(el("span", { className: "unit" }, ", logo unavailable"));');
 });
 
 // The head preloads /api/meta, and the first fetch reuses it only when URL, mode, credentials and
@@ -543,7 +543,7 @@ test("Try again on the sign-in page sends the token again, which the address bar
   runInNewContext(script, scope);
   await Bun.sleep(0);
   expect([page.className, title.textContent]).toEqual(["bad", "No answer from sortie-manager"]);
-  expect([status.textContent, retry.hidden]).toEqual(["Could not reach sortie-manager to sign in. Check that it is still running, then press Try again. If it was restarted, open its new link.", false]);
+  expect([status.textContent, retry.hidden]).toEqual(["Check that it is still running, then press Try again. If it was restarted, open its new link.", false]);
   retry.press();
   expect([page.className, title.textContent, status.textContent, retry.hidden]).toEqual(["wait", "Signing in…", "", true]);
   await Bun.sleep(0);

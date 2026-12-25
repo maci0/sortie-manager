@@ -3,11 +3,8 @@ import { fillSelect, lamp, mountDialog, reading } from "./dialog.ts";
 import { byId, el, errMessage, remoteText, showDialogRestoringFocus } from "./dom.ts";
 import { everyMs, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
-/** First 8 graphemes: `slice(0, 8)` counts UTF-16 units and can cut an astral
- * character in half, leaving a lone surrogate in the display; counting code
- * points still splits a flag pair, a ZWJ emoji sequence, or a base letter from
- * its combining marks, showing half a character. No segmenter (older runtime)
- * falls back to code points, which at least never lone-surrogates. */
+/** The first 8 graphemes. A cut by UTF-16 units can leave half a surrogate pair, and one by code points can
+ * split a flag, a joined emoji or a letter with combining marks. A browser without a segmenter counts code points. */
 const head8 = (s: string): string => {
   if (!graphemeSegmenter) return [...s].slice(0, 8).join("");
   let out = "";
@@ -67,8 +64,8 @@ function drawn({ allocations, total, scheduling }: Answer): HTMLElement[] {
     ...(why ? [el("p", {}, why)] : []),
     ...(scheduling?.failures ?? []).map((f) => el("p", { className: "why" }, el("strong", {}, f.group || "Task group"), [
       "",
-      ...(f.exhausted === null ? [] : [`${f.exhausted} nodes exhausted`]),
-      ...[...f.constraints, ...f.resources].map((c) => `${c.reason}, ${c.count ?? "n/a"} nodes`),
+      ...(f.exhausted === null ? [] : [`nodes exhausted: ${f.exhausted}`]),
+      ...[...f.constraints, ...f.resources].map((c) => `${c.reason}, nodes: ${c.count ?? "n/a"}`),
     ].join(" · "))),
     el("p", { className: "why" }, `Latest ${allocations.length} of ${total} allocations`),
     ...(allocations.length ? [el("ul", { className: "allocations" }, ...allocations.map((a) => {
@@ -87,12 +84,11 @@ export function mountNomad(
   jobs: string[],
   api: <T>(path: string, init?: RequestInit) => Promise<T>,
   ask: (title: string, text: string, okLabel: string, danger?: boolean) => Promise<boolean>,
-  // One key per logical submit, held across retries (see `submitKey` in app.ts): a lost
-  // response retried by pressing Submit/Stop again replays server-side instead of
-  // registering or stopping the job twice. Cleared only on completion.
+  // One key for each submit or stop, kept over retries (`submitKey` in `app.ts`): pressing the button again after a
+  // lost answer gets the first outcome from the server instead of doing it twice. Cleared only on success.
   submitKey: (scope: string, payload: string) => string,
   clearSubmitKey: (scope: string) => void,
-  // Poll timer queue; production real timers, a seeded harness its simulated queue (see `web/timers.ts`).
+  // For the poll: the real timers, or simulated ones in a seeded test (`timers.ts`).
   timers: BrowserTimers = REAL_BROWSER_TIMERS,
 ): (opener?: HTMLElement | null) => void {
   const $ = byId;
@@ -113,13 +109,11 @@ export function mountNomad(
   // One background poll at a time. A load the user starts supersedes it by number.
   let pollFlight = false;
   let latest = 0;
-  // The last submit/stop outcome: without this remembered line "Accepted" was
-  // clobbered by the next manual Refresh's "Reading Nomad jobs…" and, after a
-  // failed follow-up load, by "Could not load Nomad jobs" — reading as if the
-  // submit itself had failed. Polls and the action's own reload keep it visible.
+  // The outcome of the last submit or stop. The status line keeps it through reloads and polls: with only "Could not
+  // load Nomad jobs" there after a failed reload, the submit itself would seem to have failed.
   let notice = "";
   let noticeBad = false;
-  // Latest snapshot deferred while the task select holds focus (see update()).
+  // The newest snapshot, held back while the task select has the focus (`update`).
   let pending: Answer | null = null;
   /** The snapshot on screen, as text. */
   let shown = "";
@@ -155,9 +149,7 @@ export function mountNomad(
     task.replaceChildren();
     dropLog();
   }
-  // In-flight label like Submit/Stop above: this read changed only the log pane,
-  // so a slow fetch left the pressed button reading "Read log" (clickable again,
-  // double-reading) while nothing on it named the wait.
+  // While a log is read, the button says so and cannot be pressed again.
   const readLogIdle = readLog.textContent;
   const idleReadLog = () => {
     readLog.disabled = !task.value;
@@ -186,11 +178,10 @@ export function mountNomad(
         logFailed = true;
         loadFailed = false; // this line replaces a list failure: the next one says so again
         status.classList.add("bad");
-        status.textContent = `Could not read this allocation log: ${errMessage(e)}. Try again, or pick another allocation.`;
+        status.textContent = `Could not read this allocation log: ${errMessage(e)}. Press Read log to try again, or pick another allocation.`;
       }
     } finally {
-      // A superseded read leaves its button to the newer read (or `dropLog`'s
-      // idle reset): restoring here would re-enable mid-flight.
+      // A read that was overtaken leaves the button to the newer one, or to `dropLog`.
       if (request === logRequest) idleReadLog();
     }
   };
@@ -208,24 +199,19 @@ export function mountNomad(
     if (busy || !dialog.open || (polling && pollFlight)) return;
     const mine = ++latest;
     const focused = document.activeElement;
-    // Busy disables the other actions too: a queued refresh/submit during a slow round-trip
-    // read as silence, and a second submit stacked a second confirm over the first. A poll
-    // leaves them usable: disabling one drops the keyboard focus it holds (WCAG 2.4.3).
+    // A load or an action disables all of them: a second submit would stack its question on the first. A poll does
+    // not, since disabling a button drops the keyboard focus it holds (WCAG 2.4.3).
     if (polling) pollFlight = true;
     else busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true;
-    // In-flight label on the pressed button like Doctor/Resources: disabling
-    // alone left a slow submit/refresh reading as silence on the button. Polls
-    // (no action, `polling`) keep silent labels to match their silent status.
+    // The pressed button says what it is doing. A poll changes no label, as it writes no status.
     const busyBtn = action === "run" ? runBtn : action === "stop" ? stopBtn : polling ? undefined : refreshBtn;
     const busyLabel = busyBtn?.textContent;
     if (busyBtn) {
       busyBtn.setAttribute("aria-busy", "true");
       busyBtn.textContent = action === "run" ? "Submitting…" : action === "stop" ? "Stopping…" : "Reading…";
     }
-    // Only a user-initiated load announces progress: this also runs on the 5s poll, and
-    // writing "Reading Nomad jobs…"/"" into the role=status region twice per poll would flood a
-    // screen reader reading allocations (WCAG 4.1.3). Polls stay silent; real changes
-    // are written below only when the snapshot actually differs.
+    // Only a load that the user started announces its progress. A poll that did so every 5 s would talk over the
+    // allocations that a screen reader is reading (WCAG 4.1.3).
     if (!polling) clearFailure();
     if (!action && !polling) status.textContent = notice || "Reading Nomad jobs…";
     const job = select.value;
@@ -233,12 +219,10 @@ export function mountNomad(
     try {
       if (action) {
         status.textContent = action === "run" ? `Submitting ${job} to Nomad…` : `Stopping ${job} in Nomad…`;
-        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { noticeBad = false; clearFailure(); notice = action === "run" ? `Submit cancelled. Nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled. The job keeps running. Press Stop job to stop ${job}.`; status.textContent = notice; return; }
+        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { noticeBad = false; clearFailure(); notice = action === "run" ? `Submit cancelled. Nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled. Nothing sent. Press Stop job to stop ${job}.`; status.textContent = notice; return; }
         const payload = JSON.stringify({ job, action });
-        // Held across any failure (cleared only below, on success): a lost
-        // response retries under this key and replays server-side instead of
-        // registering twice; a null outcome is forgotten server-side, so the
-        // retry re-runs there.
+        // The key outlives any failure: after a lost answer, a retry gets the outcome that the server recorded and
+        // registers nothing twice. The server forgets a null outcome, so that a retry runs again.
         const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}`, payload) }, body: payload });
         const evaluation = r.evaluation ? `, evaluation ${r.evaluation}` : "";
         notice = action === "run" ? `Submitted ${job} to Nomad${evaluation}.` : `Stopped ${job} in Nomad${evaluation}.`;
@@ -255,14 +239,12 @@ export function mountNomad(
         clearFailure();
         status.textContent = notice;
       }
-      // Rewriting identical rows/select options on every poll moves a screen reader's
-      // virtual cursor and destroys focus in the task select (WCAG 4.1.3, 2.4.3); a
-      // poll writes only when the snapshot changed, and never while the task select
-      // (or the log it would reset) holds focus.
+      // Rows and options written again at every poll would move a screen reader's cursor and take the focus out of
+      // the task select (WCAG 4.1.3, 2.4.3). So only a changed snapshot is written, and none while the select has
+      // the focus.
       const taskFocused = dialog.contains(task) && task.contains(document.activeElement);
       if (taskFocused) {
-        // Defer: remember the fresh snapshot and apply it when focus leaves the select.
-        // Rows that a failed load emptied come back at once.
+        // Held back until the focus leaves the select. Rows that a failed load emptied come back at once.
         if (!shown) show(r);
         pending = r;
       } else {
@@ -279,9 +261,8 @@ export function mountNomad(
         status.textContent = notice;
         return;
       }
-      // A polling failure announces once, not every 5s; a user-initiated failure always names the retry.
-      // A submit/stop that already landed keeps its outcome beside the load failure:
-      // naming only the load read as if the job had never been sent.
+      // Failing polls are announced once, a failed load that the user started every time. A submit or stop that went
+      // through keeps its outcome beside the failure, or the job would seem never to have been sent.
       if (dialog.open && (!polling || !loadFailed)) {
         logFailed = false;
         loadFailed = true;
@@ -306,10 +287,8 @@ export function mountNomad(
       if (busyBtn && busyLabel !== undefined) { busyBtn.textContent = busyLabel; busyBtn.removeAttribute("aria-busy"); }
     }
   }
-  // Poll state lives at mount scope, armed in open() and disarmed on close: a
-  // `{once:true}` close listener consumed itself on the first close, so every
-  // reopen armed a fresh interval and visibility listener the consumed handler
-  // could never clear — a permanent 5 s tick (skipped while hidden) per reopen.
+  // Armed by `open`, disarmed at every close. The close listener must not be a `once` one: it would miss the second
+  // close, and each reopening would leave a 5 s poll behind for good.
   let stopPoll: (() => void) | undefined;
   const stopPolling = () => {
     stopPoll?.();
@@ -326,13 +305,11 @@ export function mountNomad(
   const open = (opener?: HTMLElement | null) => {
     showDialogRestoringFocus(dialog, opener);
     void update();
-    // A hidden tab's dialog cannot be read: the tick skips the fetch (update() already
-    // refuses a closed dialog), and returning visible refreshes at once.
+    // Nobody reads a dialog in a hidden tab: the tick skips its fetch, and a return to the tab loads at once.
     if (stopPoll === undefined) stopPoll = everyMs(timers, () => { if (!document.hidden) poll(); }, 5000);
     document.addEventListener("visibilitychange", onVisible);
   };
-  // Apply a snapshot deferred while the task select held focus, so the rows never
-  // lag a whole dialog session behind what the server last reported.
+  // Shows the snapshot that was held back while the select had the focus.
   task.addEventListener("focusout", () => {
     const late = pending;
     pending = null;
@@ -344,8 +321,6 @@ export function mountNomad(
   $("nomad-run").onclick = () => void update("run");
   $("nomad-stop").onclick = () => void update("stop");
   $("nomad-refresh").onclick = () => void update();
-  // Close by id, like the other dialogs: the unnamed default button read as a
-  // second, ambiguous way out of the form Submit/Stop already drive.
   $("nomad-close").onclick = () => dialog.close();
   return open;
 }

@@ -296,7 +296,7 @@ test("names cut alike show their ends, on stations too, and the hidden unit of a
     expect(new Set(heads).size).toBe(3);
     expect(heads).toEqual(["…service-console", "…service-gateway", "…customer-service-worker"]); // without the one owner: the list says it
     draw([item("a"), item("b", { repo: "acme/site" }), item("c", { repo: "other/docs" }), item("d", { repo: null })]);
-    expect(panel.all().filter((e) => e.className.startsWith("station")).map((e) => defined(e.kids[0] as FakeElement).textContent)).toEqual(["acme/docs", "acme/site", "No repository", "other/docs"]);
+    expect(panel.all().filter((e) => e.className.startsWith("station")).map((e) => defined(e.kids[0] as FakeElement).textContent)).toEqual(["acme/docs", "acme/site", "no repo", "other/docs"]);
     picker.value = "profile";
     const many = Array.from({ length: 26 }, (_, i) => item(`worker-${10 + i}`, { profile: "gauntlet" }));
     draw(many, graphOf(many, { rate: 415 }));

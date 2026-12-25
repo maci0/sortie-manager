@@ -38,18 +38,14 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
   let stopPoll: (() => void) | undefined;
   let pending = false;
   let rendered = "";
-  // The last cancel outcome: the 1 s poll rewrites `status` on every tick, so without
-  // this remembered line a successful cancel read as silence (and a failure vanished
-  // at the next tick before the user could read the retry).
+  // The outcome of the last cancel, which every poll shows again, as it writes the status line.
   let notice = "";
   let noticeBad = false;
-  // The retry that replaces this line's old "Reopen this dialog": the 1 s poll stopped
-  // by the dialog's close handler, so reopening alone never re-read the queue — the
-  // button does, in place, like Artifacts' Retry listing.
+  // Reads the queue again in place.
   const retry = document.createElement("button");
   retry.type = "button";
   retry.className = "mini";
-  retry.textContent = "Retry loading jobs";
+  retry.textContent = "Retry";
   retry.hidden = true;
   retry.addEventListener("click", () => void refresh());
   status.after(retry);
@@ -66,11 +62,9 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
 
   // A quiet refresh keeps the line on screen until its answer. The user's own open or retry says it is reading.
   async function refresh(quiet = false) {
-    // Background ticks while the tab is hidden fetch nothing; the visibility
-    // listener below refreshes at once on return. The open handler's own
-    // refresh is unaffected (the dialog is open and the tab visible then).
+    // A hidden tab reads nothing; the listener below reads at once when it returns.
     if (document.hidden) return;
-    if (!quiet) say("Reading provisioning jobs…", false);
+    if (!quiet) say("Reading the queue…", false);
     if (pending) return;
     pending = true;
     try {
@@ -108,11 +102,9 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
       if (focused) (list.querySelector<HTMLButtonElement>(`[data-cancel="${CSS.escape(focused)}"]`) ?? closeBtn).focus();
     } catch (error) {
       if (dialog.open) {
-        say(`Could not load provisioning jobs: ${errText(error)}. Press Retry loading jobs to try again.`, true);
+        say(`Could not read the queue: ${errText(error)}. Press Retry to try again.`, true);
         retry.hidden = false;
-        // Focus the retry only while focus sits on the dialog's own chrome: stealing
-        // it from the page behind (closed-dialog race) or a queue button would strand
-        // the keyboard user mid-task. The list itself stays visible for reading.
+        // Only where the focus is lost or on the status line: from a button of the queue it stays.
         if (lostFocus() || document.activeElement === status) retry.focus({ preventScroll: true });
       }
     } finally {
@@ -126,8 +118,7 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
     const job = button.dataset.cancel;
     button.disabled = true;
     button.textContent = "Cancelling…";
-    // Like every other submit (Prune, Launch): name the in-flight state on the button
-    // itself, not only in the status line the next 1 s poll rewrites.
+    // On the button too: the next poll rewrites the status line.
     button.setAttribute("aria-busy", "true");
     notice = "Cancelling queued copies…";
     noticeBad = false;
@@ -135,10 +126,9 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
     status.textContent = notice;
     try {
       const { cancelled } = await api<{ cancelled: number }>(`provisioning/${encodeURIComponent(job)}`, { method: "DELETE" });
-      // Confirm here, not only via the refreshed list (whose counts still read
-      // "0 queued" either way): the user who pressed cancel hears what it did.
-      notice = cancelled ? `Cancelled ${cancelled} queued ${cancelled === 1 ? "copy" : "copies"}. Any copy already running can still provision a machine.`
-        : "No copy was waiting any more, so nothing was cancelled. A running copy can still provision a machine.";
+      // The list shows no queued copy either way, so say what the press did.
+      notice = cancelled ? `Cancelled ${cancelled} queued ${cancelled === 1 ? "copy" : "copies"}. One that is already running can still start a machine.`
+        : "No copy was waiting any more, so nothing was cancelled. One that is already running can still start a machine.";
       status.textContent = notice;
       await refresh(true);
       if (lostFocus()) closeBtn.focus({ preventScroll: true });
@@ -157,8 +147,7 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
     stopPoll?.();
     stopPoll = undefined;
     document.removeEventListener("visibilitychange", onVisible);
-    // A failed load's line and its retry name a state the closed dialog no longer
-    // shows; the next open re-reads from "Reading provisioning jobs…".
+    // A failure belongs to this showing; the next one reads the queue anew.
     retry.hidden = true;
     status.textContent = "";
     status.classList.remove("bad");

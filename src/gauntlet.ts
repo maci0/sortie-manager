@@ -17,21 +17,17 @@ import { sumTrends, TREND_SPAN_S, TREND_SPANS } from "../trend.ts";
 const MAX_EVENTS = 5000;
 /** Window for the wall-clock token rate, and the length of one span of the trend. */
 export const RATE_WINDOW_S: number = TREND_SPAN_S;
-/** Agent-name cap in graphemes (the character unit every other "characters" cap names,
- * `src/launch.ts`): the name is a display identity (web/gauntlet.ts rows), never a key other
- * code matches on, so a journal line carrying an 8 MiB `agent` (the probe's kept tail) is cut
- * with `headGraphemes`, never inside a grapheme cluster or surrogate pair. */
+/** Graphemes kept of an agent's name, which is only displayed: a journal line can carry one as long as all
+ * the output kept of a probe (8 MiB). `headGraphemes` never cuts inside a cluster or a surrogate pair. */
 const MAX_AGENT_CHARS = 128;
-/** Distinct agent names kept per map: a journal's 5,000-event tail can spell 5,000 distinct
- * `agent` strings (each already cut to MAX_AGENT_CHARS), and every one rides the wire and
- * renders as a row. Past the cap only the top names by tokens survive and the rest fold into
- * the one `other` bucket, so the map stays bounded and its sums still total. */
+/** Agent names kept per map. MAX_EVENTS reviews can name as many agents, and each is sent and drawn as a row.
+ * Past the cap the names with the most tokens stay and the rest are summed under `other`, so the totals hold. */
 const MAX_AGENTS = 32;
 const OTHER_AGENT = "other";
 const REVIEW_EVENTS = `'"ev":"(run_start|review_start|review_end)"'`;
 // Journal numbers are untrusted: only finite numbers count, so a string or object cannot poison a total.
 const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-/** Sums are clamped: JSON cannot carry Infinity, and a sum past 2^53 invents precision (MAX + MAX reads back 2^54 - 2). */
+/** Sums are clamped: JSON cannot carry Infinity, and past 2^53 a double no longer holds every integer. */
 const fin = (v: number): number => (Number.isFinite(v) ? Math.min(v, Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER);
 
 /** Newest journals looked at for one that is not another session's: bounds the reads on a server with years of runs. */
@@ -61,17 +57,15 @@ export function journalScript(id: string): string {
   requireSessionId(id);
   return [
     "echo @@now; date -u +%s;",
-    // `LC_ALL=C` on the awk leg (the pslist pin in probes.ts): under a UTF-8
-    // login locale `[A-Z]` is a collation range, so an env line naming a
-    // GAUNTLET_HOME lookalike past Z could match (or a true name could miss)
-    // depending on the remote locale instead of the ASCII key shape.
+    // `LC_ALL=C`: the names match byte for byte, whatever the locale of the machine.
     `echo @@moved; LC_ALL=C awk -F= '/^(GAUNTLET_HOME|XDG_STATE_HOME)=./{print $1}' ~/.sortie/${id}/env 2>/dev/null;`,
-    // Latest run by name, not mtime (`ls -t`): DAY is YYYY-MM-DD and RUN.jsonl names sort by start instant (20261211T120000Z-...), so reverse name order is chronological and immune to a remote clock step (fall-back repeat, NTP) or a touched/copied file reordering mtimes to pick a stale run. LC_ALL=C pins byte order, so a remote locale collation cannot reorder the name separators. Reverse with `sort -r`, not `ls -r`: BusyBox `ls` on common musl/Alpine builds has no `-r`, which would empty the pick (and the whole journal leg) instead of degrading; `sort -r` is POSIX and present in BSD/GNU/BusyBox alike. `ls` still guards the unexpanded-glob case (no match: error suppressed, no stdout to sort), so a literal pattern never reaches `sort` as a fake filename.
+    // Newest run first by name: DAY is YYYY-MM-DD and RUN begins with the start instant (20261211T120000Z-...). Not by
+    // mtime, which a clock step on the machine or a touched or copied file puts out of order. `LC_ALL=C` keeps a locale
+    // from sorting the separators in another way. `sort -r`, since BusyBox `ls` has no `-r` on common musl builds and
+    // no journal would be read. `ls` prints nothing for a pattern without a match, so the pattern never passes as a file name.
     `echo @@journal; LC_ALL=C ls ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | LC_ALL=C sort -r | head -n ${MAX_RUNS} | while IFS= read -r f; do ${otherSessionsRun(id)} && continue;`,
-    // One extra event detects truncation without scanning the entire journal again.
-    // `grep | head -n 1`, not `grep -m 1`: BusyBox grep (musl/remotes that stock it) rejects `-m`
-    // on common builds, which would fail the whole journal leg; `head` is the portable cap already
-    // used for the `ls` pick above and the tail below.
+    // One event more than is kept shows that the journal was cut, without a second scan.
+    // `head -n 1`, since common BusyBox builds of grep reject `-m`.
     `grep '"ev":"run_start"' "$f" | head -n 1; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1};`,
     // In a subshell: zsh ends the script over a pattern that matches no file. A Grok VM checks out at /workspace.
     `echo @@lock; (grep -h ${RUN_NOTE} ~/.sortie/${id}/*/.gauntlet.lock /workspace/.gauntlet.lock 2>/dev/null | while IFS= read -r n; do p=\${n#*"(pid "}; kill -0 "\${p%%,*}" 2>/dev/null || n=${DEAD}; printf '%s\\n' "$n"; done); break; done;`,
@@ -120,9 +114,9 @@ export type RunStats = {
   tokPerAgentS: number | null;
   linesAdded: number | null;
   linesRemoved: number | null;
-  /** Top MAX_AGENTS agents by tokens plus an `other` overflow bucket (`capAgents`). */
+  /** The MAX_AGENTS agents with the most tokens; `capAgents` sums the others under `other`. */
   byAgent: Record<string, { reviews: number; tokens: number }>;
-  /** Journal exceeds MAX_EVENTS. All counts cover only the newest MAX_EVENTS review events. */
+  /** The journal has more than MAX_EVENTS review events. All counts cover only the newest MAX_EVENTS. */
   truncated: boolean;
 };
 
@@ -141,7 +135,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   const s = splitFrames(output).frames[0];
   if (!s) return null;
   const moved = s.get("moved") ?? [];
-  if (moved.length) return { error: `the run's env file sets ${[...new Set(moved)].join(" and ")}, which moves gauntlet's journal from ~/.local/state/gauntlet; not read` };
+  if (moved.length) return { error: `the run's env file sets ${[...new Set(moved)].join(" and ")}, which moves gauntlet's journal out of ~/.local/state/gauntlet` };
   const now = Number(s.get("now")?.[0]); // `date -u +%s`
   const lines = s.get("journal") ?? [];
   const reviews = s.get("reviews") ?? [];
@@ -165,8 +159,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     linesRemoved: null,
     // Null prototype: an agent named __proto__ or constructor is data, not a prototype to mutate.
     byAgent: Object.create(null) as Record<string, AgentCounts>,
-    // The script tails MAX_EVENTS + 1 review events (journalScript), so a length past
-    // MAX_EVENTS is exactly the overflow sentinel's signal; no second count exists.
+    // `journalScript` sends one event more than is kept when the journal has more.
     truncated: reviews.length > MAX_EVENTS,
   };
   // A retried attempt starts again without an end, so only a review's latest start can be open.
@@ -178,9 +171,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   let listed: number | null = null;
   let agentSeconds = 0;
   let tokensTimed = 0;
-  // Running means of the timed reviews' tokens/elapsed, folded alongside the
-  // sums: when a sum overflows (two 1e308 elapsed values) the means stay
-  // finite per review, so their quotient still names the rate (see below).
+  // Running means beside the sums: they stay finite where a sum overflows, and give the same rate (`tokPerAgentS` below).
   let timedCount = 0;
   let meanTokens = 0;
   let meanElapsed = 0;
@@ -192,19 +183,17 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       continue; // a line cut by tail or a concurrent write
     }
     if (typeof e !== "object" || e === null) continue;
-    // NFC-fold the identity parts, like the agent name below: one writer spelling a path or
-    // review name NFD (macOS) and another NFC would otherwise leave a phantom in-flight review
-    // whose end never matches its start. Lone surrogates (from a `\ud800` journal escape) clean
-    // to U+FFFD first, as `agentKey` does, so the lone and replacement spellings key alike.
+    // Path and review name in NFC: a start in one spelling and its end in another (macOS writes NFD) would not
+    // match, and the review would stay in flight. A lone surrogate (a `\ud800` escape in the journal) becomes
+    // U+FFFD first, as in `agentKey`, so both spellings give one key.
     const keyDir = typeof e.dir === "string" ? replaceLoneSurrogates(e.dir).normalize("NFC") : "";
     const keyReview = typeof e.review === "string" ? replaceLoneSurrogates(e.review).normalize("NFC") : "";
     // The lane tells two passes of one review apart: `-r sec,sec --jobs 2` runs both at once.
     const key = `${keyDir}|${finiteNum(e.loop)}|${finiteNum(e.lane)}|${keyReview}`;
     const attempt = typeof e.attempt === "number" && Number.isFinite(e.attempt) ? e.attempt : 1;
     if (e.ev === "run_start") {
-      // Only a zone-bearing stamp names an instant; a naive one would be read in the browser's zone downstream.
-      // Store the trimmed stamp parseInstantMs accepted: it trims before matching, so the raw value
-      // (padding included) is not the instant it proved, and Date.parse downstream would read the pad as-is.
+      // Only a stamp with a zone names an instant: the browser would read one without in its own zone. It is stored
+      // trimmed, as `parseInstantMs` read it: `Date.parse` does not trim.
       const ts = typeof e.ts === "string" ? e.ts.trim() : null;
       st.started ??= ts !== null && parseInstantMs(ts) !== null ? ts : null;
       // `gauntlet resume` continues the journal of a killed run: what that process had open in this directory is over.
@@ -224,10 +213,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       st.tokens += t;
       st.thinking += intCount(e.thinking);
       const elapsed = count(e.elapsed_s);
-      // A reported 0 is measured: it belongs in the timed mean (0 tok/s), while a
-      // missing/non-numeric field reads 0 through `intCount` alike but is unmeasured
-      // and must stay out — missing telemetry stays null/`n/a`, never coerced to a
-      // measured zero (AGENTS.md invariant). Only a finite numeric tokens field counts.
+      // A reported 0 is a measurement and counts in the timed mean. A missing or malformed field, which `intCount`
+      // also reads as 0, is none and stays out.
       if (typeof e.tokens === "number" && Number.isFinite(e.tokens) && e.tokens >= 0 && elapsed > 0) {
         tokensTimed += t;
         agentSeconds += elapsed;
@@ -237,12 +224,9 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       }
       if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + Math.floor(Math.max(0, e.ins));
       if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + Math.floor(Math.max(0, e.del));
-      // Agent names are identities: one NFC form, so NFD and NFC spellings of one agent total together.
-      // Cut before NFC/redact: the probe tail can carry an 8 MiB agent string, unredacted its bytes
-      // ride the wire per machine and again in the fleet map; the cap also shrinks unredacted.
-      // Redacted like every other displayed remote string: an agent name is journal text a
-      // workload controls, and a credential-shaped name (`Bearer …`, `token=…`) must not ride
-      // to the page as a byAgent key — the wire keys are displayed verbatim (`web/app.ts`).
+      // NFC, so both spellings of one name are summed together. Cut first (MAX_AGENT_CHARS), so the rest works on a
+      // short text. Redacted like all displayed remote text: the workload writes the journal, and the page shows
+      // these keys as they come, a name shaped like a credential (`Bearer …`, `token=…`) included.
       const rawAgent = typeof e.agent === "string" && e.agent ? e.agent : "unknown";
       const agentKey = redact(replaceLoneSurrogates(headGraphemes(rawAgent, MAX_AGENT_CHARS).normalize("NFC")));
       st.byAgent[agentKey] ??= { reviews: 0, tokens: 0 };
@@ -287,9 +271,6 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   if (st.linesAdded !== null) st.linesAdded = fin(st.linesAdded);
   if (st.linesRemoved !== null) st.linesRemoved = fin(st.linesRemoved);
   for (const a of Object.values(st.byAgent)) a.tokens = fin(a.tokens);
-  // Emit agents in name order, not journal encounter order: concurrent reviews end in
-  // varying order, so encounter order would make one run's replay differ byte-for-byte
-  // (the browser sorts for display either way; the wire map is the replay surface).
   st.byAgent = capAgents(st.byAgent);
   st.tokPerS = fin(defined(spans[0]) / RATE_WINDOW_S);
   const startMs = parseInstantMs(st.started);
@@ -299,12 +280,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   const running = (i: number) => Number.isFinite(now) && (i === 0 ? st.started !== null || st.reviews > 0 : ran > i * RATE_WINDOW_S);
   st.trendSpans = spans.filter((_, i) => running(i)).length;
   st.trend = spans.map((sum, i) => (running(i) && (i === 0 || covers >= (i + 1) * RATE_WINDOW_S) ? fin(sum / RATE_WINDOW_S) : null)).reverse();
-  // Both sums must be finite: an overflowing agentSeconds (two 1e308 elapsed values) would otherwise read as a false 0 rate.
-  // When a sum overflows but the rate itself is representable (two reviews of
-  // 1e308 tokens in 1e308 s each rate 1 tok/s; two of 10 tokens in 1e308 s
-  // each rate 1e-307), the per-review running means recover it: the rate is
-  // meanTokens/meanElapsed, and neither mean overflows for finite reviews
-  // (scaling an already-Infinity sum by its count cannot).
+  // A sum of finite readings can overflow: with `agentSeconds` at Infinity (two reviews of 1e308 s) the rate would
+  // read 0. The means do not overflow, and their quotient is the same rate.
   st.tokPerAgentS = Number.isFinite(agentSeconds) && agentSeconds > 0 && Number.isFinite(tokensTimed) ? tokensTimed / agentSeconds : timedCount > 0 && Number.isFinite(meanTokens) && Number.isFinite(meanElapsed) && meanElapsed > 0 ? meanTokens / meanElapsed : null;
   if (st.tokPerAgentS !== null && !Number.isFinite(st.tokPerAgentS)) st.tokPerAgentS = null;
   return st;
@@ -314,17 +291,16 @@ export type FleetStats = Omit<RunStats, "started" | "tokPerAgentS"> & { machines
 
 type AgentCounts = RunStats["byAgent"][string];
 
-/** Name-sorted agents on a null-prototype record: an agent named `__proto__` or `constructor` is data, not a prototype, and wire order must not depend on encounter/scrape order (a replay replays byte-for-byte). */
+/** `byAgent` in name order, so the answer is the same bytes whatever order reviews ended or machines answered in. Null prototype: see `parseJournal`. */
 function sortedByAgent(byAgent: Record<string, AgentCounts>): RunStats["byAgent"] {
   const sorted: Record<string, AgentCounts> = Object.create(null) as Record<string, AgentCounts>;
   for (const agent of Object.keys(byAgent).sort(codepoint)) sorted[agent] = defined(byAgent[agent]);
   return sorted;
 }
 
-/** Bound one map to MAX_AGENTS named agents plus the overflow bucket. Ranking is by tokens
- * (the fleet panel's own order) with a name tiebreak, so which names survive and the summed
- * `other` bucket are pure functions of the counts, never of journal or scrape encounter
- * order. A real agent named `other` keeps its own entry; overflow folds into it. */
+/** At most MAX_AGENTS named agents, and the rest summed under `other`. Ranked by tokens, as the fleet panel
+ * lists them, then by name, so the order of the journal or of the machines never decides which names stay.
+ * The rest is added to an agent that is really called `other`. */
 function capAgents(byAgent: Record<string, AgentCounts>): RunStats["byAgent"] {
   const names = Object.keys(byAgent);
   if (names.length <= MAX_AGENTS + 1) return sortedByAgent(byAgent);
@@ -368,17 +344,14 @@ export function aggregate(runs: RunStats[]): FleetStats {
   };
   for (const r of runs) {
     f.truncated ||= r.truncated;
-    // `count`/`intCount`, not `finiteNum`: a crafted record's negative or fractional
-    // counts must not sum into negative (or fractional) fleet totals on the wire.
-    // `tokPerS` is a rate, so it keeps its fraction; every count floors like parseJournal's.
+    // `intCount`, so a malformed record cannot make a total negative or fractional. `tokPerS` is a rate and keeps its fraction.
     for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking"] as const) f[k] += intCount(r[k]);
     f.tokPerS += count(r.tokPerS);
     f.trendSpans = Math.max(f.trendSpans, Math.min(TREND_SPANS, intCount(r.trendSpans)));
     if (typeof r.linesAdded === "number" && Number.isFinite(r.linesAdded)) f.linesAdded = (f.linesAdded ?? 0) + Math.max(0, Math.floor(r.linesAdded));
     if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + Math.max(0, Math.floor(r.linesRemoved));
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {
-      // Same cap as parseJournal's agentKey: a crafted record's over-long name must not ride
-      // the fleet wire either (cut before NFC/redact, surrogate-safe).
+      // The same rules as for `agentKey` in `parseJournal`.
       const agentKey = redact(replaceLoneSurrogates(headGraphemes(agent, MAX_AGENT_CHARS).normalize("NFC")));
       f.byAgent[agentKey] ??= { reviews: 0, tokens: 0 };
       const t = f.byAgent[agentKey];
@@ -393,7 +366,6 @@ export function aggregate(runs: RunStats[]): FleetStats {
     a.reviews = fin(Math.max(0, Math.floor(a.reviews)));
     a.tokens = fin(a.tokens);
   }
-  // Same wire-order rule as parseJournal: fleet totals must not depend on scrape/machine order.
   f.byAgent = capAgents(f.byAgent);
   return f;
 }

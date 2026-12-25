@@ -67,7 +67,7 @@ async function form(attach: boolean | null, { store = new Map<string, string>(),
   const did: string[] = [];
   let keys = 0;
   const set = (id: string, text: string, tone = "") => { const e = dom.get(id); e.className = `status-line ${tone}`; e.textContent = text; };
-  const { open } = mountLaunch({
+  const { open, clone } = mountLaunch({
     api: <T>(_path: string, init?: RequestInit) => {
       const answer = Promise.withResolvers<unknown>();
       posts.push({ key: (init?.headers as Record<string, string>)["idempotency-key"] ?? "", body: String(init?.body), answer });
@@ -80,7 +80,7 @@ async function form(attach: boolean | null, { store = new Map<string, string>(),
     releaseSubmitKey: (map, _scope, e) => { if (!(e instanceof Lost)) Object.assign(map, { key: "", payload: "" }); },
     answerLost: (e) => e instanceof Lost,
     needMeta: async () => ({ profiles: ["gauntlet", "k0s", "shell"], backends: ["grok", "ssh"], sessionName: true, labels: true, rendezvous: ["tailcat"], ...(limit ? { workloadTTL: true, launchLimits: { maxTtlSeconds: limit } } : {}) }),
-    readCustoms: async () => ({ builtin: [], custom: [] }),
+    readCustoms: async () => ({ builtin: [], custom: ["custom", "scr\u00e9e"].map((name) => ({ name, path: `/profiles/${name}.sh` })) }) as never,
     sshHostOf: () => "", fleet: () => machines as never, selected: () => open_ || null, select: (id) => { open_ = id; }, attach: (i) => { did.push(`attached ${i.id}`); }, refreshFleet: async () => { did.push("fleet read"); },
     dock: async () => ({
       open: (title: string, _path: string, _params: unknown, live: unknown, quiet: boolean) => {
@@ -104,7 +104,7 @@ async function form(attach: boolean | null, { store = new Map<string, string>(),
     field("dir").value = "/src/ledger";
   }
   return {
-    timers, posts, opened, did, field, show, machines, pane, pick: (id: string) => { open_ = id; },
+    timers, posts, opened, did, field, show, clone, machines, pane, pick: (id: string) => { open_ = id; },
     plan: () => dom.get("launch-plan").textContent,
     dialog: dom.get("launch"),
     status: () => dom.get("launch-status").textContent,
@@ -251,7 +251,7 @@ test("a launch in a terminal closes the form when sortie runs, and one closed be
   expect(dom.get("launch-go").disabled).toBe(true); // one launch at a time, until its terminal has ended
   f.opened[0]?.code.resolve(2);
   await settle();
-  expect(f.page()).toContain("Launch failed (exit 2).");
+  expect(f.page()).toContain("Launch failed (exit 2). See the terminal output");
   await f.show();
   expect(f.field("dir").value).toBe("/src/ledger");
   await f.submit();
@@ -261,6 +261,40 @@ test("a launch in a terminal closes the form when sortie runs, and one closed be
   f.opened.at(-1)?.code.resolve(0);
   await settle();
   expect(f.page()).toBe("Launched. The machine is not in the list yet. Open it from there to attach.");
+});
+
+test("a launch that sortie ended is a new one the next time, and one with an unknown end is the same", async () => {
+  // The server refuses the key of a launch for 10 minutes after its end.
+  for (const [code, key] of [[2, "k2"], [130, "k2"], [null, "k1"], [137, "k1"]] as const) {
+    dom.document.body.querySelector("#launch")?.remove();
+    tab.clear();
+    const f = await form(true);
+    const run = async () => {
+      await f.submit();
+      await f.socket().fire("open");
+      await f.socket().fire("message", frame({ t: "started" }));
+      return new URL(f.socket().url).searchParams.get("idem");
+    };
+    expect(await run()).toBe("k1");
+    f.opened[0]?.code.resolve(code);
+    await settle();
+    await f.show();
+    expect([code, await run()]).toEqual([code, key]);
+  }
+});
+
+test("a clone of a machine that runs a script says what sortie does not tell about it", async () => {
+  const f = await form(false);
+  const clone = async (profile: string) => {
+    await f.clone({ id: "grok-1", name: "scout", backend: "grok", profile, dir: "/src/ledger" } as never);
+    return [f.field("profile").value, f.status()];
+  };
+  // sortie calls every script "custom", and one of yours may have that name.
+  expect(await clone("custom")).toEqual(["gauntlet", "sortie does not say which script scout runs; pick a profile before launching"]);
+  // The name of a Compose service, in the other Unicode form.
+  expect(await clone("scre\u0301e")).toEqual(["custom:scr\u00e9e", "Cloning scout with your script scr\u00e9e. sortie lists only the name: check that it is the same script"]);
+  expect((await clone("gone"))[1]).toBe("No profile or saved script is called gone; pick a profile before launching");
+  expect(await clone("k0s")).toEqual(["k0s", "Cloning scout"]);
 });
 
 test("a launch without an answer keeps its key and its form across a reload", async () => {

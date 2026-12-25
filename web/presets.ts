@@ -6,10 +6,10 @@ import { MAX_TTL_SECONDS, NO_ARGS_PROFILES } from "../launchlimits.ts";
 import type { BrowserTimers } from "./timers.ts";
 export { NO_ARGS_PROFILES };
 /**
- * Named presets store the full launch form as localStorage JSON. Treat other tabs, older
- * builds and hand edits as untrusted. Invalid JSON or shape yields no presets here; the
- * form (`storedPresets` in `launch-presets.ts`) treats a non-empty stored value that parses empty
- * as unreadable and refuses writes over it.
+ * Named presets: launch forms, stored as JSON in localStorage. Other tabs, older builds and edits
+ * by hand write there too, so nothing in it is trusted. Text of the wrong form gives no presets
+ * here; `storedPresets` in `launch-presets.ts` tells that from an empty list and refuses to
+ * overwrite it.
  */
 
 export const PRESET_TEXT_FIELDS = ["dir", "backend", "host", "provider", "profile", "envFile", "image", "message", "args"] as const;
@@ -44,10 +44,9 @@ function isPreset(v: unknown): v is Preset {
     (f.ttlSeconds === undefined || validTtl(f.ttlSeconds));
 }
 
-/** Grapheme count of `s`: what ``N characters'' in the limit means to the person
- * typing it — a flag, a ZWJ emoji sequence, or a letter with combining marks is
- * one character, not 2-5 code points. No segmenter (older runtime) counts code
- * points, the stricter fallback. */
+/** The number of characters in `s` as a reader counts them: a flag, a joined emoji or a letter with
+ * combining marks is one. Without a segmenter (an older browser) it counts code points, which
+ * is stricter. */
 function graphemeCount(s: string): number {
   if (!graphemeSegmenter) return [...s].length;
   let n = 0;
@@ -56,13 +55,10 @@ function graphemeCount(s: string): number {
 }
 
 export function validName(name: string): boolean {
-  // Length counts graphemes of the NFC spelling, not UTF-16 units or code points:
-  // an astral character, a flag pair, a ZWJ sequence and a combining sequence are
-  // each one character a user can see and type.
+  // Counted in the NFC spelling, in which the name is stored.
   const n = graphemeCount(name.normalize("NFC"));
-  // ZWJ/ZWNJ are allowed inside a word for scripts that need them, but at either edge they
-  // join nothing, render as nothing, and make visibly identical names distinct stored values:
-  // `"\u200Dabc"` and `"abc"` would coexist. Trimming cannot catch them (not whitespace).
+  // ZWJ and ZWNJ are needed inside a word in some scripts. At an edge they join nothing and show
+  // nothing, so two names could look the same; `trim()` does not remove them.
   if (name.startsWith("\u200C") || name.startsWith("\u200D") || name.endsWith("\u200C") || name.endsWith("\u200D")) return false;
   return name.trim() === name && n > 0 && n <= MAX_PRESET_NAME && !hasInvisible(name);
 }
@@ -78,17 +74,12 @@ function parseEntries(raw: string | null, max: number): Preset[] {
   try {
     v = JSON.parse(raw);
   } catch (e) {
-    // Corrupt JSON reads as no presets, but name it: a silently emptied list
-    // reads as "no presets saved" when the store is actually unreadable (the
-    // entry in `launch-presets.ts` refuses writes over a non-empty unreadable value, so
-    // the operator must be able to tell the two apart from the console).
+    // Said in the console, as the list alone looks as if nothing had been saved.
     console.warn("sortie-manager: stored presets unreadable, treating as none", e);
     return [];
   }
   if (!Array.isArray(v) || v.length > max || !v.every(isPreset)) {
-    // A valid-JSON wrong shape is the other unreadable kind: name which gate
-    // refused it, or a hand-edited/older-build store reads as "no presets"
-    // with no console trace (the corrupt-JSON arm above already named its).
+    // Valid JSON of another shape, such as an edited store or one from an older build.
     console.warn(`sortie-manager: stored presets unreadable (wrong shape: ${Array.isArray(v) ? `${v.length} entries` : typeof v}), treating as none`);
     return [];
   }
@@ -99,7 +90,7 @@ function parseEntries(raw: string | null, max: number): Preset[] {
 /** The stored list, or [] for a missing, corrupt or wrong-shaped value. */
 export function parsePresets(raw: string | null): Preset[] {
   const list = parseEntries(raw, MAX_PRESETS);
-  // Stored names fold to NFC: two spellings of one name (NFC + NFD) are one preset, not two.
+  // Two spellings of one name (NFC and NFD) are one preset, so a list with both is damaged.
   if (new Set(list.map((p) => p.name)).size !== list.length) {
     console.warn("sortie-manager: stored presets unreadable (duplicate names after NFC folding), treating as none");
     return [];
@@ -132,8 +123,7 @@ export function savePreset(all: Preset[], name: string, form: PresetForm): Prese
   const stored = presetName(name);
   const rest = all.filter((p) => presetName(p.name) !== stored);
   if (rest.length >= MAX_PRESETS) throw new Error(`at most ${MAX_PRESETS} presets`);
-  // Codepoint order, not localeCompare: preset order must not move between
-  // browsers/locales (ICU default locale is host-dependent; server lists pin codepoint).
+  // By code point, like the server's lists: `localeCompare` depends on the browser's language.
   return [...rest, { name: stored, form: pickForm(form) }].sort((a, b) => codepoint(a.name, b.name));
 }
 
@@ -141,9 +131,8 @@ export function deletePreset(all: Preset[], name: string): Preset[] {
   return all.filter((p) => presetName(p.name) !== presetName(name));
 }
 
-/** The stored JSON for `all`, for an off-browser copy (export). Presets live only in
- * this browser's `localStorage` (`docs/recovery.md`); this is the backup unit —
- * the exact `parsePresets` input, so an exported file re-imports verbatim. */
+/** The stored JSON for `all`, which is also the backup file: `parsePresets` reads it back as it is
+ * (docs/recovery.md). */
 export function serializePresets(all: Preset[]): string {
   return JSON.stringify(all);
 }
@@ -151,8 +140,7 @@ export function serializePresets(all: Preset[]): string {
 /** Downloads `all` as the backup file. */
 export function downloadPresets(all: Preset[], timers: BrowserTimers): void {
   const url = URL.createObjectURL(new Blob([serializePresets(all)], { type: "application/json" }));
-  // The revoke timer is armed in `finally`: a `link.click()` throw otherwise
-  // leaks this URL for the page's life and the export never names itself.
+  // In `finally`, so that a click() that throws does not keep the URL.
   try {
     const link = document.createElement("a");
     link.href = url;
@@ -163,17 +151,15 @@ export function downloadPresets(all: Preset[], timers: BrowserTimers): void {
   }
 }
 
-/** Deleted presets per name kept in the trash: the browser counterpart of the
- * profile `.trash/` (`src/profiles.ts`), so a mistaken delete restores without
- * an exported backup. The trash is a separate localStorage value, never the
- * live list `parsePresets` reads. */
+/** Copies of one name that the trash keeps, so that a deleted or replaced preset can be restored without a
+ * backup, like the profiles' `.trash/` (`src/profiles.ts`). The trash has its own localStorage
+ * key; `parsePresets` never reads it. */
 export const PRESET_TRASH_KEEP = 8;
 /** Entries a trash may hold, dropping the oldest: a full copy set for every live preset. */
 const MAX_TRASH = MAX_PRESETS * PRESET_TRASH_KEEP;
 
-/** Append `preset` to a trash list (oldest first), trimming each name to its
- * newest `PRESET_TRASH_KEEP` copies. A copy of an already-live name is kept
- * too: the trash entry is history, the live list is current. */
+/** `trash`, oldest first, with `preset` added and only the newest `PRESET_TRASH_KEEP` copies of its
+ * name kept. The name may still be in the live list: the copy is then an older form of it. */
 export function trashPreset(trash: Preset[], preset: Preset): Preset[] {
   const kept = trash.filter((p) => presetName(p.name) === presetName(preset.name)).slice(-(PRESET_TRASH_KEEP - 1));
   return [...trash.filter((p) => presetName(p.name) !== presetName(preset.name)), ...kept, preset].slice(-MAX_TRASH);
@@ -186,37 +172,26 @@ export function trashLost(trash: Preset[], live: Preset[], next: Preset[]): Pres
   return live.filter((p) => forms.get(presetName(p.name)) !== JSON.stringify(p.form)).reduce(trashPreset, trash);
 }
 
-/** Parse a stored trash value with the live list's shape checks, allowing the
- * several copies of one name `trashPreset` keeps: a corrupt
- * trash reads as empty through this pure parse (its only job is restoring
- * deletes), but the entry (`storedTrash` in `launch-presets.ts`) treats a non-empty
- * stored value that parses empty as corrupt and refuses writes over it, so
- * a save/delete/import never replaces a damaged-but-recoverable trash with
- * `[victim]` alone and silently destroys the older restore copies. */
+/** The stored trash, checked like the live list, but with several copies of one name. Damaged text reads
+ * as empty; `trashCorrupt` tells. */
 export function parseTrash(raw: string | null): Preset[] {
   return parseEntries(raw, MAX_TRASH);
 }
 
-/** Whether a raw stored trash value (`parseTrash` input) is corrupt: a
- * non-empty value that parses empty, the same rule `storedPresets` applies to
- * the live list. `[]` is a valid empty trash; a missing key is not corrupt. */
+/** Whether the stored trash is damaged: it parses to nothing and is not an empty array. A missing
+ * value is not. `storedPresets` in `launch-presets.ts` has the same rule for the live list. */
 export function trashCorrupt(raw: string | null): boolean {
   return raw !== null && parseTrash(raw).length === 0 && !/^\[\s*\]$/.test(raw.trim());
 }
 
-/** Merge an imported preset list into `all` by name (import wins on a name clash),
- * sorted by name. The import is validated with the same `parsePresets` gate as
- * stored data: any corrupt or wrong-shaped entry refuses the whole import
- * (returns `null`) rather than silently dropping presets — a backup that looks
- * restored while losing entries is worse than a loud refusal. An empty JSON
- * array is a valid (empty) backup and merges as a no-op. */
+/** `all` with the presets of an imported text, which win over a preset of the same name, sorted by
+ * name. Null if any entry is damaged, as a backup that loses presets must not look restored, or if
+ * there would be more than `MAX_PRESETS`. An empty array is a valid backup. */
 export function mergePresets(all: Preset[], raw: string | null): Preset[] | null {
   if (raw === null) return null;
   const incoming = parsePresets(raw);
-  // Any valid JSON empty array ("[]", "[ ]", pretty-printed) is an empty backup;
-  // a raw string that is no JSON array at all (empty, whitespace, "null", an
-  // object) parses/strips to zero presets but is not that backup — refuse it,
-  // so a truncated or wrong-shaped file never reads as a successful no-op.
+  // Only an empty JSON array is an empty backup. Empty text, "null" or an object is another file, or
+  // half of one.
   if (incoming.length === 0 && !/^\[\s*\]$/.test(raw.trim())) return null;
   const byName = new Map(all.map((p) => [presetName(p.name), p]));
   for (const p of incoming) byName.set(presetName(p.name), p);
@@ -234,10 +209,8 @@ export function importRefusal(raw: string | null, live: Preset[], trash: Preset[
   return kept ? `${text} Deleted preset ${kept.name} is still in the browser trash. To restore it, copy its entry from sortie-manager.presets.trash in this site's storage into a file as a one-item JSON list, then Import that file.` : text;
 }
 
-/** Decode imported backup bytes as fatal UTF-8, or null when they are not valid
- * UTF-8 (null input stays null). File.text() decodes lossily, so a latin-1 backup
- * parsed as U+FFFD instead of refusing; fatal decoding refuses it whole, like
- * parseBody on the HTTP boundary. */
+/** The text of a backup file, or null when it is not valid UTF-8 (null stays null). `File.text()`
+ * would put U+FFFD into a latin-1 backup and import it. */
 export function decodePresetBytes(bytes: Uint8Array | null): string | null {
   if (bytes === null) return null;
   try {

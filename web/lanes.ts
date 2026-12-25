@@ -14,9 +14,7 @@ import { formatCount } from "./bytes.ts";
 
 adoptStyles(branches);
 
-/** State lane titles: `LAMP_NAME` capitalized, in worst-first `LAMP_ORDER`. Capitalizes the
- * first code point, not UTF-16 unit: `charAt(0)` on an astral letter yields a lone surrogate,
- * whose `toUpperCase()` is a no-op, so the letter never capitalizes. */
+/** Name of a station that holds one state: its `LAMP_NAME`, capitalized. */
 const titleOf = (lamp: (typeof LAMP_ORDER)[number]): string => {
   const name = LAMP_NAME[lamp];
   const first = String.fromCodePoint(defined(name.codePointAt(0)));
@@ -200,9 +198,8 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     return;
   }
   const groups = new Map<string, MachineNode[]>();
-  // Label identity folds to NFC like the group names: the same repo spelled NFD by one
-  // machine and NFC by another ("cafe\u0301" vs "café") is one visible label, so the duplicate
-  // check must compare the folded form or it strips the disambiguating id from neither.
+  // Labels are compared in NFC, like the names of the groups: "cafe\u0301" from one machine and "café" from another
+  // look the same, and without this neither would get the id that tells them apart.
   const labels = new Set<string>();
   const duplicates = new Set<string>();
   const states = new Map<string, string>();
@@ -211,14 +208,14 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     const i = defined(items[index]);
     states.set(m.id, i.machine);
     const name = (mode === "state" ? titleOf(m.lamp) : mode === "backend" || mode === "links" ? m.backend :
-      mode === "repo" ? i.repo || "No repository" : i.profile).normalize("NFC");
+      mode === "repo" ? i.repo || "no repo" : i.profile).normalize("NFC");
     if (!groups.has(name)) groups.set(name, []);
     defined(groups.get(name)).push(m);
     const label = m.label.normalize("NFC");
     if (labels.has(label)) duplicates.add(label);
     labels.add(label);
   });
-  // State rows tie-break on the group name (codepoint): two groups share a lamp, so lamp order alone would leave their order to group-insertion order.
+  // States from the worst down, everything else from the largest group down.
   const rows = [...groups].sort(([a, left], [b, right]) => mode === "state"
     ? LAMP_ORDER.indexOf(defined(left[0]).lamp) - LAMP_ORDER.indexOf(defined(right[0]).lamp) || codepoint(a, b)
     : right.length - left.length || natural(a, b));

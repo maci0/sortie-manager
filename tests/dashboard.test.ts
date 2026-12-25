@@ -256,7 +256,7 @@ test("the fleet's rate over six hours is one chart: a figure, a peak in words, a
   const peak = `Peak 900 tok/s, ${span("2026-12-11T22:20:00Z")}`;
   expect(words(first.chart)).toContain("Finished reviews, last 6 hours");
   expect(first.says()).toBe(peak);
-  expect([first.plot.attrs["role"], first.plot.tabIndex, first.plot.attrs["aria-label"], first.plot.attrs["aria-valuemax"]]).toEqual(["slider", 0, "Rate by ten minutes, last 6 hours, peak 900 tok/s", "35"]);
+  expect([first.plot.attrs["role"], first.plot.tabIndex, first.plot.attrs["aria-label"], first.plot.attrs["aria-valuemax"]]).toEqual(["slider", 0, "Rate in ten-minute steps, last 6 hours, peak 900 tok/s", "35"]);
   const newest = `135 tok/s, ${span("2026-12-12T00:50:00Z")}`;
   expect(first.plot.attrs["aria-valuetext"]).toBe(newest);
   first.fire("focus");
@@ -298,7 +298,7 @@ test("a young fleet fills its chart, and spans nobody can speak for are gaps wit
   expect(chart({ trend: known(6) }, "hour")).toEqual({ max: "5", text: expect.stringContaining("50 tok/s") });
   expect(chart({ trend: known(7) }, "2 hours").max).toBe("11");
   expect(chart({ trend: known(17) }, "3 hours").max).toBe("17");
-  expect(chart({ trend: known(19), trendSpans: 36 }, "6 hours")).toEqual({ max: "35", text: expect.stringContaining("n/a, a cut journal no longer covers it") });
+  expect(chart({ trend: known(19), trendSpans: 36 }, "6 hours")).toEqual({ max: "35", text: expect.stringContaining("n/a, a long journal is not read that far back") });
   const all = (trend: (number | null)[]) => words(defined(classed(rates(3, { fleet: { ...totals, trend } }), "rate-chart")[0]));
   expect(all(known(0))).toBe("Finished reviewsNo run has started");
   expect(all(known(3).map((v) => v && 0))).toContain("No tokens from a finished review yet");
@@ -463,7 +463,7 @@ test("Home on the session chart counts the oldest machine", () => {
   const nodes = dashboard("", created.map((at) => ({ machine: "running", profile: "shell", created: at })));
   const chart = defined(nodes.find((n) => n.dataset["focusKey"] === "chart:starts"));
   defined(chart.on["keydown"])({ key: "Home", preventDefault() {} });
-  expect(nodes.map((n) => n.textContent).filter((t) => t?.includes("already created"))).toEqual([expect.stringContaining("1 of 10 already created")]);
+  expect(nodes.map((n) => n.textContent).filter((t) => t?.includes("already started"))).toEqual([expect.stringContaining("1 of 10 already started")]);
 });
 
 test("scroll regions keep their position over a poll, and start at the top on another page", () => {

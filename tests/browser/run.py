@@ -222,7 +222,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#map-note")).to_have_text("Height is tok/s")
     assert float(page.locator("#lanes .scale").first.inner_text().replace("k", "e3")) >= fastest
     # The fleet's rate over time reads by keyboard, and a poll that rebuilds the page leaves the playhead where it is.
-    chart = page.get_by_role("slider", name=re.compile(r"^Rate by ten minutes, last .+, peak .+ tok.s$"))
+    chart = page.get_by_role("slider", name=re.compile(r"^Rate in ten-minute steps, last .+, peak .+ tok.s$"))
     chart.focus()
     chart.press("ArrowLeft")
     chart.press("ArrowLeft")

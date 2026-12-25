@@ -375,7 +375,7 @@
   :where(#machine-body) .under { forced-color-adjust: auto; background: Canvas; }
 }
 @media print {
-  /* Paper takes no press. */
+  /* No controls on paper. */
   .actions, #back-to-summary, :where(#machine-body) .section-head button, #processes :is(th, td:not([colspan])):last-child, #job-timeline-refresh, #log-search-form,
   :is(#job-timeline, #log-search):not([open]) { display: none; }
   :where(#machine-body) .cell pre, :where(#machine-body) .commits { max-height: none; overflow: visible; }

@@ -3,19 +3,15 @@ import type { MachineState } from "../types.ts";
 
 export type Lamp = "running" | "caution" | "failed" | "idle";
 
-/** The closed backend-status set, once: `isMachineState` is exactly membership
- * here, and `LAMP_OF_STATE` below is typed `Record<MachineState, Lamp>` over the
- * same keys — one list to extend when sortie adds a status, checked by tsc. */
+/** Every status that sortie reports. A new one goes here and into `MachineState`; tsc then asks for its lamp below. */
 const MACHINE_STATES: ReadonlySet<MachineState> = new Set<MachineState>(["running", "finished", "unknown", "failed", "refused", "stopped"]);
 
 /** Runtime guard for the unvalidated wire string: true only for a known `MachineState`. */
 export const isMachineState = (v: unknown): v is MachineState =>
   typeof v === "string" && MACHINE_STATES.has(v as MachineState);
 
-/** Backend status to lamp. Typed `Record<MachineState, Lamp>` on purpose: a new
- * `MachineState` variant fails tsc here until it gets a lamp. An unrecognized wire
- * string is caution, not idle: a new backend status must surface as needing
- * attention, never read as a calm stopped machine. */
+/** The lamp of each status. A string that is none of them is caution: a status this page does not know must
+ * ask for a look, never read as a machine at rest. */
 const LAMP_OF_STATE: Record<MachineState, Lamp> = {
   running: "running",
   finished: "caution", // the cloud agent ended its turn; the VM may still run
@@ -62,7 +58,7 @@ export const COLORS = {
 /** Gridline opacity in the session chart; the scope renderers draw the premixed `COLORS.gridline`. */
 export const GRID_ALPHA = 0.35;
 
-/** Non-finite or non-positive chart scale becomes no drawable range: callers skip the series and the grid. */
+/** The top of a chart's scale, or 0 for one that is not finite or not above zero: no trace can be drawn on it. */
 export function chartScale(max: number): number {
   return Number.isFinite(max) && max > 0 ? max : 0;
 }
@@ -115,11 +111,8 @@ export function autoscale(series: Series[], min: number): number {
 const MAX_CANVAS_SCALE = 2;
 
 /**
- * Capped, finite canvas scale shared by both viz renderers (and the history
- * chart): a non-finite or non-positive `devicePixelRatio` reads as 1, never
- * as a bitmap size, and extra pixels above the cap cost fill rate for no
- * detail. Owned here in the renderer-shared model so neither renderer nor
- * an outside consumer (history) reaches into the other renderer for it.
+ * Device pixels per CSS pixel for the canvases of both renderers and of the history chart. A
+ * `devicePixelRatio` that is not finite or not above zero counts as 1.
  */
 export function canvasScale(): number {
   const dpr = window.devicePixelRatio;
@@ -127,12 +120,9 @@ export function canvasScale(): number {
 }
 
 /**
- * Redraw `draw` when the device-pixel ratio changes: moving the window across displays or zooming
- * at the same CSS size fires no ResizeObserver, so the bitmap keeps the old scale (stretched soft
- * or clipped) until the next data redraw. The watcher subscribes to a resolution media query at the
- * current raw ratio; on change it re-subscribes at the new ratio and redraws. Every view of both renderers
- * subscribes here, so no path can disagree on when a scale change repaints. Returns the
- * unsubscribe. Also used by the history chart, which must not import a renderer to repaint on a scale change.
+ * Runs `draw` when the device pixel ratio changes. Moving the window to another display, or zooming at the same
+ * CSS size, fires no ResizeObserver: without this the bitmap keeps its old scale, soft or clipped, until new
+ * data redraws it. Used by the views of both renderers and by the history chart. Returns the unsubscribe.
  */
 export function watchScale(draw: () => void): () => void {
   if (typeof matchMedia !== "function") return () => {};
@@ -145,8 +135,8 @@ export function watchScale(draw: () => void): () => void {
     draw();
   };
   const subscribe = () => {
-    // The raw ratio names the query (the capped scale only sizes the bitmap), so a move between
-    // two displays both above the cap still fires instead of matching neither.
+    // The raw ratio, not the capped scale: a query for the cap would never match on a display above it, and
+    // would not fire on a move between two of them.
     const dpr = window.devicePixelRatio;
     query = matchMedia(`(resolution: ${Number.isFinite(dpr) && dpr > 0 ? dpr : 1}dppx)`);
     query.addEventListener("change", onChange);
@@ -159,9 +149,9 @@ export function watchScale(draw: () => void): () => void {
 }
 
 /**
- * Top inset (CSS px) below a scope row's header text (`.scope-name`/`.scope-value`),
- * shared by both `gpu.ts` and `potato.ts` so wrapped readouts on narrow viewports never
- * collide with the chart gridlines or traces. Falls back to 20 when unmeasured.
+ * Where a chart's plot starts, in CSS pixels below the top of its row: under the name and the values
+ * (`.scope-name`, `.scope-value`), which take more lines on a narrow screen. At least 20, also when the row
+ * cannot be measured.
  */
 export function scopeHeaderInset(row: HTMLElement, rowTop: number): number {
   let bottom = rowTop + 20;

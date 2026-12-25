@@ -649,7 +649,7 @@ test("connecting copy names its target, not a template: no bare Connecting ships
 
 test("data-saver and slow connections keep the potato paint instead of eagerly downloading the GPU chunk", () => {
   const app = readFileSync("web/app.ts", "utf8");
-  // The GPU chunk is ~259 KB gz for an upgrade of an already-painted map; a saveData
+  // The GPU chunk is a large download for an upgrade of an already-painted map; a saveData
   // or 2g/3g connection must skip the import (the Full radio remounts and fetches it on demand).
   expect(app).toContain('if (!picked && (connection?.saveData || connection?.effectiveType === "2g" || connection?.effectiveType === "3g")) return;');
   // Full picked by hand is not held back: the choice did nothing.

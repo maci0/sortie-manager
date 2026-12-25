@@ -279,7 +279,7 @@ test("the login page posts the token of its fragment, and only that sets the coo
   // as "Signing in…" for ever. If the token cannot be removed from the address
   // bar, the page says so.
   expect(html).toContain("AbortController");
-  expect(html).toContain("Could not reach sortie-manager to sign in");
+  expect(html).toContain("No answer from sortie-manager");
   expect(html).toContain("Could not clear the sign-in token from the address bar");
   // The colors and the font of the app.
   expect(html).toContain("#0b0e16");
@@ -1370,7 +1370,7 @@ test("a visit to the start page that is refused is answered in words, with the s
   try {
     const signedOut = await visit({});
     expect(signedOut).toMatchObject({ status: 401, type: "text/html; charset=utf-8", csp: true });
-    expect(signedOut.text).toContain("To sign in, open the link that sortie-manager printed at startup.");
+    expect(signedOut.text).toContain("Open the link that sortie-manager printed at startup.");
     expect(signedOut.text).not.toContain("<script");
     expect(signedOut.text).toContain("<code>sortie manager</code>");
     const linked = await visit({ ...authed, "sec-fetch-site": "cross-site" });
@@ -1381,7 +1381,7 @@ test("a visit to the start page that is refused is answered in words, with the s
     expect((await (await fetch(at)).json() as { error: { kind: string } }).error.kind).toBe("auth");
     clock += 7 * 86_400_000;
     const over = (await visit(authed)).text;
-    expect(over).toContain("<h1>This session is over</h1>");
+    expect(over).toContain("<h1>This sign-in has ended</h1>");
     expect(over).toContain("Restart sortie-manager and open the new link it prints.");
     expect(over).toContain("<code>sortie manager</code>");
     const api = await fetch(`${at}api/meta`, { headers: authed });

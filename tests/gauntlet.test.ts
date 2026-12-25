@@ -403,7 +403,7 @@ test("two passes of one review in two lanes are two reviews in flight", () => {
 
 test("an env file that moves gauntlet's state is an error, not an empty run", async () => {
   const r = await probeJournal([ev({ ev: "run_start", ts: iso(3600) })], "OTEL_EXPORTER_OTLP_ENDPOINT=http://x\nGAUNTLET_HOME=/srv/g\n");
-  expect(r).toEqual({ error: "the run's env file sets GAUNTLET_HOME, which moves gauntlet's journal from ~/.local/state/gauntlet; not read" });
+  expect(r).toEqual({ error: "the run's env file sets GAUNTLET_HOME, which moves gauntlet's journal out of ~/.local/state/gauntlet" });
 });
 
 test("a string in a numeric journal field cannot corrupt the totals", () => {

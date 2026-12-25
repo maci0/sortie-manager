@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { DISK_FULL_PCT, MEMORY_PRESSURE_PCT } from "../pct.ts";
-/** Fleet change events: what moved between two `sortie ls` polls, the activity strip, toasts and notifications. */
+/** What changed between two `sortie ls` polls: the activity strip, toasts and notifications. */
 import { byId, el } from "./dom.ts";
 import { dateOf, when } from "./time.ts";
 import { lampOf } from "./viz/model.ts";
@@ -13,9 +13,8 @@ type FleetEvent =
   | { kind: "disappeared"; id: string; name: string; from: string };
 
 const LOG_MAX = 200;
-// 20s: time to read and tab to dismiss; focus/hover pauses it (WCAG 2.2.1).
-// Under reduced motion the toast stays until dismissed: motion-sensitive users
-// are the ones most likely to need the extra reading time (WCAG 2.2.1, 2.3.3).
+// Time to read a toast and to tab to its Dismiss; focus and hover pause it. With reduced motion
+// it stays until dismissed (WCAG 2.2.1, 2.3.3).
 const TOAST_MS = 20_000;
 const toastHold = (): number => (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ? Number.POSITIVE_INFINITY : TOAST_MS);
 const TOASTS_MAX = 3;
@@ -23,7 +22,7 @@ const NOTIFY_KEY = "sortie-manager.notify";
 const TITLE = "sortie manager";
 
 /** Changes of lamp from `prev` to `cur`, in the words of `sortie ls`. The first poll (`prev` null) emits nothing.
- * Ids compare NFC-folded: one machine re-spelled NFD/NFC between polls is a change, not gone+appeared. */
+ * Ids compare in NFC: one that changes from NFD to NFC between two polls is still the same machine. */
 export function diffFleet(prev: FleetEntry[] | null, cur: FleetEntry[]): FleetEvent[] {
   if (!prev) return [];
   const before = new Map(prev.map((m) => [m.id.normalize("NFC"), m]));
@@ -73,21 +72,19 @@ export function troubles(m: Health, prevOomKills: number | null, carry?: Readonl
   for (const key of carry ?? []) if (key.startsWith("disk:") && !listed.has(key) && out.size < MAX_CARRIED_DISKS) out.set(key, "");
   for (const f of m.fs) {
     if (!Number.isFinite(f.sizeKiB) || !Number.isFinite(f.usedKiB)) continue;
-    // Ratio first: `100 * usedKiB` overflows to Infinity near 1e308 (malformed df counters), which the guard below drops, silencing a full disk.
-    // The ratio itself can still overflow x100 past a ratio of ~1e306, so fullness is decided on the ratio and the
-    // displayed percent saturates at MAX_SAFE_INTEGER there instead of reading "Infinity% full" or vanishing.
-    // Key folds NFC (one trouble per mount); the message keeps the mount as reported.
+    // Divided first: `100 * usedKiB` overflows near 1e308 (a broken `df`), and a full disk would stay silent.
+    // The ratio decides; the percentage shown stops at MAX_SAFE_INTEGER, as x100 can still overflow.
+    // The key is in NFC, one trouble per mount; the text keeps the spelling reported.
     const ratio = f.sizeKiB > 0 ? f.usedKiB / f.sizeKiB : 0;
     const pct = ratio * 100;
     if (ratio >= DISK_FULL_PCT / 100) out.set(`disk:${f.mount.normalize("NFC")}`, `${f.mount} is ${Number.isFinite(pct) ? Math.floor(pct) : Number.MAX_SAFE_INTEGER}% full`);
   }
   if (m.psiMemory !== null && Number.isFinite(m.psiMemory) && m.psiMemory >= MEMORY_PRESSURE_PCT) out.set("psi", `memory pressure ${m.psiMemory}%`);
   else if (m.psiMemory === null && carry?.has("psi")) out.set("psi", "");
-  if (m.oomKills !== null && prevOomKills !== null && Number.isFinite(m.oomKills) && Number.isFinite(prevOomKills) && m.oomKills > prevOomKills) out.set(`oom:${m.oomKills}`, `the kernel killed a process for memory, ${m.oomKills} since boot`);
+  if (m.oomKills !== null && prevOomKills !== null && Number.isFinite(m.oomKills) && Number.isFinite(prevOomKills) && m.oomKills > prevOomKills) out.set(`oom:${m.oomKills}`, `the kernel killed a process to free memory, ${m.oomKills} since boot`);
   return out;
 }
 
-/** Toast-dismiss timer seam, mirroring `CollectTimers` in `src/timers.ts` (web never imports src/): production real timers; a seeded harness passes its simulated queue so one seed replays toast expiry instead of waiting real 20 s. */
 type ToastTimers = BrowserTimers;
 const REAL_TOAST_TIMERS: ToastTimers = REAL_BROWSER_TIMERS;
 
@@ -108,9 +105,9 @@ export class Activity {
 
   constructor(
     select: (id: string) => void,
-    /** Epoch-ms source for event stamps: the server-anchored clock (`ServerClock` in app.ts) when given, else the wall clock. A skewed/stepped browser clock must not stamp a fleet event hours away from the instants `since` ages (see web/time.ts), in particular across a DST fall-back repeat. */
+    /** Epoch ms for the stamps. The page passes its server-anchored clock (`ServerClock`), so that they agree with the ages (`since`). */
     atMs: () => number = () => Date.now(),
-    /** Toast timer queue; production real timers, a seeded harness its simulated queue (see `ToastTimers`). */
+    /** Times the toasts; a test passes simulated ones. */
     timers: ToastTimers = REAL_TOAST_TIMERS,
   ) {
     this.select = select;
@@ -187,9 +184,7 @@ export class Activity {
     const head = defined(this.toggle.querySelector<HTMLElement>(".activity-newest"));
     const count = defined(this.toggle.querySelector<HTMLElement>(".activity-unseen"));
     head.replaceChildren(...(newest ? entry(newest, this.atMs()) : ["No changes yet"]));
-    // The head line is one clipped span (.activity-newest): its full text rides
-    // the head itself, like the activity-name span in entry() and every other
-    // clipped fleet/dashboard label now carrying a tooltip.
+    // The line can be cut, so its full text is the `title`.
     head.title = newest ? `${newest.event.name}: ${describe(newest.event)}` : "";
     count.textContent = `${this.unseen} new`;
     count.hidden = this.unseen === 0;
@@ -277,7 +272,7 @@ export class Activity {
   }
 }
 
-/** The lamp of the new state (stopped when gone), name, change and time, which is clipped first; all text via textContent. An unnameable clock reading (`at` null) shows no time instead of throwing on `toISOString()` mid-render. */
+/** The lamp of the new state (stopped when gone), name, change and time, which is clipped first. All text goes in as `textContent`. Without a usable clock reading (`at` null) there is no time. */
 function entry({ at, event }: Logged, now: number): Node[] {
   const time = document.createElement("time");
   if (at !== null) {

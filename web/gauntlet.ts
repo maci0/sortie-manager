@@ -1,7 +1,6 @@
 /**
- * Keep the page’s `/api/gauntlet` wire types in sync with server-computed
- * `RunStats`/`FleetStats` in `src/gauntlet.ts`. Like `Metrics` in app.ts and `Card` in `types.ts`, copy
- * them because web/ never imports src/.
+ * What `GET /api/gauntlet` answers: a copy of `RunStats` and `FleetStats` in `src/gauntlet.ts`, since `web/`
+ * never imports `src/`. Keep the two in step; `tests/wire-types.test.ts` compares them.
  */
 
 export type RunStats = {
@@ -27,9 +26,9 @@ export type RunStats = {
   tokPerAgentS: number | null;
   linesAdded: number | null;
   linesRemoved: number | null;
-  /** Top 32 agents by tokens plus an `other` overflow bucket (server `MAX_AGENTS`/`capAgents`). */
+  /** The 32 agents with the most tokens (`MAX_AGENTS` on the server); the others are summed under `other`. */
   byAgent: Record<string, { reviews: number; tokens: number }>;
-  /** Journal exceeds the server's per-probe cap. All counts cover only the newest review events. */
+  /** The journal is longer than the server reads. All counts cover only the newest review events. */
   truncated: boolean;
 };
 

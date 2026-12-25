@@ -515,13 +515,13 @@ test("a desktop that ends after connecting says so, with the reason when there i
   const d = await desktop();
   Client.last.tell("connect");
   Client.last.tell("disconnect", { clean: true });
-  expect(d.note()).toBe("Desktop disconnected. Press Reconnect to reconnect.");
+  expect(d.note()).toBe("Desktop disconnected. Press Reconnect to connect again.");
   d.button("Reconnect").click();
   await new Promise((r) => setTimeout(r));
   Client.last.tell("connect");
   Socket.all.at(-1)?.fire("close", { code: 1011, reason: "desktop reader stalled" });
   Client.last.tell("disconnect", { clean: false });
-  expect(d.note()).toBe("Desktop disconnected: desktop reader stalled. Press Reconnect to reconnect.");
+  expect(d.note()).toBe("Desktop disconnected: desktop reader stalled. Press Reconnect to connect again.");
 });
 
 test("a VNC server that wants a password ends the attempt and says why", async () => {

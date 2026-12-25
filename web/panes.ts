@@ -29,23 +29,19 @@ export function mountPanes(): void {
     const grip = el("div", { role: "separator", tabIndex: 0, "aria-label": `${name} panel resize`,
       "aria-orientation": side ? "vertical" : "horizontal", "aria-controls": target.id,
       });
-    // Window splitter pattern (WCAG 4.1.2): announce keys in the label, not only in a
-    // hover title a keyboard/SR user never reaches; aria-valuenow/text below carry the value.
+    // The label names the keys, as keyboard and screen reader users do not reach a `title` (WCAG 4.1.2).
     grip.setAttribute("aria-label", `${name} panel resize. Arrow keys resize, Home resets, End maximizes.`);
     const axis = side ? "width" : "height";
     const template = side ? "--columns" : "--rows";
     const coordinate = side ? "clientX" : "clientY";
     const key = `sortie-manager.${name}`;
     let size = 0;
-    // Stored size is a plain pixel count this code wrote; anything else (a stale
-    // or hand-edited value) is no preference. `Number()` alone reads "abc" as NaN,
-    // which then poisons `clamp`/`aria-valuenow`, and "1e999" as Infinity.
+    // Anything but a size this code stored is no preference: "abc" would be NaN, "1e999" Infinity.
     try {
       const storedSize = Number(localStorage.getItem(key));
       if (Number.isFinite(storedSize) && storedSize > 0) size = storedSize;
     } catch (e) {
-      // Name the failure like storeGet/storeSet so a private-mode/quota
-      // failure is diagnosable, not a resize that mysteriously never persists.
+      // Said in the console, as in storeGet: storage can be blocked.
       console.warn(`sortie-manager: cannot load ${key}`, e);
     }
     grip.append(el("span"));
@@ -69,15 +65,13 @@ export function mountPanes(): void {
     function layout() {
       const hidden = target.hidden;
       toggle.setAttribute("aria-expanded", String(!hidden));
-      // State in the accessible name, not title+color alone: title is hover-only and
-      // color alone fails WCAG 1.4.1; aria-expanded already carries it for AT.
+      // The name says the state: a `title` shows only on hover, and color alone fails WCAG 1.4.1.
       toggle.title = `${hidden ? "Show" : "Hide"} ${name} panel`;
       toggle.setAttribute("aria-label", toggle.title);
       target.style.display = hidden ? "none" : "";
       const gripHidden = hidden || compact.matches;
       grip.style.display = gripHidden ? "none" : "";
-      // A hidden grip leaves tab order and the AT tree with its panel (WCAG 2.4.3/4.1.2):
-      // display:none alone still lists the separator in some virtual cursors until paint.
+      // The hidden grip leaves the tab order and the accessibility tree (WCAG 2.4.3, 4.1.2), as some screen readers still list one that is only not displayed.
       grip.tabIndex = gripHidden ? -1 : 0;
       if (gripHidden) grip.setAttribute("aria-hidden", "true"); else grip.removeAttribute("aria-hidden");
       const set = size > 0 ? `${clamp(size)}px` : "";
@@ -91,8 +85,7 @@ export function mountPanes(): void {
     }
     function save() {
       try { localStorage.setItem(key, String(size)); } catch (e) {
-        // Named like storeSet: the in-memory size stands for
-        // this page, but a failed save must not silently lose the resize on reload.
+        // The size stands for this page, but is gone after a reload.
         console.warn(`sortie-manager: cannot save ${key}`, e);
       }
     }

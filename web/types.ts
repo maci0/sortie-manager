@@ -1,22 +1,14 @@
 /**
- * Wire shapes shared by the entry (`app.ts`) and the dashboard modules it
- * lazy-loads (`insights.ts`, `lanes.ts`, `profile-views.ts`). Owned here, as
- * a leaf, so those modules type against these without importing the
- * entry back — that back-import was the `app <-> insights/lanes/
- * profile-views` cycle, and a type-only import of the entry also drags its
- * module init into every bundler graph that follows the edge.
+ * Wire shapes that `app.ts` shares with the modules it loads, in a file of their own so that none
+ * of those imports `app.ts` back.
  */
 
 import type { RunStats } from "./gauntlet.ts";
 
 /**
- * Sortie machine states (backend.Status) this UI switches on: `lampOf`
- * (`web/viz/model.ts`) maps each to a lamp and every live-machine gate tests
- * `=== "running"`. The wire itself stays a plain string (`Item.machine` —
- * sortie's JSON is not validated here); this names the closed set for the
- * switch tsc can check. An unrecognized state still arrives at runtime and
- * reads caution in `lampOf`, never idle, so a new backend status surfaces
- * as needing attention.
+ * The machine states of sortie (backend.Status). `lampOf` (`web/viz/model.ts`) maps each to a lamp.
+ * The wire carries a plain string (`Item.machine`), which nothing validates here: a state that is
+ * not in this list reads as caution, never as idle.
  */
 export type MachineState = "running" | "finished" | "unknown" | "failed" | "refused" | "stopped";
 

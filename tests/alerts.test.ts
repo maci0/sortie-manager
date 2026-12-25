@@ -136,7 +136,7 @@ test("troubles: a full disk, memory pressure and a new OOM kill, each under a st
   expect([...troubles({ fs, psiMemory: 9.99, oomKills: 3 }, 3)]).toEqual([["disk:/workspace", "/workspace is 90% full"]]);
   expect([...troubles({ fs: [], psiMemory: 10, oomKills: 4 }, 3)]).toEqual([
     ["psi", "memory pressure 10%"],
-    ["oom:4", "the kernel killed a process for memory, 4 since boot"],
+    ["oom:4", "the kernel killed a process to free memory, 4 since boot"],
   ]);
   expect(troubles({ fs: [], psiMemory: null, oomKills: 4 }, null).size).toBe(0); // first sample: no earlier count to compare
   expect(troubles({ fs: [], psiMemory: 20, oomKills: 4 }, 4).has("oom:4")).toBe(false); // unchanged count is not a new kill

@@ -62,7 +62,7 @@ export function attention(i: Item, status: Status | undefined, run: RunAnswer | 
   else if (i.machine === "finished") out.push({ tone: "caution", text: "The agent finished its turn.", next: `The machine answers until its provider recycles it. ${gauntlet ? "Pull the work, then release it." : "Release it once you have what you need."}` });
   else if (i.machine === "unknown" || status?.machine_error) out.push({ tone: "caution", text: `sortie could not ask this machine${status?.machine_error ? `: ${status.machine_error}` : ""}.`, next: "What you see may be old. Refresh fleet, under the map, asks again." });
   const unread = /^unknown \((.*)\)$/s.exec(status?.run ?? "")?.[1];
-  if (i.machine === "running" && status?.run === "gone") out.push({ tone: "caution", text: "This machine has no run: neither a session nor an exit code.", next: "It may still be starting. If the run was there before, the machine has restarted. Refresh fleet, under the map, asks again." });
+  if (i.machine === "running" && status?.run === "gone") out.push({ tone: "caution", text: "This machine has no run: neither a tmux session nor an exit code.", next: "It may still be starting. If the run was there before, the machine has restarted. Refresh fleet, under the map, asks again." });
   if (i.machine === "running" && unread) out.push({ tone: "caution", text: `The state of the run could not be read: ${unread}.`, next: "Refresh fleet, under the map, asks again." });
   if (code && !isGone(i.machine)) out.push({ tone: "failed", text: `The run ended with exit ${code}.`, next: "Logs and Artifacts show what it left." });
   for (const text of live) out.push({ tone: "failed", text: `${capital(text.replace(/ \((.*)\)$/, ", $1"))}.`, next: "", told: true });
@@ -222,7 +222,7 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
       void import("./distro.ts").then(({ distroIcon }) => { if (os.isConnected) os.prepend(distroIcon(name)); }, (e: unknown) => {
         // The OS name stands without it; say that a mark is missing, not only in the console.
         console.warn("sortie-manager: distro marks failed to load", e);
-        if (os.isConnected) os.append(el("span", { className: "unit" }, ", mark unavailable"));
+        if (os.isConnected) os.append(el("span", { className: "unit" }, ", logo unavailable"));
       });
     },
 
@@ -305,7 +305,7 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
       bar.setAttribute("aria-label", c.label);
       bar.setAttribute("aria-valuetext", `${bar.getAttribute("aria-valuenow")} of ${bar.getAttribute("aria-valuemax")}`);
       const fill = el("span", { "aria-hidden": "true" });
-      // Clamp the fill to the bar: done past total (or a negative read) would overflow/hide it.
+      // More done than the total would run past the bar, and a negative count would hide it.
       fill.style.width = `${Math.min(100, Math.max(0, (c.done / Math.max(c.total, 1)) * 100)).toFixed(1)}%`;
       bar.append(fill);
       box.append(bar, remoteText(el("p", { className: "hint" }, c.label)));
