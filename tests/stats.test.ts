@@ -218,7 +218,7 @@ test("collector modes are one closed set: full is the default, summary/watch car
   for (const brief of [summary, watch]) {
     expect(brief).toContain("brief() {");
     // Three per-file awk legs (brief, info, sample), each `awk -v fn="$f" … "$f"` inside
-    // the `for f in "$@"` loop: BusyBox awk has no FNR/FILENAME (see the fn pin below).
+    // the `for f in "$@"` loop.
     expect(brief?.match(/awk -v fn="\$f"/g)?.length).toBe(3);
   }
   expect(full).not.toContain("brief() {");
@@ -339,7 +339,7 @@ else for (const shell of ["bash", "zsh", "sh"]) {
   }, 60_000);
 }
 
-test("collector script names its sections without FNR/FILENAME (BusyBox awk lacks both)", () => {
+test("collector script names its sections without FNR/FILENAME", () => {
   // BusyBox awk (musl remotes) has no FNR/FILENAME: a single multi-file awk
   // keyed on them merges every /proc file under the first section name
   // there, so every sample reads empty. The per-file shell loop passes the

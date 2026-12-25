@@ -130,7 +130,7 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
   const timeoutMs = opts?.timeoutMs ?? CALL_TIMEOUT_MS;
   const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs, maxBytes: opts?.maxBytes ?? STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) })
     .finally(() => opts?.signal?.removeEventListener("abort", abort));
-  const done = (r: SortieResult): SortieResult => observe(r, r.ok ? "ok" : timedOut ? "timeout" : r.kind);
+  const done = (r: SortieResult): SortieResult => observe(r, r.ok ? "ok" : r.kind);
   if (timedOut) {
     // Counted as `timeout`: as `error`, a run of timeouts would read as ordinary failures.
     // The message names the command only, never the joined argv: a launch argv carries

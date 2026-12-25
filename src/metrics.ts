@@ -189,12 +189,11 @@ export type Page = Map<string, Family>;
 
 const escapeLabel = (v: string) => escLabel(replaceLoneSurrogates(redact(v).normalize("NFC")));
 
-// A label whose name has one of these as an underscore-delimited part holds a credential. Its value
-// alone (`hunter2`) shows redact() nothing. `api_key` counts only as the whole name: the split cuts it.
-const CREDENTIAL_LABEL_PART = /^(?:token|secret|password|passwd|credential|authorization|api[-_]?key)$/i;
+// A label with one of these between the underscores of its name holds a credential. Its value alone
+// (`hunter2`) shows redact() nothing.
+const CREDENTIAL_LABEL = /(?:^|_)(?:token|secret|password|passwd|passphrase|credentials?|authorization|(?:api|access|private|auth)_?key)(?:_|$)/i;
 // A `*_type` label classifies its value: gauntlet_token_type is `output` or `thinking`.
-const isCredentialLabel = (name: string): boolean =>
-  !/type$/i.test(name) && (CREDENTIAL_LABEL_PART.test(name) || name.split("_").some((part) => CREDENTIAL_LABEL_PART.test(part)));
+const isCredentialLabel = (name: string): boolean => !/type$/i.test(name) && CREDENTIAL_LABEL.test(name);
 
 // escapeLabel for a label of the page itself.
 const escapeOwnLabel = (name: string, rawValue: string): string => {

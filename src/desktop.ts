@@ -26,6 +26,12 @@ const VIEW_ONLY_FIXED: Readonly<Record<number, number>> = {
   255: 12, // QEMUExtendedKeyEvent
 };
 
+/** Length of the ClientCutText at the start of `buf`: 3 padding + uint32 length (signed for extended clipboard) + payload. */
+function cutTextLen(buf: Uint8Array): number {
+  const len = ((buf[4] ?? 0) << 24) | ((buf[5] ?? 0) << 16) | ((buf[6] ?? 0) << 8) | (buf[7] ?? 0);
+  return 8 + Math.abs(len);
+}
+
 /**
  * Length in bytes of the client message starting at `type` in `buf`, or 0 when more bytes are needed.
  * 251 (SetDesktopSize) is variable: 8-byte head (type, pad, width, height, number-of-screens at byte 6, pad), then 16 bytes per screen.
@@ -45,12 +51,8 @@ export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
     return buf.length >= len ? len : 0;
   }
   if (type === 6) {
-    // ClientCutText: 3 padding + uint32 length (signed for extended clipboard) + payload.
-    if (buf.length < 8) return 0;
-    const len = ((buf[4] ?? 0) << 24) | ((buf[5] ?? 0) << 16) | ((buf[6] ?? 0) << 8) | (buf[7] ?? 0);
-    const payload = len < 0 ? -len : len;
-    const total = 8 + payload;
-    return buf.length >= total ? total : 0;
+    const len = buf.length < 8 ? 0 : cutTextLen(buf);
+    return buf.length >= len ? len : 0;
   }
   if (type === 248) {
     // ClientFence: type, 3 pad, uint32 flags, uint8 payload length (index 8), payload.
@@ -73,13 +75,16 @@ export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
 
 /**
  * Largest RFB client message the filter frames, and the most bytes it holds back. The largest
- * SetDesktopSize fits: 16 bytes for each of at most 255 screens. A longer message (ClientCutText
- * has no useful bound) never completes: the filter forwards nothing after it.
+ * SetDesktopSize fits: 16 bytes for each of at most 255 screens. ClientCutText has no useful bound:
+ * its bytes are counted off as they come, and none is held.
  */
 const VIEW_ONLY_MAX_MESSAGE_BYTES = 8 + 255 * 16 + 8;
 
 /** Held bytes once the handshake is over. Any other carry is the start of the stream. */
-class MessageCarry extends Uint8Array {}
+class MessageCarry extends Uint8Array {
+  /** Bytes still to come of a clipboard message whose start was dropped. */
+  skip = 0;
+}
 
 /**
  * The client's RFB handshake at the start of `buf`: `ready` bytes may be forwarded, `total` complete it.
@@ -107,7 +112,9 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
   buf.set(carry, 0);
   buf.set(chunk, carry.length);
   if (!buf.length) return { fwd: buf, carry };
-  let off = 0;
+  const owed = carry instanceof MessageCarry ? carry.skip : 0;
+  let off = Math.min(owed, buf.length);
+  let skip = owed - off;
   const chunks: Uint8Array[] = [];
   let total = 0;
   if (!(carry instanceof MessageCarry) && buf[0] === 0x52) { // "R" of "RFB ": no message type
@@ -122,11 +129,16 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
   }
   while (off < buf.length) {
     const type = buf[off] ?? 0;
+    if (type === 6 && buf.length - off >= 8) {
+      const end = off + cutTextLen(buf.subarray(off));
+      off = Math.min(end, buf.length);
+      skip = end - off;
+      continue;
+    }
     const len = viewOnlyMessageLen(buf.subarray(off), type);
-    // Incomplete, unknown, or over the cap: hold the remainder, trimmed to the cap below.
-    // Untrimmed, an unknown type or an oversized clipboard message would grow `carry`, and
-    // this buffer with it, for the socket's life. Bytes past the cap can never complete a
-    // message this filter forwards.
+    // Incomplete or unknown: hold the remainder, trimmed to the cap below. Untrimmed, an unknown
+    // type would grow `carry`, and this buffer with it, for the socket's life. Bytes past the cap
+    // can never complete a message this filter forwards.
     if (!len || len > VIEW_ONLY_MAX_MESSAGE_BYTES) break;
     const allowed = type === 0 || type === 2 || type === 3 || type === 248 || type === 150 || type === 251;
     if (allowed) {
@@ -147,6 +159,7 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
   const heldEnd = Math.min(buf.length, off + VIEW_ONLY_MAX_MESSAGE_BYTES);
   const carryOut = new MessageCarry(heldEnd - off);
   carryOut.set(buf.subarray(off, heldEnd));
+  carryOut.skip = skip;
   return { fwd, carry: carryOut };
 }
 

@@ -69,6 +69,27 @@ test("view-only filter passes the RFB handshake once, then frames messages", () 
   expect(run([v38, u8(1), u8(1), fbReq, v38, fbReq]).flat()).toEqual([...v38, 1, 1, ...fbReq]);
 });
 
+test("view-only filter drops a clipboard message of any length and forwards what follows it", () => {
+  // Over the cap it was held for a message that could not complete, and the preview got no more updates.
+  const head = (n: number) => [6, 0, 0, 0, (n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  // Its bytes would all be update requests, were they framed as messages.
+  const inside = (n: number) => Array.from({ length: n }, (_, i) => fbReq[i % fbReq.length] ?? 0);
+  for (const signed of [1, -1]) {
+    const stream = u8(...fbReq, ...head(signed * 9000), ...inside(9000), ...keyDown, ...fbReq);
+    for (const step of [1, 7, 4096, stream.length]) {
+      let carry: Uint8Array = u8();
+      const sent: number[] = [];
+      for (let at = 0; at < stream.length; at += step) {
+        const r = viewOnlyFilter(stream.subarray(at, at + step), carry);
+        carry = r.carry;
+        expect(carry.length).toBeLessThan(20);
+        sent.push(...r.fwd);
+      }
+      expect(sent, `${signed * 9000} bytes in steps of ${step}`).toEqual([...fbReq, ...fbReq]);
+    }
+  }
+});
+
 test("view-only filter holds a partial message across chunks", () => {
   const first = viewOnlyFilter(u8(...keyDown.slice(0, 3)), u8());
   expect(first.fwd.length).toBe(0);

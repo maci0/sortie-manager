@@ -362,8 +362,7 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
     const over = await run(defined(big.port));
     expect(over.code).not.toBe(0);
     expect(over.out).toBe("");
-    // The wget leg's temp file must not survive the run under any POSIX sh:
-    // dash/BusyBox ignore `trap ... EXIT`, so cleanup traps `0` instead.
+    // The wget leg's temp file must not survive the run.
     // Point TMPDIR at a scratch dir so a leak is visible here, not in /tmp.
     const leakDir = join(root, "tmp-leak");
     mkdirSync(leakDir, { recursive: true });
@@ -434,7 +433,7 @@ test("a credential-named label leaks no value on either merge path", () => {
     addPage(page, text, { machine: "m" });
     return render(page);
   };
-  for (const name of ["token", "password", "api_key", "secret", "passwd", "credential", "Authorization"]) {
+  for (const name of ["token", "password", "api_key", "secret", "passwd", "credential", "Authorization", "openai_api_key", "aws_access_key_id", "ssh_private_key_file", "apikey", "db_credentials"]) {
     const fast = render1(`m{${name}="hunter2-out"} 1\n`);
     const slow = render1(`m{${name}="hunter2-out",x="a\\\\b"} 1\n`); // backslash forces the slow path
     expect(fast, name).not.toContain("hunter2-out");
@@ -442,6 +441,8 @@ test("a credential-named label leaks no value on either merge path", () => {
     expect(slow, name).not.toContain("hunter2-out");
     expect(slow, name).toContain("[redacted]");
   }
+  // A name that only holds the letters is none: `keyspace` and `tokenizer` stay.
+  expect(render1('m{keyspace="hunter2-out",tokenizer="t",cache_key="k"} 1\n')).toContain('keyspace="hunter2-out",tokenizer="t",cache_key="k"');
   // A value that merely contains the word, under an innocent name, is not a credential.
   expect(render1('m{note="token"} 1\n')).toContain('note="token"');
 });
