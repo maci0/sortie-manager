@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { codepoint } from "../codepoint.ts";
 import { isUp } from "../machinestate.ts";
+import { sumTrends, TREND_SPAN_S, TREND_SPANS } from "../trend.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import { profilePanel, type Sampling } from "./profile-views.ts";
 import type { FleetStats } from "./gauntlet.ts";
@@ -8,16 +9,14 @@ import type { Item, Run } from "./types.ts";
 import { lampOf, type Lamp } from "./viz/model.ts";
 import { adoptStyles, byId, el, svg } from "./dom.ts";
 import { breakdown, head, DASH_ROWS, LAMP_ORDER, LAMP_NAME, type Breakdown } from "./dashboard.ts";
-import { figure, stateBar, timeAxis, timeTicks } from "./instrument.ts";
+import { calling, figure, fullScale, spanOf, sparkline, stateBar, timeAxis, timeTicks } from "./instrument.ts";
 import { parseInstantMs, when } from "./time.ts";
 import styles from "./insights.css" with { type: "text" };
 
 adoptStyles(styles);
 
-/** Machines that still get a column or row of their own with its text beside it. More are drawn as one chart. */
+/** Machines that still get a line of their own. More are drawn as one chart. */
 const NAMED = 9;
-/** Columns of the rate chart. The rest is listed under it. */
-const COLUMNS = 80;
 /** Group names shown on one line before "and N more". */
 const NAMES = 12;
 
@@ -91,10 +90,11 @@ export type Context = Sampling & {
   changeView: (profile: string) => void;
   select: (id: string, focus: boolean) => void;
   shortName: (item: Item) => string;
-  hubOf: (item: Item) => string;
   runs: Record<string, Run | { error: string }>;
   /** Gauntlet totals of the whole fleet: undefined before the first answer, null while a filter narrows the page or when no machine answered. */
   fleet: (FleetStats & { live: number | null }) | null | undefined;
+  /** When `runs` and `fleet` were read, in epoch ms. 0 before the first answer. */
+  readAt: number;
   tokRate: (id: string) => number | null;
   tok: (rate: number) => string;
   /** "216 ok, 6 timed out", without the zero counts. */
@@ -104,10 +104,10 @@ export type Context = Sampling & {
 };
 
 /** Start-page machine row with lamp, name, figure and location. Click to open. */
-function machineRow(card: string, i: Item, value: string, { shortName, hubOf, select }: Context, ...more: HTMLElement[]): HTMLElement {
+function machineRow(card: string, i: Item, value: string, { shortName, hubOf, hostOf, select }: Context, ...more: HTMLElement[]): HTMLElement {
   const nameSpan = el("span", { className: "name" }, shortName(i));
   nameSpan.title = shortName(i);
-  const whereSpan = el("span", { className: "where" }, hubOf(i));
+  const whereSpan = el("span", { className: "where" }, hostOf(hubOf(i)));
   whereSpan.title = hubOf(i);
   const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), lampMark(lampOf(i.machine)), nameSpan, whereSpan, ...more, el("span", { className: "num" }, value));
   b.dataset.focusKey = `machine:${card}:${i.id}`;
@@ -137,114 +137,141 @@ function attention(items: Item[], ctx: Context): HTMLElement {
   return card;
 }
 
-/** Column heights by machine as last drawn, so a new rate moves its column instead of replacing it. */
-const drawn = new Map<string, number>();
-/** The column the arrow keys left, kept across the rebuild each poll makes. */
-let columnAt: string | undefined;
+/** Spans the rate chart can show: an hour, two, three or six. A young fleet fills its chart, as a young stream fills the machine page's. */
+const WINDOWS = [6, 12, 18, TREND_SPANS];
+/** The span the keyboard reads on the rate chart, counted back from the newest. Kept across the rebuild each poll makes. */
+let rateAt: number | null = null;
 
-function rateColumn(i: Item, rate: number | null, top: number, text: boolean, { shortName, hubOf, select, tok }: Context): HTMLElement {
-  const name = shortName(i), where = hubOf(i), idle = rate === 0;
-  const at = rate === null ? 0 : top > 0 ? rate / top : 0;
-  const b = el("button", { type: "button", className: `rate${idle ? " idle" : ""}${rate === null ? " unread" : ""}` }, el("span", { className: "rate-bar", "aria-hidden": "true" }, el("span")));
-  b.setAttribute("aria-label", `${name}, ${rate === null ? "rate n/a" : `${tok(rate)} tok/s`}${idle ? ", idle" : ""}, ${where}`);
-  b.title = `${name}, ${where}`;
-  b.dataset.focusKey = `rate:${i.id}`;
-  b.addEventListener("click", (e) => select(i.id, e.detail === 0));
-  if (text) b.append(el("span", { className: rate === null ? "rate-value missing" : "rate-value" }, rate === null ? "n/a" : tok(rate)), el("span", { className: "name" }, name), el("span", { className: "where" }, idle ? "idle" : where));
-  const was = drawn.get(i.id) ?? at;
-  drawn.set(i.id, at);
-  b.style.setProperty("--at", String(was));
-  if (was !== at) requestAnimationFrame(() => b.style.setProperty("--at", String(at)));
-  return b;
+/** The rate over the last hours, one step for each span of ten minutes, and a playhead that reads one of them. `trend` is null until the first answer. */
+function rateChart(trend: readonly (number | null)[] | null, cut: boolean, { readAt, now, tok }: Context): HTMLElement {
+  const known = trend?.filter((v) => v !== null) ?? [];
+  const quarters = (width: number) => [0, 25, 50, 75, 100].map((y) => svg("line", { x1: 0, x2: width, y1: y, y2: y, stroke: y === 100 ? "var(--grid)" : "var(--seam)", "vector-effect": "non-scaling-stroke" }));
+  const says = el("p");
+  const head = (range: string) => el("div", { className: "rate-head" }, el("p", {}, `Finished reviews${range}`), says);
+  if (!trend || !known.length) {
+    says.textContent = trend ? "No run has started" : "";
+    return el("div", { className: "rate-chart" }, head(""), el("div", { className: "rate-plot", ariaHidden: "true" }, sparkline([], 1, ...quarters(1))));
+  }
+  const shown = defined(WINDOWS.find((n) => n >= trend.length - trend.findIndex((v) => v !== null)) ?? WINDOWS.at(-1));
+  const values = trend.slice(-shown);
+  const peak = Math.max(...known);
+  const top = fullScale(peak);
+  const spanMs = TREND_SPAN_S * 1000;
+  const end = readAt || now, start = end - values.length * spanMs;
+  const span = (n: number) => {
+    const from = start + n * spanMs, to = from + spanMs;
+    return `${when(from, end)} to ${when(to, from)}`;
+  };
+  const ticks = timeTicks(start, end, 6);
+  const at = (ms: number) => (ms - start) / (end - start);
+  const graph = sparkline(values, top, ...ticks.map((t) => svg("line", { x1: values.length * at(t.at), x2: values.length * at(t.at), y1: 0, y2: 100, stroke: "var(--seam)", "vector-effect": "non-scaling-stroke" })), ...quarters(values.length));
+  const height = (v: number) => `${100 * Math.min(1, v / top)}%`;
+  const last = values.at(-1) ?? null;
+  const mark = el("i", { className: "newest", hidden: last === null });
+  mark.style.bottom = height(last ?? 0);
+  const dot = el("i");
+  const cursor = el("span", { className: "cursor", hidden: true }, dot);
+  const plot = el("div", { className: "rate-plot" }, graph, mark, cursor);
+  const range = `last ${shown === 6 ? "hour" : `${shown / 6} hours`}`;
+  const chart = el("div", { className: "rate-chart" }, head(`, ${range}`), plot,
+    el("div", { className: "rate-scale", ariaHidden: "true" }, ...[top, top / 2, 0].map((v) => el("span", {}, tok(v).replace(".0", "")))),
+    // A label at the left edge would hang over it.
+    timeAxis(ticks.filter((t) => at(t.at) > 0.09), at));
+
+  const missing = cut ? "a cut journal no longer covers it" : "no run had started";
+  const spoken = (n: number) => { const v = values[n]; return `${typeof v === "number" ? `${tok(v)} tok/s` : `n/a, ${missing}`}, ${span(n)}`; };
+  const rest = () => {
+    cursor.hidden = true;
+    says.replaceChildren(...(peak > 0 ? ["Peak ", el("b", {}, tok(peak)), ` tok/s, ${span(values.indexOf(peak))}`] : ["No tokens from a finished review yet"]));
+  };
+  const show = (n: number) => {
+    const v = values[n];
+    cursor.hidden = false;
+    cursor.style.left = `${100 * (n + 0.5) / values.length}%`;
+    dot.hidden = typeof v !== "number";
+    dot.style.bottom = height(v ?? 0);
+    says.replaceChildren(...(typeof v === "number" ? [el("b", {}, tok(v)), ` tok/s, ${span(n)}`] : [spoken(n)]));
+  };
+  rest();
+  const newest = values.length - 1;
+  const inside = (n: number) => Math.max(0, Math.min(newest, n));
+  let on = newest;
+  const stand = (n: number) => {
+    on = inside(n);
+    plot.setAttribute("aria-valuenow", String(on));
+    plot.setAttribute("aria-valuetext", spoken(on));
+  };
+  const keep = (n: number) => { stand(n); rateAt = newest - on; show(on); };
+  const under = (e: PointerEvent) => {
+    const box = plot.getBoundingClientRect();
+    return inside(Math.floor(values.length * (e.clientX - box.left) / box.width));
+  };
+  plot.addEventListener("pointermove", (e) => show(under(e)));
+  plot.addEventListener("pointerdown", (e) => keep(under(e)));
+  plot.addEventListener("pointerleave", () => { if (rateAt === null) rest(); else show(on); });
+  plot.tabIndex = 0;
+  plot.dataset.focusKey = "chart:rate";
+  for (const [name, value] of Object.entries({ role: "slider", "aria-label": `Rate by ten minutes, ${range}, peak ${tok(peak)} tok/s`, "aria-valuemin": "0", "aria-valuemax": String(newest) })) plot.setAttribute(name, value);
+  stand(on);
+  plot.addEventListener("keydown", (e) => {
+    const to = { ArrowRight: on + 1, ArrowUp: on + 1, ArrowLeft: on - 1, ArrowDown: on - 1, PageUp: on + 6, PageDown: on - 6, Home: 0, End: newest }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    keep(to);
+  });
+  // Read before the page drops the old chart, whose blur clears it.
+  let resume = rateAt;
+  plot.addEventListener("focus", () => { keep(newest - (rateAt ?? resume ?? 0)); resume = null; });
+  plot.addEventListener("blur", () => { rateAt = null; rest(); });
+  return chart;
 }
 
-/** How fast is the fleet? One headline rate, every machine's own beside it, and what the reviews add up to. */
+/** How fast is the fleet, now and over the last hours? And what do the reviews add up to? */
 function throughput(items: Item[], ctx: Context): HTMLElement[] {
   const { fleet, runs, tokRate, tok, sorters, shortName, since, select } = ctx;
   const byRate = (a: Item, b: Item) => sorters.rate(a, b) || codepoint(a.id, b.id);
   const rated = items.filter((i) => tokRate(i.id) !== null).sort(byRate);
-  const unread = items.filter((i) => i.profile === "gauntlet" && isUp(i.machine) && tokRate(i.id) === null).sort((a, b) => codepoint(a.id, b.id));
-  if (!rated.length && !unread.length) return [];
+  const unread = items.filter((i) => i.profile === "gauntlet" && isUp(i.machine) && tokRate(i.id) === null);
+  const all = rated.length + unread.length;
+  if (!all) return [];
   const rates = rated.map((i) => tokRate(i.id) ?? 0);
-  const top = rates[0] ?? 0;
   const sum = rates.reduce((a, b) => a + b, 0);
   const total: number | null = fleet ? fleet.live ?? fleet.tokPerS : rated.length && Number.isFinite(sum) ? sum : null;
-  const all = [...rated, ...unread];
   const pending = fleet === undefined && total === null;
-  if (total === null && !pending) return [el("p", { className: "nominal wide" }, "Throughput n/a", dim(`No gauntlet rates yet from ${machines(all.length)}`))];
-  const basis = pending ? `Reading the reviews of ${machines(all.length)}`
-    : !fleet ? `${machines(rated.length)} shown`
-    : `${machines(fleet.machines)}, ${fleet.live === null ? "counting reviews that finished in the last 10 minutes" : "live from gauntlet's token counters"}`;
-  const hero = el("div", { className: "headline" },
-    el("p", { className: total === null ? "hero missing" : "hero" }, ...(total === null ? ["…", el("small", {}, "tok/s")] : figure(`${tok(total)} tok/s`))),
-    el("p", { className: "hint" }, `${basis}${fleet?.truncated ? ". A long journal counts only its newest reviews" : ""}`));
-
-  // One bar has nothing to stand against, and a row of empty ones says nothing.
-  const charted = (rated.length > 0 || pending) && all.length > 1;
-  const named = all.length <= NAMED;
-  const shown = all.slice(0, COLUMNS);
-  const columns = shown.map((i) => rateColumn(i, tokRate(i.id), top, named, ctx));
-  const chart = el("div", { className: named ? "rates" : "rates packed" }, ...columns);
-  chart.setAttribute("role", "group");
-  chart.setAttribute("aria-label", `Rate of each machine, fastest first${named ? "" : ". Arrow keys move between them"}`);
-  const flow = el("div", { className: "flow" }, hero, ...(charted ? [el("div", { className: "rates-box" }, chart)] : []));
-
-  const idle = items.filter((i) => {
-    const r = runs[i.id];
-    return isUp(i.machine) && r !== undefined && !("error" in r) && r.started !== null && r.inFlight === 0 && tokRate(i.id) === 0;
-  });
+  if (total === null && !pending) return [el("p", { className: "nominal wide" }, "Throughput n/a", dim(`No gauntlet rates yet from ${machines(all)}`))];
+  const stats = rated.flatMap((i) => { const r = runs[i.id]; return r && !("error" in r) ? [r] : []; });
+  const heard = fleet ? fleet.machines : rated.length;
+  const count = heard < all ? `${heard} of ${machines(all)}` : machines(heard);
+  const basis = pending ? `Reading the reviews of ${machines(all)}`
+    : !fleet ? `${count} shown`
+    : `${count}, ${fleet.live === null ? "counting reviews that finished in the last 10 minutes" : "live from gauntlet's token counters"}`;
   const open = (i: Item, key: string) => {
     const b = el("button", { type: "button", className: "link" }, shortName(i));
     b.dataset.focusKey = `${key}:${i.id}`;
     b.addEventListener("click", (e) => select(i.id, e.detail === 0));
     return b;
   };
-  if (all.length === 1) hero.append(open(defined(all[0]), "only"));
-  if (!named && charted) {
-    const middle = median([...rates].sort((a, b) => a - b));
-    const fact = (name: string, ...value: (Node | string)[]) => el("div", {}, el("dt", {}, name), el("dd", {}, ...value));
-    const [first, last] = [rated[0], rated.at(-1)];
-    hero.append(el("dl", { className: "extremes" },
-      fact("Fastest", ...(first ? [open(first, "fastest"), el("b", {}, tok(top))] : ["…"])),
-      fact("Median", ...(middle === null ? ["…"] : [el("b", {}, tok(middle))])),
-      fact("Slowest", ...(last ? [open(last, "slowest"), el("b", {}, tok(rates.at(-1) ?? 0))] : ["…"])),
-      fact("No rate", ...(pending ? ["…"] : [el("b", {}, String(unread.length))]))));
-    // One tab stop for the chart; the line under it reads the column the pointer or the keyboard is on.
-    const help = `${machines(all.length)}, fastest first`;
-    const readout = el("p", { className: "hint readout" }, help);
-    const say = (n: number) => {
-      const i = defined(shown[n]), rate = tokRate(i.id);
-      readout.replaceChildren(el("b", {}, shortName(i)), ` ${rate === null ? "rate n/a" : `${tok(rate)} tok/s`}, ${ctx.hubOf(i)}, up ${since(i.created)}`);
-    };
-    const rest = () => { readout.textContent = help; };
-    const start = Math.max(0, shown.findIndex((i) => i.id === columnAt));
-    columns.forEach((b, n) => {
-      b.tabIndex = n === start ? 0 : -1;
-      b.addEventListener("pointerenter", () => say(n));
-      b.addEventListener("pointerleave", rest);
-      b.addEventListener("focus", () => { columnAt = defined(shown[n]).id; for (const c of columns) c.tabIndex = c === b ? 0 : -1; say(n); });
-      b.addEventListener("blur", rest);
-    });
-    chart.addEventListener("keydown", (e) => {
-      const n = columns.findIndex((b) => b.tabIndex === 0);
-      const to = { ArrowRight: n + 1, ArrowDown: n + 1, ArrowLeft: n - 1, ArrowUp: n - 1, Home: 0, End: columns.length - 1 }[e.key];
-      if (to === undefined) return;
-      e.preventDefault();
-      columns[Math.max(0, Math.min(columns.length - 1, to))]?.focus();
-    });
-    if (middle !== null && top > 0) {
-      const line = el("span", { className: "median", "aria-hidden": "true" }, `median ${tok(middle)}`);
-      line.style.bottom = `${100 * middle / top}%`;
-      chart.append(line);
-    }
-    defined(flow.lastElementChild).append(readout);
-  }
+  const fact = (name: string, value: string, ...who: HTMLElement[]) => el("div", {}, el("dt", {}, name), el("dd", {}, ...who, ...(value ? [el("b", {}, value)] : [])));
+  const [fastest, slowest] = [rated[0], rated.at(-1)];
+  // The map writes the rate of each of a few machines, so their range is enough here.
+  const compared = all === 1 ? [fact("Machine", "", open(defined(fastest ?? unread[0]), "only"))]
+    : pending ? (all <= NAMED ? ["Each machine"] : ["Fastest", "Median", "Slowest"]).map((name) => fact(name, "…"))
+    : !fastest || !slowest ? []
+    : all <= NAMED ? [fact("Each machine", spanOf(tok(rates.at(-1) ?? 0), tok(rates[0] ?? 0)))]
+    : [fact("Fastest", tok(rates[0] ?? 0), open(fastest, "fastest")), fact("Median", tok(median([...rates].sort((a, b) => a - b)) ?? 0)), fact("Slowest", tok(rates.at(-1) ?? 0), open(slowest, "slowest"))];
+  const hero = el("div", { className: "headline" },
+    el("p", { className: total === null ? "hero missing" : "hero" }, ...(total === null ? ["…", el("small", {}, "tok/s")] : figure(`${tok(total)} tok/s`))),
+    el("p", { className: "hint" }, `${basis}${fleet?.truncated ? ". A long journal counts only its newest reviews" : ""}`),
+    el("dl", { className: "facts" }, ...compared, fact("In flight", pending ? "…" : String(fleet ? fleet.inFlight : stats.reduce((n, r) => n + r.inFlight, 0)))));
+
+  const idle = items.filter((i) => {
+    const r = runs[i.id];
+    return isUp(i.machine) && r !== undefined && !("error" in r) && r.started !== null && r.inFlight === 0 && tokRate(i.id) === 0;
+  });
   const title = "Throughput";
-  const card = dashCard(title, flow);
+  const card = dashCard(title, el("div", { className: "flow" }, hero, rateChart(pending ? null : fleet ? fleet.trend : sumTrends(stats), (fleet ? [fleet] : stats).some((r) => r.truncated), ctx)));
   card.classList.add("wide");
   card.id = "totals";
-  const over = all.slice(COLUMNS).map((i) => machineRow(title, i, tokRate(i.id) === null ? "n/a" : `${tok(tokRate(i.id) ?? 0)} tok/s`, ctx));
-  if (over.length) card.append(folding(title, "dash-list", over, 0, (rest) => `and ${rest} more`, `Fold to ${COLUMNS} machines`));
   if (idle.length) {
     const list = idle.sort((a, b) => sorters.oldest(a, b) || codepoint(a.id, b.id));
     card.append(el("div", { className: "idle-line" }, el("span", {}, lampMark("caution"), `${machines(list.length)} idle with nothing in flight`),
@@ -267,19 +294,17 @@ function readings(f: NonNullable<Context["fleet"]> | null, { tok, outcomes, line
   });
   const list = (...rows: HTMLElement[]) => el("section", { className: "agents" }, el("h4", {}, "Tokens by agent"), ...rows);
   // The first answer takes some seconds. Its place is kept, so that nothing under it moves.
-  if (!f) return el("div", { className: "tally" }, el("dl", {}, ...["Tokens", "Reviews done", "In flight", "Lines changed"].map((name, n) => reading(name, "…", n < 2 ? "\u00a0" : ""))), list());
-  const thinking = f.thinking / f.tokens;
+  if (!f) return el("div", { className: "tally" }, el("dl", {}, ...["Tokens", "Reviews done", "Lines changed"].map((name) => reading(name, "…", "\u00a0"))), list());
   return el("div", { className: "tally" },
     el("dl", {},
-      reading("Tokens", tok(f.tokens), `${Number.isFinite(thinking) ? Math.min(100, Math.round(100 * thinking)) : 0}% thinking`),
+      reading("Tokens", tok(f.tokens), f.tokens > 0 ? `${Math.min(100, Math.round(100 * f.thinking / f.tokens))}% thinking` : ""),
       reading("Reviews done", String(f.reviews), outcomes(f)),
-      reading("In flight", String(f.inFlight)),
       reading("Lines changed", linesChanged(f))),
-    ...(rows.length ? [list(folding("Tokens by agent", "", rows, 5, (rest) => `and ${rest} more`, "Fold to 5 agents"))] : []));
+    list(rows.length ? folding("Tokens by agent", "", rows, 5, (rest) => `and ${rest} more`, "Fold to 5 agents") : el("p", { className: "hint" }, "None yet")));
 }
 
 /** One way to sort the fleet into groups. `states` rows are machine states, which carry their lamp. */
-type Dimension = { title: string; rows: Breakdown[]; total: number; share?: boolean; states?: boolean; filterOf?: (key: string) => string; pick: (key: string) => void };
+type Dimension = { title: string; rows: Breakdown[]; total: number; share?: boolean; states?: boolean; nameOf?: (key: string) => string; filterOf?: (key: string) => string; pick: (key: string) => void };
 
 function groupButton(d: Dimension, r: Breakdown, className: string, ...content: (Node | string)[]): HTMLElement {
   const filter = d.filterOf?.(r.key) ?? r.key;
@@ -291,8 +316,8 @@ function groupButton(d: Dimension, r: Breakdown, className: string, ...content: 
   return b;
 }
 
-const nameOf = (r: Breakdown) => {
-  const span = el("span", { className: "name" }, r.key);
+const nameOf = (d: Dimension, r: Breakdown) => {
+  const span = el("span", { className: "name" }, d.nameOf?.(r.key) ?? r.key);
   span.title = r.key;
   return span;
 };
@@ -302,7 +327,7 @@ const troubleOf = (r: Breakdown): HTMLElement[] => LAMP_ORDER.filter((l) => (l =
 function bars(d: Dimension): HTMLElement {
   const h = head(d.rows, DASH_ROWS);
   const max = defined(d.rows[0]).total;
-  const rows = d.rows.map((r) => el("li", {}, groupButton(d, r, "dash-row", ...(d.states ? [lampMark(lampOf(r.key))] : []), nameOf(r), stateBar(r, max),
+  const rows = d.rows.map((r) => el("li", {}, groupButton(d, r, "dash-row", ...(d.states ? [lampMark(lampOf(r.key))] : []), nameOf(d, r), stateBar(r, max),
     el("span", { className: "num" }, String(r.total)), ...(d.share ? [el("span", { className: "share" }, `${Number((100 * r.total / d.total).toFixed(1))}%`)] : []))));
   return el("section", {}, el("h4", {}, d.title), folding(d.title, "dash-list", rows, DASH_ROWS, () => `and ${h.restGroups} more with ${machines(h.restMachines)}`));
 }
@@ -311,14 +336,14 @@ function bars(d: Dimension): HTMLElement {
 function line(d: Dimension, of: number): HTMLElement {
   const each = defined(d.rows[0]).total;
   const one = d.rows.length === 1;
-  const names = d.rows.map((r) => el("li", {}, groupButton(d, r, "link", ...(one ? [] : troubleOf(r)), nameOf(r))));
+  const names = d.rows.map((r) => el("li", {}, groupButton(d, r, "link", ...(one ? [] : troubleOf(r)), nameOf(d, r))));
   return el("section", { className: "line" }, el("h4", {}, d.title),
     folding(d.title, "names", names, NAMES, (rest) => `and ${rest} more`, `Fold to ${NAMES} names`),
     dim(one ? each > 1 && each === of ? `all ${each} machines` : machines(each) : `${machines(each)} each`));
 }
 
 /** What is it working on? Every grouping of the fleet in one panel. */
-function mix(items: Item[], { view, hubOf, setFilter, changeView }: Context): HTMLElement {
+function mix(items: Item[], { view, hubOf, hostOf, setFilter, changeView }: Context): HTMLElement {
   const total = items.length;
   const versions = breakdown(items.filter((i) => i.gauntlet_version), (i) => i.gauntlet_version ?? "n/a");
   const labels = breakdown(items.flatMap((i) => (i.labels ?? []).map((label) => ({ machine: i.machine, label }))), (x) => x.label);
@@ -326,7 +351,7 @@ function mix(items: Item[], { view, hubOf, setFilter, changeView }: Context): HT
   const all: Dimension[] = [
     view ? { title: "States", rows: breakdown(items, (i) => i.machine), total, share: true, states: true, pick: setFilter }
       : { title: "Profiles", rows: breakdown(items, (i) => i.profile), total, share: true, pick: changeView },
-    { title: "Backends", rows: breakdown(items, hubOf), total, filterOf: (k) => k.split(" ").pop() ?? k, pick: setFilter },
+    { title: "Backends", rows: breakdown(items, hubOf), total, nameOf: hostOf, filterOf: (k) => k.split(" ").pop() ?? k, pick: setFilter },
     { title: "Repositories", rows: breakdown(items, (i) => i.repo ?? "no repo"), total, pick: setFilter },
     { title: "Labels", rows: labels, total, pick: setFilter },
     { title: "Gauntlet versions", rows: versions, total: versions.reduce((n, r) => n + r.total, 0), pick: setFilter },
@@ -486,8 +511,11 @@ function keepScroll(view: string): void {
   });
 }
 
-export function overview(items: Item[], ctx: Context): HTMLElement[] {
-  const { view, runs, select } = ctx;
+export function overview(items: Item[], feed: Omit<Context, "hostOf">): HTMLElement[] {
+  const { view, runs, select } = feed;
+  const hubs = [...new Set(items.map(feed.hubOf))];
+  const hosts = new Map(hubs.map((hub) => [hub, calling(hub, hubs)[1]]));
+  const ctx: Context = { ...feed, hostOf: (hub) => hosts.get(hub) ?? hub };
   keepScroll(view);
   return [
     attention(items, ctx),

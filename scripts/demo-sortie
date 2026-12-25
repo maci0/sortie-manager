@@ -112,7 +112,6 @@ rates=(910 640 1180 520 760 300) # tokens per second each machine's gauntlet rep
 states=(running running running running running running)
 profiles=(gauntlet gauntlet gauntlet gauntlet gauntlet gauntlet)
 hosts=("" "" "" "" build-01.example.net build-01.example.net)
-reviews=40
 # GNU date -d, BSD date -r and perl, in this order. If none works, iso prints nothing and returns 1.
 # Every caller captures it with $(), where an `exit` would only end the subshell and leave an empty
 # timestamp: check the status (`iso_or_die` does) or rely on the probe below, which runs first.
@@ -170,7 +169,6 @@ size=$((10#$size))
 if ((size != 6)); then
   names=(ledger storefront search mobile-api infra docs billing auth gateway catalog checkout inventory notify reports pricing risk identity media sync edge)
   ids=() repos=() backends=() rates=() states=() profiles=() hosts=()
-  reviews=8 # a short journal per machine keeps a large fleet's refresh light
   for ((i = 0; i < size; i++)); do
     ids+=("$(printf '202611%02d-%02d%02d%02d' $((1 + i / 100)) $((9 + i % 100 / 12)) $((i % 12 * 5)) $((i % 60)))")
     repos+=("acme/${names[i % 20]}")
@@ -192,6 +190,8 @@ if ((size != 6)); then
   done
 fi
 
+# Seconds since the start of machine $1: the first is two hours old and the last over six, so the fleet's rate grows as they join.
+age_of() { age=$((7200 + $1 * 19800 / size)); }
 
 index_of() {
   local i
@@ -201,7 +201,8 @@ index_of() {
 }
 
 collector() { # $1 machine index: an endless /proc-shaped stream, one frame every 2 s
-  local n=$1 cores=8 t=0 c rx=0 tx=0 rd=0 wr=0
+  # The loads repeat in a large fleet: without a bound they would pass 100%.
+  local n=$1 load=$(($1 % 12)) disk=$(($1 % 19 * 3000000)) cores=8 t=0 c rx=0 tx=0 rd=0 wr=0
   local -a user idle io
   for ((c = 0; c < cores; c++)); do user[c]=0 idle[c]=0 io[c]=0; done
   printf '@@info\n@@ostype\nLinux\n@@osrelease\n6.8.0-1021-gcp\n@@arch\nx86_64\n@@hostname\ndemo-%s\n@@cpuinfo\n' "${repos[n]#acme/}"
@@ -210,7 +211,7 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
   while :; do
     local su=0 si=0 sw=0 stat=""
     for ((c = 0; c < cores; c++)); do
-      rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local busy=$((110 + rnd_state % 80 + n * 4))
+      rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local busy=$((110 + rnd_state % 40 + load * 4))
       rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local wait=$((rnd_state % 6))
       user[c]=$((user[c] + busy)) io[c]=$((io[c] + wait)) idle[c]=$((idle[c] + 200 - busy - wait))
       su=$((su + user[c])) si=$((si + idle[c])) sw=$((sw + io[c]))
@@ -222,7 +223,7 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
     rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); wr=$((wr + 4000 + rnd_state % 6000))
     rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); printf '@@uptime\n%s 1000.0\n@@loadavg\n%s.%02d 5.10 4.80 6/412 9999\n' $((5400 + t)) $((4 + n % 3)) $((rnd_state % 100))
     printf '@@stat\ncpu %s 0 0 %s %s 0 0 0\n%sctxt %s\n' "$su" "$si" "$sw" "$stat" $((t * 21000))
-    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); printf '@@meminfo\nMemTotal: 32871424 kB\nMemAvailable: %s kB\nCached: 9123456 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n' $((14000000 - n * 900000 - rnd_state % 200000))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); printf '@@meminfo\nMemTotal: 32871424 kB\nMemAvailable: %s kB\nCached: 9123456 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n' $((14000000 - load * 900000 - rnd_state % 200000))
     printf '@@vmstat\noom_kill %s\n' $((n % 7 == 3))
     printf '@@netdev\nInter-|   Receive\n face |bytes\n  ens4: %s 0 0 0 0 0 0 0 %s 0 0 0 0 0 0 0\n' "$rx" "$tx"
     printf '@@diskstats\n   8       0 sda 100 0 %s 0 100 0 %s 0 0 %s 0\n' "$rd" "$wr" $((t * 180))
@@ -231,7 +232,7 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
     rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local psi_b=$((rnd_state % 100))
     rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local psi_c=$((rnd_state % 100))
     printf '@@psi_cpu\nsome avg10=%s.%02d avg60=9.00 avg300=8.00 total=1\n@@psi_memory\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=1\n@@psi_io\nsome avg10=1.%02d avg60=1.00 avg300=1.00 total=1\n' "$psi_a" "$psi_b" "$psi_c"
-    printf '@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 ext4 101430960 %s %s 0%% /\n/dev/sdb ext4 206292664 81234567 125058097 0%% /workspace\n' $((41000000 + n * 3000000)) $((60430960 - n * 3000000))
+    printf '@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 ext4 101430960 %s %s 0%% /\n/dev/sdb ext4 206292664 81234567 125058097 0%% /workspace\n' $((41000000 + disk)) $((60430960 - disk))
     # pid utime stime starttime rss comm: ticks rise by a share of the 2 s window (200 ticks per core)
     rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local pid_jitter=$((rnd_state % 20))
     printf '@@pids\n31201 %s 0 %s 98000 pytest\n31188 %s 0 %s 74000 cargo\n30770 %s 0 %s 189000 node\n7191 %s 0 0 16000 gauntlet\n30912 %s 0 %s 33000 microagent\n' \
@@ -242,20 +243,52 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
   done
 }
 
+# $1 epoch seconds as an ISO stamp in `stamp`, by arithmetic: a journal has hundreds, too many for a `date` each.
+stamp_of() {
+  local t=$(($1 + 719468 * 86400)) day era yoe doy mp month
+  day=$((t / 86400)); era=$((day / 146097)); day=$((day % 146097))
+  yoe=$(((day - day / 1460 + day / 36524 - day / 146096) / 365))
+  doy=$((day - 365 * yoe - yoe / 4 + yoe / 100)); mp=$(((5 * doy + 2) / 153)); month=$((mp < 10 ? mp + 3 : mp - 9))
+  printf -v stamp '%04d-%02d-%02dT%02d:%02d:%02dZ' $((yoe + era * 400 + (month < 3))) "$month" $((doy - (153 * mp + 2) / 5 + 1)) $((t / 3600 % 24)) $((t / 60 % 60)) $((t % 60))
+}
+
+# A number below 2^23 in `hash` from the seed and $1, $2: the same review has the same tokens at every read, seeded or not.
+hash_of() {
+  hash=$(( ((10#${DEMO_SEED:-7} & 2147483647) + $1 * 7919 + $2 * 104729) & 2147483647 ))
+  hash=$(( (hash * 1103515245 + 12345) & 2147483647 )); hash=$(( ((hash ^ (hash >> 15)) * 1103515245 + 12345) & 2147483647 ))
+  hash=$((hash >> 8))
+}
+
+# Machine $1 ends a review every `step` seconds, `reviews` of them since its start.
+pace_of() { age_of "$1"; step=$((130 + $1 * 37 % 60)); reviews=$(((age - 3 * step) / step)); }
+
 journal() { # $1 machine index: the latest run's review events
-  local n=$1 i start=$((now - 7200)) agents=(microagent microagent codex claude)
-  printf '@@now\n%s\n@@journal\n' "$now"
-  printf '{"ev":"run_start","ts":"%s","dir":"/workspace","loop":1}\n' "$(iso_or_die "$start")"
-  for ((i = 0; i < reviews; i++)); do
-    local end=$((now - (reviews - i) * 170)) agent=${agents[$(((i + n) % 4))]} status=ok tokens=$((14000 + (i * 7919 + n * 104729) % 30000))
-    ((i % 13 == 7)) && status="skipped"
-    ((i % 29 == 11)) && status="timeout"
-    printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1}\n' "$(iso_or_die $((end - 300)))" "$i" "$agent"
-    printf '{"ev":"review_end","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1,"status":"%s","elapsed_s":300,"tokens":%s,"thinking":%s}\n' \
-      "$(iso_or_die "$end")" "$i" "$agent" "$status" "$tokens" $((tokens / 3))
+  local n=$1 i k end pace part agent status tokens hash stamp age step reviews agents=(microagent microagent codex claude)
+  pace_of "$n"
+  stamp_of $((now - age + 40))
+  printf '@@now\n%s\n@@journal\n{"ev":"run_start","ts":"%s","dir":"/workspace","loop":1}\n' "$now" "$stamp"
+  for ((i = reviews - 1; i >= 0; i--)); do
+    k=$((now / step - i)) status=ok
+    hash_of "$k" "$n"
+    end=$((k * step - hash % 40)) agent=${agents[(k + n) & 3]}
+    # The rate wanders from one half hour to the next between a third and one and a half times the machine's usual one.
+    part=$((end % 1800))
+    hash_of $((end / 1800)) $((n + 5000)); pace=$(((35 + hash % 115) * (1800 - part)))
+    hash_of $((end / 1800 + 1)) $((n + 5000)); pace=$(((pace + (35 + hash % 115) * part) / 1800))
+    hash_of "$k" $((n + 9000))
+    tokens=$((rates[n] * step * pace * (75 + hash % 50) / 10000))
+    if ((k % 13 == 7)); then status=skipped tokens=$((tokens / 20))
+    elif ((k % 29 == 11)); then status="timeout"
+    elif ((k % 47 == 5)); then status=fail; fi
+    stamp_of $((end - 3 * step))
+    printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1}\n' "$stamp" "$k" "$agent"
+    stamp_of "$end"
+    printf '{"ev":"review_end","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1,"status":"%s","elapsed_s":%s,"tokens":%s,"thinking":%s,"ins":%s,"del":%s}\n' \
+      "$stamp" "$k" "$agent" "$status" $((3 * step)) "$tokens" $((tokens / 3)) $((hash % 45)) $((hash % 19))
   done
-  for ((i = reviews; i < reviews + 3; i++)); do
-    printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"microagent","attempt":1}\n' "$(iso_or_die $((now - 60)))" "$i"
+  stamp_of $((now - 60))
+  for i in 1 2 3; do
+    printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"microagent","attempt":1}\n' "$stamp" $((now / step + i))
   done
   echo @@end
 }
@@ -324,6 +357,8 @@ no_shell() { cli_err '%s\n' 'sortie: the demo fleet has no shell to open'; exit 
 follow() { exec cat >/dev/null; }
 
 run_log() { # $1 machine index
+  local age step reviews
+  pace_of "$1"
   case ${profiles[$1]} in
     k0s) echo 'k0s worker started' ;;
     bench) printf 'bench: cpu\nbench: memory\nbench: disk\nbench: done\n' ;;
@@ -356,11 +391,12 @@ case ${1:-} in
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ls takes no arguments (try --help)"}}'; exit 2; }
     out='{"items":['
     for i in "${!ids[@]}"; do
+      age_of "$i"
       host=null
       [[ -n ${hosts[i]} ]] && host="\"${hosts[i]}\""
       ((i)) && out+=,
       out+=$(printf '{"name":null,"labels":[],"id":"%s","backend":"%s","host":%s,"machine":"%s","repo":"%s","branch":"main","profile":"%s","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.36.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
-        "${ids[i]}" "${backends[i]}" "$host" "${states[i]}" "${repos[i]}" "${profiles[i]}" "${repos[i]#acme/}" "$(iso_or_die $((now - 7200 - i * 900 * 6 / size)))")
+        "${ids[i]}" "${backends[i]}" "$host" "${states[i]}" "${repos[i]}" "${profiles[i]}" "${repos[i]#acme/}" "$(iso_or_die $((now - age)))")
     done
     printf '%s]}\n' "$out"
     ;;
@@ -392,7 +428,8 @@ case ${1:-} in
     [[ ${2:-} == -- ]] && shift
     [[ -n ${2:-} && $# == 2 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: history requires exactly one session id (try --help)"}}'; exit 2; }
     n=$(index_of "${2:-}")
-    printf '{"items":[{"time":"%s","id":"%s","action":"started","backend":"%s","profile":"%s","exit_code":null}]}\n' "$(iso_or_die $((now - 7200)))" "${ids[n]}" "${backends[n]}" "${profiles[n]}"
+    age_of "$n"
+    printf '{"items":[{"time":"%s","id":"%s","action":"started","backend":"%s","profile":"%s","exit_code":null}]}\n' "$(iso_or_die $((now - age)))" "${ids[n]}" "${backends[n]}" "${profiles[n]}"
     ;;
   attach | logs)
     [[ -n ${2:-} && $# == 2 ]] || { cli_err '{"error":{"kind":"usage","message":"demo-sortie: %s requires exactly one session id (try --help)"}}\n' "$1"; exit 2; }

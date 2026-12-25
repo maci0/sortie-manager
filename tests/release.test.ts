@@ -1555,6 +1555,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
     cpSync(join(root, "grapheme.ts"), join(alt, "grapheme.ts"));
     cpSync(join(root, "launchlimits.ts"), join(alt, "launchlimits.ts"));
     cpSync(join(root, "pct.ts"), join(alt, "pct.ts"));
+    cpSync(join(root, "trend.ts"), join(alt, "trend.ts"));
     cpSync(join(root, "machinestate.ts"), join(alt, "machinestate.ts"));
     cpSync(join(root, "duration.ts"), join(alt, "duration.ts"));
     cpSync(join(root, "src"), join(alt, "src"), { recursive: true });

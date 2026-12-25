@@ -299,5 +299,5 @@ test("rate formatting promotes a rounding overflow and reads non-finite as missi
   expect(formatRate(Number.POSITIVE_INFINITY)).toBe("n/a");
   expect(formatRate(-5)).toBe("n/a");
   // The dialog dims exactly these cells; a real 0 ("0.0%", "0 B/s") keeps the reading colour.
-  expect(readFileSync("web/resources.ts", "utf8")).toContain('(text === "n/a" ? el("td", { className: "missing" }, text)');
+  expect(readFileSync("web/resources.ts", "utf8")).toContain('className: text === "n/a" ? "missing" : ""');
 });

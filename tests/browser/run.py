@@ -86,6 +86,7 @@ import secrets
 import selectors
 import subprocess
 import tempfile
+import time
 
 try:
     from playwright.sync_api import APIResponse, Locator, Page, Route, WebSocketRoute, expect, sync_playwright
@@ -220,6 +221,21 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     fastest = max(rates.evaluate_all("els => els.map(el => parseFloat(el.textContent) * (el.textContent.endsWith('k') ? 1000 : 1))"))
     expect(page.locator("#map-note")).to_have_text("Height is tok/s")
     assert float(page.locator("#lanes .scale").first.inner_text().replace("k", "e3")) >= fastest
+    # The fleet's rate over time reads by keyboard, and a poll that rebuilds the page leaves the playhead where it is.
+    chart = page.get_by_role("slider", name=re.compile(r"^Rate by ten minutes, last .+, peak .+ tok.s$"))
+    chart.focus()
+    chart.press("ArrowLeft")
+    chart.press("ArrowLeft")
+    said = page.locator(".rate-head p").last
+    read = chart.get_attribute("aria-valuetext")
+    assert "tok/s, " in read and said.inner_text() == read, (read, said.inner_text())
+    with page.expect_response("**/api/sessions", timeout=ANSWER_MS):
+        page.evaluate("document.querySelector('#refresh-fleet').click()")
+    expect(page.locator("#refresh-fleet")).to_be_enabled(timeout=ANSWER_MS)
+    expect(chart).to_be_focused()
+    expect(said).to_have_text(read)
+    chart.blur()
+    expect(said).to_contain_text("Peak ")
     tiles.first.hover()
     expect(page.locator("#topo-tip")).to_contain_text("ledger")
     page.mouse.move(0, 0)
@@ -445,8 +461,11 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     assert len(ascending) == 6
     resources.get_by_role("button", name="Machine", exact=True).click()
     expect(names).to_have_text(ascending[::-1])
-    page.set_viewport_size({"width": 375, "height": 812})
-    assert resources.evaluate("el => el.scrollWidth <= el.clientWidth")
+    # Every reading is in view at every width: no column scrolls out at the side.
+    for width in (320, 375, 768, 1024, 1440):
+        page.set_viewport_size({"width": width, "height": 812})
+        assert resources.locator(".dialog-body").evaluate("el => el.scrollWidth <= el.clientWidth"), width
+        assert resources.locator("tbody tr").first.locator("td:visible").count() == 7, width
     page.set_viewport_size({"width": 1440, "height": 960})
     capture("02-resources")
     resources.get_by_role("button", name="Close").click()
@@ -470,10 +489,17 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     capture("09-mobile-detail")
     expect(page.locator("#run-card .figure")).to_have_count(8)
     expect(page.locator("#run-traces .trace b")).to_have_text(["1", "2", "1"])
-    run = page.request.get(base + "/api/gauntlet?ids=20261101-090000", timeout=ANSWER_MS).json()["machines"]["20261101-090000"]
-    rate = run["live"] if run["live"] is not None else run["tokPerS"]
-    # The rate may have changed since the page last asked, and it asks once a minute.
-    expect(page.locator("#run-card .figure-value").first).to_have_text(str(int(rate + 0.5)), timeout=2 * ANSWER_MS)
+    # The rate may change between two answers, and the page asks once a minute: they agree in the end.
+    shown = page.locator("#run-card .figure-value").first
+    until = time.monotonic() + 2 * ANSWER_MS / 1000
+    while True:
+        run = page.request.get(base + "/api/gauntlet?ids=20261101-090000", timeout=ANSWER_MS).json()["machines"]["20261101-090000"]
+        rate = run["live"] if run["live"] is not None else run["tokPerS"]
+        want = str(int(rate + 0.5)) if rate < 1000 else f"{rate / 1000:.1f}k"
+        if shown.inner_text() == want:
+            break
+        assert time.monotonic() < until, (shown.inner_text(), want)
+        page.wait_for_timeout(1000)
     page.locator("#run-card").screenshot(path=output / "10-mobile-metrics.png")
     for width in (320, 390):
         page.set_viewport_size({"width": width, "height": 844})
@@ -575,7 +601,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     farm = page.get_by_role("table", name="Render farm")
     expect(farm.locator("tbody tr")).to_have_count(6)
     expect(page.get_by_text("60 / 125", exact=True)).to_be_visible(timeout=30000)
-    expect(farm.get_by_text("Frame range n/a")).to_have_count(1)
+    expect(farm.get_by_text("no frame range")).to_have_count(1)
     workers = page.get_by_label("Render workers", exact=True)
     workers.select_option("Waiting for first frame", timeout=30000)  # disabled until the first scan ends
     expect(farm.locator("tbody tr:visible")).to_have_count(1)
@@ -649,14 +675,14 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.goto(base + "/")
     view.select_option("k0s")
     cluster = page.get_by_role("table", name="Kubernetes workers")
-    expect(cluster.get_by_text("Kubelet health · ok")).to_have_count(6, timeout=30000)
+    expect(cluster.get_by_role("cell", name="ok", exact=True)).to_have_count(6, timeout=30000)
     expect(page.get_by_text("EC2 peer relay")).to_be_visible()
     # Paths appear once every machine is sampled: two rounds of 2 s telemetry frames.
-    expect(page.get_by_text("Peer observations · Peer relay 24 · DERP 1")).to_be_visible(timeout=30000)
+    expect(page.get_by_text("Peer paths: 24 peer relay, 1 DERP")).to_be_visible(timeout=30000)
     path_filter = page.get_by_label("Workers by peer path")
     path_filter.select_option("DERP")
     expect(cluster.locator("tbody tr:visible")).to_have_count(1)
-    expect(cluster.get_by_text("worker-z · DERP sin")).to_be_visible()
+    expect(cluster.get_by_text("worker-z: DERP sin")).to_be_visible()
     map_toggle.click()
     capture("06-cluster")
     map_toggle.click()
@@ -738,9 +764,10 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
             expect(board.locator("tbody")).to_contain_text("4350")
         if name != "gauntlet":
             expect(board.get_by_text("1 / 1 reporting").first).to_be_visible()
-        for width in (390, 1440):
+        for width in (390, 1024, 1440):
             page.set_viewport_size({"width": width, "height": 960})
             assert board.evaluate("el => el.scrollWidth <= el.clientWidth"), (name, width)
+            assert board.locator(".board").evaluate("el => el.scrollWidth <= el.clientWidth"), (name, width)
             assert board.evaluate("el => el.clientWidth > 280"), (name, width)
             assert board.locator(".run-card").count() == 0 or board.locator(".run-card").evaluate(
                 "el => el.scrollWidth <= el.clientWidth"), (name, width)

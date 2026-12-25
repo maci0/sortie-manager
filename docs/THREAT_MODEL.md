@@ -90,7 +90,7 @@ Origin. The rules are in [4.1](#41-browser-and-server).
 | `GET /api/sessions/:id/probe` | Cookie | Runs the profile's probe on the machine (`src/probes.ts`) |
 | `GET /api/sessions/:id/timeline` | Cookie | Runs `sortie history`, newest 100 events (`src/timeline.ts`) |
 | `GET /api/sessions/:id/artifacts` | Cookie | Lists, previews or downloads files ([6.3](#63-session-files)) |
-| `GET /api/gauntlet` | Cookie | Review statistics of up to 512 sessions, and recent trace counts |
+| `GET /api/gauntlet` | Cookie | Review statistics of up to 512 sessions, with the token rate in 36 spans of 10 minutes (numbers or null), and recent trace counts |
 | `GET /api/history` | Cookie | Stored metrics and alerts, when history is on |
 | `GET /api/logs` | Cookie | Searches the last 1,024 log lines |
 | `GET /api/doctor` | Cookie | `sortie doctor` for a checked backend, profile, host, provider and folder |

@@ -54,65 +54,50 @@
 :where(.dashboard) .trouble .dash-row .where { flex: 1 1 0; text-align: left; font-size: var(--step--1); }
 :where(.dashboard) .trouble .dash-row .num { min-width: 5rem; font-size: var(--step--1); color: var(--dim); }
 
-:where(.dashboard) .flow { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 1.25rem 2rem; }
-:where(.dashboard) .flow:has(.packed) { grid-template-columns: 17rem minmax(0, 1fr); }
+:where(.dashboard) .flow, :where(.dashboard) .tally { display: grid; grid-template-columns: 17rem minmax(0, 1fr); gap: 1.25rem 2rem; }
 :where(.dashboard) .headline p { margin: 0; }
 :where(.dashboard) .hero { font: 700 min(3.5rem, 20cqi)/1 var(--num); letter-spacing: -0.035em; color: var(--cyan); white-space: nowrap; }
 :where(.dashboard) .hero small { margin-left: 0.5rem; font-size: var(--step-1); font-weight: 400; letter-spacing: 0; color: var(--dim); }
 .dashboard .hero.missing { font-weight: 400; color: var(--dim); }
-:where(.dashboard) .headline > .link { margin-top: 0.5rem; }
 :where(.dashboard) .headline .hint { margin-top: 0.625rem; font-size: var(--step--1); }
-:where(.dashboard) .extremes { margin: 1rem 0 0; font-size: var(--step--1); }
-:where(.dashboard) .extremes > div { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); align-items: center; min-height: 1.8125rem; padding-block: 0.125rem; border-top: 1px solid var(--seam); }
-:where(.dashboard) .extremes dt { color: var(--dim); }
-:where(.dashboard) .extremes dd { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; margin: 0; }
-:where(.dashboard) .extremes b { margin-left: auto; font-variant-numeric: tabular-nums; }
+:where(.dashboard) .facts { margin: 0.875rem 0 0; font-size: var(--step--1); }
+:where(.dashboard) .facts > div { display: flex; align-items: center; justify-content: space-between; gap: 0 1rem; min-height: 1.8125rem; padding-block: 0.125rem; border-top: 1px solid var(--seam); }
+:where(.dashboard) .facts dt { color: var(--dim); }
+:where(.dashboard) .facts dd { display: flex; align-items: baseline; justify-content: flex-end; gap: 0 1rem; min-width: 0; margin: 0; }
+:where(.dashboard) .facts b { min-width: 2.5rem; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-/* One upright bar for each machine, measured against the fastest. */
-:where(.dashboard) .rates { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0.5rem; height: 100%; min-height: 7.5rem; }
-:where(.dashboard) .rate {
-  --size: calc(var(--at) * 100%);
-  display: grid; grid-template: 1fr auto auto auto / 0.875rem minmax(0, 1fr); column-gap: 0.625rem; min-width: 0;
-  padding: 0; text-align: left; background: transparent; border: 0; border-radius: 0;
-}
-:where(.dashboard) .rate-bar { grid-row: 1 / -1; position: relative; height: 100%; background: var(--track); }
-/* The bright edge is the reading, the body only leads the eye to it. */
-:where(.dashboard) .rate-bar > span { position: absolute; inset: auto 0 0; height: var(--size); min-height: 3px; background: var(--wash); border-top: 3px solid var(--cyan); }
-:where(.dashboard) .rate:hover .rate-bar > span { border-color: var(--text); }
-:where(.dashboard) .rate.idle .rate-bar > span { border-color: var(--amber); }
-:where(.dashboard) .rate.unread .rate-bar { background: none; border: 1px dashed var(--hair); }
-:where(.dashboard) .rate.unread .rate-bar > span { display: none; }
-:where(.dashboard) .rate-value { grid-row: 2; grid-column: 2; font: 700 1.375rem/1.2 var(--num); }
-.dashboard .rate-value.missing { font-size: var(--step--1); }
-:where(.dashboard) .rate :is(.name, .where) { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:where(.dashboard) .rate .name { grid-row: 3; }
-:where(.dashboard) .rate .where { grid-row: 4; font-size: var(--step--2); color: var(--dim); }
-:where(.dashboard) .rate.idle .where { color: var(--amber); }
-:where(.dashboard) .rates-box { min-width: 0; display: flex; flex-direction: column; }
-:where(.dashboard) .rates.packed { position: relative; flex: 1; min-height: 9.5rem; gap: 2px; }
-:where(.dashboard) .packed .rate { display: block; min-width: 2px; min-height: 0; }
-:where(.dashboard) .packed .rate-bar { display: block; background: none; }
-:where(.dashboard) .packed .unread { align-self: end; height: 1rem; }
-:where(.dashboard) .packed .rate:hover .rate-bar { background: var(--panel-raised); }
-:where(.dashboard) .packed .rate:focus-visible { outline-offset: 0; z-index: 1; }
-:where(.dashboard) .median { position: absolute; inset-inline: 0; border-bottom: 1.5px dashed var(--dim); text-align: right; font-size: var(--step--2); line-height: 1.5; color: var(--dim); pointer-events: none; }
-.dashboard .readout { margin: 0.5rem 0 0; min-height: 1lh; font-size: var(--step--1); }
-:where(.dashboard) .readout b { color: var(--text); }
+/* The rate as an instrument: what it reads over it, its scale at the right, time under it. */
+:where(.dashboard) .rate-chart { display: grid; grid-template: auto minmax(9rem, 1fr) 1.5rem / minmax(0, 1fr) 2.75rem; padding: 0.625rem 0 0.25rem 0.875rem; background: var(--night); border: 1px solid var(--seam); border-radius: var(--radius); font-size: var(--step--1); }
+:where(.dashboard) .rate-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; margin-bottom: 0.875rem; color: var(--dim); font-variant-numeric: tabular-nums; }
+.dashboard .rate-head p { margin: 0; font-size: var(--step--1); }
+:where(.dashboard) .rate-head b { color: var(--text); }
+:where(.dashboard) .rate-plot { grid-area: 2 / 1; position: relative; cursor: crosshair; touch-action: pan-y; }
+:where(.dashboard) .rate-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+:where(.dashboard) .rate-plot:focus-visible { outline-offset: 4px; }
+:where(.dashboard) .rate-plot .newest { position: absolute; right: -4px; width: 8px; height: 8px; margin-bottom: -4px; background: var(--cyan); box-shadow: 0 0 0 1px var(--night); }
+:where(.dashboard) .rate-plot .cursor { position: absolute; inset-block: 0; width: 1px; margin-left: -0.5px; background: var(--rule); pointer-events: none; }
+:where(.dashboard) .rate-plot .cursor i { position: absolute; left: -3px; width: 7px; height: 7px; margin-bottom: -3px; background: var(--text); }
+:where(.dashboard) .rate-plot [hidden] { display: none; }
+:where(.dashboard) .rate-scale { grid-area: 2 / 2; position: relative; color: var(--dim); font: var(--step--2) var(--num); }
+:where(.dashboard) .rate-scale span { position: absolute; left: 0.625rem; transform: translateY(-50%); }
+:where(.dashboard) .rate-scale span:nth-child(2) { top: 50%; }
+:where(.dashboard) .rate-scale span:nth-child(3) { top: 100%; }
+:where(.dashboard) .rate-chart .time-axis { grid-area: 3 / 1; }
 :where(.dashboard) .idle-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; margin: 1rem 0 0; font-size: var(--step--1); }
 :where(.dashboard) .idle-line .lamp { margin: 0 0.5rem 0 0; }
 
-:where(.dashboard) .tally { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 1rem 2rem; margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--seam); }
-:where(.dashboard) .tally dl { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 1rem; margin: 0; }
+:where(.dashboard) .tally { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--seam); }
+:where(.dashboard) .tally dl { grid-area: 1 / 2; display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr) minmax(0, 1.1fr); align-content: start; gap: 1rem 2rem; margin: 0; }
 :where(.dashboard) .tally dt { color: var(--dim); font-size: var(--step--1); }
-:where(.dashboard) .tally dd { margin: 0.125rem 0 0; font-size: var(--step--2); max-width: 11rem; }
+:where(.dashboard) .tally dd { margin: 0.125rem 0 0; font-size: var(--step--2); }
 :where(.dashboard) .tally b { display: block; font: 700 1.375rem/1.25 var(--num); }
 .dashboard .tally b.missing { font-size: var(--step--1); line-height: 1.75rem; }
 /* Three agents, the usual number, have their room before the first answer. */
 :where(.dashboard) .agents { min-height: 5.25rem; }
 :where(.dashboard) .agents ul { margin-top: 0.25rem; font-size: var(--step--1); }
-:where(.dashboard) .agents li:not(.hint) { display: grid; grid-template-columns: minmax(0, 7rem) minmax(0, 1fr) 3.25rem; align-items: center; gap: 0.75rem; line-height: 1.5; }
+:where(.dashboard) .agents li:not(.hint) { display: grid; grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; line-height: 1.5; }
 :where(.dashboard) .agents .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:where(.dashboard) .agents .num { text-align: right; font-variant-numeric: tabular-nums; }
+:where(.dashboard) .agents .num { min-width: 2.75rem; text-align: right; font-variant-numeric: tabular-nums; }
 :where(.dashboard) .agents .track > span { display: block; height: 0.375rem; background: var(--wash); border-right: 3px solid var(--cyan); }
 
 :where(.dashboard) .track { flex: 0 1 38%; min-width: 3rem; background: var(--track); }
@@ -182,7 +167,7 @@
 
 .dashboard .card .status-line { color: var(--dim); }
 /* Workload boards. One channel for each metric: average, scans before it, and where every machine stands. */
-:where(.dashboard) .run-card { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: 1.25rem 2.5rem; margin: 0.375rem 0 0; }
+:where(.dashboard) .run-card { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); gap: 1.25rem 2.5rem; margin: 0.375rem 0 0; }
 :where(.dashboard) .kpi { display: grid; align-content: start; gap: 0.375rem; min-width: 0; overflow-wrap: anywhere; }
 :where(.dashboard) .kpi-name { color: var(--dim); font-size: var(--step--1); }
 :where(.dashboard) .kpi-line { display: flex; align-items: flex-end; justify-content: space-between; gap: 0.25rem 1rem; min-height: 2.25rem; }
@@ -191,43 +176,46 @@
 :where(.dashboard) .kpi-sub { text-wrap: balance; font-size: var(--step--2); color: var(--dim); }
 :where(.dashboard) .kpi-value small { margin-left: 0.25rem; font-size: var(--step--1); font-weight: 400; color: var(--dim); }
 :where(.dashboard) .kpi-line svg { flex: 1 1 0; width: 0; max-width: 7.5rem; margin-left: auto; height: 1.75rem; border-bottom: 1px solid var(--seam); }
-:where(.dashboard) .scale { position: relative; height: 0.375rem; margin-bottom: 0.4375rem; background: var(--track); }
-:where(.dashboard) .scale > span { display: block; height: 100%; min-width: 3px; background: var(--wash); border-right: 3px solid var(--cyan); }
+:where(.dashboard) .kpi-scale { position: relative; height: 0.375rem; margin-bottom: 0.4375rem; background: var(--track); }
+:where(.dashboard) .kpi-scale > span { display: block; height: 100%; min-width: 3px; background: var(--wash); border-right: 3px solid var(--cyan); }
 /* Every machine as a tick under the scale. The page side of a tick is 3:1 on the panel. */
-:where(.dashboard) .scale > i { position: absolute; top: 0.5rem; width: 2px; height: 0.3125rem; margin-left: -1px; background: var(--hair); }
+:where(.dashboard) .kpi-scale > i { position: absolute; top: 0.5rem; width: 2px; height: 0.3125rem; margin-left: -1px; background: var(--hair); }
 .dashboard .run-card + .hint { margin-top: 0.75rem; }
-:where(.dashboard) .board { overflow: auto; max-height: max(26rem, 60vh); }
-:where(.dashboard) .board .who { min-width: 14rem; }
-:where(.dashboard) .who .lamp { margin: 0 0.5rem 0 0; }
+/* A board is one grid: the reading in its column, and in small under it what explains it. */
+.dashboard .board { overflow: auto; max-height: max(26rem, 60vh); margin-inline: -0.375rem; }
+:where(.dashboard) .board td > .hint { margin: 0; font-size: var(--step--2); white-space: pre-line; }
+:where(.dashboard) .board .say { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.dashboard .board td:not(.num, .who) { min-width: 6.5rem; max-width: 17rem; white-space: normal; overflow-wrap: break-word; }
+.dashboard .board td.free { overflow-wrap: anywhere; }
+.dashboard .board td[data-name="Peer paths"] { min-width: 10rem; }
+.dashboard .board .who { min-width: 15.5rem; white-space: normal; }
+.dashboard .counts .who { min-width: 14rem; }
+:where(.dashboard) .who > :first-child { display: flex; align-items: baseline; }
+:where(.dashboard) .who .lamp { flex: none; margin: 0 0.5rem 0 0; }
 :where(.dashboard) .who .link { font-weight: 700; font-size: var(--step-0); }
-:where(.dashboard) .who .hint { margin: 0.125rem 0 0; font-size: var(--step--2); }
-:where(.dashboard) .state.failed { color: var(--red); }
-:where(.dashboard) .state.caution { color: var(--amber); }
-:where(.dashboard) .board .info { width: 44%; min-width: 11rem; white-space: normal; overflow-wrap: anywhere; }
-:where(.dashboard) .notes, :where(.dashboard) .notes dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr)); gap: 0 1rem; line-height: 1.5; }
-:where(.dashboard) .notes dl { grid-column: 1 / -1; margin: 0; }
-:where(.dashboard) .notes dl > div { display: flex; gap: 0.5rem; }
-:where(.dashboard) .notes dd, :where(.dashboard) .notes dt { margin: 0; }
-:where(.dashboard) .gauge { display: flex; align-items: baseline; justify-content: flex-end; gap: 0.625rem; }
-:where(.dashboard) .info .gauge { flex-direction: row-reverse; }
-:where(.dashboard) .gauge .bar-meter { align-self: center; flex: 0 1 4rem; min-width: 2.5rem; margin: 0; }
-:where(.dashboard) .gauge > span:last-child { min-width: 2.25rem; }
-:where(.dashboard) .board .num .hint { margin: 0; font-size: var(--step--2); }
+:where(.dashboard) :is(.state, .say, .num).failed, :where(.dashboard) .failed > .say { color: var(--red); }
+:where(.dashboard) .state.caution, .dashboard .board .hint.caution { color: var(--amber); }
 :where(.dashboard) .board .zero { color: var(--dim); }
-:where(.dashboard) .board .num.failed { color: var(--red); }
+:where(.dashboard) .gauge { display: flex; align-items: baseline; gap: 0.5rem; }
+:where(.dashboard) .num > .gauge { justify-content: flex-end; }
+:where(.dashboard) .gauge .bar-meter { align-self: center; flex: 0 1 3rem; min-width: 1.5rem; margin: 0; }
+:where(.dashboard) .gauge > span { white-space: nowrap; }
+:where(.dashboard) .num > .gauge > span:last-child { min-width: 2.25rem; }
+:where(.dashboard) td:not(.num) > .gauge { flex-direction: row-reverse; justify-content: flex-end; }
 :where(.dashboard) .readings { margin-block: 1rem 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--seam); align-items: center; justify-content: flex-end; font-size: var(--step--1); }
 :where(.dashboard) .readings > :is(select, button) { width: auto; max-width: 100%; margin: 0; min-height: 2.125rem; }
 :where(.dashboard) .readings > select { margin-right: auto; }
 .dashboard .grid thead { position: sticky; top: 0; z-index: 1; background: var(--panel); }
 .dashboard .grid tbody button { scroll-margin-top: 2.25rem; }
 /* Tall rows line up on the first line of each cell. */
-.dashboard .grid td { vertical-align: baseline; }
+.dashboard .grid td { vertical-align: baseline; padding-block: 0.4375rem; }
+.dashboard .grid thead th { vertical-align: bottom; padding-bottom: 0.25rem; }
 .dashboard .grid th { font-weight: 400; letter-spacing: 0; text-transform: none; }
 /* Sort controls read as headings, flush with the figures under them. */
-.dashboard .grid th button { padding-inline: 0; background: transparent; border-color: transparent; color: inherit; font-size: inherit; letter-spacing: inherit; text-transform: inherit; white-space: nowrap; }
+.dashboard .grid th button { display: inline-flex; align-items: flex-end; min-height: 1.75rem; padding: 0; line-height: inherit; background: transparent; border: 0; color: inherit; font-size: inherit; letter-spacing: inherit; text-transform: inherit; white-space: nowrap; }
 .dashboard .grid th button:hover, .dashboard .grid th[aria-sort] button { color: var(--text); }
 /* Two chevrons: both quiet until the column sorts, then only the one that counts. */
-.dashboard .grid th button::after { content: ""; display: inline-block; width: 0.5rem; height: 0.75rem; margin-left: 0.375rem; vertical-align: -0.125rem; background: currentColor; clip-path: polygon(0 38%, 50% 0, 100% 38%, 50% 38%, 50% 62%, 100% 62%, 50% 100%, 0 62%, 50% 62%, 50% 38%); opacity: 0.6; }
+.dashboard .grid th button::after { content: ""; display: inline-block; width: 0.5rem; height: 0.75rem; margin: 0 0 0.1875rem 0.375rem; background: currentColor; clip-path: polygon(0 38%, 50% 0, 100% 38%, 50% 38%, 50% 62%, 100% 62%, 50% 100%, 0 62%, 50% 62%, 50% 38%); opacity: 0.6; }
 .dashboard .grid th[aria-sort] button::after { opacity: 1; }
 .dashboard .grid th[aria-sort="ascending"] button::after { clip-path: polygon(0 38%, 50% 0, 100% 38%); }
 .dashboard .grid th[aria-sort="descending"] button::after { clip-path: polygon(0 62%, 50% 100%, 100% 62%); }
@@ -238,34 +226,69 @@
 }
 @media (max-width: 60rem), (max-height: 42rem), (pointer: coarse) {
   :where(.dashboard) .dash-row, .dashboard .link { min-height: 2.75rem; }
-  :where(.dashboard) .extremes > div:nth-child(-2n + 3) { min-height: 3.0625rem; }
+  :where(.dashboard) .facts > div:has(.link) { min-height: 3.0625rem; }
 }
 @media (pointer: coarse) {
   :where(.dashboard) :is(.wall-open, .wall-bar button, .first button) { min-height: 2.75rem; }
   :where(.dashboard) .readings > :is(select, button) { min-height: 2.75rem; }
+  .dashboard .grid th button { min-height: 2.75rem; min-width: 2.75rem; }
+}
+/* Figures end where words begin: more room between them than between two figures. */
+@container (width > 54rem) {
+  .dashboard .board .num + :not(.num) { min-width: 8rem; padding-left: 1.75rem; }
+}
+/* No room for the columns: a machine is a block of named readings, and the headings that sort stand over the list. */
+@container (max-width: 54rem) {
+  .dashboard .board:not(.counts) { max-height: none; margin-inline: 0; }
+  .dashboard .board:not(.counts) :is(table, thead, tbody, tr, td) { display: block; }
+  .dashboard .board:not(.counts) thead tr { display: flex; flex-wrap: wrap; gap: 0 1rem; border-bottom: 1px solid var(--rule); }
+  .dashboard .board:not(.counts) thead th { padding-inline: 0; border: 0; }
+  .dashboard .board:not(.counts) thead th:not(:has(button)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .dashboard .board:not(.counts) tbody tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(5.5rem, 100%), 1fr)); gap: 0.375rem 0.75rem; padding-block: 0.625rem; border-bottom: 1px solid var(--seam); }
+  .dashboard .board:not(.counts) :is(tbody tr[hidden], .off > .missing) { display: none; }
+  .dashboard .board:not(.counts) td { min-width: 0; max-width: none; padding: 0; border: 0; text-align: left; white-space: normal; }
+  .dashboard .board:not(.counts) td[data-name]::before { content: attr(data-name) / ""; display: block; color: var(--dim); font-size: var(--step--2); overflow-wrap: anywhere; }
+  .dashboard .board:not(.counts) .who, .dashboard .board:not(.counts) td[colspan] { grid-column: 1 / -1; }
+  .dashboard .board:not(.counts) .num > :is(.say, .hint) { display: inline; margin-right: 0.25rem; }
+  .dashboard .board:not(.counts) td > .gauge { flex-direction: row-reverse; justify-content: flex-end; }
+}
+/* Between a table and a phone: the machine at the left, its readings in columns beside it. */
+@container (40rem < width <= 54rem) {
+  .dashboard .board:not(.counts) tbody tr { grid-template-columns: 13rem repeat(auto-fill, minmax(5.75rem, 1fr)); row-gap: 0; padding-block: 0.5rem 0.25rem; }
+  .dashboard .board:not(.counts) td { padding-bottom: 0.375rem; }
+  .dashboard .board:not(.counts) .who { grid-column: 1; grid-row: 1 / span 9; }
+  .dashboard .run-card:has(> :nth-child(5):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (18rem < width <= 54rem) {
+  .dashboard .run-card { column-gap: 1.5rem; }
+  .dashboard .board td:is([data-name="Checkout"], [data-name="Expected runner"], [data-name="Frame progress"], [data-name="Peer paths"]) { grid-column: span 2; }
+}
+@container (max-width: 40rem) {
+  .dashboard .board.counts { max-height: none; margin-inline: 0; }
+  .dashboard .board.counts :is(table, thead, tbody, tr, td) { display: block; }
+  .dashboard .board.counts thead tr { display: flex; flex-wrap: wrap; gap: 0 1rem; border-bottom: 1px solid var(--rule); }
+  .dashboard .board.counts thead th { padding-inline: 0; border: 0; }
+  .dashboard .board.counts thead th:not(:has(button)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .dashboard .board.counts tbody tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(5.5rem, 100%), 1fr)); gap: 0.375rem 0.75rem; padding-block: 0.625rem; border-bottom: 1px solid var(--seam); }
+  .dashboard .board.counts :is(tbody tr[hidden], .off > .missing) { display: none; }
+  .dashboard .board.counts td { min-width: 0; max-width: none; padding: 0; border: 0; text-align: left; white-space: normal; }
+  .dashboard .board.counts td[data-name]::before { content: attr(data-name) / ""; display: block; color: var(--dim); font-size: var(--step--2); overflow-wrap: anywhere; }
+  .dashboard .board.counts .who, .dashboard .board.counts td[colspan] { grid-column: 1 / -1; }
 }
 @container (max-width: 54rem) {
-  :where(.dashboard) .flow, :where(.dashboard) .flow:has(.packed), :where(.dashboard) .starts { grid-template-columns: minmax(0, 1fr); }
-  :where(.dashboard) .tally { grid-template-columns: minmax(0, 1fr); }
-  :where(.dashboard) .tally dd { max-width: 16rem; }
+  :where(.dashboard) .flow, :where(.dashboard) .starts, :where(.dashboard) .tally { grid-template-columns: minmax(0, 1fr); }
+  :where(.dashboard) .tally dl { grid-area: auto; }
   :where(.dashboard) .trouble .repo { display: none; }
 }
 @container (max-width: 40rem) {
   /* Few marks have room here: the dates, or every other time. */
   :where(.dashboard) .strips .time-axis:has(.day) span:not(.day), :where(.dashboard) .strips .time-axis:not(:has(.day)) span:nth-last-child(even) { display: none; }
-  .dashboard .run-card { column-gap: 1.5rem; }
-  :where(.dashboard) .board .who { min-width: 8.5rem; }
-  :where(.dashboard) .who .hint { white-space: normal; }
-  /* Upright bars have no room for their names: they lie down. */
-  :where(.dashboard) .rates:not(.packed) { grid-auto-flow: row; grid-auto-rows: auto; height: auto; gap: 0.625rem; }
-  :where(.dashboard) .rates:not(.packed) .rate { grid-template: auto 0.375rem / minmax(0, 1fr) auto auto; gap: 0.25rem 0.5rem; align-items: baseline; }
-  :where(.dashboard) .rates:not(.packed) .rate-bar { grid-area: 2 / 1 / auto / -1; }
-  :where(.dashboard) .rates:not(.packed) .rate-bar > span { inset: 0 auto 0 0; height: auto; width: var(--size); min-height: 0; min-width: 3px; border: 0; border-right: 3px solid var(--cyan); }
-  :where(.dashboard) .rates:not(.packed) .name { grid-area: 1 / 1; }
-  :where(.dashboard) .rates:not(.packed) .where { grid-area: 1 / 2; }
-  :where(.dashboard) .rates:not(.packed) .rate-value { grid-area: 1 / 3; min-width: 3.5rem; text-align: right; font-size: var(--step-0); }
-  :where(.dashboard) .tally dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  :where(.dashboard) .tally dd .dim { display: block; min-height: 2lh; }
+  :where(.dashboard) .rate-chart { padding-left: 0.625rem; }
+  /* The name before its figure, and what explains it under both. */
+  :where(.dashboard) .tally dl { grid-template-columns: minmax(0, 1fr); gap: 0.625rem; }
+  :where(.dashboard) .tally dl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 1rem; }
+  :where(.dashboard) .tally dd { display: contents; }
+  :where(.dashboard) .tally dd .dim { grid-column: 1 / -1; }
   :where(.dashboard) .headline .hint { min-height: 2lh; }
   :where(.dashboard) .line { grid-template-columns: minmax(0, 1fr) auto; }
   :where(.dashboard) .line .names, :where(.dashboard) .line .missing { grid-area: 2 / 1 / auto / -1; }
@@ -277,7 +300,7 @@
 /* A phone with twice the text size: names keep their room, bars go under them. */
 @container (max-width: 18rem) {
   :where(.dashboard) .hero small { font-size: var(--step--1); }
-  :where(.dashboard) .rates:not(.packed) .rate:not(.idle) .where, :where(.dashboard) .strips .time-axis { display: none; }
+  :where(.dashboard) .strips .time-axis { display: none; }
   :where(.dashboard) .agents li:not(.hint) { grid-template-columns: minmax(0, 1fr) auto; gap: 0 0.75rem; margin-bottom: 0.5rem; }
   :where(.dashboard) .agents .track { grid-area: 2 / 1 / auto / -1; }
   :where(.dashboard) .dimensions .dash-row { flex-wrap: wrap; gap: 0 0.75rem; }
@@ -288,17 +311,15 @@
   :where(.dashboard) .line { grid-template-columns: minmax(0, 1fr); gap: 0; }
   :where(.dashboard) .line :is(.names, .missing), :where(.dashboard) .line > * { grid-area: auto; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  body:not(.potato) :where(.dashboard) .rate-bar > span { transition: height 200ms cubic-bezier(0.2, 0.8, 0.2, 1), width 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-}
 @media print {
   .dashboard [role="region"] { max-height: none !important; overflow: visible !important; }
-  .dashboard :is(.rate, .track, .strip, .plot, .stack) { print-color-adjust: exact; }
+  .dashboard :is(.rate-chart, .rate-plot i, .kpi-scale, .track, .strip, .plot, .stack) { print-color-adjust: exact; }
 }
 @media (forced-colors: active) {
   /* These spell their figures in the page's own colors, so they keep its background too. */
   .dashboard .run-card svg, .dashboard [role="region"] > svg { forced-color-adjust: none; background: var(--panel); }
   :where(.dashboard) .plot svg { forced-color-adjust: none; background: var(--panel); }
-  :where(.dashboard) .rate-bar, :where(.dashboard) .track, :where(.dashboard) .strip > span { forced-color-adjust: none; }
+  :where(.dashboard) .rate-chart, :where(.dashboard) .track, :where(.dashboard) .strip > span, :where(.dashboard) .kpi-scale { forced-color-adjust: none; }
+  .dashboard .grid th button::after { forced-color-adjust: none; background: CanvasText; }
   .dashboard .card h3 { color: CanvasText; }
 }

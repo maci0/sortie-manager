@@ -678,7 +678,7 @@ test("the resource table sorts by its headings: names from A, readings from the 
   resourceOverview(() => [{ id: "2", name: "beta", machine: "stopped" }, { id: "1", name: "alpha", machine: "failed" }], () => 3, () => 2, fakeTimers())();
   await settle();
   const dialog = dom.get("resources");
-  const names = () => dialog.querySelectorAll("tbody th").map((h) => h.textContent);
+  const names = () => dialog.querySelectorAll("tbody th span").map((h) => h.textContent).filter(Boolean);
   const heading = (field: string) => dialog.querySelector(`[data-sort=${field}]`) as FakeElement;
   const order = (field: string) => heading(field).parentElement?.getAttribute("aria-sort") ?? null;
   expect([names(), order("name"), order("cpu")]).toEqual([["alpha", "beta"], "ascending", null]);

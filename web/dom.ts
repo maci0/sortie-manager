@@ -1,4 +1,4 @@
-import { pctOf } from "../pct.ts";
+import { DISK_FULL_PCT, pctOf } from "../pct.ts";
 
 /** Locale-aware numeric comparator shared by fleet sorting (`dashboard.ts` breakdown ties keep it here so `resources.ts`/`lanes.ts` need no dashboard import for sorting). */
 export const natural: (a: string, b: string) => number = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
@@ -62,10 +62,9 @@ export function share(fraction: number, tone = ""): HTMLElement {
   return m;
 }
 
-/** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. `kind` adds a class. */
+/** How full a filesystem is: red where the alerts call it full. A busy processor and memory in use are no trouble, so they take `share`. The figure beside it carries the value. `kind` adds a class. */
 export function meter(fraction: number, kind = ""): HTMLElement {
-  const f = Number.isFinite(fraction) ? fraction : 0;
-  return share(f, kind + (f > 0.9 ? "failed" : f > 0.75 ? "caution" : ""));
+  return share(fraction, kind + (Number.isFinite(fraction) && fraction >= DISK_FULL_PCT / 100 ? "failed" : ""));
 }
 
 /** A reading as its bold number and quiet unit ("18 GiB", "74%"). Anything else ("2h 0m", "n/a") stays whole. */

@@ -1,5 +1,5 @@
-/** Parts the start page, the workload views and the history page draw with. Lazy chunks only: the entry never imports this. */
-import { el } from "./dom.ts";
+/** Parts the start page, the workload views, the map and the history page draw with. Lazy chunks only: the entry never imports this. */
+import { el, svg } from "./dom.ts";
 import { LAMP_NAME, LAMP_ORDER, type Breakdown } from "./dashboard.ts";
 import { dateOf } from "./time.ts";
 
@@ -35,6 +35,43 @@ export function timeAxis(ticks: readonly Tick[], at: (ms: number) => number): HT
     mark.style.left = `${100 * at(t.at)}%`;
     return mark;
   }));
+}
+
+/** `ssh build-01.example.net` as its way in and its short name, where the short one is no other station's too. */
+export function calling(name: string, all: readonly string[]): [string, string] {
+  const [way, host] = name.split(" ");
+  if (!host || (way !== "ssh" && way !== "provider")) return ["", name];
+  // The first label of a host name; an address stays whole.
+  const brief = (s: string) => /^(?:[^@]*@)?(?=[^.:@]*[a-z][^.:@]*(?:\.|$))[^.:@]+/i.exec(s)?.[0] ?? s;
+  return [way, all.some((other) => other !== name && brief(other.split(" ")[1] ?? "") === brief(host)) ? host : brief(host)];
+}
+
+/** Values over time as steps: a 2px trace with its wash under it, and a gap where a value is null. `top` is the value at the
+ *  full height. `under` is drawn first. Needs no sheet: the caller gives the size. `sparkline(run.trend)` is a run's rate. */
+export function sparkline(values: readonly (number | null)[], top: number = Math.max(1, ...values.map((v) => v ?? 0)), ...under: SVGElement[]): SVGElement {
+  let line = "", wash = "";
+  values.forEach((v, i) => {
+    if (v === null) return;
+    const y = (100 - 100 * Math.min(1, v / top)).toFixed(2);
+    line += `${typeof values[i - 1] === "number" ? "V" : `M${i} `}${y}H${i + 1}`;
+    wash += `M${i} 100V${y}H${i + 1}V100Z`;
+  });
+  const chart = svg("svg", { viewBox: `0 0 ${Math.max(1, values.length)} 100`, preserveAspectRatio: "none", "aria-hidden": "true", "shape-rendering": "crispEdges" });
+  chart.append(...under,
+    svg("path", { d: wash, fill: "var(--cyan)", "fill-opacity": 0.16 }),
+    svg("path", { d: line, fill: "none", stroke: "var(--cyan)", "stroke-width": 2, "vector-effect": "non-scaling-stroke" }));
+  chart.style.overflow = "visible"; // the trace along an edge keeps its full width
+  return chart;
+}
+
+/** Round figures whose half needs no more digits. */
+const FULL = [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10];
+/** What the full height of a chart stands for: the next round figure at or above `peak`, at least 10. */
+export function fullScale(peak: number): number {
+  if (!(peak > 10)) return 10;
+  const unit = 10 ** Math.floor(Math.log10(peak));
+  // A value near the end of the number range has no round figure above it.
+  return FULL.map((s) => s * unit).find((s) => s >= peak && Number.isFinite(s)) ?? peak;
 }
 
 /** The lowest and the highest reading of several, and one text when both read the same. */

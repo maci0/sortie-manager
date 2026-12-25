@@ -98,6 +98,9 @@ export class FakeElement {
   append(...kids: Child[]): void { this.insert(this.childNodes.length, kids); }
   prepend(...kids: Child[]): void { this.insert(0, kids); }
   after(...kids: Child[]): void { const p = this.parentElement; if (p) p.insert(p.childNodes.indexOf(this) + 1, kids); }
+  before(...kids: Child[]): void { const p = this.parentElement; if (p) p.insert(p.childNodes.indexOf(this), kids); }
+  /** `<tbody>`. */
+  get rows(): FakeElement[] { return this.children; }
   replaceChildren(...kids: Child[]): void {
     for (const c of this.childNodes.splice(0)) if (c instanceof FakeElement) c.parentElement = null;
     this.append(...kids);
@@ -224,6 +227,7 @@ export class FakeDocument {
     this.activeElement = this.body;
   }
   createElement(tag: string): FakeElement { return new FakeElement(this, tag); }
+  createElementNS(_namespace: string, tag: string): FakeElement { return new FakeElement(this, tag); }
   getElementById(id: string): FakeElement | null { return this.body.querySelectorAll("[id]").find((e) => e.id === id) ?? null; }
   querySelector(s: string): FakeElement | null { return this.body.querySelector(s); }
   querySelectorAll(s: string): FakeElement[] { return this.body.querySelectorAll(s); }

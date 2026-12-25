@@ -2,7 +2,7 @@
 
 ## Compare the load of the machines
 
-**Resources** lists the machines of the fleet list, as it is filtered, with CPU, GPU, memory, the root filesystem, disk read and write, and network receive and send. Press a column's heading to sort by it, and press it again to turn the order round. Rates are in bytes per second, with binary prefixes. Zero is a measured rate. A missing reading shows as `n/a` and is last in both orders.
+**Resources** lists the machines of the fleet list, as it is filtered, with CPU, GPU, memory, the root filesystem, disk read and write, and network receive and send. The GPU column appears once a machine reports a GPU. A disk turns red at 90%, and memory amber when tasks wait for it 10% of the time: the bounds of the alerts. Press a column's heading to sort by it, and press it again to turn the order round. Rates are in bytes per second, with binary prefixes. Zero is a measured rate. A missing reading shows as `n/a` and is last in both orders.
 
 The dialog reads each running or finished machine once, eight machines at a time, and waits for each up to two sampling intervals and ten seconds. Closing it stops the round. **Refresh samples** starts a new one.
 

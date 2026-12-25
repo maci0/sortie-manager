@@ -582,7 +582,7 @@ test("dialog failures use the bad tone and the footer comes last", () => {
     expect(source).toMatch(/[sS]tatus\.classList\.remove\("bad"\)/);
   }
   // The actions stand under the part that scrolls, so they are always in view.
-  for (const [source, last] of [[html.slice(html.indexOf('<dialog id="launch"')), 'id="launch-session"'], [doctorSrc, 'id="doctor-checks"'], [profiles, 'name="script"'], [nomad, 'id="nomad-rows"'], [artifacts, 'id="artifact-preview"'], [readFileSync("web/resources.ts", "utf8"), "<tbody>"]] as const) {
+  for (const [source, last] of [[html.slice(html.indexOf('<dialog id="launch"')), 'id="launch-session"'], [doctorSrc, 'id="doctor-checks"'], [profiles, 'name="script"'], [nomad, 'id="nomad-rows"'], [artifacts, 'id="artifact-preview"'], [readFileSync("web/resources.ts", "utf8"), "<tbody "]] as const) {
     const foot = source.indexOf('class="dialog-foot"');
     expect(source.indexOf('class="dialog-body"')).toBeLessThan(foot);
     expect(source.indexOf(last), last).toBeGreaterThan(-1);
@@ -688,7 +688,7 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   // The wall toggle lives in web/wall.ts since 610d76b (lazy chunk); pin it there.
   const wall = readFileSync("web/wall.ts", "utf8");
   expect(wall).toContain('toggle.textContent = "Connecting to live desktops…"');
-  expect(pv).toContain("more. Open this machine for the rest.");
+  expect(pv).toContain("more on its page`");
   expect(pv).not.toContain("more in details");
   expect(panels).toContain("#profiles .dialog-body { grid-template-columns: minmax(0, 1fr); }");
 });

@@ -35,7 +35,7 @@ Open the printed link. The token changes each start and is a bearer credential f
 
 ### See the fleet
 
-- **Start page.** With no selection, the page shows machines needing attention, the rate of every gauntlet machine beside the total, how the fleet divides by profile, backend, repository, label and gauntlet version, and each session as a line from its start to now. Select a group to filter the fleet or a machine to open it.
+- **Start page.** With no selection, the page shows machines needing attention, the fleet's token rate now and over the last six hours, its fastest and slowest machine, how the fleet divides by profile, backend, repository, label and gauntlet version, and each session as a line from its start to now. Select a group to filter the fleet or a machine to open it.
 
 ![Fleet summary under the map](docs/summary.png)
 
@@ -50,10 +50,10 @@ Open the printed link. The token changes each start and is a bearer credential f
 *200 machines, grouped by repository, failures first.*
 
 - **Layout.** Toggle Machines and Topology independently in the header. Select a dashboard heading to fold a chart or table. Folding a workload table pauses sampling until you reopen it. On desktop, drag a divider or focus it and use the arrow keys. Sizes are saved in this browser. Double-click a divider or press Home to reset it. Press / to reopen Machines and search.
-- **gauntlet totals.** Fleet totals use each running gauntlet's journal for tok/s, tokens, thinking share, reviews by outcome, in-flight reviews, lines changed when recorded, and tokens per agent. Per-machine figures appear in the fleet row, diagram and run card. The page identifies the tok/s source. It uses gauntlet's Prometheus output-token counter sampled a minute apart when available, otherwise reviews finished in the last 10 minutes. Above 5000 review events, the page reports that only the newest 5000 count; a run whose env file sets `GAUNTLET_HOME` or `XDG_STATE_HOME` shows that instead of stats.
+- **gauntlet totals.** Fleet totals use each running gauntlet's journal for tok/s, tokens, thinking share, reviews by outcome, in-flight reviews, lines changed when recorded, and tokens per agent. Per-machine figures appear in the fleet row, diagram and run card. The page identifies the tok/s source. It uses gauntlet's Prometheus output-token counter sampled a minute apart when available, otherwise reviews finished in the last 10 minutes. The chart beside the total counts finished reviews in spans of 10 minutes over the last six hours; point at it, or focus it and use the arrow keys, to read one span. A gap is a time before any run started, or one that a cut journal no longer covers. Above 5000 review events, the page reports that only the newest 5000 count; a run whose env file sets `GAUNTLET_HOME` or `XDG_STATE_HOME` shows that instead of stats.
 - **k0s paths.** The summary counts peer observations. The filter counts workers reporting each path. A worker can appear in several categories. Idle peers with a home DERP region do not count as active DERP paths. The plan under them shows how many peers were seen on each path.
 - **Render farm.** Filter the worker table by frame reporting, probe availability or machine state. The summary always covers the full visible farm. Frame progress sorts by the fraction of each assigned range started. A worker reaching the final frame may still be rendering.
-- **Workload readings.** Click a resource heading to sort high to low, low to high, then return to fleet order. Missing readings stay last. After two completed scans, mini charts show up to 24 scan averages from left to right. Hover for values. Gaps indicate missing data. Changing the machine group or leaving the view clears the series.
+- **Workload readings.** A view has a column for each reading of its workload, such as kubelet health or benchmark results; on a narrow page each machine lists them by name. A disk turns red at 90% and memory amber at 10% memory pressure, the bounds of the alerts. Click a resource heading to sort high to low, low to high, then return to fleet order. Missing readings stay last. After two completed scans, mini charts show up to 24 scan averages from left to right. Hover for values. Gaps indicate missing data. Changing the machine group or leaving the view clears the series.
 
 ### Work on one machine
 

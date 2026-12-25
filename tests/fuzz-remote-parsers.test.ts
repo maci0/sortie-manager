@@ -18,6 +18,7 @@ import { parseInfo, parseSample, toMetrics } from "../src/stats.ts";
 import { splitFrames, type Sections } from "../src/frames.ts";
 import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8 } from "../src/text.ts";
 import { parseInstantMs } from "../instant.ts";
+import { TREND_SPANS } from "../trend.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(400);
@@ -53,7 +54,7 @@ function fuzzJournal(rand: () => number): string {
   for (let i = 0; i < n; i++) {
     const ev: Record<string, unknown> = {
       ev: pick(rand, JOURNAL_EVENTS),
-      ts: pick(rand, ["2026-12-11T13:39:00Z", "not-a-date", "", 42, null] as const),
+      ts: pick(rand, ["2026-12-11T13:39:00Z", "2026-12-11T09:12:00Z", "9999-12-31T23:59:59Z", "not-a-date", "", 42, null] as const),
       dir: pick(rand, ["/workspace", 42, null] as const),
       loop: pick(rand, JOURNAL_NUMBERS),
       review: pick(rand, [`r${i}`, "__proto__", 42, null] as const),
@@ -85,6 +86,9 @@ function assertRunStats(s: RunStats, where: string): void {
   expect(s.tokPerAgentS === null || Number.isFinite(s.tokPerAgentS), `${where} tokPerAgentS`).toBe(true);
   expect(s.linesAdded === null || Number.isFinite(s.linesAdded), `${where} linesAdded`).toBe(true);
   expect(s.linesRemoved === null || Number.isFinite(s.linesRemoved), `${where} linesRemoved`).toBe(true);
+  expect(s.trend, `${where} trend`).toHaveLength(TREND_SPANS);
+  expect(s.trend.every((v) => v === null || v >= 0), `${where} trend values`).toBe(true);
+  if (s.trend.at(-1) !== null) expect(s.trend.at(-1), `${where} trend end`).toBe(s.tokPerS);
   for (const [agent, a] of Object.entries(s.byAgent)) {
     expect(Number.isInteger(a.reviews) && a.reviews >= 0, `${where} byAgent ${agent} reviews`).toBe(true);
     expect(Number.isFinite(a.tokens), `${where} byAgent ${agent} tokens`).toBe(true);
@@ -125,7 +129,7 @@ test("fuzz: aggregate gives finite numbers for records with wrong types and host
         inFlight: 0, tokens: pick(rand, JOURNAL_NUMBERS), thinking: 0, tokPerS: 0, tokPerAgentS: null,
         linesAdded: pick(rand, JOURNAL_NUMBERS), linesRemoved: null,
         byAgent: { [typeof agent === "string" ? agent : "x"]: { reviews: pick(rand, JOURNAL_NUMBERS), tokens: pick(rand, JOURNAL_NUMBERS) } },
-        truncated: false,
+        trend: pick(rand, [undefined, null, "123", JOURNAL_NUMBERS, { 0: 1 }] as const), truncated: pick(rand, [true, false, null] as const),
       }),
     ) as RunStats;
     const f = aggregate([rec]);

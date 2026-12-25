@@ -273,7 +273,7 @@ test("a11y round 3: separator, slash guard, sort, meters, status, thumbnail, cha
   expect(app).toContain("s.textContent === text");
   expect(desktop).toContain("screen.inert = true");
   // The dashboard's lists fold and grow in place; the one box that scrolls is a tab stop.
-  expect(profileViews).toContain('{ className: "board", tabIndex: 0, role: "region"');
+  expect(profileViews).toContain('{ className: reviews ? "board counts" : "board", tabIndex: 0, role: "region"');
   expect(css).not.toContain("#536378");
   expect(html).toContain('aria-describedby="bulk-hint">Release');
 });

@@ -10,6 +10,7 @@ import { expandSeparator } from "../src/argv.ts";
 import { readArtifacts } from "../src/artifacts.ts";
 import { CLI_HELP, installGlobalErrorCapture, parseCliArgs, readyFields, screenOf, signInText, usageText } from "../src/cli.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { journalScript, parseJournal, type RunStats } from "../src/gauntlet.ts";
 import { parseSchema } from "../src/sortie.ts";
 import { splitFrames } from "../src/frames.ts";
 import { collectOutput, GROUP_SPAWN, killGroup } from "../src/spawn.ts";
@@ -711,6 +712,29 @@ test("demo-sortie answers the session count, every terminal and the artifacts it
     expect(await artifacts(`mode=preview&path=${encodeURIComponent(path)}`)).toMatchObject({ truncated: false });
   }
   expect(await artifacts("mode=preview&path=other.txt")).toMatchObject({ status: 404 });
+});
+
+test("demo-sortie writes a journal that a real fleet could have: from the machine's start, varied, and the same at each read", async () => {
+  const demo = join(root, "scripts", "demo-sortie");
+  const read = async (id: string, seed?: string): Promise<{ text: string; stats: RunStats }> => {
+    const r = await run([demo, "ssh", "--", id, journalScript(id)], { DEMO_NOW: "1796996400", DEMO_SEED: seed ?? "" });
+    const stats = parseJournal(r.out);
+    if (r.code !== 0 || !stats || "error" in stats) throw new Error(`no journal of ${id}: ${r.err}`);
+    return { text: r.out, stats };
+  };
+  const [first, last, again, other] = await Promise.all([read("20261101-090000"), read("20261101-101500"), read("20261101-090000"), read("20261101-090000", "42")]);
+  expect(again.text).toBe(first.text);
+  expect(other.stats.tokens).not.toBe(first.stats.tokens);
+  // Two hours of the first machine and six of the last, so the fleet's rate grows as they join.
+  expect(first.stats.started).toBe("2026-12-11T11:40:40Z");
+  expect(first.stats.trend.map((v) => v !== null)).toEqual(Array.from({ length: 36 }, (_, i) => i >= 24));
+  expect(last.stats.trend.every((v) => v !== null)).toBe(true);
+  const rates = last.stats.trend.filter((v) => v !== null);
+  expect(Math.max(...rates)).toBeGreaterThan(2 * Math.min(...rates));
+  // Every stamp is a real instant: the reviews all count, and none ends in the future.
+  expect(last.text.match(/"ts":"([^"]+)"/g)?.every((m) => new Date(Date.parse(m.slice(6, -1))).toISOString() === m.slice(6, -1).replace("Z", ".000Z"))).toBe(true);
+  expect(last.stats.reviews).toBe(last.text.match(/review_end/g)?.length ?? 0);
+  expect((await run([demo, "logs", "20261101-101500"], { DEMO_NOW: "1796996400" })).out).toContain(`${last.stats.reviews} reviews finished`);
 });
 
 test("demo-sortie's processes keep their start time, so the page lists all five", async () => {

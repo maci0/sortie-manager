@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { DISK_FULL_PCT, MEMORY_PRESSURE_PCT } from "../pct.ts";
 /** Fleet change events: what moved between two `sortie ls` polls, the activity strip, toasts and notifications. */
 import { byId, el } from "./dom.ts";
 import { dateOf, when } from "./time.ts";
@@ -58,8 +59,6 @@ export function toastLines(events: FleetEvent[]): Toast[] {
 
 type Logged = { at: Date | null; event: FleetEvent };
 
-const DISK_FULL_PCT = 90;
-const MEMORY_PRESSURE_PCT = 10;
 const MAX_CARRIED_DISKS = 32;
 export type Health = { fs: { mount: string; sizeKiB: number; usedKiB: number }[]; psiMemory: number | null; oomKills: number | null };
 

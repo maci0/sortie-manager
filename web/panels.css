@@ -145,34 +145,57 @@ dialog .copies li { display: grid; grid-template-columns: 0.5rem 4.5rem minmax(0
 dialog .copies li > :last-child { color: var(--dim); overflow-wrap: anywhere; }
 dialog .copies .failed ~ :last-child { color: var(--text); }
 
-/* A table of readings that sorts by its headings. */
-#resources { width: min(82rem, 96vw); }
-#resources .dialog-body { padding: 0; }
+/* A table of readings that sorts by its headings. Each cell has two lines: the reading, and its bar or what explains it. */
+#resources { width: min(76rem, 96vw); }
+#resources .dialog-body { container-type: inline-size; padding: 0; }
 dialog .readings { width: 100%; border-collapse: collapse; font-size: var(--step--1); font-variant-numeric: tabular-nums; }
-dialog .readings :is(th, td) { padding: 0 0.75rem; height: 2.5rem; border-bottom: 1px solid var(--seam); text-align: right; white-space: nowrap; font-weight: 400; }
-dialog .readings :is(th, td):nth-child(-n + 3) { text-align: left; }
-dialog .readings :is(th, td):first-child { position: sticky; left: 0; background: var(--panel); padding-left: var(--edge); }
+dialog .readings :is(th, td) { padding: 0.4375rem 0.5rem; border-bottom: 1px solid var(--seam); text-align: right; vertical-align: top; white-space: nowrap; font-weight: 400; }
+dialog .readings :is(th, td)[hidden] { display: none; }
+dialog .readings th:first-child { min-width: 13rem; padding-left: var(--edge); text-align: left; }
 dialog .readings :is(th, td):last-child { padding-right: var(--edge); }
-dialog .readings thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); padding: 0; color: var(--dim); font-size: var(--step--1); letter-spacing: 0; text-transform: none; }
-dialog .readings thead th:first-child { z-index: 2; padding-left: calc(var(--edge) - 0.75rem); }
-dialog .readings thead button { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 2.5rem; padding: 0 0.75rem; border: 0; border-radius: 0; background: none; color: inherit; }
+dialog .readings thead th { position: sticky; top: 0; z-index: 1; padding-block: 0; background: var(--panel); color: var(--dim); font-size: var(--step--1); letter-spacing: 0; text-transform: none; }
 /* A heading ends where its figures end: the arrow stands before it there. */
-dialog .readings th:nth-child(n + 4) button { flex-direction: row-reverse; }
-dialog .readings thead button:hover { color: var(--text); background: var(--panel-raised); }
+dialog .readings thead button { display: inline-flex; flex-direction: row-reverse; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; }
+dialog .readings th:first-child button { flex-direction: row; }
+dialog .readings thead button:hover { color: var(--text); }
 dialog .readings thead button:focus-visible { outline-offset: -2px; }
 dialog .readings [aria-sort] button { color: var(--text); font-weight: 700; }
 /* An arrow head in the direction of the order, and its room in every heading so that sorting moves nothing. */
-dialog .readings thead button::after { content: ""; flex: none; width: 0.4375rem; height: 0.4375rem; border: solid transparent; border-width: 1.75px 0 0 1.75px; rotate: 45deg; translate: 0 0.125rem; }
-dialog .readings [aria-sort] button::after { border-color: var(--route); }
+dialog .readings thead button::after { content: ""; flex: none; width: 0.4375rem; height: 0.4375rem; border: solid var(--route); border-width: 1.75px 0 0 1.75px; rotate: 45deg; translate: 0 0.125rem; visibility: hidden; }
+dialog .readings [aria-sort] button::after { visibility: visible; }
 dialog .readings [aria-sort="descending"] button::after { rotate: 225deg; translate: 0 -0.125rem; }
-dialog .readings tbody th { color: var(--text); font-size: var(--step--1); font-weight: 700; letter-spacing: 0; text-transform: none; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
+dialog .readings tbody th { color: var(--text); font-size: var(--step--1); letter-spacing: 0; text-transform: none; white-space: normal; overflow-wrap: anywhere; }
+dialog .readings tbody th > div { display: flex; align-items: baseline; font-weight: 700; }
+dialog .readings tbody th small { display: block; color: var(--dim); font-size: var(--step--2); }
 dialog .readings tbody tr:last-child > * { border-bottom: 0; }
 dialog .readings tbody tr:hover > * { background: var(--panel-raised); }
-dialog .readings .lamp { margin-right: 0.5rem; }
-dialog .readings .id { color: var(--dim); }
+dialog .readings .lamp { flex: none; margin-right: 0.5rem; }
+dialog .readings .missing { color: var(--dim); }
+dialog .readings .bar-meter { display: block; width: 4rem; margin: 0.25rem 0 0 auto; }
+dialog .readings .waits { color: var(--amber); font-size: var(--step--2); }
+/* No room for the columns: a machine is its name with named readings beside it, on a phone under it. */
+@container (width <= 60rem) {
+  dialog .readings, dialog .readings :is(thead, tbody, tr, th, td) { display: block; }
+  dialog .readings thead tr { display: flex; flex-wrap: wrap; gap: 0 1rem; padding-inline: var(--edge); border-bottom: 1px solid var(--rule); }
+  dialog .readings thead th { position: static; }
+  dialog .readings thead button { flex-direction: row; }
+  dialog .readings :is(th, td), dialog .readings :is(th, td):first-child, dialog .readings :is(th, td):last-child { min-width: 0; padding: 0; border: 0; text-align: left; }
+  dialog .readings tbody tr { display: grid; grid-template-columns: 13rem repeat(4, minmax(0, 1fr)); gap: 0.5rem 1rem; padding: 0.625rem var(--edge); border-bottom: 1px solid var(--seam); }
+  dialog .readings tbody tr:last-child { border-bottom: 0; }
+  dialog .readings tbody tr:hover, dialog .readings tbody tr:hover > * { background: none; }
+  dialog .readings tbody th { grid-row: 1 / span 2; }
+  /* Shares in the first row, rates in the second. */
+  dialog .readings td[data-name="Read"] { grid-column-start: 2; }
+  dialog .readings td[data-name]::before { content: attr(data-name) / ""; display: block; color: var(--dim); font-size: var(--step--2); }
+  dialog .readings .off > .missing { display: none; }
+  dialog .readings .bar-meter { width: min(4rem, 100%); margin-left: 0; }
+}
+@container (width <= 40rem) {
+  dialog .readings tbody tr { grid-template-columns: repeat(auto-fill, minmax(min(4.25rem, 100%), 1fr)); gap: 0.5rem 0.75rem; }
+  dialog .readings tbody th { grid-area: auto / 1 / auto / -1; }
+  dialog .readings td[data-name="Read"] { grid-column-start: 1; }
+}
 dialog .unit { color: var(--dim); }
-dialog .readings .missing { color: var(--dim); font-size: var(--step--2); }
-dialog .readings .bar-meter { width: 3rem; margin-right: 0.625rem; }
 
 #nomad-rows { border-top: 1px solid var(--seam); padding-top: 1rem; font-size: var(--step--1); }
 #nomad-rows:empty { display: none; }

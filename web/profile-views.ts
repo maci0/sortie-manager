@@ -5,12 +5,12 @@ import type { Card, Item, Run } from "./types.ts";
 import { runBulk } from "./bulk.ts";
 import { nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
-import { el, meter, share, svg } from "./dom.ts";
+import { el, meter, missing, share, svg } from "./dom.ts";
 import { figure, spanOf } from "./instrument.ts";
 import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
 import { lampOf } from "./viz/model.ts";
 import { meanStep } from "./mean.ts";
-import { pctOf } from "../pct.ts";
+import { MEMORY_PRESSURE_PCT, pctOf } from "../pct.ts";
 import { when } from "./time.ts";
 import { REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.ts";
 const REAL_FALLBACK_TIMERS: BrowserTimers = REAL_BROWSER_TIMERS;
@@ -19,32 +19,113 @@ const metrics = {
   cpu: "CPU", memory: "RAM", gpu: "GPU", vram: "VRAM", temperature: "GPU temp",
   disk: "Root disk", read: "Read", write: "Write", receive: "Net in", send: "Net out",
 };
-type Metric = keyof Snapshot;
-type Focus = { title: string; field: string; metrics: Metric[]; probe?: boolean };
+type Metric = keyof typeof metrics;
+
+type Render = Extract<Card, { kind: "progress" }>;
+type Daemon = { version: string | null; localPort: number | null; agents: { running: number; total: number } | null };
+type Reading = { cards?: Card[]; daemon?: Daemon; failed?: boolean };
+
+/** What one cell of a board says: a reading, in small what explains it, and a bar for a share of a whole. */
+type Say = { text: string; sub?: string; part?: number; failed?: boolean };
+/** A column of a board between the machine and its metrics. `path` is the peer path the reader filters by, `more` the results without a column. */
+type Field = { name: string; num?: true; say: (i: Item, reading: Reading, path: string, more: number) => Say };
+/** The figure of a workload over its board: how many of the machines that answered do what they are there for. */
+type Lead = { name: string; value: string; sub: string[]; scale?: HTMLElement };
+type Focus = { title: string; metrics: Metric[]; fields: Field[]; probe?: boolean; /** Columns for what the workload measured, at most. A longer report is on the machine's page. */ results?: number; lead?: (answers: Reading[], workers: number) => Lead };
+
+const cardOf = (r: Reading, title: string) => r.cards?.find((c): c is Extract<Card, { kind: "kv" }> => c.kind === "kv" && c.title === title);
+const valueOf = (r: Reading, title: string, name: string): string => cardOf(r, title)?.rows.find(([key]) => key === name)?.[1] ?? "n/a";
+/** "3 failed, 1 n/a" of the counts above zero. */
+const tally = (counts: readonly (readonly [number, string])[]): string => counts.filter(([n]) => n > 0).map(([n, name]) => `${n} ${name}`).join(", ");
+
+const CHECKOUT: Field = { name: "Checkout", say: (i) => (i.repo ? { text: i.repo, sub: i.branch ?? "" } : { text: i.branch || "n/a" }) };
+
+/** What became of the workload's process, as the probe spells it: `still running`, its exit code, or `n/a (no tmux session)`. */
+const statusOf = (r: Reading): string => cardOf(r, "Profile")?.rows[0]?.[1] ?? "n/a";
+const RUN: Field = { name: "Run", say: (_, r, _path, more) => {
+  const status = statusOf(r), [, why] = /^n\/a \((.+)\)$/.exec(status) ?? [];
+  const sub = [why ?? "", more ? `${more} more ${more === 1 ? "result" : "results"}` : ""].filter(Boolean).join(", ");
+  if (/^\d+$/.test(status)) return { text: `exited ${status}`, sub, failed: Number(status) !== 0 };
+  return { text: why ? "n/a" : status === "still running" ? "running" : status, sub };
+} };
+function runs(answers: Reading[], workers: number): Lead {
+  const all = answers.map(statusOf), going = all.filter((s) => s === "still running").length, ended = all.filter((s) => s === "0").length;
+  const failed = all.filter((s) => /^\d+$/.test(s)).length - ended;
+  return { name: "Still running", value: answers.length ? `${going} / ${workers}` : "n/a", sub: [tally([[failed, "failed"], [ended, "exited 0"], [answers.length - going - ended - failed, "n/a"]])] };
+}
+
+const PATHS = ["Direct", "Peer relay", "DERP", "Idle", "Offline", "Unknown"];
+const lower = (path: string) => (path === "DERP" ? path : path.toLowerCase());
+const peersOf = (r: Reading) => r.cards?.find((c): c is Extract<Card, { kind: "kv" }> => c.kind === "kv" && c.paths !== undefined);
+const byPath = (paths: readonly string[], names: readonly string[]) => tally(names.map((name) => [paths.filter((p) => p === name).length, lower(name)] as const));
+const PEERS: Field = { name: "Peer paths", say: (_, r, path) => {
+  const card = peersOf(r), paths = card?.paths;
+  if (!card || !paths) return { text: "n/a" };
+  const named = card.rows.filter((_row, n) => path !== "" && paths[n] === path).map(([name, value]) => `${name}: ${value}`);
+  if (named.length) return { text: defined(named[0]), sub: [...named.slice(1, 3), ...(named.length > 3 ? [`${named.length - 3} more on its page`] : [])].join("\n") };
+  const [open, shut] = [byPath(paths, PATHS.slice(0, 3)), byPath(paths, PATHS.slice(3))];
+  return { text: open || (paths.length ? "none open" : "no peers"), sub: shut };
+} };
+
 const profiles: Record<string, Focus> = {
-  blender: { title: "Render farm", field: "Frame progress", metrics: ["gpu", "vram", "cpu", "write"], probe: true },
-  gauntlet: { title: "Review queue", field: "Review outcomes", metrics: [] },
-  k0s: { title: "Kubernetes workers", field: "Kubelet and peer paths", metrics: ["cpu", "memory", "receive", "send"], probe: true },
-  nomad: { title: "Nomad clients", field: "Placement and allocations", metrics: ["cpu", "memory", "disk"], probe: true },
-  paseo: { title: "Agent hosts", field: "Agents and daemon", metrics: ["cpu", "memory", "receive"], probe: true },
-  bench: { title: "Benchmark results", field: "Reported measurements", metrics: ["cpu", "memory", "write"], probe: true },
-  geekbench: { title: "Geekbench results", field: "Report", metrics: ["cpu", "memory"], probe: true },
-  ghrunner: { title: "GitHub Actions runners", field: "Expected runner", metrics: ["cpu", "memory", "disk", "write"], probe: true },
-  shell: { title: "Interactive workspaces", field: "Checkout", metrics: ["cpu", "memory", "receive", "send"] },
-  devcontainer: { title: "Dev containers", field: "Checkout", metrics: ["cpu", "memory", "disk"] },
-  "code-server": { title: "Editor workspaces", field: "Checkout", metrics: ["memory", "cpu", "send"] },
-  jupyter: { title: "Notebook compute", field: "Checkout", metrics: ["memory", "gpu", "vram", "cpu"] },
-  docker: { title: "Container hosts", field: "Host", metrics: ["disk", "write", "cpu", "memory"] },
-  buildkit: { title: "Build workers", field: "Build and exit", metrics: ["cpu", "write", "disk"], probe: true },
-  playwright: { title: "Browser workers", field: "Host", metrics: ["memory", "cpu", "receive", "send"] },
-  postgres: { title: "Database I/O", field: "Host", metrics: ["read", "write", "disk", "memory"] },
-  redis: { title: "Cache pressure", field: "Host", metrics: ["memory", "receive", "send", "write"] },
-  ollama: { title: "Ollama compute", field: "Host", metrics: ["gpu", "vram", "temperature", "memory"] },
-  vllm: { title: "Inference capacity", field: "Host", metrics: ["gpu", "vram", "temperature", "send"] },
-  ray: { title: "Ray jobs", field: "Job and exit", metrics: ["cpu", "gpu", "memory", "write"], probe: true },
+  blender: { title: "Render farm", metrics: ["gpu", "vram", "cpu", "write"], probe: true,
+    fields: [{ name: "Frame progress", say: (_, r) => { const f = frameOf(r); return f ? { text: `${f.done} / ${f.total}`, sub: f.label, part: f.done / f.total } : { text: "n/a", sub: r.cards ? "no frame range" : "" }; } }, RUN],
+    lead: (answers, workers) => {
+      const frames = answers.flatMap((r) => frameOf(r) ?? []), sum = renderTotals(frames);
+      return { name: "Frames started", value: sum ? `${sum.started} / ${sum.total}` : "n/a", sub: [`Ranges of ${frames.length} / ${workers} workers`], ...(sum && { scale: scaleOf(sum.started, [], sum.total) }) };
+    } },
+  gauntlet: { title: "Review queue", metrics: [], fields: [] },
+  k0s: { title: "Kubernetes workers", metrics: ["cpu", "memory", "receive", "send"], probe: true,
+    fields: [{ name: "Kubelet", say: (_, r) => { const text = valueOf(r, "Worker", "Kubelet health"); return { text, failed: text !== "ok" && text !== "n/a" }; } }, PEERS, RUN],
+    lead: (answers, workers) => {
+      const health = answers.map((r) => valueOf(r, "Worker", "Kubelet health")), ok = health.filter((h) => h === "ok").length, na = health.filter((h) => h === "n/a").length;
+      const paths = answers.flatMap((r) => peersOf(r)?.paths ?? []);
+      return { name: "Kubelets ok", value: answers.length ? `${ok} / ${workers}` : "n/a", sub: [tally([[health.length - ok - na, "failing"], [na, "n/a"]]), paths.length ? `Peer paths: ${byPath(paths, PATHS)}` : "Peer paths n/a"] };
+    } },
+  nomad: { title: "Nomad clients", metrics: ["cpu", "memory", "disk"], probe: true,
+    fields: [
+      { name: "Allocations", num: true, say: (_, r) => ({ text: valueOf(r, "Nomad client", "Allocations") }) },
+      { name: "Node", say: (_, r) => ({ text: valueOf(r, "Nomad client", "Node"), sub: ["Datacenter", "Node class"].map((name) => valueOf(r, "Nomad client", name)).filter((v) => v !== "n/a").join(", ") }) },
+      { name: "Heartbeat", say: (_, r) => { const servers = valueOf(r, "Nomad client", "Known servers"); return { text: valueOf(r, "Nomad client", "Last heartbeat"), sub: servers === "n/a" ? "" : /^\d+$/.test(servers) ? `${servers} ${servers === "1" ? "server" : "servers"}` : servers }; } },
+      RUN,
+    ],
+    lead: (answers, workers) => {
+      const counts = answers.map((r) => Number.parseInt(valueOf(r, "Nomad client", "Allocations"), 10)).filter((n) => Number.isSafeInteger(n) && n >= 0);
+      return { name: "Allocations", value: counts.length ? String(counts.reduce((a, b) => a + b, 0)) : "n/a", sub: [`on ${counts.length} / ${workers} clients`] };
+    } },
+  paseo: { title: "Agent hosts", metrics: ["cpu", "memory", "receive"], probe: true,
+    fields: [
+      { name: "Agents", say: (_, { daemon }) => (daemon?.agents ? { text: `${daemon.agents.running} running`, sub: `of ${daemon.agents.total}` } : { text: "n/a" }) },
+      { name: "Daemon", say: (_, { daemon }) => ({ text: daemon?.version ?? "n/a", sub: daemon ? daemon.localPort ? `localhost:${daemon.localPort}` : "no tunnel" : "" }) },
+    ],
+    lead: (answers, workers) => {
+      const agents = answers.flatMap((r) => r.daemon?.agents ?? []), add = (key: "running" | "total") => agents.reduce((n, a) => n + a[key], 0);
+      return { name: "Agents running", value: agents.length ? `${add("running")} / ${add("total")}` : "n/a", sub: [`on ${agents.length} / ${workers} hosts`] };
+    } },
+  bench: { title: "Benchmark results", metrics: ["cpu", "memory", "write"], probe: true, results: 4, fields: [RUN], lead: runs },
+  geekbench: { title: "Geekbench results", metrics: ["cpu", "memory"], probe: true, results: 3, fields: [RUN], lead: runs },
+  ghrunner: { title: "GitHub Actions runners", metrics: ["cpu", "memory", "disk", "write"], probe: true, fields: [{ name: "Expected runner", say: (i) => ({ text: `sortie-${i.id}` }) }, RUN], lead: runs },
+  shell: { title: "Interactive workspaces", metrics: ["cpu", "memory", "receive", "send"], fields: [CHECKOUT] },
+  devcontainer: { title: "Dev containers", metrics: ["cpu", "memory", "disk"], fields: [CHECKOUT] },
+  "code-server": { title: "Editor workspaces", metrics: ["memory", "cpu", "send"], fields: [CHECKOUT] },
+  jupyter: { title: "Notebook compute", metrics: ["memory", "gpu", "vram", "cpu"], fields: [CHECKOUT] },
+  docker: { title: "Container hosts", metrics: ["disk", "write", "cpu", "memory"], fields: [CHECKOUT] },
+  buildkit: { title: "Build workers", metrics: ["cpu", "write", "disk"], probe: true, results: 3, fields: [CHECKOUT, RUN], lead: runs },
+  playwright: { title: "Browser workers", metrics: ["memory", "cpu", "receive", "send"], fields: [CHECKOUT] },
+  postgres: { title: "Database I/O", metrics: ["read", "write", "disk", "memory"], fields: [CHECKOUT] },
+  redis: { title: "Cache pressure", metrics: ["memory", "receive", "send", "write"], fields: [CHECKOUT] },
+  ollama: { title: "Ollama compute", metrics: ["gpu", "vram", "temperature", "memory"], fields: [CHECKOUT] },
+  vllm: { title: "Inference capacity", metrics: ["gpu", "vram", "temperature", "send"], fields: [CHECKOUT] },
+  ray: { title: "Ray jobs", metrics: ["cpu", "gpu", "memory", "write"], probe: true, results: 3, fields: [CHECKOUT, RUN], lead: runs },
 };
+/** A result that is a number, with its unit: "1874.2 MiB/s", "2314". A longer row of digits names something, such as a seed. */
+const MEASURED = /^([+-]?[\d.,]{1,12}[kMBT]?)(?:\s*([a-zA-Z%°µ].{0,11}))?$/;
+/** A name such as `cpu_sha256_1_thread` in words, so that it can wrap. */
+const spaced = (key: string) => key.replaceAll("_", " ");
 const REVIEWS = ["In flight", "Completed", "Passed", "Failed", "Timed out", "Skipped"] as const;
-const script: Focus = { title: "Script runs", field: "Script and exit", metrics: ["cpu", "memory", "write"], probe: true };
+const script: Focus = { title: "Script runs", metrics: ["cpu", "memory", "write"], probe: true, results: 3, fields: [CHECKOUT, RUN], lead: runs };
+/** What the workload measured, without the name of its own profile. */
+const resultsOf = (r: Reading, profile: string) => (cardOf(r, "Result")?.rows ?? []).filter(([key, value]) => key !== "profile" || value !== profile);
 
 export function profileFocus(name: string): Focus {
   return Object.hasOwn(profiles, name) ? defined(profiles[name]) : script;
@@ -111,11 +192,11 @@ export type Sampling = {
   monoMs: () => number;
   /** Timer queue for the probe deadline, the scan throttle and the stats-sample window; production real timers via app.ts, a seeded harness its simulated queue (`web/timers.ts`). Optional so a `Sampling` built before the seam still compiles: a missing queue reads as real timers only at the deadline sites below. */
   timers?: BrowserTimers;
+  /** What a machine runs on: its backend, and its host where it has one. */
+  hubOf: (item: Item) => string;
+  /** `hubOf` as the map writes it: `build-01` for `ssh build-01.example.net`, the whole host where two begin alike. */
+  hostOf: (hub: string) => string;
 };
-
-type Render = Extract<Card, { kind: "progress" }>;
-type Daemon = { version: string | null; localPort: number | null; agents: { running: number; total: number } | null };
-type Reading = { cards?: Card[]; daemon?: Daemon; failed?: boolean };
 
 export function renderTotals(frames: Render[]): { started: number; total: number } | null {
   if (!frames.length) return null;
@@ -135,8 +216,6 @@ function gauge(label: string, bar: HTMLElement): HTMLElement {
 }
 
 const RATES: ReadonlySet<Metric> = new Set(["read", "write", "receive", "send"]);
-/** Full disks and full memory end a machine's work; a busy processor is the point of it. */
-const FILLS: ReadonlySet<Metric> = new Set(["memory", "vram", "disk"]);
 
 function spell(key: Metric, value: number | null | undefined): string {
   // An overflowing fleet average (sums near 1e308) is missing, never "Infinity%".
@@ -145,15 +224,22 @@ function spell(key: Metric, value: number | null | undefined): string {
   return RATES.has(key) ? formatRate(value) : `${value.toFixed(0)}%`;
 }
 
-function metric(key: Metric, value: number | null | undefined): HTMLElement | string {
+/** A busy processor and memory in use are the point of a machine. A state color says what the alerts say: a full disk, or work that waits for memory. */
+function metric(key: Metric, sample: Snapshot | undefined): (HTMLElement | string)[] {
+  const value = sample?.[key];
   const text = spell(key, value);
-  if (text === "n/a" || value === null || value === undefined || RATES.has(key) || key === "temperature") return text;
-  return gauge(text, FILLS.has(key) ? meter(value / 100) : share(value / 100));
+  if (text === "n/a" || value === null || value === undefined || RATES.has(key) || key === "temperature") return [text];
+  if (key === "disk") return [gauge(text, meter(value / 100))];
+  const pressure = key === "memory" ? sample?.pressure ?? 0 : 0, waits = pressure >= MEMORY_PRESSURE_PCT;
+  return [gauge(text, share(value / 100, waits ? "caution" : "")), ...(waits ? [el("div", { className: "hint caution" }, `pressure ${pressure.toFixed(0)}%`)] : [])];
 }
 
-/** Whether every line of a table cell only says its reading is absent. */
-export function noReading(lines: readonly (string | null)[]): boolean {
-  return lines.length > 0 && lines.every((t) => /^(?:(?:Review data |Frame range )?n\/a|Probe unavailable)$/.test(t ?? ""));
+/** Writes a cell. What was cut keeps its whole text as a tip. */
+function write(cell: HTMLElement, { text, sub = "", part, failed }: Say): void {
+  const value = part === undefined ? el("div", { className: "say", title: text.length > 24 ? text : "" }, text) : gauge(text, share(part));
+  cell.replaceChildren(value, ...(sub ? [el("div", { className: "hint", title: sub.length > 32 ? sub : "" }, sub)] : []));
+  cell.classList.toggle("failed", failed === true);
+  cell.classList.toggle("missing", text === "n/a");
 }
 
 /** One channel of the board: the fleet's average as its figure, the scans before it as a trace, and every machine's own reading on one scale under it. */
@@ -173,7 +259,7 @@ function scaleOf(average: number, values: readonly number[], max: number): HTMLE
     mark.style.left = at(v);
     return mark;
   }) : [];
-  return el("div", { className: "scale", "aria-hidden": "true" }, body, ...marks);
+  return el("div", { className: "kpi-scale", "aria-hidden": "true" }, body, ...marks);
 }
 
 export function compareReading(a: number | null | undefined, b: number | null | undefined, ascending: boolean): number {
@@ -221,56 +307,21 @@ function frameOf(reading: Reading): Render | undefined {
 
 const liveRate = (run: Run | { error: string } | undefined): boolean => run !== undefined && !("error" in run) && run.live !== null && run.live !== undefined;
 
+/** A cell that carries the name of its column: a narrow board has no headings over its cells. */
+function td(name: string, className: string, text = ""): HTMLElement {
+  const cell = el("td", { className, role: "cell" }, text);
+  cell.dataset.name = name;
+  return cell;
+}
+
 /** One number for each review reading, in the order of `REVIEWS`. `mixed` marks the averages among live rates; without one the heading says it for all. */
 function reviewCells(run: Run, mixed: boolean): HTMLElement[] {
   const cells = [run.inFlight, run.reviews, run.ok, run.failed, run.timeouts, run.skipped].map((n, at) =>
-    el("td", { className: `num${n ? at === 3 ? " failed" : "" : " zero"}` }, String(n)));
+    td(defined(REVIEWS[at]), `num${n ? at === 3 ? " failed" : "" : " zero"}`, String(n)));
   if (run.other) cells[1]?.append(el("div", { className: "hint" }, `${run.other} with another outcome`));
-  const rate = el("td", { className: "num" }, (run.live ?? run.tokPerS).toFixed(1));
+  const rate = td("tok/s", "num", (run.live ?? run.tokPerS).toFixed(1));
   if (mixed && !liveRate(run)) rate.append(el("div", { className: "hint" }, "10 min average"));
   return [...cells, rate];
-}
-
-function details(i: Item, reading: Reading, path = ""): HTMLElement {
-  const box = el("div", { className: "notes" });
-  const line = (text: string) => box.append(el("div", {}, text));
-  const { cards, daemon } = reading;
-  if (i.profile === "gauntlet") {
-    line("Review data n/a");
-  } else if (daemon) {
-    line(daemon.agents ? `${daemon.agents.running} running / ${daemon.agents.total} agents` : "Agents n/a");
-    line(`${daemon.version ?? "n/a"} · ${daemon.localPort ? `localhost:${daemon.localPort}` : "No tunnel"}`);
-  } else if (i.profile === "blender") {
-    const frame = frameOf(reading);
-    if (frame) box.append(gauge(frame.label, share(frame.done / frame.total)));
-    else line("Frame range n/a");
-  } else if (i.profile === "ghrunner") {
-    line(`sortie-${i.id}`);
-  } else if (!profileFocus(i.profile).probe) {
-    line(profileFocus(i.profile).field === "Checkout" ? [i.repo, i.branch].filter(Boolean).join(" · ") || "n/a" : i.host || i.backend);
-  } else if (!["k0s", "nomad", "bench", "geekbench", "paseo"].includes(i.profile)) {
-    line(i.name || i.repo || i.profile);
-  }
-  // Card titles identify server-defined sections. Remote labels and values are display-only.
-  for (const card of cards ?? []) {
-    if (card.kind !== "kv") continue;
-    if (card.title === "Profile") {
-      const status = card.rows[0]?.[1];
-      if (status) line(`Run · ${/^\d+$/.test(status) ? `exited ${status}` : status}`);
-      continue;
-    }
-    if (card.title === "Nomad client") {
-      box.prepend(el("dl", {}, ...card.rows.map(([name, value]) => el("div", {}, el("dt", { className: "hint" }, name), el("dd", {}, value)))));
-      continue;
-    }
-    const limit = 4;
-    const rows = path && card.paths ? card.rows.filter((_, n) => card.paths?.[n] === path) : card.rows;
-    for (const [key, value] of rows.slice(0, limit)) line(`${key} · ${value}`);
-    if (rows.length > limit) line(`+${rows.length - limit} more. Open this machine for the rest.`);
-  }
-  if (reading.failed) line("Probe unavailable");
-  if (!box.childNodes.length) line("n/a");
-  return box;
 }
 
 /** What the reader set on a board. A changed fleet rebuilds the board, which takes it over. */
@@ -330,24 +381,28 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   const status = el("span", { className: "hint", role: "status" });
   const refresh = el("button", { type: "button", className: "mini" }, "Refresh readings");
   refresh.dataset.focusKey = "readings-refresh";
-  const body = el("tbody");
+  const body = el("tbody", { role: "rowgroup" });
   const reviews = profile === "gauntlet";
   const mixed = reviews && items.some((i) => liveRate(runs[i.id]));
-  const columns = ["Machine", ...(reviews ? [...REVIEWS, mixed ? "tok/s" : "tok/s, 10 min average"] : [focus.field]), ...focus.metrics.map(k => metrics[k])];
-  const heading = el("tr", {}, ...columns.map((name, n) => el("th", { scope: "col", className: reviews && n ? "num" : "" }, name)));
-  const header = el("thead", {}, heading);
-  const table = el("table", { className: "grid", "aria-label": focus.title }, header, body);
-  const scroll = el("div", { className: "board", tabIndex: 0, role: "region", "aria-label": `${focus.title} readings` }, table);
+  const th = (name: string, num: boolean) => el("th", { scope: "col", role: "columnheader", className: num ? "num" : "" }, name);
+  const heads = new Map<Metric | "progress", HTMLElement>(focus.metrics.map((k) => [k, th(metrics[k], true)]));
+  const fieldHeads = focus.fields.map((f) => th(f.name, f.num === true));
+  if (profile === "blender") heads.set("progress", defined(fieldHeads[0]));
+  // The roles by name: the sheet lays a narrow board out in blocks, and a browser then takes a table for text.
+  const heading = el("tr", { role: "row" }, th("Machine", false), ...(reviews ? [...REVIEWS, mixed ? "tok/s" : "tok/s, 10 min average"].map((name) => th(name, true)) : fieldHeads), ...focus.metrics.map((k) => defined(heads.get(k))));
+  const header = el("thead", { role: "rowgroup" }, heading);
+  const table = el("table", { className: "grid", role: "table", "aria-label": focus.title }, header, body);
+  const scroll = el("div", { className: reviews ? "board counts" : "board", tabIndex: 0, role: "region", "aria-label": `${focus.title} readings` }, table);
   scroll.dataset.focusKey = "readings";
   const panel = dashCard(focus.title, summary, scroll);
   panel.classList.add("wide");
   const rows = new Map<string, HTMLTableRowElement>();
   const readings = new Map<string, Partial<Snapshot> & { progress: number | null }>();
+  /** The last answer of each machine's workload. */
+  const answers = new Map<string, Reading>();
   const cluster = profile === "k0s";
   const plan = cluster ? network() : undefined;
   const states = new Map<string, string[]>();
-  const peerRows = new Map<string, () => void>();
-  const paths = el("div", { className: "hint" });
   const filters = el("select", { "aria-label": cluster ? "Workers by peer path" : "Render workers" });
   filters.dataset.focusKey = "worker-filter";
   const none = el("p", { className: "hint", hidden: true }, "No matching workers. Choose All workers to see the full table.");
@@ -368,11 +423,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       for (const tag of new Set(tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
       if (cluster) for (const tag of tags) observations.set(tag, (observations.get(tag) ?? 0) + 1);
     }
-    if (cluster) {
-      const totals = names.slice(1, 7).filter(name => observations.has(name)).map(name => `${name} ${observations.get(name)}`);
-      paths.textContent = totals.length ? `Peer observations · ${totals.join(" · ")}` : "Peer paths n/a";
-      plan?.observe(observations);
-    }
+    plan?.observe(observations);
     const selected = filters.value;
     filters.replaceChildren(...names.map(name => {
       const count = name ? counts.get(name) ?? 0 : rows.size;
@@ -398,6 +449,10 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       if (active instanceof HTMLElement && body.contains(active)) active.focus({ preventScroll: true });
     }
   }
+  let keys: string[] = [];
+  let numeric = new Set<string>();
+  let keyHeads: HTMLElement[] = [];
+  const fills: ((keys: readonly string[]) => void)[] = [];
   const workers = items.map(i => {
     const name = shortName(i);
     const button = el("button", { type: "button", className: "link", "aria-label": `Open machine ${nameAndId(i)}` }, name);
@@ -406,24 +461,47 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     const run = runs[i.id];
     const counted = reviews && run && !("error" in run) ? run : undefined;
     const lamp = lampOf(i.machine);
-    const identity = el("td", { className: "who" }, el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }), button,
-      el("div", { className: "hint" }, el("span", { className: `state ${lamp}` }, i.machine), ` · ${[i.backend, ...(name === i.id ? [] : [i.id]), ...(counted?.truncated ? ["recent reviews only"] : [])].join(" · ")}`));
-    const info = el("td", { className: "info", colSpan: reviews ? REVIEWS.length + 1 : 1 });
-    const cells = focus.metrics.map(() => el("td", { className: "num missing" }, "n/a"));
-    const row = el("tr", {}, identity, ...(counted ? reviewCells(counted, mixed) : [info]), ...cells);
-    rows.set(i.id, row);
+    const identity = el("td", { className: "who", role: "cell" }, el("div", {}, el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }), button),
+      el("div", { className: "hint" }, el("span", { className: `state ${lamp}` }, i.machine), ` · ${[context.hostOf(context.hubOf(i)), ...(name === i.id ? [] : [i.id]), ...(counted?.truncated ? ["recent reviews only"] : [])].join(" · ")}`));
+    const unread = el("td", { className: "missing", role: "cell", colSpan: REVIEWS.length + 1 }, "Review data n/a");
+    const said = focus.fields.map((f) => td(f.name, f.num ? "num" : ""));
+    const cells = focus.metrics.map((k) => td(metrics[k], "num missing", "n/a"));
+    rows.set(i.id, el("tr", { role: "row", className: isUp(i.machine) ? "" : "off" }, identity, ...(counted ? reviewCells(counted, mixed) : reviews ? [unread] : said), ...cells));
     if ((cluster || profile === "blender") && !isUp(i.machine)) states.set(i.id, [i.machine === "unknown" ? "Did not answer" : "Not running"]);
-    body.append(row);
-    function paint(reading: Reading) {
-      const show = () => {
-        const box = details(i, reading, cluster ? filters.value : "");
-        info.replaceChildren(box);
-        info.classList.toggle("missing", noReading([...box.children].map((c) => c.textContent)));
-      };
-      if (cluster) peerRows.set(i.id, show);
-      show();
+    body.append(defined(rows.get(i.id)));
+    let measured: HTMLElement[] = [];
+    /** Writes what the workload said, with a cell for each of `keys`. */
+    function fill(keys: readonly string[]) {
+      const reading = answers.get(i.id) ?? {};
+      const results = focus.results ? resultsOf(reading, profile) : [];
+      const says = focus.fields.map((f) => f.say(i, reading, cluster ? filters.value : "", results.filter(([key]) => !keys.includes(key)).length));
+      const lost = reading.failed ? says.find((s) => s.text === "n/a") : undefined;
+      if (lost) lost.sub = "Probe unavailable";
+      says.forEach((say, n) => { write(defined(said[n]), say); });
+      for (const cell of measured) cell.remove();
+      measured = keys.map((key) => {
+        const value = results.find(([name]) => name === key)?.[1] ?? "n/a";
+        const [, number, unit = ""] = MEASURED.exec(value) ?? [];
+        const cell = td(spaced(key), numeric.has(key) ? "num" : "free");
+        write(cell, number === undefined ? { text: value } : { text: number, sub: unit });
+        return cell;
+      });
+      cells[0]?.before(...measured);
     }
-    paint({});
+    fills.push(fill);
+    fill(keys);
+    /** Shows an answer. A result nobody had before gets its column in every row. */
+    function paint(reading: Reading) {
+      answers.set(i.id, reading);
+      const found = focus.results ? [...new Set(items.flatMap((x) => resultsOf(answers.get(x.id) ?? {}, profile).map(([key]) => key)))].slice(0, focus.results) : [];
+      numeric = new Set(found.filter((key) => items.every((x) => resultsOf(answers.get(x.id) ?? {}, profile).every(([name, value]) => name !== key || MEASURED.test(value)))));
+      if (found.join("\0") === keys.join("\0")) return fill(keys);
+      keys = found;
+      for (const head of keyHeads) head.remove();
+      keyHeads = keys.map((key) => th(spaced(key), numeric.has(key)));
+      if (focus.metrics[0]) heads.get(focus.metrics[0])?.before(...keyHeads);
+      for (const each of fills) each(keys);
+    }
     return { i, paint, cells };
   }).filter(({ i }) => isUp(i.machine));
   if (!focus.metrics.length || !workers.length) {
@@ -435,7 +513,6 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   tools.prepend(reporting);
   summary.after(tools);
   if (cluster || profile === "blender") {
-    if (cluster) tools.before(paths);
     filters.disabled = true;
     // The disabled reason is visible text, not title-only hover: a keyboard/SR user
     // landing on the disabled select hears why via this note, and sighted users see it
@@ -445,7 +522,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     filters.append(new Option("Checking workers", kept?.filter ?? ""));
     filters.onchange = () => {
       filterWorkers();
-      for (const show of peerRows.values()) show();
+      for (const fill of fills) fill(keys);
       scroll.scrollTop = 0;
     };
     tools.prepend(filters);
@@ -454,15 +531,14 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   }
   const sortable: (Metric | "progress")[] = [...focus.metrics];
   if (profile === "blender") sortable.unshift("progress");
-  const headers = sortable.map((key, n) => {
-    const cell = defined(heading.cells[columns.length - sortable.length + n]);
+  const headers = sortable.map((key) => {
+    const cell = defined(heads.get(key));
     const label = key === "progress" ? "Frame progress" : metrics[key];
     // Name from creation, not only after the first click: a screen reader listing the
     // sort controls before any click must hear each one's purpose (WCAG 4.1.2). The
     // style sheet draws the direction from `aria-sort`, so no glyph can join the name.
     const button = el("button", { type: "button", className: "mini", "aria-label": `Sort by ${label}` }, label);
     button.dataset.focusKey = `metric:${key}`;
-    if (key !== "progress") cell.className = "num";
     cell.replaceChildren(button);
     button.onclick = () => {
       if (sort !== key) { sort = key; ascending = false; }
@@ -514,7 +590,6 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       }
     };
     try {
-    const frames: Render[] = [];
     let count = 0;
     // Running mean, not a sum: two finite 1e308 readings sum to Infinity (reading n/a
     // though their mean is finite). Each step divides before subtracting, so no
@@ -527,11 +602,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       const together = sums.every((s) => s.count === sums[0]?.count);
       reporting.textContent = together ? `${sums[0]?.count ?? 0} / ${workers.length} reporting` : "";
       summary.replaceChildren();
-      if (profile === "blender") {
-        const totals = renderTotals(frames);
-        summary.append(summaryCell("Frames started", totals ? `${totals.started} / ${totals.total}` : "n/a",
-          ["Ranges summed", `${frames.length} / ${workers.length} reporting`], undefined, totals ? scaleOf(totals.started, [], totals.total) : undefined));
-      }
+      const lead = focus.lead?.([...answers.values()], workers.length);
+      if (lead) summary.append(summaryCell(lead.name, lead.value, lead.sub, undefined, lead.scale));
       focus.metrics.forEach((k, n) => {
         const s = defined(sums[n]);
         const average = s.count && Number.isFinite(s.mean) ? s.mean : null;
@@ -588,7 +660,6 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
         states.set(i.id, peers?.kind === "kv" && peers.paths ? peers.paths : [reading.failed ? "Probe unavailable" : "No path data"]);
       }
       readings.set(i.id, { ...readings.get(i.id), progress: frame ? frame.done / frame.total : null });
-      if (frame) frames.push(frame);
       complete(i.id);
     });
     // Failed samples name themselves in the status line, like the probe queue
@@ -609,8 +680,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       focus.metrics.forEach((k, n) => {
         const value = sample?.[k];
         const cell = defined(cells[n]);
-        cell.replaceChildren(metric(k, value));
-        cell.classList.toggle("missing", noReading([cell.textContent]));
+        cell.replaceChildren(...metric(k, sample));
+        cell.className = `num ${missing(cell.textContent)}`;
         if (value !== null && value !== undefined) {
           const total = defined(sums[n]);
           total.count++;

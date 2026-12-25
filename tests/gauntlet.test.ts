@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { aggregate, journalScript, parseJournal, RATE_WINDOW_S, type RunStats } from "../src/gauntlet.ts";
+import { sumTrends, TREND_SPANS } from "../trend.ts";
 
 const protoKey = "__proto__";
 
@@ -149,6 +150,56 @@ test("a machine with no journal yet reports zero work and no agent rate", () => 
   const s = parseJournal(`@@now\n${now}\n@@journal\n@@end\n`) as RunStats;
   expect([s.started, s.reviews, s.tokPerAgentS, s.linesAdded]).toEqual([null, 0, null, null]);
   expect(parseJournal("@@now\n1\n")).toBeNull();
+});
+
+// The trend, newest first: easier to read against "ago".
+const back = (s: { trend: (number | null)[] }) => s.trend.toReversed();
+const ended = (agoS: number, tokens: number) => ev({ ev: "review_end", ts: iso(agoS), review: "r", agent: "a", attempt: 1, status: "ok", tokens });
+const read = (lines: string[], reviews: string[] = []) => parseJournal(`@@now\n${now}\n@@journal\n${lines.join("\n")}\n@@reviews\n${reviews.join("\n")}\n@@end\n`) as RunStats;
+
+test("the trend counts each review in the ten minutes it ended in, and knows nothing from before the start", () => {
+  // Started 45 minutes ago, so it ran in five spans; nothing ended in the fourth.
+  const s = read([ev({ ev: "run_start", ts: iso(2700) }), ended(2500, 1200), ended(1800, 600), ended(1201, 6000), ended(601, 60), ended(600, 6000), ended(0, 600)]);
+  expect(s.trend).toHaveLength(TREND_SPANS);
+  expect(back(s).slice(0, 6)).toEqual([11, 0.1, 11, 0, 2, null]);
+  expect(back(s).slice(5).every((v) => v === null)).toBe(true);
+  expect(s.trend.at(-1)).toBe(s.tokPerS);
+  // A run that began this minute has one value, a measured zero; no run has none.
+  expect(back(read([ev({ ev: "run_start", ts: iso(60) })])).slice(0, 2)).toEqual([0, null]);
+  expect(read([]).trend).toEqual(Array.from({ length: TREND_SPANS }, () => null));
+  // Without its start, a run is known from the first review that ended.
+  expect(back(read([ended(1500, 600)])).slice(0, 4)).toEqual([0, 0, 1, null]);
+});
+
+test("the trend of a cut journal says nothing about spans it no longer covers", () => {
+  // 5,001 events, the first of them the sentinel: the kept ones begin 25 minutes ago, inside the third span.
+  const many = [ended(9000, 60), ended(1500, 60), ...Array.from({ length: 4998 }, () => ended(700, 0)), ended(30, 600)];
+  const s = read([ev({ ev: "run_start", ts: iso(90_000) })], many);
+  expect(s.truncated).toBe(true);
+  expect(back(s).slice(0, 4)).toEqual([1, 0, null, null]);
+  expect(s.trend.at(-1)).toBe(s.tokPerS);
+});
+
+test("the trend survives hostile journals: stamps out of range, huge counts, no clock", () => {
+  const s = read([ev({ ev: "run_start", ts: "9999-12-31T23:59:59Z" }), ended(-86_400, 600), ev({ ev: "review_end", ts: "0001-01-01T00:00:00Z", tokens: 5 }), ended(700, 1e308), ended(700, 1e308), ended(700, Number.MAX_VALUE)]);
+  expect(s.trend).toHaveLength(TREND_SPANS);
+  expect(back(s).slice(0, 3)).toEqual([0, Number.MAX_SAFE_INTEGER, 0]);
+  expect(JSON.parse(JSON.stringify(s.trend))).toEqual(s.trend);
+  const lost = parseJournal(`@@now\n@@journal\n${ended(60, 600)}\n@@end\n`) as RunStats;
+  expect(lost.trend.every((v) => v === null)).toBe(true);
+});
+
+test("the fleet's trend sums who ran, and is unknown where nobody had started or a cut journal hides a machine", () => {
+  const long = read([ev({ ev: "run_start", ts: iso(1700) }), ended(1500, 600), ended(60, 1200)]);
+  const young = read([ev({ ev: "run_start", ts: iso(300) }), ended(30, 600)]);
+  expect(back(aggregate([long, young, read([])])).slice(0, 4)).toEqual([3, 0, 1, null]);
+  expect(aggregate([long, young]).trend.at(-1)).toBeCloseTo(aggregate([long, young]).tokPerS);
+  expect(aggregate([]).trend).toEqual(Array.from({ length: TREND_SPANS }, () => null));
+  const cut = { ...young, truncated: true };
+  expect(back(aggregate([long, cut])).slice(0, 4)).toEqual([3, null, null, null]);
+  // Records of another version or a hostile one: no value is no value, and none is below zero.
+  const crafted = [{ trend: undefined }, { trend: ["1", -5, Number.NaN] }, { trend: [2, 3, 4] }] as unknown as Parameters<typeof sumTrends>[0];
+  expect(sumTrends(crafted).slice(0, 4)).toEqual([2, 3, 4, null]);
 });
 
 test("fleet aggregate sums machines and keeps unmeasured lines null", () => {

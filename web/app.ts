@@ -177,7 +177,7 @@ reportLoadTiming();
 const na = "n/a";
 /** Lines changed: each side is its own measurement, so an unmeasured side reads n/a, never 0. */
 const linesChanged = (s: { linesAdded: number | null; linesRemoved: number | null }): string =>
-  s.linesAdded === null && s.linesRemoved === null ? na : `+${s.linesAdded ?? na} / -${s.linesRemoved ?? na}`;
+  s.linesAdded === null && s.linesRemoved === null ? na : `+${s.linesAdded?.toLocaleString() ?? na} / -${s.linesRemoved?.toLocaleString() ?? na}`;
 function since(iso: string): string {
   // Only a zone-bearing stamp names an instant. A naive one must not be read in this browser's
   // zone (it would shift by hours, and a fall-back hour is ambiguous); it shows as n/a.
@@ -269,6 +269,8 @@ let runs: Record<string, Run | { error: string }> = {};
 let agentTraces: Record<string, AgentTelemetry> = {};
 /** Gauntlet totals of the whole fleet: undefined before the first answer, null when no machine gave any. Zeros would read as measured. */
 let fleetTotals: (FleetStats & { live: number | null }) | null | undefined;
+/** When `runs` was read, in epoch ms: the end of the throughput chart. */
+let runsAt = 0;
 let topo: TopologyView | null = null;
 let scope: ScopeView | null = null;
 let mode = storeGet(MODE_KEY) === "potato" ? "potato" : "auto";
@@ -969,7 +971,7 @@ async function paintDashboard({ firstSteps, overview }: typeof import("./insight
   // wall that landed and then hides.
   box.replaceChildren(...(shown.length ? overview(shown, {
     view: view.value, now: serverClock.now(browserClocks.wall(), browserClocks.mono()), duration, since,
-    setFilter, select, shortName, hubOf, runs, fleet, tokRate, tok, outcomes, linesChanged, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
+    setFilter, select, shortName, hubOf, runs, fleet, readAt: runsAt, tokRate, tok, outcomes, linesChanged, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
     nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono()),
     monoMs: browserClocks.mono,
     timers: browserTimers,
@@ -1243,6 +1245,7 @@ async function refreshGauntlet() {
   await released(browserTimers);
   if (gen !== gauntletGen) return;
   runs = r.machines;
+  runsAt = serverClock.now(browserClocks.wall(), browserClocks.mono());
   const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
   dropStoppedRuns();
   agentTraces = r.traces;

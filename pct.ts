@@ -1,3 +1,8 @@
+/** A filesystem this full is trouble: the alerts name it, and every bar that shows it turns red. */
+export const DISK_FULL_PCT = 90;
+/** So is a machine whose tasks wait for memory in this share of the last 10 seconds, however much memory is in use. */
+export const MEMORY_PRESSURE_PCT = 10;
+
 /**
  * `part` as a percent of `whole`, clamped to 0 to 100, for the server's telemetry and the
  * page's charts and bars. `null` when either is missing or non-finite or the whole is not

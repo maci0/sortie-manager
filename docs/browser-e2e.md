@@ -30,8 +30,8 @@ The run prints its own directory, `.scratch/browser-e2e-*/`. It holds the screen
 
 | Step | What to look at | Screenshot |
 | --- | --- | --- |
-| Sign in | Without a session, the API refuses. The sign-in link opens the page with six made-up machines | [Fleet](assets/browser/01-fleet.png) |
-| Open **Resources** | All six machines answer with numbers. Pressing the heading **Machine** sorts by it, and pressing it again turns the order round | [Resources](assets/browser/02-resources.png) |
+| Sign in | Without a session, the API refuses. The sign-in link opens the page with six made-up machines. The arrow keys read the throughput chart, and a refresh keeps the place | [Fleet](assets/browser/01-fleet.png) |
+| Open **Resources** | All six machines answer with numbers. Pressing the heading **Machine** sorts by it, and pressing it again turns the order round. Every reading is in view from 320 to 1440 pixels | [Resources](assets/browser/02-resources.png) |
 | Filter for `acme/ledger` and open the machine | The page shows live memory, and a **started** event under **Job timeline**. **Artifacts** previews `report.txt` and downloads it unchanged. After that, **Manager logs** finds the sign-in | [Artifact](assets/browser/03-artifact.png) |
 | Launch two machines | **Attach when it starts** is disabled. The queue reports two started copies | [Provisioning](assets/browser/04-provisioning.png) |
 
@@ -40,7 +40,7 @@ The run also covers:
 - the metrics and the sizes of buttons at 320 and 390 pixels (`10-mobile-metrics.png`);
 - keyboard focus in the details and the summary, with a folded sidebar and at 390 pixels (`09-mobile-detail.png`);
 - the render farm, the k0s peer filters, a fleet of 69 machines, and resizing and folding of panels;
-- 21 profile views at 390 and 1440 pixels, with made-up telemetry and answers (`profile-*.png`, `mobile.png`);
+- 21 profile views at 390, 1024 and 1440 pixels, with made-up telemetry and answers (`profile-*.png`, `mobile.png`);
 - answers that come late or in the wrong order, launches sent again, focus and scroll position across refreshes, clicks during a refresh, bookmarks of machines, contrast of terminal colors, long values from 320 to 1366 pixels, and the print layout (`races` in `tests/browser/run.py`).
 
 The map is drawn with **Plain** graphics. With `TEST_FULL_GRAPHICS=1` the run needs WebGPU or WebGL2 and tests **Connections** with it: it names the backend, checks that labels fit after a change of size, selects machines with mouse and keyboard, saves `08-connections.png`, takes a WebGL2 context away once, and goes back to **Plain**.

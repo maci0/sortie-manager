@@ -205,6 +205,18 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] An open **Activity** no longer repeats its newest line in its heading, and the result of an action no longer pushes the page of the machine down.
 - [Changed] Times are written one way on the whole page: the time of day today, with the date on another day, and with the time zone only where the clocks were changed in between.
 - [Fixed] The buttons of the first steps are tall enough for a finger on touch screens.
+- [Added] `GET /api/gauntlet` answers `trend`, for each run and for the fleet: the token rate in each of the last 36 spans of ten minutes, oldest first, null where nobody can speak for a span.
+- [Internal] The demo fleet writes journals of two to seven hours with rates that rise and fall, the same for the same clock and seed.
+- [Added] **Throughput** shows the fleet's token rate over the last six hours, in steps of ten minutes, with its peak in words. Point at the chart or use the arrow keys to read one step. A young fleet gets a chart of one, two or three hours, and time nobody can speak for is a gap that says why.
+- [Changed] Beside the total stand the range of a few machines, or the fastest, median and slowest of many. The rate of each machine left the card: it is on the map and in the list. Tokens, reviews, lines and tokens by agent share the columns of the total and its chart.
+- [Changed] A workload view is one table with a column for each reading: kubelet health, peer paths, the run, allocations, benchmark results. A figure over it says how many of the machines do their work. It was one column of text beside wide gaps, in rows of up to 136 pixels.
+- [Changed] On a narrow page the tables of the workload views and of **Resources** list each machine as a block of named readings, with the headings that sort over them. Columns scrolled out of view, on a phone most of them.
+- [Changed] **Resources** has the state and the session under the machine's name and shorter headings, and shows the GPU column once a machine reports a GPU. State and session no longer have a heading to sort by.
+- [Fixed] A busy processor, graphics card or well used memory no longer turns amber or red in **Resources** and the workload views. Color now means what the alerts mean: a filesystem at 90%, or tasks that wait for memory 10% of the time, which is also written beside the bar. A filesystem on a machine page follows the same bound.
+- [Fixed] The bars over a workload view stand where they belong. A rule for the scale of the map had moved them up.
+- [Fixed] The start page and the workload views write a host as the map does, `build-01` for `ssh build-01.example.net`, and whole where two begin alike. The long form was cut short.
+- [Fixed] Large numbers of changed lines have separators: `+12,870 / -5,414`.
+- [Fixed] In a demo fleet of more than 20 machines the later ones showed no processor, memory and disk readings, because their made-up loads passed 100%.
 
 ## [0.17.0] - 2026-12-24
 

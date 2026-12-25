@@ -18,6 +18,9 @@ export type RunStats = {
   thinking: number;
   /** Tokens of reviews that ended in the last RATE_WINDOW_S, per second of wall clock. */
   tokPerS: number;
+  /** The same rate in each of the last 36 spans of RATE_WINDOW_S before the machine's own clock, oldest first, so the
+   *  last value is `tokPerS`. Null before the run started and where a truncated journal no longer reaches. */
+  trend: (number | null)[];
   /** Tokens per second of agent time, over every finished review that reported tokens. */
   tokPerAgentS: number | null;
   linesAdded: number | null;

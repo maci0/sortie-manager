@@ -7,6 +7,7 @@ import { mountPanes } from "./panes.ts";
 import type { Item } from "./types.ts";
 import { LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { adoptStyles, el, natural, refocus } from "./dom.ts";
+import { calling } from "./instrument.ts";
 import { CHAR_PX, ceiling, fastest, layout, onPaper, pickMachine, scaleLines, stepMachine, stepRow, SWEEP, textScale, type Layout, type Station, type TopologyView } from "./viz/flow.ts";
 import type { Graph, MachineNode } from "./viz/model.ts";
 import { formatCount } from "./bytes.ts";
@@ -138,15 +139,6 @@ function wire(host: HTMLElement, panel: HTMLElement): void {
   });
   new ResizeObserver(() => again?.()).observe(host);
   onPaper(host, () => again?.(), "15rem");
-}
-
-/** `ssh build-01.example.net` as its way in and its short name, where the short one is no other station's too. */
-function calling(name: string, all: string[]): [string, string] {
-  const [way, host] = name.split(" ");
-  if (!host || (way !== "ssh" && way !== "provider")) return ["", name];
-  // The first label of a host name; an address stays whole.
-  const brief = (s: string) => /^(?:[^@]*@)?(?=[^.:@]*[a-z][^.:@]*(?:\.|$))[^.:@]+/i.exec(s)?.[0] ?? s;
-  return [way, all.some((other) => other !== name && brief(other.split(" ")[1] ?? "") === brief(host)) ? host : brief(host)];
 }
 
 /** `label` for a place of `most` letters: its end where another name begins alike, so worker-07 does not read as "worker-…" beside worker-08. */

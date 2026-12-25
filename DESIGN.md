@@ -86,7 +86,7 @@ The sign-in page is one drawing: a route that runs to the mark, waits at a stop,
 
 - **Act and select:** `route` fills the primary button (text in `night`, 8.93:1), and draws the mark, the selected machine, the current page, heading icons, links and hover borders. `selection` is the fill behind what is selected.
 - **Measure:** `cyan`. A missing reading is `n/a` in `dim`, never a zero and never cyan. Ids and names stay in `text` and `dim`.
-- **States:** `green` running, `amber` finished or unknown, `red` failed, `idle` stopped. Red also marks what cannot be undone and an invalid field.
+- **States:** `green` running, `amber` finished or unknown, `red` failed, `idle` stopped. A reading takes a state color only at the bounds of the alerts (`pct.ts`): a filesystem at 90% is red, memory whose tasks wait at 10% pressure is amber and says so. A busy processor and memory in use stay `cyan`. Red also marks what cannot be undone and an invalid field.
 - **Focus:** `amber`, on every control.
 - **Surfaces:** `night` is the page, fields and chart ground; `panel` the header plate, the list, cards and dialogs; `panel-raised` buttons and row hover.
 - **Lines:** `seam` separates (1.33:1 on `panel`, decoration only). `hair` borders fields and dialogs. `rule` underlines headings of tables and links. `faint` is for scrollbars and handles, at least 3:1 everywhere.
@@ -116,7 +116,7 @@ The list stands on the left edge at `clamp(20rem, 25vw, 25rem)`; the map and the
 
 Terminals open under the map and the detail pane, not under the list, which keeps its height and the row of the open machine. Notices stand in the flow between the detail pane and the terminals, where they take room and cover nothing.
 
-Panes stack and the page scrolls at 60rem wide or 42rem tall and below. On a phone the open machine comes before the map, navigation icons stand over their labels, and dialogs fill the screen. Notices then stand under the header and stay at the top of the window while the page scrolls; terminals come last. Cards answer to their container, not the window: start page at 54, 40 and 18rem, machine page at 82, 40, 30 and 22rem.
+Panes stack and the page scrolls at 60rem wide or 42rem tall and below. On a phone the open machine comes before the map, navigation icons stand over their labels, and dialogs fill the screen. Notices then stand under the header and stay at the top of the window while the page scrolls; terminals come last. Cards answer to their container, not the window: start page at 54, 40 and 18rem, machine page at 82, 40, 30 and 22rem, **Resources** at 60 and 40rem.
 
 Repeated gaps are 0.25, 0.375, 0.5, 0.75 and 1rem. Controls are at least 1.5rem in both directions, 2.75rem on touch and in stacked panes.
 
@@ -156,12 +156,14 @@ A failed machine is said in the header (`#alarm`, filled red, filters the list o
 - **Fields.** `night` with a `hair` border. Filters over the list have no border at rest. One arrow for all selects. The check mark is a 1rem box in a 1.5rem target.
 - **Machine rows.** `row` tall. Name 700 and rate `cyan` on the first line, origin and age `dim` on the second. A state other than running takes the place of the rate. With a mouse, the tick box takes the lamp's place on hover.
 - **Cards.** `panel`, `seam`, a 700 heading that folds the card, and one chevron.
-- **Dialogs.** A head with the icon of the button that opened it and a cross, a body that scrolls, a foot with the answer at the left and the actions at the right, always in view. The top edge stands at `max(1rem, 6dvh)` and does not move when the content grows. Widths: 30rem to confirm, 44 by default, 47 to launch, 66 for profiles, 82 for resources. They open in 180ms.
+- **Dialogs.** A head with the icon of the button that opened it and a cross, a body that scrolls, a foot with the answer at the left and the actions at the right, always in view. The top edge stands at `max(1rem, 6dvh)` and does not move when the content grows. Widths: 30rem to confirm, 44 by default, 47 to launch, 66 for profiles, 76 for resources. They open in 180ms.
 - **Launch form.** A checklist: each step has its mark, its question and its field. Parts seldom used are folded and name what they hold. The foot says in words what **Launch** will do. The form stays until the server has taken the launch. A refusal stands in red under the field it is about, which gets the focus and the ring of an open step; one about no field stands in the foot.
 - **Empty fleet.** The start page is headed **No machines yet** over three numbered steps. The one primary button is the one in the header.
 - **Terminal tabs.** Lamp, name and cross in one plate. The open tab is `night`, cut at the sweep, under a 2px `route` line.
 - **Toasts.** Lamp, subject in 700, what happened, **Open** or **Open queue**, cross. The same line again, or the next one about the same batch, replaces the old one. They wait while hovered or focused.
 - **Instruments.** A chart on `night` with its live values over it, its scale at the right, time under it, and its readings on `panel` below. Traces are 2px with square samples, 16% fill under the first, lines at each quarter. A chart spans 30, 60 or 150 samples with the newest at the right; a missing sample is a gap. A gauge has a mark at each quarter. Cores are columns side by side, more than 32 are small ones. Cache is a paler part of the memory bar.
+- **Rate over time.** An instrument beside the hero figure, stepped: one tread for each span of ten minutes. It shows one, two, three or six hours, the shortest that holds every known span, so a young fleet fills it. The playhead takes the pointer, the arrow keys and the place of the peak in the line above.
+- **Boards.** One table per workload: the machine with its state, host and id in small, then what the workload says, then the metrics. A cell is a reading in `text` and one small `dim` line that explains it. Figures end at the right with their heading, words begin at the left. Where the columns do not fit, a machine is a block of named readings, its name at the left or, on a phone, over them. **Resources** follows the same plan.
 - **History.** One lane per session on one time axis and one scale. A playhead carries its time over the lanes and reads all of them at once. Shade is the highest reading, gray is no reading.
 
 ## Motion

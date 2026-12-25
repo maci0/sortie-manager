@@ -11,11 +11,12 @@ import { redact } from "./redact.ts";
 import { requireSessionId } from "./session.ts";
 import { headGraphemes, replaceLoneSurrogates } from "./text.ts";
 import { parseInstantMs } from "../instant.ts";
+import { sumTrends, TREND_SPAN_S, TREND_SPANS } from "../trend.ts";
 
 /** Newest review events kept per machine: bounds one probe's transfer. */
 const MAX_EVENTS = 5000;
-/** Window for the wall-clock token rate. */
-export const RATE_WINDOW_S = 600;
+/** Window for the wall-clock token rate, and the length of one span of the trend. */
+export const RATE_WINDOW_S: number = TREND_SPAN_S;
 /** Agent-name cap in graphemes (the character unit every other "characters" cap names,
  * `src/launch.ts`): the name is a display identity (web/gauntlet.ts rows), never a key other
  * code matches on, so a journal line carrying an 8 MiB `agent` (the probe's kept tail) is cut
@@ -110,6 +111,9 @@ export type RunStats = {
   thinking: number;
   /** Tokens of reviews that ended in the last RATE_WINDOW_S, per second of wall clock. */
   tokPerS: number;
+  /** The same rate in each of the last 36 spans of RATE_WINDOW_S before the machine's own clock, oldest first, so the
+   *  last value is `tokPerS`. Null before the run started and where a truncated journal no longer reaches. */
+  trend: (number | null)[];
   /** Tokens per second of agent time, over every finished review that reported tokens. */
   tokPerAgentS: number | null;
   linesAdded: number | null;
@@ -152,6 +156,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     tokens: 0,
     thinking: 0,
     tokPerS: 0,
+    trend: [],
     tokPerAgentS: null,
     linesAdded: null,
     linesRemoved: null,
@@ -163,7 +168,11 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   };
   // A retried attempt starts again without an end, so only a review's latest start can be open.
   const open = new Map<string, number>();
-  let recent = 0;
+  /** Tokens by span of RATE_WINDOW_S, newest first. */
+  const spans = Array.from({ length: TREND_SPANS }, () => 0);
+  /** Seconds since the first review that ended, and since the first the journal lists. */
+  let oldest = Number.NEGATIVE_INFINITY;
+  let listed: number | null = null;
   let agentSeconds = 0;
   let tokensTimed = 0;
   // Running means of the timed reviews' tokens/elapsed, folded alongside the
@@ -240,7 +249,13 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       const atMs = parseInstantMs(e.ts);
       const at = atMs === null ? NaN : atMs / 1000;
       // A future stamp (machine clock ahead) is outside the window, not recent: without the lower bound it would count at every probe.
-      if (Number.isFinite(now) && Number.isFinite(at) && at <= now && now - at <= RATE_WINDOW_S) recent += t;
+      const age = now - at;
+      if (age >= 0) { // false for NaN: no clock or no stamp
+        const span = Math.max(0, Math.ceil(age / RATE_WINDOW_S) - 1);
+        if (span < TREND_SPANS) spans[span] = defined(spans[span]) + t;
+        oldest = Math.max(oldest, age);
+        listed ??= age;
+      }
     }
   }
   // gauntlet writes `run_start` and each `review_start` only once a review ends: until then the lock alone knows of them.
@@ -273,7 +288,13 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   // varying order, so encounter order would make one run's replay differ byte-for-byte
   // (the browser sorts for display either way; the wire map is the replay surface).
   st.byAgent = capAgents(st.byAgent);
-  st.tokPerS = fin(recent / RATE_WINDOW_S);
+  st.tokPerS = fin(defined(spans[0]) / RATE_WINDOW_S);
+  const startMs = parseInstantMs(st.started);
+  const ran = Math.max(oldest, startMs === null ? Number.NEGATIVE_INFINITY : now - startMs / 1000);
+  // Reviews are listed by the instant they end: a cut journal holds all of a span once its first review is older.
+  const covers = st.truncated ? listed ?? 0 : Number.POSITIVE_INFINITY;
+  const measured = (i: number) => Number.isFinite(now) && (i === 0 ? st.started !== null || st.reviews > 0 : ran > i * RATE_WINDOW_S && covers >= (i + 1) * RATE_WINDOW_S);
+  st.trend = spans.map((sum, i) => (measured(i) ? fin(sum / RATE_WINDOW_S) : null)).reverse();
   // Both sums must be finite: an overflowing agentSeconds (two 1e308 elapsed values) would otherwise read as a false 0 rate.
   // When a sum overflows but the rate itself is representable (two reviews of
   // 1e308 tokens in 1e308 s each rate 1 tok/s; two of 10 tokens in 1e308 s
@@ -334,6 +355,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     tokens: 0,
     thinking: 0,
     tokPerS: 0,
+    trend: sumTrends(runs),
     linesAdded: null,
     linesRemoved: null,
     byAgent: Object.create(null) as Record<string, AgentCounts>,

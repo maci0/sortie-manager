@@ -2,17 +2,19 @@ import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { isUp } from "../machinestate.ts";
 import { lamp, mountDialog, reading } from "./dialog.ts";
-import { el, meter, natural, showDialogRestoringFocus } from "./dom.ts";
+import { el, meter, natural, share, showDialogRestoringFocus } from "./dom.ts";
 import { lampOf } from "./viz/model.ts";
 import { formatBytes } from "./bytes.ts";
+import { MEMORY_PRESSURE_PCT } from "../pct.ts";
 import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
-/** The columns: what each sorts by, its heading, and whether its first press puts the largest on top. */
-const COLUMNS: [ResourceSort, string, boolean][] = [
-  ["name", "Machine", false], ["id", "Session", false], ["machine", "State", false],
-  ["cpu", "CPU", true], ["gpu", "GPU", true], ["memory", "Memory", true], ["disk", "Root filesystem", true],
-  ["read", "Disk read", true], ["write", "Disk write", true], ["receive", "Network receive", true], ["send", "Network send", true],
+/** The readings of a machine, each a column that sorts. */
+const READINGS: [keyof Measure, string][] = [
+  ["cpu", "CPU"], ["gpu", "GPU"], ["memory", "Memory"], ["disk", "Root disk"],
+  ["read", "Read"], ["write", "Write"], ["receive", "Net in"], ["send", "Net out"],
 ];
+// The roles by name: a narrow dialog lays the table out in blocks, and a browser then takes it for text.
+const heading = (field: ResourceSort, name: string) => `<th scope="col" role="columnheader"><button type="button" data-sort="${field}">${name}</button></th>`;
 
 const markup = `<dialog id="resources" aria-labelledby="resources-title">
   <div class="dialog-head">
@@ -20,9 +22,9 @@ const markup = `<dialog id="resources" aria-labelledby="resources-title">
     <form method="dialog"><button class="shut">Close</button></form>
   </div>
   <div class="dialog-body" tabindex="0" role="region" aria-label="Resource readings for filtered machines">
-    <table class="readings">
-      <thead><tr>${COLUMNS.map(([field, name]) => `<th scope="col"><button type="button" data-sort="${field}">${name}</button></th>`).join("")}</tr></thead>
-      <tbody></tbody>
+    <table class="readings" role="table">
+      <thead role="rowgroup"><tr role="row">${heading("name", "Machine")}${READINGS.map(([field, name]) => heading(field, name)).join("")}</tr></thead>
+      <tbody role="rowgroup"></tbody>
     </table>
   </div>
   <div class="dialog-foot">
@@ -33,7 +35,7 @@ const markup = `<dialog id="resources" aria-labelledby="resources-title">
 
 type Machine = { id: string; name: string; machine: string };
 export type Measure = { cpu: number | null; gpu: number | null; memory: number | null; disk: number | null; read: number | null; write: number | null; receive: number | null; send: number | null };
-type ResourceRow = Machine & Measure;
+type ResourceRow = Machine & Measure & { pressure?: number };
 type ResourceSort = keyof ResourceRow;
 
 const empty: Measure = { cpu: null, gpu: null, memory: null, disk: null, read: null, write: null, receive: null, send: null };
@@ -71,7 +73,8 @@ export function sortResources(rows: ResourceRow[], field: ResourceSort, ascendin
   });
 }
 
-export type Snapshot = Measure & { vram?: number; temperature?: number };
+/** `pressure` is the share of the last 10 seconds that tasks waited for memory, in percent. */
+export type Snapshot = Measure & { vram?: number; temperature?: number; pressure?: number };
 
 export function sampleMachine(id: string, timeout: number, signal: AbortSignal, recurring = false, timers: BrowserTimers = REAL_BROWSER_TIMERS): Promise<Snapshot> {
   if (signal.aborted) return Promise.resolve(empty);
@@ -142,7 +145,7 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
           return;
         }
         if (frame?.t !== "m") return;
-        const m = frame.m as { gpuMemoryUsedMiB?: number; gpuMemoryTotalMiB?: number; gpuTemperatureC?: number } | undefined;
+        const m = frame.m as { gpuMemoryUsedMiB?: number; gpuMemoryTotalMiB?: number; gpuTemperatureC?: number; psi?: { memory?: unknown } } | undefined;
         sample = { ...resourceSample(m) };
         const used = m?.gpuMemoryUsedMiB, total = m?.gpuMemoryTotalMiB;
         // Both operands finite, like resourceSample/telemetry: 8/Infinity is a
@@ -152,6 +155,8 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
         // ("Infinity%") on a fully-used GPU instead of 100.
         if (typeof used === "number" && typeof total === "number" && Number.isFinite(used) && Number.isFinite(total) && total > 0 && used >= 0 && used <= total) sample.vram = 100 * (used / total);
         if (typeof m?.gpuTemperatureC === "number" && Number.isFinite(m.gpuTemperatureC)) sample.temperature = m.gpuTemperatureC;
+        const pressure = m?.psi?.memory;
+        if (typeof pressure === "number" && Number.isFinite(pressure)) sample.pressure = pressure;
         if (++count >= 2 || (sample.cpu !== null && sample.read !== null && sample.write !== null && sample.receive !== null && sample.send !== null)) finish();
       } catch (e) {
         // Ignore malformed frames until the bounded sample window closes, but
@@ -181,19 +186,35 @@ export function resourceOverview(fleet: () => Machine[], total: () => number, in
   let controller: AbortController | undefined;
   let rows: ResourceRow[] = [];
   let frame = 0;
+  // A fleet without a GPU has no column of n/a for it.
+  let gpus = false;
+
+  /** A busy processor and memory in use are what a machine is for. A state color says what the alerts say: a full disk, or work that waits for memory. */
+  function readingCell(row: ResourceRow, [field, name]: [keyof Measure, string]): HTMLElement {
+    const v = row[field];
+    const share100 = field === "cpu" || field === "gpu" || field === "memory" || field === "disk";
+    const text = share100 && v !== null ? `${v.toFixed(1)}%` : formatRate(v);
+    const waits = field === "memory" && row.pressure !== undefined && row.pressure >= MEMORY_PRESSURE_PCT ? row.pressure : null;
+    const cell = el("td", { role: "cell", className: text === "n/a" ? "missing" : "", hidden: field === "gpu" && !gpus }, el("div", {}, ...reading(text)));
+    cell.dataset.name = name;
+    if (share100 && v !== null) cell.append(field === "disk" ? meter(v / 100) : share(v / 100, waits === null ? "" : "caution"));
+    if (waits !== null) cell.append(el("div", { className: "waits" }, `pressure ${waits.toFixed(0)}%`));
+    return cell;
+  }
 
   function render() {
+    gpus ||= rows.some((row) => row.gpu !== null);
     for (const heading of headings) {
       const cell = heading.parentElement;
+      if (cell) cell.hidden = heading.dataset.sort === "gpu" && !gpus;
       if (heading.dataset.sort === sortField) cell?.setAttribute("aria-sort", ascending ? "ascending" : "descending");
       else cell?.removeAttribute("aria-sort");
     }
     table.replaceChildren(...sortResources(rows, sortField, ascending).map((row) => {
-      const value = (text: string, ...bar: Node[]) => (text === "n/a" ? el("td", { className: "missing" }, text) : el("td", {}, ...bar, ...reading(text)));
-      const name = el("th", { scope: "row", title: row.name }, row.name);
-      return el("tr", {}, name, el("td", { className: "id" }, row.id), el("td", {}, lamp(lampOf(row.machine)), row.machine),
-        ...[row.cpu, row.gpu, row.memory, row.disk].map((v) => (v === null ? value("n/a") : value(`${v.toFixed(1)}%`, meter(v / 100)))),
-        ...[row.read, row.write, row.receive, row.send].map((v) => value(formatRate(v))));
+      const at = [row.machine, ...(row.name === row.id ? [] : [row.id])].join(" · ");
+      return el("tr", { role: "row", className: isUp(row.machine) ? "" : "off" },
+        el("th", { scope: "row", role: "rowheader" }, el("div", {}, lamp(lampOf(row.machine)), el("span", {}, row.name)), el("small", {}, at)),
+        ...READINGS.map((column) => readingCell(row, column)));
     }));
   }
 
@@ -269,9 +290,10 @@ export function resourceOverview(fleet: () => Machine[], total: () => number, in
     frame = 0;
   });
   refreshBtn.addEventListener("click", () => void scan());
-  for (const [n, heading] of headings.entries()) heading.addEventListener("click", () => {
-    const [field, , largestFirst] = defined(COLUMNS[n]);
-    ascending = field === sortField ? !ascending : !largestFirst;
+  for (const heading of headings) heading.addEventListener("click", () => {
+    const field = heading.dataset.sort as ResourceSort;
+    // Names start at A, readings at the largest.
+    ascending = field === sortField ? !ascending : field === "name";
     sortField = field;
     render();
   });
