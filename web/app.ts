@@ -1122,7 +1122,7 @@ const tok = formatCount;
 /** "X ok, Y failed, …" omits zero counts. */
 function outcomes(s: { ok: number; failed: number; timeouts: number; skipped: number; other: number }): string {
   const parts = [["ok", s.ok], ["failed", s.failed], ["timed out", s.timeouts], ["skipped", s.skipped], ["other", s.other]] as const;
-  return keepItems(parts.filter(([, n]) => n > 0).map(([label, n]) => `${n} ${label}`).join(", "));
+  return keepItems(parts.filter(([, n]) => n > 0).map(([label, n]) => `${n.toLocaleString()} ${label}`).join(", "));
 }
 
 /** Read once a minute: an unchanged note is not announced again. */

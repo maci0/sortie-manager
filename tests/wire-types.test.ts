@@ -7,19 +7,16 @@ import type { FleetStats as WebFleetStats, RunStats as WebRunStats } from "../we
 import type { Card as ServerCard } from "../src/probes.ts";
 import type { Card as WebCard } from "../web/types.ts";
 
-// `web/` never imports `src/`, so wire types that ride both sides are hand-copied
-// (`web/gauntlet.ts`, `web/agent-telemetry.ts`, `web/types.ts` Card) or shared via a
-// root leaf (the TTL ceiling). These compile-time equalities are the drift pin the
-// copies otherwise rely on a comment for: `bun run typecheck` fails if either side
-// changes shape alone. The test body pins the one runtime value.
+// `web/` does not import `src/`. The types of the answers are copied by hand (`web/gauntlet.ts`,
+// `web/agent-telemetry.ts`, `Card` in `web/types.ts`), and `bun run typecheck` fails here when one side changes alone.
+// Values both sides need stand in a module at the root, as the longest TTL does.
 type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
 
-// Held in a tuple the test reads, so `noUnusedLocals` stays satisfied without
-// exporting from a test file (Biome `noExportsInTest`).
+// The test reads the tuple: `noUnusedLocals` allows no unused name, and Biome (`noExportsInTest`) no export from a test.
 const eqChecks: [Assert<Equals<ServerRunStats, WebRunStats>>, Assert<Equals<ServerFleetStats, WebFleetStats>>, Assert<Equals<ServerAgentTelemetry, WebAgentTelemetry>>, Assert<Equals<ServerCard, WebCard>>] = [true, true, true, true];
 
-test("wire types copied across src/web stay equal, TTL ceiling single-sourced at root", () => {
+test("the copied types of the answers are those of the server, and the longest TTL is 30 days", () => {
   expect(eqChecks.every(Boolean)).toBe(true);
   expect(MAX_TTL_SECONDS).toBe(30 * 24 * 60 * 60);
 });

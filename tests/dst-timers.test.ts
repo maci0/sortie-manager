@@ -3,7 +3,9 @@ import { clearTermStall, termStall, wsDesktopSend } from "../src/desktopws.ts";
 import { PaseoTunnels } from "../src/paseo.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
-test("termStall and wsDesktopSend stall teardowns fire off the injected queue, not real time", () => {
+// The timers and clocks that a caller hands in are the ones used, so a test can run hours without waiting.
+
+test("a stalled terminal is given up by the injected timers, unless its stall is cleared", () => {
   const fake = fakeTimers();
   const { advance } = fake;
   let stalls = 0;
@@ -14,7 +16,7 @@ test("termStall and wsDesktopSend stall teardowns fire off the injected queue, n
   advance(1);
   expect(stalls).toBe(1);
 
-  // drain clears a stall armed on the fake queue through the remembered queue
+  // Clearing names no timers: the stall remembers which ones started it.
   const d2: { stallTimer?: unknown } = {};
   let stalls2 = 0;
   termStall(d2, () => stalls2++, 5000, fake);
@@ -23,7 +25,7 @@ test("termStall and wsDesktopSend stall teardowns fire off the injected queue, n
   expect(stalls2).toBe(0);
 });
 
-test("wsDesktopSend parks and stalls off the injected queue", async () => {
+test("a desktop frame that cannot be sent is given up after 30 s of the injected timers", async () => {
   const fake = fakeTimers();
   const { advance } = fake;
   let stalls = 0;
@@ -36,28 +38,29 @@ test("wsDesktopSend parks and stalls off the injected queue", async () => {
     resume: () => {},
   };
   const sent = wsDesktopSend(ws, new Uint8Array([1]), () => stalls++, undefined, fake);
-  advance(30_000);
+  advance(29_999);
+  expect(stalls).toBe(0);
+  advance(1);
   await sent;
   expect(stalls).toBe(1);
 });
 
-test("PaseoTunnels readiness deadline stops a never-ready tunnel off the injected queue", async () => {
+test("a Paseo forward whose machine never answers is given up by the injected timers", async () => {
   const fake = fakeTimers();
   const { advance } = fake;
   const tunnels = new PaseoTunnels("/no/such/sortie", 100, undefined, fake);
-  let remoteDone = false;
-  const started = tunnels.start("20261211-122115", 5901, async () => {
-    await new Promise<void>((resolve) => setTimeout(resolve, 5000));
-    remoteDone = true;
-    return 5901;
-  });
-  advance(100);
-  expect(await started).toBe(false);
-  expect(remoteDone).toBe(false);
+  let answer: boolean | undefined;
+  const started = tunnels.start("20261211-122115", 5901, () => new Promise<number>(() => {})).then((ready) => { answer = ready; });
+  advance(99);
+  await Bun.sleep(0);
+  expect(answer).toBeUndefined();
+  advance(1);
+  await started;
+  expect(answer).toBe(false);
   tunnels.stopAll();
 });
 
-test("background log lines stamp the process-default clock, so one seed replays them", async () => {
+test("a log line outside a request takes the clock of the process, and one in a request without a clock the real one", async () => {
   const { bindProcessContext, clearProcessContext, currentLogClock, runInRequest } = await import("../src/requestctx.ts");
   const { logLine } = await import("../src/log.ts");
   const at = Date.parse("2027-01-01T00:00:00Z");
@@ -71,18 +74,21 @@ test("background log lines stamp the process-default clock, so one seed replays 
     expect(lines).toHaveLength(2);
     expect(lines[0]).toBe(lines[1]);
     expect((JSON.parse(lines[0] ?? "{}") as Record<string, unknown>).ts).toBe("2027-01-01T00:00:00.000Z");
-    // An ALS store without a clock still wins over the process default (no clock), like the registry fallback.
+    // The context of a request stands in for that of the process, also in what it does not have.
     const inner: string[] = [];
-    runInRequest("rid-no-clock", null, () => logLine("warn", "inner", {}, (l) => inner.push(l)));
+    runInRequest("rid-no-clock", null, () => {
+      expect(currentLogClock()).toBeUndefined();
+      logLine("warn", "inner", {}, (l) => inner.push(l));
+    });
     expect(currentLogClock()).toBe(clock);
-    expect(inner[0]).not.toBe(lines[0]);
+    expect(Math.abs(Date.parse((JSON.parse(inner[0] ?? "{}") as { ts: string }).ts) - Date.now())).toBeLessThan(60_000);
   } finally {
     clearProcessContext(null, undefined, clock);
   }
   expect(currentLogClock()).toBeUndefined();
 });
 
-test("Activity toasts dismiss off the injected queue, not real time", async () => {
+test("a toast leaves after 20 s of the injected timers", async () => {
   const { Activity } = await import("../web/alerts.ts");
   const fake = fakeTimers();
   type Listener = () => void;

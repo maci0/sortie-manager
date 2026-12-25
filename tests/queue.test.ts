@@ -51,7 +51,7 @@ function page(store = new Map<string, string>(), room = true) {
   };
 }
 
-test("a batch tells of its failures while it runs, by count, reason and name, and takes back its line at the end", async () => {
+test("a batch tells of its failures while it runs, and takes back its line at the end", async () => {
   const p = page();
   await p.watch.read();
   expect([p.badge(), p.name(), p.said()]).toEqual(["", "Provisioning queue", []]);

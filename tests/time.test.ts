@@ -1,8 +1,8 @@
-import { defined } from "../defined.ts";
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { parseInstantMs } from "../instant.ts";
-import { dateOf, when, whenShort } from "../web/time.ts";
+import { compareCreated } from "../web/dashboard.ts";
+import { dateOf, parseHttpDateMs, parseInstantMs as parseWebInstantMs, ServerClock, when, whenShort } from "../web/time.ts";
 import { parseJournal, RATE_WINDOW_S, type RunStats } from "../src/gauntlet.ts";
 
 test("parseInstantMs accepts zone-bearing stamps at their instant", () => {
@@ -15,9 +15,8 @@ test("parseInstantMs accepts zone-bearing stamps at their instant", () => {
   expect(parseInstantMs("2026-11-01T01:30:00-05:00")).toBe(Date.parse("2026-11-01T06:30:00Z"));
   // Leap day is a real date in a leap year.
   expect(parseInstantMs("2024-02-29T00:00:00Z")).toBe(Date.parse("2024-02-29T00:00:00Z"));
-  // Forms ECMAScript leaves implementation-defined for Date.parse (space separator,
-  // lowercase t/z, >3 fraction digits) must still parse: the server (Bun) and the
-  // browser may disagree, so the instant is computed from the fields instead.
+  // ECMAScript leaves these forms to the engine (a space, a small t or z, more than 3 digits of a second), and Bun
+  // and the browser may differ. So the instant is worked out from the fields, not by Date.parse.
   expect(parseInstantMs("2026-12-11 13:39:00Z")).toBe(Date.parse("2026-12-11T13:39:00Z"));
   expect(parseInstantMs("2026-12-11t13:39:00z")).toBe(Date.parse("2026-12-11T13:39:00Z"));
   expect(parseInstantMs("2026-12-11T13:39:00.123456789Z")).toBe(Date.parse("2026-12-11T13:39:00.123Z"));
@@ -67,65 +66,53 @@ test("journal started keeps only stamps that name an instant", () => {
   expect(start(42)).toBeNull();
 });
 
-test("fleet order by instant, not by string (offsets and fractional seconds differ)", () => {
-  const a = "2026-12-11T11:00:00Z";
-  const b = "2026-12-11T12:21:15.500Z";
-  const c = "2026-12-11T12:21:15+02:00"; // 10:21:15Z, the earliest instant
-  const byInstant = [b, a, c].sort((x, y) => (parseInstantMs(x) ?? Infinity) - (parseInstantMs(y) ?? Infinity));
-  expect(byInstant).toEqual([c, a, b]);
-  expect(defined(parseInstantMs(b))).toBeGreaterThan(defined(parseInstantMs("2026-12-11T12:21:15Z")));
-  expect(defined(parseInstantMs(c))).toBeLessThan(defined(parseInstantMs("2026-12-11T12:21:15Z")));
-  expect(b.localeCompare("2026-12-11T12:21:15Z")).toBeLessThan(0);
+test("the fleet is in the order of the instants, not of the strings", () => {
+  const first = "2026-12-11T12:21:15+02:00"; // 10:21:15Z
+  const second = "2026-12-11T11:00:00Z";
+  const third = "2026-12-11T12:21:15Z";
+  const last = "2026-12-11T12:21:15.500Z";
+  expect([last, third, second, first].sort(compareCreated)).toEqual([first, second, third, last]);
 });
 
-import { parseInstantMs as parseWebInstantMs, parseHttpDateMs, ServerClock } from "../web/time.ts";
-
-test("browser time twin computes instants from fields, not Date.parse", () => {
-  // Forms Date.parse leaves implementation-defined (space, lowercase, +0100, >3 frac digits) and years 0-99 must agree with the server twin.
-  for (const s of ["2026-12-11T13:39:00Z", "2026-12-11 13:39:00Z", "2026-12-11t13:39:00z", "2026-12-11T13:39:00+0100", "2026-12-11T13:39:00.123456789Z", "0001-01-01T00:00:00Z", "0099-06-15T12:00:00Z", "2026-12-11T14:39:00+01:00"]) {
-    expect(parseWebInstantMs(s), s).toBe(parseInstantMs(s));
-  }
-  for (const s of ["2026-02-29T00:00:00Z", "2026-12-11T25:00:00Z", "2026-12-11T13:39:00", "2026-12-11T13:39:00+24:00"]) {
-    expect(parseWebInstantMs(s), s).toBeNull();
-  }
+test("the page and the server read a time stamp with the same function", () => {
+  expect(parseWebInstantMs).toBe(parseInstantMs);
 });
 
-test("parseHttpDateMs reads only GMT HTTP-date forms, as UTC in any browser zone", () => {
+test("parseHttpDateMs reads the three forms of an HTTP date, all in GMT, and nothing else", () => {
   const at = Date.parse("2026-12-11T13:40:00Z");
   expect(parseHttpDateMs("Fri, 11 Dec 2026 13:40:00 GMT")).toBe(at); // IMF-fixdate (what Bun emits)
   expect(parseHttpDateMs("Friday, 11-Dec-26 13:40:00 GMT")).toBe(at); // RFC 850
   expect(parseHttpDateMs("Fri Dec 11 13:40:00 2026")).toBe(at); // asctime
-  expect(parseHttpDateMs("Thu, 01 Jan 1970 00:00:00 GMT")).toBe(0); // epoch 0 anchors; no falsy drop
+  expect(parseHttpDateMs("Thu, 01 Jan 1970 00:00:00 GMT")).toBe(0); // zero is an instant
   expect(parseHttpDateMs("Sat, 29 Feb 2024 00:00:00 GMT")).toBe(Date.parse("2024-02-29T00:00:00Z"));
-  // Zone-less / ISO spellings `Date.parse` would read in the browser zone (off by its offset,
-  // ambiguous on a fall-back): never an anchor. Rollovers and garbage name no instant either.
+  // `Date.parse` reads a time without a zone in that of the browser. Days and hours that do not exist are no instant.
   for (const s of ["Fri, 11 Dec 2026 13:40:00", "2026-12-11T13:40:00Z", "Fri, 30 Feb 2026 13:40:00 GMT", "Mon, 29 Feb 2026 00:00:00 GMT", "Fri, 11 Dec 2026 24:00:00 GMT", "garbage", ""]) {
     expect(parseHttpDateMs(s), s).toBeNull();
   }
   expect(parseHttpDateMs(null)).toBeNull();
 });
 
-test("ServerClock ages remote stamps by the server clock, not the skewed browser wall clock", () => {
+test("ServerClock tells the time of the server, whatever the clock of the browser says", () => {
   const clock = new ServerClock();
   const wall = Date.parse("2026-12-11T10:40:00Z"); // browser clock 3 h behind the server
   const header = Date.parse("2026-12-11T13:40:00Z"); // HTTP Date (whole seconds) at monotonic 5_000
-  // Unanchored: the wall clock, as before.
+  // Until the server has told its time, the clock of the browser stands.
   expect(clock.now(wall, 5_000)).toBe(wall);
-  clock.observe(null, 5_000); // a reply without a Date header must not anchor
+  clock.observe(null, 5_000); // a reply without a Date header tells nothing
   expect(clock.now(wall, 6_000)).toBe(wall);
   clock.observe(header, 5_000);
-  // The browser wall clock's 3 h skew is invisible; only monotonic elapsed advances the age.
+  // From here on only the monotonic clock counts.
   expect(clock.now(wall, 5_000)).toBe(header);
-  expect(clock.now(wall - 3_600_000, 65_000)).toBe(header + 60_000); // browser clock stepped back 1 h: age still advances 60 s
-  // A monotonic reading before the anchor (or non-finite input) falls back rather than aging backwards.
+  expect(clock.now(wall - 3_600_000, 65_000)).toBe(header + 60_000); // the clock of the browser went back by an hour
+  // A monotonic reading from before the reply, or none, leaves the clock of the browser: no time runs backwards.
   expect(clock.now(wall, 4_000)).toBe(wall);
   expect(clock.now(wall, Number.NaN)).toBe(wall);
   clock.observe(null, 9_000);
   expect(clock.now(wall, 70_000)).toBe(header + 65_000);
 });
 
-test("dateOf names only instants a Date can hold, so a broken clock reading degrades instead of throwing", () => {
-  // `new Date(NaN).toISOString()` throws RangeError; a stepped/skewed clock must not crash a render.
+test("dateOf gives no date for an instant that a Date cannot hold", () => {
+  // `new Date(NaN).toISOString()` throws, and a bad clock must not stop the page.
   expect(dateOf(Number.NaN)).toBeNull();
   expect(dateOf(Number.POSITIVE_INFINITY)).toBeNull();
   expect(dateOf(8640000000000001)).toBeNull();
@@ -133,7 +120,7 @@ test("dateOf names only instants a Date can hold, so a broken clock reading degr
   expect(dateOf(8640000000000000)).not.toBeNull();
 });
 
-test("the page names a time by its hour today, by its date too on another day, and by its zone only where the clock was moved", () => {
+test("a time has its date on another day, and its zone where the clocks were moved in between", () => {
   const zone = process.env.TZ;
   // As the reader's own locale writes it, whatever that is where the test runs.
   const as = (at: Date, options: Intl.DateTimeFormatOptions) => at.toLocaleString([], { hour: "numeric", minute: "2-digit", ...options });
@@ -162,7 +149,7 @@ test("the page names a time by its hour today, by its date too on another day, a
   }
 });
 
-test("every time the page shows as words goes through that one rule", () => {
+test("no other module of the page words a time itself", () => {
   for (const file of new Bun.Glob("**/*.ts").scanSync("web")) {
     const source = readFileSync(`web/${file}`, "utf8");
     // The marks of an axis give the date at midnight and the hour elsewhere.
@@ -170,15 +157,12 @@ test("every time the page shows as words goes through that one rule", () => {
   }
 });
 
-test("ServerClock falls back to the wall reading when anchor plus elapsed overflows", () => {
-  // A hostile header near the double limit: anchor+elapsed is Infinity, which
-  // names no instant, so the reading falls back like every other unusable one.
+test("ServerClock falls back to the clock of the browser where the time of the server is no instant", () => {
+  // The header plus the time since is Infinity.
   const clock = new ServerClock();
   clock.observe(1e308, 0);
   expect(clock.now(42, 1e308)).toBe(42);
-  // Finite but past the last instant a Date can hold is no instant either:
-  // `new Date(it).toISOString()` throws RangeError there, so the reading falls
-  // back instead of handing callers an Invalid Date.
+  // Finite, but past the last instant that a Date can hold: `toISOString()` would throw.
   expect(clock.now(42, 1)).toBe(42);
   const edge = new ServerClock();
   edge.observe(8640000000000000 - 1000, 0);

@@ -180,15 +180,14 @@ test("the same launch sent twice while the machines are counted joins one job", 
 });
 
 test("a launch sent again with its key logs no budget refusal, a new one does", async () => {
-  const { dir, server, end } = budgetServer(1);
+  const { dir, server, states, end } = budgetServer(1);
   const base = `http://127.0.0.1:${server.port}`;
   const send = (key: string) => fetch(`${base}/api/provisioning`, { method: "POST", headers: { origin: base, cookie: "sortie_manager=test-token", "idempotency-key": key }, body: JSON.stringify({ count: 1, spec: { ...spec, dir } }) });
-  const saved = () => readFileSync(join(dir, "sessions"), "utf8").length;
   const { lines: seen, restore } = captureStderr();
   try {
     writeFileSync(join(dir, "one"), "");
     const first = await send("launch-1");
-    await until(() => saved() > 0);
+    await until(async () => (await states())[0]?.[0] === "started"); // while it runs, any launch of its spec joins it
     const again = await send("launch-1");
     expect([first.status, again.status]).toEqual([202, 202]);
     expect(await again.json()).toMatchObject({ id: ((await first.json()) as { id: string }).id });

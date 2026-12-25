@@ -661,7 +661,7 @@ test("demo-sortie answers with the fields and values real sortie prints", async 
   const about = { id, backend: "grok", profile: "gauntlet" };
   expect(await answer("status", id)).toEqual({ ...about, name: null, labels: [], repo: "acme/ledger", branch: "main", machine: "running", machine_error: null, run: "running", resumed: false });
   expect(await answer("pull", id)).toEqual({ id, refs: [{ ref: `sortie-${id}/review-1`, subject: "review: fix retry backoff" }, { ref: `sortie-${id}/review-2`, subject: "review: pin rounding" }] });
-  expect(await answer("history", id)).toEqual({ items: [{ ...about, time: "2026-12-11T11:40:00Z", action: "started", exit_code: null }] });
+  expect(await answer("history", id)).toEqual({ items: [{ ...about, time: "2026-12-11T11:00:00Z", action: "started", exit_code: null }] });
   expect(await answer("doctor", "--backend=ssh")).toMatchObject({ backend: "ssh", ok: true });
   expect(((await answer("ls")) as { items: unknown[] }).items[0]).toMatchObject({ ...about, name: null, labels: [] });
   // `run` is the workload's state, not a second copy of the machine's.
@@ -725,9 +725,9 @@ test("demo-sortie writes a journal that a real fleet could have: from the machin
   const [first, last, again, other] = await Promise.all([read("20261101-090000"), read("20261101-101500"), read("20261101-090000"), read("20261101-090000", "42")]);
   expect(again.text).toBe(first.text);
   expect(other.stats.tokens).not.toBe(first.stats.tokens);
-  // Two hours of the first machine and six of the last, so the fleet's rate grows as they join.
-  expect(first.stats.started).toBe("2026-12-11T11:40:40Z");
-  expect(first.stats.trend.map((v) => v !== null)).toEqual(Array.from({ length: 36 }, (_, i) => i >= 24));
+  // Two hours of the first machine and six of the last, so the fleet's rate grows as they join, and the 40 minutes since the hour.
+  expect(first.stats.started).toBe("2026-12-11T11:00:40Z");
+  expect(first.stats.trend.map((v) => v !== null)).toEqual(Array.from({ length: 36 }, (_, i) => i >= 20));
   expect(last.stats.trend.every((v) => v !== null)).toBe(true);
   const rates = last.stats.trend.filter((v) => v !== null);
   expect(Math.max(...rates)).toBeGreaterThan(2 * Math.min(...rates));

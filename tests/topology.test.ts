@@ -137,9 +137,7 @@ test("lampOf reads the six machine states, and any other as one that needs a loo
   expect(lampOf("refused")).toBe("failed");
   expect(lampOf("stopped")).toBe("idle");
   expect(lampOf("anything-else")).toBe("caution");
-  // The guard lampOf reads through: exactly the six known states pass,
-  // near-miss spellings (case, whitespace, prototype names) never do — a
-  // looser membership check would let a stranger wire string pick a lamp.
+  // `lampOf` asks this guard first. Another case, a space or the name of a prototype member is no state.
   for (const known of ["running", "finished", "unknown", "failed", "refused", "stopped"]) {
     expect(isMachineState(known), known).toBe(true);
   }

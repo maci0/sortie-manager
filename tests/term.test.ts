@@ -15,8 +15,7 @@ test("terminal links open only http(s), in a new tab without an opener", () => {
   try {
     expect(openTerminalLink("https://example.com/a?b=1")).toBe(true);
     expect(openTerminalLink("http://127.0.0.1:7777/x")).toBe(true);
-    // URL normalization is part of the contract: an uppercase scheme/host and
-    // surrounding whitespace still open as a canonical http(s) URL, never raw.
+    // Capitals in the scheme and host, and spaces around the URL, are put right before it opens.
     expect(openTerminalLink("HTTPS://Example.COM/Path")).toBe(true);
     expect(openTerminalLink("  https://example.com/padded  ")).toBe(true);
     expect(opened).toEqual([
@@ -49,15 +48,12 @@ test("terminal links open only http(s), in a new tab without an opener", () => {
   }
 });
 
-test("a failed terminal stylesheet names itself in the pane instead of silently unstyling it", () => {
+test("a terminal without its style sheet says so in the pane", () => {
   const term = readFileSync("web/term.ts", "utf8");
-  // The chunk loading fine hid a failed /xterm.css: every terminal rendered unstyled
-  // with no trace. The error listener now records the failure and openTerm names it.
   expect(term).toContain("xtermCssFailed");
   expect(term).toContain('link.addEventListener("error"');
   expect(term).toContain("Terminal styles failed to load");
-  // A stylesheet warmed in parallel with the chunk is adopted, not duplicated,
-  // and a failure that fired before construction still names itself.
+  // The sheet is asked for along with the chunk, and may have failed before the chunk runs.
   expect(term).toContain("warmed.dataset.xtermCssFailed");
 });
 

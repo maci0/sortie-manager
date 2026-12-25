@@ -7,7 +7,7 @@ test("embedded hook defaults to source mode outside an AOT build", async () => {
   expect(await loadEmbeddedAssets()).toBeNull();
 });
 
-test("packEmbeddedAssets / unpackEmbeddedPack round-trips deterministically regardless of Map insertion order", () => {
+test("a pack is the same bytes whatever the order of its files, and unpacks to what went in", () => {
   const html = "<!doctype html><title>sortie-manager</title>";
   const jsA = new Uint8Array([1, 2, 3, 4]);
   const jsB = new Uint8Array([5, 6, 7]);

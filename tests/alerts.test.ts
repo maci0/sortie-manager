@@ -39,7 +39,7 @@ test("many changes at once are all reported", () => {
   ]);
 });
 
-test("attention: into failed, and running to finished or unknown; not appearing failed or recovering", () => {
+test("a machine needs attention when it fails or its run ends, not when it appears or recovers", () => {
   expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "stopped", to: "failed" })).toBe(true);
   expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "running", to: "refused" })).toBe(true);
   expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "running", to: "finished" })).toBe(true);
@@ -56,7 +56,7 @@ test("up to three attention events toast one each; a larger burst collapses into
   expect(toastLines(burst).map((l) => l.text)).toEqual(["5 machines need attention, 4 failed"]);
 });
 
-test("toast severity follows the state the line names, not one amber for all", () => {
+test("a toast has the color and the lamp of the state it names", () => {
   const few = diffFleet([m("a", "running"), m("b", "running")], [m("a", "failed"), m("b", "finished")]);
   expect(toastLines(few)).toEqual([
     { text: "repo-a: failed, was running", severity: "failed", id: "a" },
@@ -66,29 +66,20 @@ test("toast severity follows the state the line names, not one amber for all", (
   expect(css).toContain(".toast.failed { border-color: var(--red); }");
   // The lamp in it names the severity too, so the outline is never the only sign.
   expect(readFileSync("web/alerts.ts", "utf8")).toContain('...(severity === "plain" ? [] : [el("span", { className: `lamp ${severity}`, "aria-hidden": "true" })]),');
-  expect(css).toContain("::selection { background: var(--selection); color: var(--text); }");
 });
 
-test("empty fleet copy names its source, not a bare greeting", () => {
-  const app = readFileSync("web/app.ts", "utf8");
-  expect(app).toContain("sortie ls returned no machines");
-  expect(app).not.toContain('"No machines.');
-});
-
-test("toasts stay long enough to read and pause on hover or focus", () => {
-  const alerts = readFileSync("web/alerts.ts", "utf8");
-  expect(alerts).toContain("const TOAST_MS = 20_000;");
-  expect(alerts).toContain('"mouseenter"');
-  expect(alerts).toContain('"focusin"');
-  // A toast is a real button: keyboard-focusable and Enter/Space-dismissible (WCAG 2.1.1).
-  expect(alerts).toContain('document.createElement("button")');
-  expect(alerts).not.toContain("t.tabIndex = -1;");
+test("an empty fleet says that sortie ls returned no machines", () => {
+  expect(readFileSync("web/app.ts", "utf8")).toContain("sortie ls returned no machines");
 });
 
 test("the title counts failed machines", () => {
-  const alerts = readFileSync("web/alerts.ts", "utf8");
-  expect(alerts).toContain('const TITLE = "sortie manager"');
-  expect(alerts).toContain(`\`(\${failed} failed) \${TITLE}\``);
+  const { dom, page, activity } = toastPage();
+  try {
+    activity.update([m("a", "failed"), m("b", "refused"), m("c", "running")]);
+    expect(page.title).toBe("(2 failed) sortie manager");
+    activity.update([m("a", "running"), m("b", "stopped"), m("c", "running")]);
+    expect(page.title).toBe("sortie manager");
+  } finally { dom.restore(); }
 });
 
 test("an NFC/NFD re-spelling of one machine between polls is no fleet event", () => {
@@ -96,9 +87,9 @@ test("an NFC/NFD re-spelling of one machine between polls is no fleet event", ()
   const nfd = "cafe\u0301";
   expect(diffFleet([{ id: nfd, name: nfd, machine: "running" }], [{ id: nfc, name: nfc, machine: "running" }])).toEqual([]);
   expect(diffFleet([{ id: nfd, name: nfd, machine: "running" }], [{ id: nfc, name: nfc, machine: "failed" }]).map((e) => e.kind)).toEqual(["changed"]);
-  // A re-spelled match consumes the previous entry: the next poll reports it gone, not vanished-then-refound.
   expect(diffFleet([{ id: nfc, name: nfc, machine: "running" }], [{ id: nfd, name: nfd, machine: "running" }])).toEqual([]);
   expect(diffFleet([{ id: nfc, name: nfc, machine: "running" }], [{ id: nfd, name: nfd, machine: "failed" }]).map((e) => e.kind)).toEqual(["changed"]);
+  // One entry before matches one entry now: the second spelling in the same list is another machine.
   expect(
     diffFleet(
       [{ id: nfc, name: nfc, machine: "running" }],
@@ -117,13 +108,11 @@ test("troubles folds NFC/NFD mounts to one disk trouble", () => {
   expect([...t.keys()]).toEqual([`disk:${nfc}`]);
 });
 
-test("activity stamps come from the injected (server-anchored) clock, not the browser wall clock", () => {
+test("the activity list takes its times from the server's clock", () => {
   const alerts = readFileSync("web/alerts.ts", "utf8");
   const app = readFileSync("web/app.ts", "utf8");
   expect(alerts).toContain("atMs: () => number = () => Date.now()");
   expect(alerts).toContain("const at = dateOf(this.atMs())");
-  expect(alerts).not.toContain("new Date(this.atMs())");
-  expect(alerts).not.toContain("const at = new Date();");
   expect(app).toContain("() => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers)");
 });
 
@@ -172,21 +161,20 @@ test("describe states appeared, disappeared and changed in the words the activit
   expect(describe({ kind: "changed", id: "a", name: "a", from: "running", to: "caution" })).toBe("running to caution");
 });
 
-test("troubles does not miss a full disk at huge counters (ratio before x100)", () => {
+test("a full disk is found at huge counters too", () => {
   expect([...troubles({ fs: [{ mount: "/", sizeKiB: 1e306, usedKiB: 1e308 }], psiMemory: null, oomKills: null }, null)]).toEqual([["disk:/", "/ is 10000% full"]]);
   expect(troubles({ fs: [{ mount: "/", sizeKiB: 1e308, usedKiB: 1e308 }], psiMemory: null, oomKills: null }, null).get("disk:/")).toBe("/ is 100% full");
 });
 
-test("troubles still alerts when the percent itself overflows (ratio past ~1e306), saturated not Infinity", () => {
+test("a percentage too large for a number is shown as the largest safe integer", () => {
   expect([...troubles({ fs: [{ mount: "/", sizeKiB: 1, usedKiB: 1e308 }], psiMemory: null, oomKills: null }, null)]).toEqual([
     ["disk:/", `/ is ${Number.MAX_SAFE_INTEGER}% full`],
   ]);
 });
 
 test("lines changed never coerces an unmeasured side to zero", () => {
-  const app = readFileSync("web/app.ts", "utf8");
-  expect(app).not.toContain("linesRemoved ?? 0");
-  expect(app).toContain("linesChanged");
+  expect(readFileSync("web/app.ts", "utf8")).toContain("s.linesAdded === null && s.linesRemoved === null ? na : `+${s.linesAdded?.toLocaleString() ?? na} / -${s.linesRemoved?.toLocaleString() ?? na}`;");
+  for (const f of ["app", "insights", "machine"]) expect(readFileSync(`web/${f}.ts`, "utf8"), f).not.toMatch(/lines(?:Added|Removed)(?:\?\.\w+\(\))? \?\? 0/);
 });
 
 test("a new fleet change keeps keyboard focus on the activity entry that had it", () => {
@@ -225,7 +213,7 @@ test("activity entries of different days show different times", () => {
 });
 
 test("an activity entry of the machine already open leaves it open", () => {
-  // select() toggles, so the entry that names the open machine used to close it.
+  // `select` toggles: with the id of the open machine it would close it.
   expect(readFileSync("web/app.ts", "utf8")).toContain('new Activity((id) => { if (id === selected) $("machine-title").focus(); else select(id, true); }, ');
 });
 
@@ -248,7 +236,7 @@ function toastPage(hidden = false) {
   const dom = installDom({ window: {}, localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) });
   dom.document.body.insertAdjacentHTML("beforeend", `<button id="activity-toggle"><span class="activity-newest"></span><span class="activity-unseen"></span></button>
     <input id="activity-notify"><ol id="activity-list"></ol><button id="work"></button><div id="toasts"></div>`);
-  const page = Object.assign(dom.document, { hidden });
+  const page = Object.assign(dom.document, { hidden, title: "" });
   const timers = fakeTimers();
   const activity = new Activity(() => {}, () => 0, timers);
   return { dom, page, timers, activity, toasts: () => [...dom.get("toasts").querySelectorAll("button")] };

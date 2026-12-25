@@ -8,7 +8,7 @@ import { parseSchema, sortieJSON } from "../src/sortie.ts";
 
 const id = "20261211-122115";
 
-test("structured log search caps storage and results and combines case-insensitive text with exact fields", () => {
+test("log search keeps 1024 entries, gives back 100, and joins text in any case with exact fields", () => {
   const search = new LogSearch();
   for (let i = 0; i < 1025; i++) search.append({ ts: "", level: "warn", msg: "Review failed", rid: String(i) });
   expect(search.search(defined(logQuery(new URLSearchParams("q=REVIEW&level=warn&rid=0")))).items).toEqual([]);
@@ -23,8 +23,8 @@ test("structured log search caps storage and results and combines case-insensiti
   full.append({ ts: "", level: "info", msg: "other" });
   expect(full.search(defined(logQuery(new URLSearchParams("level=warn"))))).toMatchObject({ items: { length: 100 }, more: false });
   expect(logQuery(new URLSearchParams("level=WRONG"))).toBeNull();
-  // rid is an exact-match filter over request ids (requestId admits [A-Za-z0-9._-]{1,64}):
-  // a malformed rid must reject the whole query (400), never silently match nothing/then all rows.
+  // Request ids are [A-Za-z0-9._-]{1,64} (`requestId`). Anything else refuses the query, for an answer of no row,
+  // or of all of them, would hide the mistake.
   expect(logQuery(new URLSearchParams("rid=a/b"))).toBeNull();
   expect(logQuery(new URLSearchParams("rid=has spaces"))).toBeNull();
   expect(logQuery(new URLSearchParams(`rid=${"a".repeat(65)}`))).toBeNull();
@@ -34,25 +34,22 @@ test("structured log search caps storage and results and combines case-insensiti
   expect(logQuery(new URLSearchParams("level=info"))).toEqual({ q: "", level: "info", rid: "" });
 });
 
-test("log search folds each entry once at append: a later search matches its pre-folded fields, ring wrap included", () => {
-  // Fold-at-append is only sound if every slot's folded fields travel with its row across
-  // ring wraps: appending past capacity overwrites the oldest slot's row and folded fields
-  // together, so a stale fold can never answer for a successor row.
+test("an entry that leaves the log ring takes its search text along, and each field is searched alone", () => {
+  // The text is folded once, when the entry comes in, and lies beside it in the ring.
   const search = new LogSearch();
   for (let i = 0; i < 1025; i++) search.append({ ts: "", level: "info", msg: i === 0 ? "needle-first" : "hay", rid: String(i) });
-  // Row 0 was overwritten by row 1024 at slot 0: its needle is gone with it.
+  // Entry 1024 has taken the place of entry 0.
   expect(search.search(defined(logQuery(new URLSearchParams("q=needle-first")))).items).toEqual([]);
   expect(search.search(defined(logQuery(new URLSearchParams("q=hay&rid=1024")))).items).toMatchObject([{ rid: "1024" }]);
-  // A query spanning two fields must not match: folds stay per field.
+  // No query matches across two fields.
   const span = new LogSearch();
   span.append({ ts: "", level: "info", msg: "alpha", route: "beta" });
   expect(span.search(defined(logQuery(new URLSearchParams({ q: "alpha\nbeta" })))).items).toEqual([]);
   expect(span.search(defined(logQuery(new URLSearchParams("q=alpha")))).items).toHaveLength(1);
 });
 
-test("log search folds a lone-surrogate query to the U+FFFD its stored row carries", () => {
-  // Stored rows clean lone surrogates at append (`truncateUtf8`); the query fold cleans
-  // first too, so the two spellings of the same broken byte pair instead of stranding.
+test("a lone surrogate in a query finds the U+FFFD that stands for it in the log", () => {
+  // `truncateUtf8` replaces it when the entry comes in.
   const search = new LogSearch();
   search.append({ ts: "", level: "info", msg: "bad \ud800 byte" });
   expect(search.search(defined(logQuery(new URLSearchParams({ q: "\ud800" })))).items).toHaveLength(1);
@@ -60,11 +57,8 @@ test("log search folds a lone-surrogate query to the U+FFFD its stored row carri
   expect(defined(logQuery(new URLSearchParams({ q: "a\ud800b" }))).q).toBe("a�b");
 });
 
-test("log search drops invisible format characters on both sides: a pasted query still matches", () => {
-  // trim() does not remove U+200B (not White_Space), nor any of these mid-string, so a query
-  // copied from a page using them as padding/separators stranded as a spelling no plain row
-  // carries. The whole invisible-format class folds away (src/log-search.ts fold), not just
-  // zero-width space: a ZWJ joining two letters folds to the plain pair too.
+test("log search skips invisible format characters, in the query and in the log", () => {
+  // Text copied from a page may hold them, and `trim()` leaves even U+200B at the ends.
   const search = new LogSearch();
   search.append({ ts: "", level: "info", msg: "hello world" });
   expect(search.search(defined(logQuery(new URLSearchParams({ q: "\u200bhello\u200b" })))).items).toHaveLength(1);
@@ -87,27 +81,26 @@ test("the log ring never serves a stack field to the page", () => {
   expect(row && "stack" in row).toBe(false);
 });
 
-test("the log ring stores a __proto__ field as data on a null-prototype row, never as the row's prototype", () => {
+test("a __proto__ field of a log entry is stored as data, not as a prototype", () => {
   const search = new LogSearch();
-  // A parsed-JSON-shaped entry: `__proto__` as an own data key, like the fuzz feeds `logLine`.
+  // JSON.parse makes `__proto__` a key of the object's own.
   search.append(JSON.parse('{"ts":"","level":"info","msg":"x","__proto__":{"polluted":1},"constructor":"c"}') as never);
   const [row] = search.search(defined(logQuery(new URLSearchParams()))).items;
   expect(row && Object.getPrototypeOf(row)).toBeNull();
-expect(row && Object.hasOwn(row, "__proto__")).toBe(true);
+  expect(row && Object.hasOwn(row, "__proto__")).toBe(true);
   // eslint-disable-next-line no-proto -- reading the stored data key back, not the prototype accessor
   expect(JSON.parse(JSON.stringify(row))["__proto__"]).toEqual({ polluted: 1 });
   expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 });
 
-test("log search folds NFC, full case folding and sigma: NFD, ß and final-sigma spellings match", () => {
+test("log search finds a word in every spelling: NFC and NFD, ß and ss, both small sigmas", () => {
   const search = new LogSearch();
   search.append({ ts: "", level: "info", msg: "Café Straße ΟΣ" });
   // NFD query (e + combining acute) against the NFC row, ß against ss, medial σ against final ς.
   expect(search.search(defined(logQuery(new URLSearchParams({ q: "Cafe\u0301" })))).items).toHaveLength(1);
   expect(search.search(defined(logQuery(new URLSearchParams({ q: "STRASSE" })))).items).toHaveLength(1);
   expect(search.search(defined(logQuery(new URLSearchParams({ q: "οσ" })))).items).toHaveLength(1);
-  // Capital ẞ (U+1E9E) lowers to ß first; only a second upper+lower round expands it to ss,
-  // so every spelling of the sharp s finds the same row.
+  // Capital ẞ (U+1E9E) lowers to ß, and only a second round of upper and lower makes that ss.
   for (const q of ["\u1e9e", "SS", "ß"]) expect(search.search(defined(logQuery(new URLSearchParams({ q })))).items).toHaveLength(1);
   const sharp = new LogSearch();
   sharp.append({ ts: "", level: "info", msg: "x \u1e9e y" });
@@ -118,10 +111,9 @@ test("log search folds NFC, full case folding and sigma: NFD, ß and final-sigma
   expect(logQuery(new URLSearchParams({ q: "ß".repeat(128) }))).not.toBeNull();
 });
 
-test("the log-search inputs carry no maxlength: it counts UTF-16 units, the server caps bytes and ASCII", async () => {
-  // maxlength="256" stopped a typist at 128 astral characters (256 UTF-16 units) though the
-  // server byte cap admits them, yet admitted 200 two-byte characters (400 bytes) the server
-  // then refuses wholesale; logQuery's folded-byte cap is the one authority, like preset-name.
+test("the inputs of the log search have no maxlength", async () => {
+  // maxlength counts UTF-16 units and `logQuery` the folded text in UTF-8 bytes: 200 two-byte characters pass a
+  // maxlength of 256, and the server refuses their 400 bytes.
   const src = await Bun.file(join(import.meta.dir, "..", "web", "operations.ts")).text();
   const form = src.slice(src.indexOf("log-search-form"), src.indexOf("</form>"));
   expect(form).toContain('name="q"');
@@ -132,17 +124,15 @@ test("the timeline validates dates and discards events from other sessions", () 
   const event = { id, time: "2026-12-11T12:21:15Z", action: "token=private", exit_code: null };
   expect(timelineItems({ items: [event, { ...event, id: "20261211-130000" }, { ...event, time: "yesterday" }] }, id))
     .toEqual([{ time: "2026-12-11T12:21:15.000Z", action: "token=[redacted]", exit_code: null }]);
-  // An offset stamp canonicalizes to UTC: two instants in the fall-back repeated
-  // hour (01:30 EDT -04:00 and 01:30 EST -05:00) must not round-trip to one string.
+  // Times are sent in UTC, so the two 01:30 of the night the clocks go back (-04:00 and -05:00) stay apart.
   const repeated = [
     { id, time: "2026-11-01T01:30:00-04:00", action: "a", exit_code: null },
     { id, time: "2026-11-01T01:30:00-05:00", action: "b", exit_code: null },
   ];
   expect(timelineItems({ items: repeated }, id)?.map((e) => e.time))
     .toEqual(["2026-11-01T05:30:00.000Z", "2026-11-01T06:30:00.000Z"]);
-  // Edge years: year 0000 at +14:00 canonicalizes to year -1, 9999 at -14:00 to
-  // year 10000 — spellings `parseInstantMs` rejects, so the event drops like any
-  // stamp naming no wire-holdable instant instead of emitting an unparseable form.
+  // In UTC, year 0000 at +14:00 is year -1 and 9999 at -14:00 is year 10000. `parseInstantMs` reads neither, so
+  // these events are left out.
   const edge = [
     { id, time: "0000-01-01T00:00:00+14:00", action: "a", exit_code: null },
     { id, time: "9999-12-31T23:59:59-14:00", action: "b", exit_code: null },
@@ -151,7 +141,7 @@ test("the timeline validates dates and discards events from other sessions", () 
   expect(timelineItems({ items: edge }, id)?.map((e) => e.action)).toEqual(["c"]);
 });
 
-test("the cockpit can pivot from a fixture timeline read to its request log", async () => {
+test("the request id of a timeline read finds its line in the log", async () => {
   const cfg = { port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
   const schema = await sortieJSON(cfg, ["schema"]);
   if (!schema.ok) throw new Error(schema.message);

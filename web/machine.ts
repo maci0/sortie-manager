@@ -86,7 +86,7 @@ function figure(name: string, text: string, note: (Node | string)[] = [], kind =
 /** Reviews by outcome, without those that count zero. What went wrong keeps the color of its state. */
 function outcomes(r: Run): (Node | string)[] {
   const parts = [["ok", r.ok, ""], ["failed", r.failed, "bad"], ["timed out", r.timeouts, "caution"], ["skipped", r.skipped, ""], ["other", r.other, ""]] as const;
-  return parts.filter(([, n]) => n > 0).flatMap(([name, n, tone], k) => [k ? ", " : "", el("span", { className: `whole ${tone}` }, `${n} ${name}`)]);
+  return parts.filter(([, n]) => n > 0).flatMap(([name, n, tone], k) => [k ? ", " : "", el("span", { className: `whole ${tone}` }, `${n.toLocaleString()} ${name}`)]);
 }
 
 /** Shades for the parts of one bar. No lamp color is among them: a red part would read as a failure. */

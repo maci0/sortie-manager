@@ -70,8 +70,8 @@ test("saving an existing name overwrites it; delete removes only that name", () 
 });
 
 test("NFC and NFD spellings of one name are one preset", () => {
-  const nfc = "café";
-  const nfd = "café";
+  const nfc = "caf\u00e9";
+  const nfd = "cafe\u0301";
   expect(presetName(nfd)).toBe(nfc);
   const all = savePreset(savePreset([], nfc, form), nfd, { ...form, dir: "/other" });
   expect(all).toEqual([{ name: nfc, form: { ...form, dir: "/other" } }]);
@@ -83,8 +83,7 @@ test("NFC and NFD spellings of one name are one preset", () => {
 test("preset name length counts graphemes, not UTF-16 units or code points", () => {
   expect(validName("\u{1f600}".repeat(64))).toBe(true);
   expect(validName("\u{1f600}".repeat(65))).toBe(false);
-  // A flag pair (2 code points), a ZWJ emoji sequence (5) and a combining sequence
-  // are each one character a user can see: 64 of them fit, 13 families are 13.
+  // A flag (2 code points), a family emoji (7) and a letter with a combining accent are each one character to the eye.
   const flag = "\u{1F1FA}\u{1F1F8}";
   const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}";
   expect(validName(flag.repeat(64))).toBe(true);
@@ -96,9 +95,8 @@ test("preset name length counts graphemes, not UTF-16 units or code points", () 
   expect(validName("e\u0301".repeat(65))).toBe(false);
 });
 
-test("the preset-name input carries no maxlength: it counts UTF-16 units, validName counts graphemes", () => {
-  // maxlength=64 would stop a typist at 32 astral characters (64 UTF-16 units) though
-  // validName accepts 64 graphemes; savePreset's validation is the one authority.
+test("the input for the name of a preset has no maxlength", () => {
+  // maxlength counts UTF-16 units and `validName` graphemes: a maxlength of 64 ends a name of emoji at 32.
   const html = readFileSync(join(import.meta.dir, "..", "web", "launch.ts"), "utf8");
   const input = html.split("\n").find((l) => l.includes('id="preset-name"')) ?? "";
   expect(input).toContain("<input");
@@ -115,7 +113,7 @@ test("the 201st preset is refused, but overwriting an existing name at the cap i
   expect(parsePresets(JSON.stringify([...all, { name: "overflow", form }]))).toEqual([]); // 201 stored: wrong shape reads as none
 });
 
-test("invisible or lone-surrogate preset names are refused: they render as another name", () => {
+test("a preset name with an invisible character or a lone surrogate is refused, for it looks like another name", () => {
   for (const bad of ["\u200b", "\u202eabc", "\u2066abc\u2069", "\ud800", "a\u0000b", "a\ufeffb", "a\uFE0Fb", "a\u{E0041}b", "a\uFFF9b", "a\u00ADb", "a\u061Cb", "a\u180Eb", "a\u034Fb", "a\u180Bb", "a\u180Db", "a\u180Fb", "a\u115Fb", "a\u1160b", "a\u17B4b", "a\u17B5b", "a\u3164b", "a\uFFA0b"]) expect(validName(bad)).toBe(false);
   expect(() => savePreset([], "a\u200bb", form)).toThrow("the name holds an invisible character");
   expect(() => savePreset([], " a", form)).toThrow("no leading or trailing spaces");
@@ -124,9 +122,8 @@ test("invisible or lone-surrogate preset names are refused: they render as anoth
   expect(validName("a\u200cb")).toBe(true); // ZWNJ inside a word stays allowed
 });
 
-test("ZWJ/ZWNJ at a preset name's edge are refused: they join nothing and render as nothing", () => {
-  // Interior ZWJ/ZWNJ stay (scripts need them), but at either edge they are invisible, so
-  // "\u200Dabc" would read as "abc" while staying a distinct stored identity.
+test("a preset name with a ZWJ or ZWNJ at either end is refused", () => {
+  // Scripts need them inside a word. At an end they join nothing: "\u200Dabc" would look like "abc" and be another name.
   for (const bad of ["\u200dabc", "abc\u200d", "\u200cabc", "abc\u200c", "\u200d"]) expect(validName(bad)).toBe(false);
   expect(() => savePreset([], "\u200dabc", form)).toThrow("preset name");
   expect(parsePresets(JSON.stringify([{ name: "\u200dabc", form }]))).toEqual([]);
@@ -138,7 +135,7 @@ test("a blank or padded name is refused", () => {
   expect(() => savePreset([], " a", form)).toThrow("preset name");
 });
 
-test("export/import round-trips presets off-browser; a corrupt backup refuses loudly (docs/recovery.md)", () => {
+test("exported presets come back by import, and a corrupt backup is refused whole", () => {
   const all = savePreset(savePreset([], "a", form), "b", { ...form, keep: false });
   const exported = serializePresets(all);
   expect(mergePresets([], exported)).toEqual(all);
@@ -152,7 +149,7 @@ test("export/import round-trips presets off-browser; a corrupt backup refuses lo
   expect(mergePresets(many, serializePresets(savePreset([], "extra", form)))).toBeNull();
 });
 
-test("a deleted preset stays restorable from the browser trash (docs/recovery.md)", () => {
+test("a deleted preset can be restored from the browser trash", () => {
   let all = savePreset(savePreset([], "a", form), "b", { ...form, dir: "/keep" });
   const victim = all.find((p) => p.name === "a");
   if (!victim) throw new Error("preset a missing");
@@ -171,13 +168,9 @@ test("a deleted preset stays restorable from the browser trash (docs/recovery.md
   expect(parseTrash(JSON.stringify([{ name: "x" }]))).toEqual([]);
 });
 
-test("an overwritten preset restores its prior form from the same trash (docs/recovery.md)", () => {
-  // The ordering that makes this true is `web/launch-presets.ts` `savePresetAs` (source-pinned in
-  // tests/ux.test.ts): it trashes the prior form through `trashLost` before the live
-  // write, refuses the save when that write fails, and skips the trash on an identical
-  // re-save, the profile preservation rule in `src/profiles.ts`. Here the pure pieces
-  // that ordering composes: the prior reaches the trash, and its newest copy merges
-  // back over the bad edit through the same import gate.
+test("a preset saved over another leaves the old form in the trash", () => {
+  // `savePresetAs` in web/launch-presets.ts writes the trash before the list, and saves nothing when that fails:
+  // tests/ux.test.ts holds the order. Profiles keep their old text by the same rule (`src/profiles.ts`).
   const prior = savePreset([], "a", form)[0];
   if (!prior) throw new Error("preset a missing");
   const all = savePreset([], "a", { ...form, dir: "/bad-edit" });
@@ -186,7 +179,7 @@ test("an overwritten preset restores its prior form from the same trash (docs/re
   const restored = newestTrash(parseTrash(JSON.stringify(trash)), "a");
   expect(restored?.form).toEqual(form);
   expect(mergePresets(all, JSON.stringify([restored]))).toEqual([{ name: "a", form }]);
-  // An identical re-save loses nothing: the same trash comes back, and the app writes none.
+  // Saving the same form again loses nothing: the same trash comes back, and the app writes none.
   expect(trashLost(trash, [prior], savePreset([prior], "a", form))).toBe(trash);
   // A delete loses the preset, and a name compares in either Unicode spelling.
   const pair = savePreset(savePreset([], "a", form), "Zoe\u0301", form);
@@ -194,12 +187,9 @@ test("an overwritten preset restores its prior form from the same trash (docs/re
   expect(trashLost([], [{ name: "Zoe\u0301", form }], savePreset([], "Zo\u00e9", form))).toEqual([]);
 });
 
-test("an import overwriting a live preset restores its prior form from the same trash (docs/recovery.md)", () => {
-  // The ordering that makes this true is `web/launch-presets.ts` `importPresets` (source-pinned in
-  // tests/ux.test.ts): it trashes each overwritten live form through `trashLost` before
-  // the live write, refuses the import whole when that write fails, and trashes nothing
-  // for identical forms. Here the pure pieces that ordering composes: an import wins by
-  // name, so the replaced live form is the prior the trash must keep.
+test("an import over a preset leaves the old form in the trash", () => {
+  // The imported form wins by name. `importPresets` in web/launch-presets.ts writes the trash first and imports
+  // nothing when that fails: tests/ux.test.ts holds the order.
   const live = savePreset([], "a", form);
   const prior = live[0];
   if (!prior) throw new Error("preset a missing");
@@ -216,7 +206,7 @@ test("an import overwriting a live preset restores its prior form from the same 
   expect(trashLost(trash, live, same ?? [])).toBe(trash);
 });
 
-test("a corrupt preset trash is named corrupt, never read as an empty trash to overwrite", () => {
+test("a corrupt trash is told from an empty one", () => {
   expect(trashCorrupt(null)).toBe(false);
   expect(trashCorrupt("[]")).toBe(false);
   expect(trashCorrupt("[ ]")).toBe(false);
@@ -249,7 +239,7 @@ test("a trash of many distinct names drops its oldest copies instead of growing 
   expect([kept[0]?.name, kept.at(-1)?.name]).toEqual(["p1", "newest"]);
 });
 
-test("setupLaunchBudget caps the count at 20 or the server limit and stamps the TTL cap", () => {
+test("the launch form takes its limits of machines and lifetime from the server, and at most 20 machines", () => {
   const mk = (withTtl: boolean) => {
     const count = { max: "" };
     const session = { insertAdjacentHTML: () => { ttlEl.present = true; } };
@@ -287,7 +277,7 @@ test("setupLaunchBudget caps the count at 20 or the server limit and stamps the 
   expect(f.ttlEl.placeholder).toBe("3600");
 });
 
-test("preset import bytes decode as fatal UTF-8, never lossy File.text()", () => {
+test("an imported file that is not UTF-8 is refused", () => {
   const bytes = new Uint8Array([...new TextEncoder().encode("[{\"name\":\"caf"), 0xe9, ...new TextEncoder().encode("\",\"form\":{}}")]);
   expect(decodePresetBytes(bytes)).toBeNull();
   expect(decodePresetBytes(null)).toBeNull();
@@ -311,6 +301,6 @@ test("a refused import names the cap apart from a bad file, and only a restore t
   expect(text).toContain("copy its entry from sortie-manager.presets.trash");
   expect(text).toContain("as a one-item JSON list, then Import that file.");
   // Saving under the old name stores the current form, so the text must not offer it.
-  expect(text).not.toContain("re-save");
+  expect(text).not.toMatch(/\bsave\b/i);
   expect(mergePresets([], JSON.stringify([trash[1]]))).toEqual([preset("gone")]);
 });

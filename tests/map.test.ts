@@ -272,7 +272,7 @@ test("a new layout names what lies under the resting pointer now, with its new r
 });
 
 test("the middle of a machine's button is that machine's at every density", () => {
-  // Voice control and some screen readers press the middle: where no text stands, it belonged to a neighbour's climb.
+  // Voice control and some screen readers press the middle, where no text may stand and a neighbour's climb leans over.
   onMap(({ draw, tiles, picks, drawn }) => {
     for (const n of [3, 12, 40, 150]) {
       const all = Array.from({ length: n }, (_, i) => item(`m${i}`));
@@ -287,7 +287,7 @@ test("the middle of a machine's button is that machine's at every density", () =
   });
 });
 
-test("names cut alike show their ends, on stations too, and the hidden unit of a rate takes no letters", () => {
+test("stations whose names begin alike show the ends, and a rate without its unit leaves the room to the name", () => {
   onMap(({ draw, picker, panel, tiles, drawn }) => {
     picker.value = "repo";
     const repos = ["acme/platform-team-customer-service-console", "acme/platform-team-customer-service-gateway", "acme/platform-team-customer-service-worker"];
@@ -308,7 +308,7 @@ test("names cut alike show their ends, on stations too, and the hidden unit of a
 });
 
 test("the map is as high with a machine open as without, and lower only where nothing can climb", () => {
-  // A pick used to shrink the map: names went and the page jumped under the pointer.
+  // A height of its own for an open machine would move the page under the pointer and leave less room for names.
   expect(readFileSync("web/style.css", "utf8").match(/\.deck[^{]*\{[^}]*grid-template-rows/g)).toHaveLength(2); // side by side, and stacked
   onMap(({ draw, panel }) => {
     const few = [item("a"), item("b")];
@@ -482,7 +482,7 @@ test("a map without a size keeps its picture, and a print gets one of its own", 
 
 test("nothing of the map shows before its own sheet, and a chunk that fails gives its parts back", () => {
   const read = (f: string) => readFileSync(`web/${f}`, "utf8");
-  // The first sheet holds the place, the map's own fills it: its parts stood unstyled on the page until then.
+  // The first sheet holds the place, and the map's own sheet shows what stands in it.
   expect(read("style.css")).toContain(".map > * { visibility: hidden; }");
   expect(read("branches.css")).toContain(".map > * { visibility: visible; }");
   expect(read("app.ts")).toContain('for (const part of $("topology").parentElement?.children ?? []) (part as HTMLElement).style.visibility = "visible";');

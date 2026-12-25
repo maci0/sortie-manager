@@ -90,14 +90,14 @@ test("a card that says one thing takes one line; commits and lists keep their bo
   expect(isShort({ kind: "progress", title: "Frames", label: "1 of 2", done: 1, total: 2 })).toBe(false);
 });
 
-test("the page reads from the state to the detail: troubles, the figures of the run, telemetry, then the rest of the run", () => {
+test("the page goes from the state of a machine to its detail", () => {
   const html = readFileSync("web/index.html", "utf8");
   const order = ["machine-title", "machine-actions", "troubles", "run-card", "telemetry-title", "scope", "profile-title", "run-agents", "profile-cards", "job-timeline"].map((id) => html.indexOf(` id="${id}"`));
   expect(order).not.toContain(-1);
   expect(order).toEqual([...order].sort((a, b) => a - b));
 });
 
-test("the machine sheet draws a bar only for a reading, never scrolls a panel over the charts, and prints no control", () => {
+test("the machine sheet draws no bar without a reading, scrolls no panel over the charts and prints no control", () => {
   const css = readFileSync("web/machine.css", "utf8"), shared = readFileSync("web/style.css", "utf8");
   // Every measured bar has one body and one edge. At no reading the edge would stand at zero.
   for (const bar of [".bar-meter > span", ".memory > span", ".core .level"]) expect(shared + css, bar).toMatch(new RegExp(`${bar.replaceAll(".", "\\.")} \\{[^}]*background: var\\(--wash\\); border-(right|top): 3px solid var\\(--cyan\\);`));

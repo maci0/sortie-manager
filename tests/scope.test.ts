@@ -26,7 +26,7 @@ test("the span grows in steps, so the first minute fills a chart and the plot do
 test("zero lies on the bottom line and the maximum on the top one, and what is past either is held there", () => {
   const ys = defined(runs([0, 50, 100, 400, -5], 100, plot)[0]).map((p) => p.y);
   expect(ys).toEqual([120, 70, 20, 20, 120]);
-  // The share first: `h * v / max` overflowed to Infinity for a maximum past about 1e307.
+  // The share is taken first: `h * v` is Infinity past about 1e307.
   expect(defined(runs([1e308, 5e307], 1e308, plot)[0]).map((p) => p.y)).toEqual([20, 70]);
   for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(runs([1, 2], bad, plot)).toEqual([]);
 });

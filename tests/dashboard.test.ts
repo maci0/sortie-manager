@@ -34,8 +34,7 @@ test("head keeps the first rows and counts what it left out", () => {
   const rows = breakdown(fleet, (i) => i.backend);
   expect(head(rows, 1)).toEqual({ shown: [defined(rows[0])], restGroups: 2, restMachines: 3 });
   expect(head(rows, 9)).toEqual({ shown: rows, restGroups: 0, restMachines: 0 });
-  // Empty-fleet DASH_ROWS boundaries. Keeping 0 rows puts every group in rest. Negative keep
-  // must never slice from the end.
+  // Keeping none puts every group in the rest, and a negative number does not count from the end.
   expect(head(rows, 0)).toEqual({ shown: [], restGroups: 3, restMachines: 6 });
   expect(head(rows, -1)).toEqual({ shown: [], restGroups: 3, restMachines: 6 });
   expect(head([], 6)).toEqual({ shown: [], restGroups: 0, restMachines: 0 });
@@ -49,26 +48,15 @@ test("breakdown folds NFC/NFD spellings of one key into one group", () => {
   ]);
 });
 
-test("breakdown ties the base-sensitivity collator calls equal break by code point, not fleet order", () => {
-  // `natural` (sensitivity "base") calls "Cafe"/"cafe" and "cafe"/"café" equal: without
-  // the codepoint tie-break the row order followed Map insertion (fleet) order, so the
-  // same groups rendered in different orders on different loads.
+test("groups whose names differ only in case or accent keep one order, whatever the order of the fleet", () => {
+  // `natural` (sensitivity "base") calls "Cafe"/"cafe" and "cafe"/"café" equal, so code points break the tie.
   for (const pair of [["Cafe", "cafe"], ["cafe", "Cafe"], ["caf\u00e9", "cafe"], ["cafe", "caf\u00e9"]] as const) {
     const rows = breakdown(pair.map((backend) => ({ machine: "running", backend })), (i) => i.backend);
     expect(rows.map((r) => r.key)).toEqual([...pair].sort());
   }
 });
 
-test("distro marks carry no foreign brand colour (behaviour-pinned in distro.test.ts)", () => {
-  // distro.test.ts runs distroIcon with a fake document and asserts every mark's
-  // fill is var(--dim) on the path element itself; this source check stays only
-  // as a cheap brand-hex tripwire for values outside the path (e.g. a data: URI).
-  const src = readFileSync("web/distro.ts", "utf8");
-  expect(src).not.toMatch(/hex:/);
-  expect(src).toContain("var(--dim)");
-});
-
-test("numeric names and chronological sorting keep unknown dates last", () => {
+test("names sort by their numbers, and dates by time with unknown ones last", () => {
   expect(["node-10", "node-2", "Node-1"].sort(natural)).toEqual(["Node-1", "node-2", "node-10"]);
   const earlier = "2026-12-12T08:00:00+08:00";
   const later = "2026-12-12T01:00:00Z";
@@ -76,7 +64,7 @@ test("numeric names and chronological sorting keep unknown dates last", () => {
   expect([...dates].sort(compareCreated)).toEqual([earlier, later, "unknown"]);
   expect([...dates].sort((a, b) => compareCreated(a, b, true))).toEqual([later, earlier, "unknown"]);
   expect(sessionAges(dates.map((created) => ({ created, machine: "running", profile: "shell" })), Date.parse(later))).toEqual([3600, 0]);
-  // A non-finite clock names no age (NaN would poison the median and the sort).
+  // Without a finite clock there are no ages: a NaN among them would spoil the median and the sort.
   expect(sessionAges(dates.map((created) => ({ created, machine: "running", profile: "shell" })), Number.NaN)).toEqual([]);
   expect(sessionAges(dates.map((created) => ({ created, machine: "running", profile: "shell" })), Number.POSITIVE_INFINITY)).toEqual([]);
 });
@@ -105,8 +93,7 @@ test("workload metric sorting keeps zero and puts missing samples last in both d
   const data = [null, 0, 77, 23, null];
   expect(data.toSorted((a, b) => compareReading(a, b, false))).toEqual([77, 23, 0, null, null]);
   expect(data.toSorted((a, b) => compareReading(a, b, true))).toEqual([0, 23, 77, null, null]);
-  // Non-finite readings are missing readings (metric() renders them "n/a"):
-  // they sort last in both directions, never first or by NaN comparator.
+  // A reading that is not finite counts as missing (`metric()` shows it as "n/a") and sorts last in both directions.
   for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
     const mixed = [bad, 77, null, 0, 23];
     expect(mixed.toSorted((a, b) => compareReading(a, b, false))).toEqual([77, 23, 0, bad, null]);
@@ -131,7 +118,7 @@ type FakeNode = { tag: string; className?: string; attrs: Record<string, string>
 let page: FakeNode[] = [];
 let frames: (() => void)[] = [];
 /** The listeners on the document that still wait. */
-let waiting: { fn: (e: unknown) => void; signal: AbortSignal }[] = [];
+const waiting: { fn: (e: unknown) => void; signal: AbortSignal }[] = [];
 const elsewhere = () => withRecordingDom(() => { for (const w of waiting.splice(0)) if (!w.signal.aborted) w.fn({ target: null }); });
 /** Runs `body` with a document whose elements only record what the dashboard puts on them. */
 function withRecordingDom<T>(body: () => T): T {
@@ -181,7 +168,7 @@ function dashboard(view: string, machines: (Pick<Item, "machine" | "profile"> & 
 const classed = (nodes: FakeNode[], name: string) => nodes.filter((n) => (n.className ?? "").split(" ").includes(name));
 
 test("a profile page paints every machine state in its own lamp color, all six at once", () => {
-  // Largest first, so "stopped" is the sixth group: it used to take the sixth series color, the red of a failed machine.
+  // The groups stand largest first. A color by position gave the sixth one, "stopped", the red of a failed machine.
   const states = ["running", "finished", "unknown", "failed", "refused", "stopped"];
   // The gauntlet board has no metrics, so this page needs no sampling.
   const nodes = dashboard("gauntlet", states.flatMap((machine, i) => Array.from({ length: 6 - i }, () => ({ machine, profile: "gauntlet" }))));
@@ -196,9 +183,11 @@ test("a profile page paints every machine state in its own lamp color, all six a
 });
 
 test("a mix of ten profiles shows no color but the states, and the row that folds the rest names what it holds", () => {
-  // The sixth and later profiles used to share one red arc without a name: red is a failed machine.
+  // Red is a failed machine, so no profile may have it.
   const nodes = dashboard("", Array.from({ length: 10 }, (_, i) => ({ machine: "running", profile: `p${i}` })).concat({ machine: "running", profile: "p0" }));
-  expect(classed(nodes, "stack").flatMap((n) => walk(n).slice(1)).map((n) => n.className).filter((c) => c !== "running")).toEqual([]);
+  const parts = classed(nodes, "stack").flatMap((n) => walk(n).slice(1)).map((n) => n.className);
+  expect(parts.length).toBeGreaterThanOrEqual(10);
+  expect(parts.filter((c) => c !== "running")).toEqual([]);
   const more = defined(nodes.find((n) => n.dataset["focusKey"] === "dash-more:Profiles"));
   expect(more.textContent).toBe("and 4 more with 4 machines");
   expect(more.attrs["aria-expanded"]).toBe("false");
@@ -344,7 +333,7 @@ test("a missing rate is n/a, never zero, and idle machines keep a way to them", 
 });
 
 test("the totals keep their place while the first answer is on its way", () => {
-  // It takes seconds with forty machines: what stood under the totals moved down when they came.
+  // The answer takes seconds with forty machines, and what stands under the totals must not move when it comes.
   for (const n of [1, 3, 12]) {
     const outline = (nodes: FakeNode[]) => [...["hero", "rate-chart", "rate-plot", "tally", "agents"].map((name) => classed(nodes, name).length), facts(nodes).length];
     const waiting = rates(n, { tokRate: () => null, fleet: undefined });
@@ -431,7 +420,7 @@ test("median takes the middle of sorted readings and has none without them", () 
 });
 
 test("every keyboard stop the dashboard rebuilds is an HTML element with a focus key", () => {
-  // The page restores focus after a poll only to an HTML element, by its key: without both, focus fell to the body every 15 s.
+  // The page gives the focus back after a poll only to an HTML element, by its key. Without both it goes to the body every 15 s.
   for (const view of ["", "k0s", "blender", "gauntlet"]) {
     // A failed machine is listed under both "Needs attention" and "Sessions".
     const nodes = dashboard(view, ["running", "failed"].map((machine) => ({ machine, profile: view || "shell" })), view === "gauntlet" ? { tokRate: (id) => id === "s0" ? 7 : null } : {});
@@ -462,7 +451,7 @@ test("the session chart's keyboard cursor survives the rebuild a poll makes, and
   const second = draw();
   first.fire("blur");
   second.fire("focus");
-  expect(second.at()).toBe(first.at() ?? String(600 * 39 / 40));
+  expect(second.at()).toBe(String(600 * 39 / 40));
   second.fire("keydown", "ArrowRight");
   expect(second.at()).toBe("600");
   second.fire("blur");

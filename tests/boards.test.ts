@@ -77,7 +77,7 @@ test("a board has a column for each reading of its workload, and its figure says
   ]);
   expect(b.heads).toEqual(["Machine", "Kubelet", "Peer paths", "Run", "CPU", "Memory", "Net in", "Net out"]);
   expect([b.read(0, "Kubelet"), b.read(0, "Peer paths"), b.read(0, "Run")]).toEqual([["ok"], ["1 peer relay, 1 DERP", "1 offline"], ["running"]]);
-  // Trouble is red, and only trouble: a lost probe is missing, not failed.
+  // Only trouble is red. A probe without an answer is missing, not failed.
   expect([0, 1, 2].map((n) => ["Kubelet", "Run"].map((name) => b.cell(n, name).className))).toEqual([["", ""], ["failed", "failed"], ["missing", "missing"]]);
   expect(b.read(1, "Run")).toEqual(["exited 1"]);
   expect(b.read(2, "Kubelet")).toEqual(["n/a", "Probe unavailable"]);
@@ -121,8 +121,8 @@ test("a machine that does not run is marked, so a narrow board can leave its mis
 
 const busy = (memory: number, disk: number, pressure: number | null) => ({ cpuPct: 97, memUsedKiB: memory, memTotalKiB: 100, psi: { cpu: 60, memory: pressure, io: 0 }, fs: [{ mount: "/", sizeKiB: 100, usedKiB: disk }] });
 
-test("a busy or well used machine keeps the color of a measured value; what the alerts name takes theirs", async () => {
-  // The bars turned amber at 75 %, so a healthy fleet at work looked like trouble.
+test("a reading takes a warning color only at the limits of the alerts", async () => {
+  // Below them a machine is at work: warning colors there would make a healthy fleet look like trouble.
   stats = { s0: busy(94, 89, 9), s1: busy(40, 90, 10), s2: busy(94, 20, null) };
   const b = await board("devcontainer", [[], [], []]);
   expect([0, 1, 2].map((n) => ["CPU", "Memory", "Root disk"].map((name) => tone(b.cell(n, name))))).toEqual([["", "", ""], ["", "caution", "failed"], ["", "", ""]]);
@@ -133,7 +133,7 @@ test("a busy or well used machine keeps the color of a measured value; what the 
   expect([0.899, 0.9, 1, Number.NaN].map((v) => (meter(v) as unknown as FakeElement).className.trim())).toEqual(["bar-meter", "bar-meter failed", "bar-meter failed", "bar-meter"]);
 });
 
-test("Resources says state and session under the name, has the board's colors, and a GPU column only for a fleet with one", async () => {
+test("the Resources table has the colors of the boards, and a GPU column only when a machine reports one", async () => {
   stats = { a: busy(94, 89, 9), b: busy(40, 95, 23.4) };
   const fleet = [{ id: "a", name: "ledger", machine: "running" }, { id: "b", name: "b", machine: "running" }, { id: "c", name: "docs", machine: "stopped" }];
   const open = resourceOverview(() => fleet, () => 3, () => 2, fakeTimers());

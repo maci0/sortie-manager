@@ -37,7 +37,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A bookmark to a machine (`#<id>`) opens it even if the first fleet request after loading the page fails.
 - [Fixed] The second line of a machine without a token rate is no longer cut far too early.
 - [Fixed] The start page and the workload views write a host as the map does, `build-01` for `ssh build-01.example.net`, and whole where two begin alike. The long form was cut short.
-- [Fixed] Large numbers of changed lines have separators: `+12,870 / -5,414`.
+- [Fixed] Large numbers of changed lines and of reviews have separators: `+12,870 / -5,414`.
 - [Fixed] A rate between 0 and 1 a second reads `<1/s`. A few packet errors read "0/s" in amber.
 - [Fixed] **Resources** says when a filter narrows what it samples, and no longer calls a machine that did not answer "not running".
 - [Fixed] Render progress reads "frame 97 of 1 to 250".

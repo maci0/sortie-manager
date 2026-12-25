@@ -1,8 +1,5 @@
-// Behaviour tests for web/dom.ts and web/disclosure.ts, which had no direct test:
-// run the real exports against a minimal fake document (Bun lacks one, as in
-// distro.test.ts) rather than the source-grep checks in a11y/ux tests, which pass
-// even if el() assigns aria-* as properties (invisible to AT) or disclosure()
-// loses the folded state across a dashboard rebuild.
+// web/dom.ts and web/disclosure.ts over a minimal document. The a11y and ux tests read the sources, and there
+// neither an aria-* set as a property, which screen readers do not get, nor a fold lost in a rebuild would show.
 
 import { afterAll, expect, test } from "bun:test";
 import { disclosure } from "../web/disclosure.ts";
@@ -124,21 +121,20 @@ test("disclosure remembers a folded card across rebuilds, by title, until re-ope
   expect((disclosure("DomTest Card") as unknown as FakeEl).open).toBe(false);
   expect((disclosure("DomTest Other") as unknown as FakeEl).open).toBe(true);
 
-  // Re-open: the folded memory clears.
+  // Opened again, it stays open.
   const folded = disclosure("DomTest Card") as unknown as FakeEl;
   folded.open = true;
   folded.listeners.toggle?.();
   expect((disclosure("DomTest Card") as unknown as FakeEl).open).toBe(true);
 
-  // A toggle fired after detach (rebuild replaced the card) must not rewrite memory.
+  // A toggle of a card that a rebuild has already replaced changes nothing.
   const detached = disclosure("DomTest Card") as unknown as FakeEl;
   detached.isConnected = false;
   detached.open = false;
   detached.listeners.toggle?.();
   expect((disclosure("DomTest Card") as unknown as FakeEl).open).toBe(true);
 
-  // The folded memory key folds to NFC: the same title spelled NFD on one rebuild and NFC
-  // on the next is one card, so a fold recorded under either spelling carries across.
+  // A title spelled NFD on one rebuild and NFC on the next is one card.
   const nfdFolded = disclosure("DomTest Cafe\u0301") as unknown as FakeEl;
   nfdFolded.open = false;
   nfdFolded.listeners.toggle?.();

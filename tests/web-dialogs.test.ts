@@ -83,7 +83,7 @@ test("a slow first Nomad load that fails after a poll tick still names its failu
   expect(isBad("nomad-status")).toBe(true);
 });
 
-test("a refused Nomad submit or stop names the action, keeps the list and survives later polls", async () => {
+test("a refused Nomad submit or stop says what failed, and later polls leave the list and that line", async () => {
   for (const [button, failure] of [
     ["nomad-run", "Could not submit web to Nomad: HTTP 502. Press Submit job to try again."],
     ["nomad-stop", "Could not stop web in Nomad: HTTP 502. Press Stop job to try again."],
@@ -625,7 +625,7 @@ async function profilesDialog(...custom: { name: string; script: string }[]) {
 
 test("only a saved profile can be deleted, and unsaved edits stay in the editor", async () => {
   const p = await profilesDialog({ name: "box", script: "echo box" }, { name: "review", script: "echo review" });
-  // A name that was typed and never saved: Delete said "Deleted" and dropped the draft.
+  // A name that was typed and never saved has nothing to delete, only a draft to lose.
   p.type(p.name, "draft");
   p.type(p.script, "echo draft");
   expect(p.remove.disabled).toBe(true);
@@ -697,7 +697,7 @@ test("the resource table sorts by its headings: names from A, readings from the 
 });
 
 // One test: `web/wall.ts` builds its card once per page.
-test("the desktop wall button's name contains its visible label in every state, and Check again keeps keyboard focus", () => {
+test("the button of a desktop on the wall has its visible label in its name, and Check again keeps keyboard focus", () => {
   const visible = [{ id: "20261211-122115", machine: "running" }];
   const checked = new Set<string>();
   const card = wallCard({
@@ -765,7 +765,7 @@ function historyDialog(nameOf?: (id: string) => string) {
   };
 }
 
-test("the history dialog keeps its rows in place, names the highest reading as the peak and writes rates in units", async () => {
+test("the rows of the history stay in place, and their figures have the highest reading as the peak", async () => {
   const h = historyDialog();
   const [a, b, c] = ["20261211-122115", "20261211-130000", "20261211-140000"];
   await h.answer([a, b]);
@@ -841,13 +841,14 @@ test("the history dialog compares at most eight sessions: a ninth cannot be tick
 });
 
 test("the playhead covers the plots and nothing beside them, so a press reads the moment under it", () => {
-  // With one line named, a positioned box runs on to the edge of the grid: a press landed up to a fifth of the hour early.
+  // The grid line at the end is named too: without it a positioned box runs on to the edge of the grid, and a press
+  // lands up to a fifth of the hour early.
   const css = readFileSync("web/history.css", "utf8");
   expect(css).toContain(".playhead { position: absolute; grid-column: 2 / 3; inset: 0;");
   expect(css).toContain("  :where(.history) .axis, :where(.history) .playhead { grid-column: 1 / 2; }");
 });
 
-test("the playhead reads every lane at one moment, by keyboard and from an alert, and names missing readings", async () => {
+test("the playhead reads all lanes at one moment, which a key, the pointer or an alert sets", async () => {
   const [a, b] = ["20261211-122115", "20261211-130000"];
   const h = historyDialog((id) => id === a ? "ledger" : "docs");
   const points = [{ id: a, bucket: 0, count: 1, value: 10, peak: 10 }, { id: a, bucket: 60, count: 1, value: 20, peak: 20 }, { id: b, bucket: 60, count: 1, value: 70, peak: 75 }, { id: b, bucket: 118, count: 1, value: 80, peak: 80 }];
@@ -883,7 +884,7 @@ test("the playhead reads every lane at one moment, by keyboard and from an alert
   expect(now()[0]).toBe("60");
 });
 
-test("Read log shows the end of the log, and closing Nomad forgets the last outcome", async () => {
+test("Read log shows the end of the log, or why there is none, and closing Nomad forgets the last outcome", async () => {
   const n = nomadDialog();
   n.open();
   await n.answer("first", ["app"]);
@@ -933,7 +934,7 @@ test("starting or stopping a Paseo forward moves focus to the button that undoes
   expect(dom.document.activeElement.id).toBe(start.id);
 });
 
-test("the Paseo buttons wait for the state, and a poll neither repeats the line nor wipes a failure", async () => {
+test("the Paseo buttons wait for the state, and a poll that brings nothing new says nothing", async () => {
   dom.document.body.insertAdjacentHTML("beforeend", `<div id="paseo-controls"></div>`);
   const net = heldApi();
   let item = { id: "20261211-122115", profile: "paseo", machine: "finished" };

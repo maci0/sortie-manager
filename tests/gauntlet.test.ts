@@ -36,7 +36,7 @@ test("journal stats: outcomes, open reviews after a retry, token rates", () => {
   expect(defined(s).byAgent).toEqual({ microagent: { reviews: 1, tokens: 30000 }, claude: { reviews: 1, tokens: 6000 } });
 });
 
-test("fractional token and line counts are malformed reads, floored to whole counts", () => {
+test("fractional token and line counts are floored to whole counts", () => {
   const line = ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a", attempt: 1, status: "ok", elapsed_s: 10.5, tokens: 100.9, thinking: 10.5, ins: 3.7, del: 1.2 });
   const s = parseJournal(`@@now\n${now}\n@@journal\n${line}\n@@end\n`) as RunStats;
   expect([s.tokens, s.thinking, s.linesAdded, s.linesRemoved]).toEqual([100, 10, 3, 1]);
@@ -53,7 +53,7 @@ test("an agent named __proto__ is counted, not a prototype", () => {
   expect(aggregate([s]).byAgent[protoKey]).toEqual({ reviews: 1, tokens: 100 });
 });
 
-test("journal stats count timeout, skipped and other outcomes, and a review ended before the rate window adds no recent tokens", () => {
+test("timeouts, skips and other outcomes are counted, and a review from before the rate window adds no recent tokens", () => {
   const ends = [
     ev({ ev: "review_end", ts: iso(7000), review: "old", agent: "microagent", attempt: 1, status: "ok", elapsed_s: 100, tokens: 1000 }),
     ev({ ev: "review_end", ts: iso(60), review: "t", agent: "microagent", attempt: 1, status: "timeout", elapsed_s: 100, tokens: 10000 }),
@@ -67,7 +67,7 @@ test("journal stats count timeout, skipped and other outcomes, and a review ende
   expect(s.tokPerAgentS).toBeCloseTo(61000 / 400);
 });
 
-test("NFC and NFD spellings of one agent total together; a lone surrogate agent is replacement-char data", () => {
+test("the NFC and NFD spellings of a name are one agent, and a lone surrogate in it is replaced", () => {
   const lines = [
     ev({ ev: "review_end", ts: iso(0), review: "r1", agent: "cafe\u0301", attempt: 1, status: "ok", elapsed_s: 10, tokens: 100 }),
     ev({ ev: "review_end", ts: iso(0), review: "r2", agent: "caf\u00e9", attempt: 1, status: "ok", elapsed_s: 10, tokens: 200 }),
@@ -80,8 +80,7 @@ test("NFC and NFD spellings of one agent total together; a lone surrogate agent 
 });
 
 test("a credential-shaped agent name is redacted before it keys byAgent", () => {
-  // The agent name is journal text a workload controls and `byAgent` keys ride to the page
-  // verbatim; a credential-shaped name must not survive as a key, in the per-run or fleet map.
+  // The workload writes the name, and the keys of `byAgent` go to the page, for the run and for the fleet.
   const ghp = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
   expect(JSON.stringify(ghp)).not.toContain("ghp_A");
   const s = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "Bearer AGENTSECRETVALUE1", attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
@@ -89,12 +88,9 @@ test("a credential-shaped agent name is redacted before it keys byAgent", () => 
   expect(Object.keys(aggregate([s]).byAgent)).toEqual(["Bearer [redacted]"]);
 });
 
-test("an over-long agent name is cut at 128 chars (grapheme-safe) in the run and fleet maps, never riding the wire whole", () => {
-  // The probe tail can carry an 8 MiB `agent` (a model-generated name from a workload the
-  // journal describes); byAgent keys are display identities only, so the cap cuts before
-  // NFC/redact: an over-long credential-shaped name also shrinks unredacted. The cap counts
-  // graphemes (characters), so a ZWJ family emoji is one character whole, never a partial
-  // cluster and never 8 UTF-16 units (`src/text.ts` headGraphemes).
+test("an agent name is cut at 128 characters, never inside one, for the run and for the fleet", () => {
+  // The tail of a journal can hold a name of 8 MiB. It is cut before it is folded to NFC and redacted, and the
+  // cut counts graphemes (`headGraphemes` in src/text.ts): a family emoji is one character and stays whole.
   const long = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a".repeat(500), attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
   expect(Object.keys(long.byAgent)).toEqual(["a".repeat(128)]);
   expect(Object.keys(aggregate([long]).byAgent)).toEqual(["a".repeat(128)]);
@@ -108,10 +104,8 @@ test("an over-long agent name is cut at 128 chars (grapheme-safe) in the run and
   expect(Object.keys(cred.byAgent)).toEqual(["token=[redacted]"]);
 });
 
-test("byAgent wire order is name-sorted, not encounter order: a replay replays byte-for-byte", () => {
-  // Concurrent reviews end in varying order; the same totals encountered zeta-first
-  // and alpha-first must serialize identically, in parseJournal and in the fleet
-  // aggregate over reversed machine order (display sorts either way; this is the wire).
+test("agents are sent in the order of their names, whatever order their reviews ended in", () => {
+  // Reviews that run side by side end in any order, and machines answer in any order: the same totals give the same bytes.
   const zeta = ev({ ev: "review_end", ts: iso(0), review: "r1", agent: "zeta", attempt: 1, status: "ok", elapsed_s: 10, tokens: 10 });
   const alpha = ev({ ev: "review_end", ts: iso(0), review: "r2", agent: "alpha", attempt: 1, status: "ok", elapsed_s: 10, tokens: 20 });
   const a = parseJournal(`@@now\n${now}\n@@journal\n${zeta}\n${alpha}\n@@end\n`) as RunStats;
@@ -121,11 +115,9 @@ test("byAgent wire order is name-sorted, not encounter order: a replay replays b
   expect(JSON.stringify(aggregate([a, b]))).toBe(JSON.stringify(aggregate([b, a])));
 });
 
-test("byAgent keeps at most 32 named agents plus an other bucket, totals intact, order-independent", () => {
-  // A journal tail can spell a distinct agent per event (5000 events, 5000 names): every
-  // name used to ride the wire and render as a row. Past the cap the top 32 by tokens
-  // (name tiebreak, so the survivor set never depends on encounter order) stay named and
-  // the rest fold into `other`, in the run map and the fleet map alike.
+test("the 32 agents with the most tokens keep their names, and the rest are added up as other", () => {
+  // The tail of a journal can name another agent in each of its 5000 events. A tie goes by name, so the order of
+  // the events does not decide who keeps one. The limit holds for the run and for the fleet.
   const many = (n: number) => Array.from({ length: n }, (_, i) => ev({ ev: "review_end", ts: iso(0), review: `r${i}`, agent: `agent-${i}`, attempt: 1, status: "ok", elapsed_s: 10, tokens: i + 1 })).join("\n");
   const s = parseJournal(`@@now\n${now}\n@@journal\n${many(100)}\n@@end\n`) as RunStats;
   const keys = Object.keys(s.byAgent);
@@ -217,9 +209,8 @@ test("fleet aggregate sums machines and keeps unmeasured lines null", () => {
   expect(f.byAgent.microagent).toEqual({ reviews: 2, tokens: 60000 });
 });
 
-test("journalScript splices only a valid session id: injection shapes are refused, legacy ids accepted", () => {
-  // The id lands in ~/.sortie/<id>/env inside a remote shell command: `x; reboot`
-  // or `$(reboot)` must throw here, never reach the machine as a command.
+test("the journal script takes a session id, also one of the older short form, and refuses anything else", () => {
+  // The id becomes part of a remote shell command, as ~/.sortie/<id>/env.
   for (const bad of ["x; reboot", "20261211-122115; reboot", "../20261211-122115", "20261211-122115\nreboot", "$(reboot)", "", "20261211_122115"]) {
     expect(() => journalScript(bad), bad).toThrow("invalid session id");
   }
@@ -227,35 +218,29 @@ test("journalScript splices only a valid session id: injection shapes are refuse
   expect(journalScript("20261211-122115")).toContain("~/.sortie/20261211-122115/env");
 });
 
-test("journalScript reverses the run pick with sort -r, not ls -r (BusyBox ls rejects -r)", () => {
-  // Common BusyBox `ls` builds (musl/Alpine remotes) have no `-r`: the pick
-  // would come up empty and the whole journal leg fail instead of degrading.
-  // POSIX `sort -r` (GNU/BSD/BusyBox alike) under the same LC_ALL=C byte order
-  // gives the same newest-first pick; `ls` alone still guards the
-  // unexpanded-glob case, so no literal pattern reaches `sort` as a filename.
+test("the journal script puts the newest run first with sort -r, not ls -r", () => {
+  // Common BusyBox builds of `ls` (musl, Alpine) have no `-r`: no run would be found and no journal read.
+  // `sort -r` is POSIX, and LC_ALL=C gives it the byte order that `ls` has. `ls` itself stays for the
+  // pattern that matches no file: it prints nothing, so `sort` never gets the pattern as a name.
   const script = journalScript("20261211-122115");
   expect(script).not.toContain("ls -r");
   expect(script).toContain("LC_ALL=C ls ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | LC_ALL=C sort -r | head -n 1");
 });
 
-test("journalScript pins LC_ALL=C on the env-file awk (UTF-8 collation widens [A-Z])", () => {
-  // The `moved` key test rides the pslist pin (probes.ts): under a UTF-8 login
-  // locale `[A-Z]` is a collation range, so a lookalike key past Z could match
-  // (false "moved" error) or a true name miss, by remote locale alone.
+test("the journal script reads the env file in the C locale", () => {
+  // The locale of the remote login must not decide which keys awk finds.
   const script = journalScript("20261211-122115");
   expect(script).toContain("LC_ALL=C awk -F= '/^(GAUNTLET_HOME|XDG_STATE_HOME)=./{print $1}'");
 });
 
-test("journalScript caps the run_start pick with head, not grep -m (BusyBox grep rejects -m)", () => {
-  // BusyBox grep on musl/Alpine remotes rejects `-m` on common builds: the whole
-  // journal leg would fail (no run_start, no reviews) instead of degrading. The
-  // portable cap is `grep … | head -n 1`, as used for the `ls` pick and the tail.
+test("the journal script takes the first run_start with head, not grep -m", () => {
+  // Common BusyBox builds of `grep` (musl, Alpine) refuse `-m`: neither the start nor the reviews would be read.
   const script = journalScript("20261211-122115");
   expect(script).not.toContain("grep -m");
   expect(script).toContain(`grep '"ev":"run_start"' "$f" | head -n 1`);
 });
 
-test("fleet aggregate clamps crafted negative and fractional counts instead of summing them onto the wire", () => {
+test("a negative count of a machine adds nothing to the fleet, and a fraction is cut off", () => {
   const crafted = {
     started: null, reviews: 1.9, ok: -2, failed: 0, timeouts: 0, skipped: 0, other: 0, inFlight: -1,
     tokens: -500, thinking: -10, tokPerS: -1.5, tokPerAgentS: -2.5, linesAdded: -3, linesRemoved: 2.9,
@@ -294,10 +279,9 @@ test("a journal longer than one probe keeps its start and says its counts are pa
   expect([short.reviews, short.truncated]).toEqual([2, false]);
 });
 
-test("journal probe picks the latest run by name, not by mtime (a clock step or touch must not resurrect a stale run)", async () => {
-  // Two run days; the older day's file carries the later mtime (remote clock stepped
-  // back across a fall-back, or a touched/copied journal). `ls -t` would read the
-  // stale run; reverse name order (DAY/RUN sort by start instant) reads the Nov 2 run.
+test("the journal script picks the latest run by its name, not by the time of its file", async () => {
+  // The file of the older day has the later time, as after a step of the remote clock or a copy. `ls -t` would
+  // pick it. The names of days and runs sort by the instant of the start.
   const id = "20261211-122115";
   const home = join(import.meta.dir, "..", ".scratch", "journal-home-latest");
   rmSync(home, { recursive: true, force: true });
@@ -349,7 +333,8 @@ test("sessions that share one SSH server each read their own run, and a new one 
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("reviews in flight are those the checkout's lock names: gauntlet holds a review's start back until one ends", async () => {
+test("the reviews in flight are those that the lock of the checkout names", async () => {
+  // gauntlet holds the start of a review back until one ends, so the journal alone is behind.
   const id = "20261211-120000", run = "20261211T120100Z-aaaa";
   const home = join(import.meta.dir, "..", ".scratch", `journal-home-lock-${process.pid}`);
   const runs = join(home, ".local", "state", "gauntlet", "runs", "2026-12-11");
@@ -412,12 +397,9 @@ test("a string in a numeric journal field cannot corrupt the totals", () => {
   expect([s.tokens, s.thinking, s.linesAdded, s.linesRemoved, s.tokPerAgentS]).toEqual([0, 0, null, 1, null]);
 });
 
-test("a reported zero-token review rates 0 tok/s per agent; a missing or malformed token count stays unmeasured (null)", () => {
-  // Missing telemetry is null/`n/a`, never a measured zero (AGENTS.md): a review that
-  // reported `tokens: 0` over real elapsed time measured a 0 rate, while one that omitted
-  // (or misstated) tokens measured nothing — the KPI must show 0 for the first and `n/a`
-  // for the second, not conflate them. A negative count is a malformed read (`intCount`
-  // floors it to the 0 total), not a measurement, so it stays unmeasured too.
+test("a review of zero tokens has a rate of 0, and one without a valid token count has none", () => {
+  // Missing telemetry is null and shows as `n/a`, never as zero (AGENTS.md). A negative count is malformed:
+  // `intCount` adds 0 to the total for it, and it gives no rate.
   const zero = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a", attempt: 1, status: "ok", tokens: 0, elapsed_s: 10 })}\n@@end\n`) as RunStats;
   expect(zero.tokPerAgentS).toBe(0);
   const missing = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a", attempt: 1, status: "ok", elapsed_s: 10 })}\n@@end\n`) as RunStats;
@@ -429,12 +411,11 @@ test("a reported zero-token review rates 0 tok/s per agent; a missing or malform
   expect(mixed.tokPerAgentS).toBeCloseTo(5);
 });
 
-test("overflowing summed elapsed still rates from the per-review means, not a false zero or null", () => {
+test("sums too large for a number still give a rate, from the running means of the reviews", () => {
   const mk = (review: string) => ev({ ev: "review_end", ts: iso(0), review, agent: "a", attempt: 1, status: "ok", tokens: 10, elapsed_s: 1e308 });
   const o = parseJournal(`@@now\n${now}\n@@journal\n${mk("r1")}\n${mk("r2")}\n@@end\n`) as RunStats;
   expect(o.tokens).toBe(20);
-  // 20 tokens over 2e308 s is 1e-307 tok/s: the sums overflow to Infinity, but
-  // the rate itself is representable and the running-mean fallback recovers it.
+  // 20 tokens over 2e308 s: the seconds overflow to Infinity, the rate does not.
   expect(o.tokPerAgentS).toBe(1e-307);
   const huge = (review: string) => ev({ ev: "review_end", ts: iso(0), review, agent: "a", attempt: 1, status: "ok", tokens: 1e308, elapsed_s: 1e308 });
   const both = parseJournal(`@@now\n${now}\n@@journal\n${huge("r1")}\n${huge("r2")}\n@@end\n`) as RunStats;
@@ -459,11 +440,10 @@ test("journal fields that are strings, negative or overflowing never reach total
 });
 
 test("review_start and review_end pair across NFC/NFD spellings of dir and review", () => {
-  // One writer may spell a path/review NFD (macOS) and another NFC: the open key folds to
-  // NFC, so the end closes the start instead of leaving a phantom in-flight review.
-  const dirNfd = "/work/café";
+  // One writer may spell them NFD (macOS) and another NFC. An end that closed no start would leave a review in flight.
+  const dirNfd = "/work/cafe\u0301";
   const dirNfc = dirNfd.normalize("NFC");
-  const reviewNfd = "rev-café";
+  const reviewNfd = "rev-cafe\u0301";
   const lines = [
     JSON.stringify({ dir: dirNfd, loop: 1, attempt: 1, review: reviewNfd, ev: "review_start", agent: "a" }),
     JSON.stringify({ dir: dirNfc, loop: 1, attempt: 1, review: reviewNfd.normalize("NFC"), ev: "review_end", agent: "a", status: "ok", tokens: 1, elapsed_s: 1, ts: "2026-12-11T13:40:00Z" }),
@@ -474,8 +454,7 @@ test("review_start and review_end pair across NFC/NFD spellings of dir and revie
 });
 
 test("review_start and review_end pair across lone-surrogate and U+FFFD spellings of dir and review", () => {
-  // A journal `\ud800` escape parses to a lone surrogate; the replacement-char spelling of
-  // the same path/review must key alike, or the end leaves a phantom in-flight review.
+  // The escape `\ud800` in a journal parses to a lone surrogate, which other writers replace with U+FFFD.
   const lines = [
     JSON.stringify({ dir: "caf\ud800dir", loop: 1, attempt: 1, review: "r\ud8001", ev: "review_start", agent: "a" }),
     JSON.stringify({ dir: "caf\uFFFDdir", loop: 1, attempt: 1, review: "r\uFFFD1", ev: "review_end", agent: "a", status: "ok", tokens: 1, elapsed_s: 1, ts: "2026-12-11T13:40:00Z" }),

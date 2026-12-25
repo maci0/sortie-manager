@@ -27,11 +27,10 @@ Effects: read-only against the manager; writes screenshots and run
 state under .scratch/ only. No arguments needed.
 """
 
-# Help/version/usage before the playwright import: they must work with no
-# browser driver installed (same map as the server CLI). A closed pipe
-# (`--help | head`) must not turn a successful help/version into exit 120
-# with a BrokenPipeError trace at interpreter shutdown, so those writes go
-# through os.write, swallowing EPIPE only (exit codes stand).
+# The arguments are read before playwright is imported, so --help and --version
+# work without a browser driver. They exit as those of the server do. os.write
+# leaves nothing in a buffer: with print, a closed pipe (`--help | head`) would
+# end the interpreter with a BrokenPipeError and exit 120.
 def _cli_write(text: str, err: bool = False) -> None:
     try:
         os.write(2 if err else 1, text.encode())
@@ -47,8 +46,8 @@ if _cli_args == ["-V"] or _cli_args == ["--version"]:
     _cli_write("browser-e2e 1\n")
     raise SystemExit(0)
 if _cli_args:
-    # Name the actual problem: a known flag with trailing garbage is not
-    # an "unknown argument" (same wording as the server and sbom parsers).
+    # In the words of the server and of scripts/sbom.ts: a known flag with
+    # something after it is no "unknown argument".
     if _cli_args[0].startswith("--help=") or _cli_args[0].startswith("--version="):
         _cli_write(f"browser-e2e: {_cli_args[0].split('=', 1)[0]} takes no value\n{USAGE}", err=True)
     elif _cli_args[0] in ("-h", "--help", "-V", "--version"):
@@ -56,8 +55,7 @@ if _cli_args:
     elif _cli_args[0] == "":
         _cli_write(f"browser-e2e: unknown argument: (empty)\n{USAGE}", err=True)
     else:
-        # A near-miss flag (`--hlep`, `-v`) suggests the intended one,
-        # like the server and sbom parsers.
+        # `--hlep` or `-v` gets the flag it is close to, as there.
         _bad = _cli_args[0]
         _hint = ""
         if _bad.lower() == "-v":
@@ -156,8 +154,8 @@ def assert_presented_canvas(page: Page, host_name: str) -> None:
     """
     shot = page.locator(f"#{host_name} canvas").first.screenshot()
     width, height, pixels = _png_pixels(shot)
-    # Per-channel lit masks: corrupt one channel/region only? the whole-frame
-    # fraction alone hides it. Grid: 4x4 by canvas fractions (not pixels).
+    # Channels and cells of a 4x4 grid are counted apart: one that drew nothing
+    # would not show in the figures of the whole frame.
     lit = [p for p in pixels if max(p) > 60]
     distinct = len(set(lit))
     ch_lit = [sum(1 for p in pixels if p[c] > 60) for c in range(3)]
@@ -166,24 +164,22 @@ def assert_presented_canvas(page: Page, host_name: str) -> None:
         y0, y1 = int(height*cy/4), int(height*(cy+1)/4)
         cell=[pixels[y*width+x] for y in range(y0,y1) for x in range(x0,x1)]
         return sum(1 for p in cell if max(p)>60)/max(1,len(cell)) if cell else 0.0
-    # topology always centre+labelled area; scope has rows across canvas.
-    # Require no fully-dead cell where content must be (centre band for topology, multiple rows for scope handled by global checks below)
+    # The topology always has something in the centre. The scope has rows across the canvas.
     centre = frac_in_cell(1,1) + frac_in_cell(2,1) + frac_in_cell(1,2) + frac_in_cell(2,2)
-    # Coverage scales with canvas, not a fixed 100px that a 1440-wide blank-ish canvas passes trivially
+    # A share of the canvas: 100 pixels alone are next to nothing at a width of 1440.
     min_lit = max(100, int(0.001 * len(pixels))) if pixels else 100
     assert width > 0 and height > 0 and len(lit) >= min_lit and distinct >= 8, (
         f"presented #{host_name} canvas holds {len(lit)} lit pixels in {distinct} colours "
         f"({width}x{height}): the frame is blank or only the clear colour presented"
     )
-    # A single dead channel must fail where that channel carries content:
-    # topology needs G+B (cyan/green lamps) and some R (amber/route); scope is cyan+white (all channels via cyan/white).
+    # The traces are cyan and white, the lamps of the map cyan and green: both have green and blue. Amber and the
+    # route give the map red as well.
     assert ch_lit[1] >= 20 and ch_lit[2] >= 20, f"presented #{host_name} canvas channel lit counts {ch_lit}: G/B drew nothing"
     if host_name == "topology":
         assert ch_lit[0] >= 20, f"presented topology canvas R lit {ch_lit[0]}: route/amber drew nothing"
     assert centre > 0.002, f"presented #{host_name} canvas centre lit fraction {centre:.4f}: picture missing in middle (stale/cropped frame?)"
     if host_name == "topology":
-        # Per-cell, not the summed centre: one lit quadrant (a stale half-frame) must
-        # not carry three dead ones over the summed threshold.
+        # Each cell by itself: in half a frame one lit quarter would lift the sum over the limit.
         for cx, cy in ((1, 1), (2, 1), (1, 2), (2, 2)):
             assert frac_in_cell(cx, cy) > 0.0005, (
                 f"presented #{host_name} canvas centre cell ({cx},{cy}) lit fraction "
@@ -227,13 +223,14 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     chart.press("ArrowLeft")
     chart.press("ArrowLeft")
     said = page.locator(".rate-head p").last
-    read = chart.get_attribute("aria-valuetext")
+    at, read = chart.get_attribute("aria-valuenow"), chart.get_attribute("aria-valuetext")
     assert "tok/s, " in read and said.inner_text() == read, (read, said.inner_text())
     with page.expect_response("**/api/sessions", timeout=ANSWER_MS):
         page.evaluate("document.querySelector('#refresh-fleet').click()")
     expect(page.locator("#refresh-fleet")).to_be_enabled(timeout=ANSWER_MS)
     expect(chart).to_be_focused()
-    expect(said).to_have_text(read)
+    expect(chart).to_have_attribute("aria-valuenow", at)
+    assert said.inner_text() == chart.get_attribute("aria-valuetext"), "the poll took the reading of the playhead"  # its time moves with the clock
     chart.blur()
     expect(said).to_contain_text("Peak ")
     tiles.first.hover()
@@ -284,26 +281,19 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     topology.select_option("links")
     expect(page.locator("#topology canvas").first).to_be_visible()
     if os.environ.get("TEST_FULL_GRAPHICS") != "1":
-        # Name the skipped full-graphics leg in the run output: a run that
-        # omits it must not read as one that passed it (the Bun suites print
-        # SKIP premises on stderr; this harness branches on env before asserts).
+        # A run that leaves this part out must not read as one that passed it.
         print("SKIP full-graphics connections scenario: TEST_FULL_GRAPHICS is not 1 (set it to require WebGPU/WebGL2; see docs/browser-e2e.md)", flush=True)
     if os.environ.get("TEST_FULL_GRAPHICS") not in (None, "", "1"):
-        # A present-but-other value (``true``, ``yes``, `` 1``) is a typo'd
-        # opt-in, not an opt-out: it selected neither leg above nor the
-        # full leg here, so the run passed having checked neither — refuse
-        # naming the variable instead of silently skipping. Unset/empty
-        # stays the documented opt-out (SKIP line above); ``1`` runs it.
+        # ``true``, ``yes`` or `` 1`` was meant to turn it on, and would run
+        # neither part. Unset or empty leaves it out, ``1`` runs it.
         raise RuntimeError(
             f"TEST_FULL_GRAPHICS={os.environ.get('TEST_FULL_GRAPHICS')!r} is not 1; "
             "set TEST_FULL_GRAPHICS=1 to require WebGPU/WebGL2, or unset it "
             "for the default Plain walkthrough (see docs/browser-e2e.md)"
         )
     if os.environ.get("TEST_FULL_GRAPHICS") == "1":
-        # Turning Full on must change the presented pixels, not only the backend label
-        # (section 7): capture the forced-Plain frame first (so the potato path is
-        # pixel-checked too), then require the Full frame to differ in a real share of
-        # pixels. Both agree on shapes, palette and layout by construction; Full adds depth.
+        # Full must change the pixels, not only the name of the renderer. The Plain frame comes
+        # first and is checked as well. Both draw the same shapes, colors and layout, and Full adds depth.
         page.get_by_role("radio", name="Plain").check()
         expect(page.locator("#renderer")).to_have_text("Canvas 2D")
         plain_width, plain_height, plain_pixels = presented_pixels(page, "topology")
@@ -311,8 +301,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         page.get_by_role("radio", name="Full").check()
         expect(page.locator("#renderer")).to_have_text(re.compile(r"^(WebGL2|WebGPU)$"), timeout=15000)
         print("Full renderer:", page.locator("#renderer").inner_text(), flush=True)
-        # Backend name and the names over the canvas prove nothing about presented pixels: a failed frame
-        # (clear colour only) must fail here, on the canvas's own pixels.
+        # The name of the renderer and those over the canvas are there after a failed frame too.
         expect(tiles).to_have_count(6)
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         assert_presented_canvas(page, "topology")
@@ -337,7 +326,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         storefront = tiles.filter(has_text="storefront")
         label = storefront.locator("strong").bounding_box()
         assert label and label["width"] > 0 and label["height"] > 0
-        # A double click picks the machine once: its second click used to take the pick back.
+        # A double click picks the machine once: its second click must not take the pick back.
         page.mouse.dblclick(label["x"] + 12, label["y"] + label["height"] / 2)
         expect(page.locator("#machine-title")).to_contain_text("storefront")
         expect(storefront).to_have_attribute("aria-pressed", "true")
@@ -355,14 +344,11 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         page.evaluate("window.scrollTo(0, 0)")
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         capture("08-connections")
-        # Resizing away and back must restore the same presented pixels (a stale-size target fails here),
-        # in the still/reduced-motion picture: reviews and pulses would move between the captures while not paused.
         grip.press("Home")
         assert_presented_canvas(page, "topology")
-        # The resize-away-and-back check above only proves pixels return if this capture is
-        # compared to the pre-resize frame: a stale-size target stretched back to the box
-        # still holds lit pixels and passes assert_presented_canvas. Compare byte-for-byte
-        # (PNG-encoded, so the comparison is of decoded presented pixels, not file bytes).
+        # Another height and back must give the same pixels: a target of the old size, stretched to the box, has
+        # lit pixels as well and passes assert_presented_canvas. Under reduced motion no review or pulse moves
+        # between the two captures.
         page.emulate_media(reduced_motion="reduce")
         for _ in range(3):
             shown = page.locator("#lanes").inner_text()
@@ -1559,7 +1545,7 @@ def races(page: Page, base: str) -> None:
     told = dict(counts, started="2026-11-03T09:00:00Z", tokPerAgentS=40, linesAdded=30, linesRemoved=4)
     answers.pop().fulfill(json=dict(traces={}, machines={fleet[0]["id"]: told}, fleet=dict(counts, machines=1, linesAdded=30, linesRemoved=4)))
     expect(figures.first).to_have_text("512")
-    expect(page.locator("#run-card .lead")).to_contain_text("live, peak 800")
+    expect(page.locator("#run-card .lead")).to_contain_text("live, 10 min peak 800")
     expect(page.locator("#machine-now")).to_contain_text("2 reviews in flight")
     moved = [pair for pair in zip(first, page.evaluate(places), strict=True) if pair[0] != pair[1]]
     assert not moved, moved
@@ -1732,12 +1718,8 @@ def main() -> None:
                 base = f"http://127.0.0.1:{port}"
 
                 with sync_playwright() as playwright:
-                    # CHROMIUM is an explicit operator choice (see
-                    # docs/browser-e2e.md); name a path that does not exist
-                    # instead of Playwright's generic launch failure.
-                    # Empty counts as unset (like every other knob here):
-                    # ``CHROMIUM=`` is the Makefile's own ``$${CHROMIUM:-}``
-                    # empty spelling, not a path to a file named "".
+                    # Empty counts as unset, as for the other variables here
+                    # and in the Makefile (``$${CHROMIUM:-}``).
                     chromium = os.environ.get("CHROMIUM") or None
                     if chromium is not None and not Path(chromium).is_file():
                         raise RuntimeError(
@@ -1751,10 +1733,9 @@ def main() -> None:
                             args=["--disable-background-networking"],
                         )
                     except Exception as launch_error:
-                        # Playwright's bundled browser is a separate download from the
-                        # pinned driver: a fresh clone has the driver but no browser,
-                        # and the generic "Executable doesn't exist" names neither the
-                        # fix nor the CHROMIUM alternative (docs/browser-e2e.md).
+                        # The browser is a download of its own: a fresh clone has the
+                        # driver and no browser, and Playwright's "Executable doesn't
+                        # exist" says neither how to get one nor that CHROMIUM may name one.
                         if chromium is None:
                             raise RuntimeError(
                                 "Playwright's bundled Chromium is not installed; "
@@ -1789,9 +1770,8 @@ def main() -> None:
                     finally:
                         browser.close()
             finally:
-                # The fixture server runs in its own session (start_new_session):
-                # terminate the group, so the timeout/kill companions spawned
-                # for the demo fleet cannot outlive a failed or interrupted run.
+                # The server has a session of its own (start_new_session). The whole
+                # group is ended, or processes of the demo fleet would outlive the run.
                 try:
                     os.killpg(server.pid, 15)
                 except ProcessLookupError:

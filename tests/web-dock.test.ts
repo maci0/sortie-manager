@@ -293,7 +293,7 @@ test("the shown tab scrolls into a full strip", () => {
   expect(at(() => k.close("one"))).toBe(50);
 });
 
-test("focus rings inside scrolling panels are drawn inside, and a selected tab in forced colors shows focus", () => {
+test("a focus ring in a scrolling panel is drawn inside it, and a selected tab shows its own in forced colors", () => {
   const css = readFileSync("web/panels.css", "utf8");
   expect(css).toContain("\n.tab :focus-visible { outline-offset: -2px; }");
   expect(readFileSync("web/machine.css", "utf8")).toContain("\n#log-search-results:focus-visible { outline-offset: -2px; }");
@@ -301,12 +301,12 @@ test("focus rings inside scrolling panels are drawn inside, and a selected tab i
   expect(forced.slice(0, forced.indexOf("\n}"))).toContain('.tab-select[aria-selected="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }');
 });
 
-test("in forced colors the history lanes, their playhead and a terminal keep their own palette", () => {
-  // Under a light contrast theme the chart's bright line vanished. Its canvas paints its own night plate.
+test("the history and a terminal keep their own palette in forced colors", () => {
+  // The canvas paints its own dark ground: on that of a light contrast theme the bright line would vanish.
   const history = readFileSync("web/history.css", "utf8");
   expect(history.slice(history.indexOf("@media (forced-colors: active)"))).toContain(":where(.history) .history-graph, :where(.history) .cursor, :where(.history) .flag { forced-color-adjust: none; }");
   expect(readFileSync("web/history.ts", "utf8")).toContain("ctx.fillStyle = COLORS.night;\n  ctx.fillRect(0, 0, width, height);");
-  // A terminal without Full graphics lost its cursor, selection, reverse video and colors.
+  // Forced colors would take the cursor, the selection, reverse video and all colors from a terminal without Full graphics.
   const css = readFileSync("web/panels.css", "utf8");
   const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
   const rules = forced.slice(0, forced.indexOf("\n}"));
@@ -368,7 +368,7 @@ test("xterm's style blocks, which the page's policy blocks, apply through an ado
   expect([css(), watch?.on.size]).toEqual([[], 0]);
 });
 
-test("a terminal the server refuses says why, and only an update it started is said to keep running", () => {
+test("a terminal says why it ended, and that its work runs on only where it does", () => {
   openXterm();
   spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
   const wrote = spyOn(Terminal.prototype, "write").mockImplementation(() => {});
@@ -392,13 +392,13 @@ test("a terminal the server refuses says why, and only an update it started is s
   // A stalled reader: the server ends the update with its socket.
   expect(ending(update, true, null, { code: 1011, reason: "terminal reader stalled" })).toEqual(["terminal reader stalled", again]);
   expect(ending(update, true, null, { code: 1006, reason: "" })).toEqual(["connection closed (1006)", " The update keeps running without this tab"]);
-  // The server lets a launch run on, too: pressing Launch again at once would look for trouble.
+  // The server lets a launch run on too, so these words do not ask for another try.
   expect(ending({ idem: "k" }, true, null, { code: 1006, reason: "" }, "/ws/launch")).toEqual(["connection closed (1006)", " The launch may still be running"]);
   expect(ending({ idem: "k" }, true, -1, { code: 1011, reason: "cannot run sortie" }, "/ws/launch")).toEqual(["cannot run sortie", again]);
   expect(ending({ kind: "shell" }, true, 1, { code: 1000, reason: "process exited" })).toEqual(["exited 1", " See the output above; close this tab when done"]);
 });
 
-test("a launch that runs already keeps its connection, and one the operator walked away from takes neither keyboard nor page", async () => {
+test("a launch handed to the dock keeps its connection, and in the background takes no focus and scrolls nothing", async () => {
   openXterm();
   spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
   const wrote = spyOn(Terminal.prototype, "write").mockImplementation(() => {});

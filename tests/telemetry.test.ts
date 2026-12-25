@@ -75,7 +75,7 @@ test("history bounds chart slots and resets duration across a reboot", () => {
   expect(history.summary()).toMatchObject({ seconds: 2 * (HISTORY - 3), samples: HISTORY - 1 });
 });
 
-test("health toasts fire once per ongoing condition and when OOM count increases", () => {
+test("a condition of a machine is told once while it lasts, and a kill for memory each time the count rises", () => {
   const history = new TelemetryHistory();
   history.select("a");
   expect(history.record(sample, health)).toEqual([]);
@@ -84,29 +84,27 @@ test("health toasts fire once per ongoing condition and when OOM count increases
   expect(history.record({ ...sample, uptimeS: 14 }, stressed)).toEqual([]);
   history.record({ ...sample, uptimeS: 16 }, { ...stressed, psiMemory: 0 });
   expect(history.record({ ...sample, uptimeS: 18 }, stressed)).toEqual(["memory pressure 12%"]);
-  // A missing PSI read (null) between pressured samples is unknown, not a
-  // clear: it does not re-toast the same incident (server twin: history.ts).
+  // A reading that is missing between two under pressure does not end the condition. `MetricHistory` in
+  // src/history.ts follows the same rule.
   expect(history.record({ ...sample, uptimeS: 20 }, { ...stressed, psiMemory: null })).toEqual([]);
   expect(history.record({ ...sample, uptimeS: 22 }, stressed)).toEqual([]);
-  // A missing oom read (null) is unknown, not a reset either: the baseline
-  // survives it (server twin: `MetricHistory.sample`), so a kill counted
-  // across the gap still toasts.
+  // Nor does a missing count of kills start the count again: a kill during the gap is told after it.
   expect(history.record({ ...sample, uptimeS: 24 }, { ...stressed, oomKills: null })).toEqual([]);
   expect(history.record({ ...sample, uptimeS: 26 }, { ...stressed, oomKills: 2 })).toEqual([
     "the kernel killed a process to free memory, 2 since boot",
   ]);
 });
-test("summary mean stays finite for opposite-signed extremes instead of overflowing to missing", () => {
+
+test("the mean of two extremes with opposite signs is finite", () => {
   const history = new TelemetryHistory();
   history.select("a");
   history.record({ ...sample, cpuPct: 1e308 }, health);
   history.record({ ...sample, uptimeS: 12, cpuPct: -1e308 }, health);
-  // True mean is 0; `(v - avg) / n` overflowed the difference to Infinity and
-  // dropped the mean entirely. Dividing each sample first keeps it finite.
+  // Each sample is divided before the difference is taken: `v - avg` is Infinity here.
   expect(history.summary().means.cpu).toBe(0);
 });
 
-test("network activity reads missing for a non-finite or negative latest rate, never NaN", () => {
+test("there is no network activity while the latest rate is negative or no number", () => {
   const history = new TelemetryHistory();
   history.select("a");
   history.record({ ...sample, netRxBps: Number.NaN }, health);
@@ -117,18 +115,17 @@ test("network activity reads missing for a non-finite or negative latest rate, n
   expect(history.networkActivity()).toBe(1024 / 65536);
 });
 
-test("a non-finite memory total or VRAM reading is missing, never a false 0% share", () => {
+test("a memory total or a VRAM reading that is no finite number is missing", () => {
   const history = new TelemetryHistory();
   history.select("a");
-  // An infinite total made `(used / total) * 100` read a real 0% used; a non-finite used/total
-  // pair made NaN/Infinity clamp to a charted 100. Missing telemetry stays missing end to end.
+  // An infinite total would give a share of 0%, and Infinity held to the scale one of 100%.
   history.record({ ...sample, memTotalKiB: Number.POSITIVE_INFINITY, gpuMemoryUsedMiB: Number.POSITIVE_INFINITY, gpuMemoryTotalMiB: Number.POSITIVE_INFINITY }, health);
   history.record({ ...sample, uptimeS: 12, memTotalKiB: Number.NaN, gpuMemoryUsedMiB: Number.NaN, gpuMemoryTotalMiB: 100 }, health);
   expect(history.summary().means).toMatchObject({ mem: null, vram: null });
   expect(history.charts().find((chart) => chart.key === "gpu")?.series.map((series) => series.values.at(-1))).toEqual([null, null]);
 });
 
-test("pctOf is the one percent rule: null for missing/non-finite operands, clamped to 0-100", () => {
+test("pctOf keeps a share between 0 and 100, and has none for a missing or infinite figure", () => {
   expect(pctOf(50, 100)).toBe(50);
   expect(pctOf(150, 100)).toBe(100);
   expect(pctOf(-50, 100)).toBe(0);
@@ -143,7 +140,7 @@ test("pctOf is the one percent rule: null for missing/non-finite operands, clamp
   expect(pctOf(-1e308, 1)).toBe(0);
 });
 
-test("the GPU readout names non-finite readings n/a, and VRAM share clamps to the 0-100 axis", () => {
+test("the GPU readout shows n/a for what is no finite number, and keeps the share of the VRAM on the axis", () => {
   expect(gpuText({ ...sample, gpuPct: Number.NaN })).toBe("n/a busy, n/a VRAM");
   expect(reading({ ...full, gpuTemperatureC: Number.POSITIVE_INFINITY }, "gpu", "Temperature").text).toBe("n/a");
   // No finite reading is no GPU: its chart stays away. One reading, a cold 0% too, shows it.
@@ -233,7 +230,6 @@ test("each readout starts with the value of the first line, then that of the sec
     cpu: [["20%", "busy"], ["n/a", "iowait"]], mem: [["100 KiB", "of 200 KiB"]],
     net: [["1.0 KiB/s", "in"], ["0 B/s", "out"]], disk: [["n/a", "read"], ["0 B/s", "write"]], gpu: [["7%", "busy"], ["1.0 MiB", "of 2.0 MiB VRAM"]],
   });
-  // What stood in the same line before is a reading below the chart now.
   expect([reading(full, "cpu", "Steal").text, reading(full, "mem", "Cache").text, reading(full, "mem", "Swap used").text, reading(full, "net", "TCP connections").text]).toEqual(["1%", "40 KiB", "0 B", "n/a"]);
   // The text names the lines the chart draws, in the order it draws them. Memory draws one.
   const lines = Object.fromEntries(new TelemetryHistory().charts().map(({ key, series }) => [key, series.map(({ label }) => label)]));

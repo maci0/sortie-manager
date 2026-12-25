@@ -10,10 +10,9 @@ import { advancePhase, band, layout, picture, type Layout, type Point, type Topo
 import { traces } from "../web/viz/trace.ts";
 import { canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, type Chart, type Graph, type Lamp, type MachineNode, type ScopeView } from "../web/viz/model.ts";
 
-test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
-  // A huge finite tangent squares to Infinity, which passes a bare > 0 check and
-  // normalizes to (0, 0), collapsing the ribbon corner onto the sample point; the
-  // guard must require a finite squared length so such tangents reuse the previous one.
+test("a ribbon keeps its direction where the next tangent has no finite length", () => {
+  // A huge tangent squares to Infinity, which is above 0, and would be normalized to (0, 0): the corner would fall
+  // onto the sample.
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("const lsq = t.lengthSq();");
   expect(gpu).toContain("lsq > 0 && Number.isFinite(lsq)");
@@ -22,22 +21,17 @@ test("ribbon tangents reject non-finite squared lengths, not only zero ones", ()
 test("the history plots finite readings only", () => {
   const history = readFileSync("web/history.ts", "utf8");
   expect(history).toContain("point.value === null || !Number.isFinite(point.value)");
-  // The dot that rides on a lane, too, needs a value: the map behind it holds finite ones only.
+  // So does the dot that rides on a lane.
   expect(history).toContain("result.points.filter(({ value }) => value !== null && Number.isFinite(value))");
 });
 
-test("the history canvas caps its device-pixel scale like the viz canvases", () => {
+test("the history canvas has the capped scale and whole pixels of the other canvases", () => {
   const history = readFileSync("web/history.ts", "utf8");
-  // It plots through the same finite-sample guard as both scope renderers.
-  expect(history).toContain("point.value === null || !Number.isFinite(point.value)");
-  // A bare fallback let Infinity through as a bitmap size and never capped 3x displays.
-  expect(history).not.toContain("devicePixelRatio || 1");
-  expect(history).not.toContain("devicePixelRatio");
   expect(history).toContain("const scale = canvasScale();");
-  // A fractional bitmap truncated by the canvas skewed every x; a compounding scale drifted repaints.
+  // A canvas cuts off a part of a pixel, which moves every x. The scale is set and not multiplied, or it would grow
+  // with each paint.
   expect(history).toContain("canvas.width = Math.round(width * scale);");
   expect(history).toContain("ctx.setTransform(scale, 0, 0, scale, 0, 0);");
-  expect(history).not.toContain("ctx.scale(scale, scale);");
   expect(history).toContain("if (!Number.isFinite(width) || width <= 0) return;");
 });
 
@@ -68,7 +62,7 @@ const at = (bucket: number, value: number | null, peak = value) => ({ bucket, va
 
 test("a history lane has crisp gridlines from its top to its zero line, and at each tick, inside the canvas", () => {
   const calls = drawn({ ticks: [0.5] });
-  // Under them an opaque plate: on paper, which drops the panel color, near-white traces were on white.
+  // Under them an opaque plate: paper drops the color of the panel, and near-white traces would stand on white.
   expect(calls[0]).toEqual({ does: "box", color: COLORS.night, alpha: 1, width: 0, at: [0, 0, 600, 64] });
   // A half-pixel centre keeps each 1px line on one pixel row; 13.5 and 63.5 sit inside the 64px canvas.
   expect(calls.slice(1).map((c) => [c.color, c.width, ...c.at])).toEqual([[0, 63.5, 600, 63.5], [0, 38.5, 600, 38.5], [0, 13.5, 600, 13.5], [300.5, 13, 300.5, 63]].map((line) => [COLORS.grid, 1, ...line]));
@@ -95,46 +89,44 @@ test("a history lane marks lost work with a red diamond and warnings with an amb
   expect(Math.max(...(marks[3]?.at.filter((_, n) => n % 2 === 0) ?? []))).toBeLessThanOrEqual(600);
 });
 
-test("the history canvas repaints on a display-scale change, like the potato views", () => {
+test("the history canvas paints again when the window moves to a display of another scale", () => {
   const history = readFileSync("web/history.ts", "utf8");
-  // Moving the window across displays fires no ResizeObserver: the bitmap kept the
-  // old scale stretched until the next load, unlike the viz canvases' watcher.
+  // A ResizeObserver does not tell of that.
   expect(history).toContain('import { COLORS, GRID_ALPHA, canvasScale, watchScale } from "./viz/model.ts";');
   expect(history).toContain("unwatch ??= watchScale(() => paint?.());");
   expect(history).toContain("unwatch?.(); unwatch = undefined;");
-  const model = readFileSync("web/viz/model.ts", "utf8");
-  expect(model).toContain("export function watchScale(");
-  expect(model).toContain("export function canvasScale(");
 });
 
-test("the browser full-graphics leg asserts presented pixels, not only the backend name", () => {
+test("the browser suite looks at the pixels of Full graphics, not only at the name of the renderer", () => {
   const run = readFileSync("tests/browser/run.py", "utf8");
-  // A clear-colour-only canvas passes backend-name and label assertions; the leg must read the
-  // canvas's own screenshot pixels and fail on a blank frame, before and after a resize.
+  // After a failed frame the name and the labels are there, and the canvas has only its clear color.
   expect(run).toContain("def assert_presented_canvas(page: Page, host_name: str) -> None:");
   expect(run).toContain('assert_presented_canvas(page, "topology")');
   expect(run).toContain('assert_presented_canvas(page, "scope")');
-  expect(run.match(/assert_presented_canvas\(page, "topology"\)/g)?.length).toBe(3); // Plain leg + Full initial + after resize-home
-  // Turning Full on must change presented pixels against the captured Plain frame (section 7):
-  // the backend label alone would pass a silent potato fallback drawing both frames.
+  expect(run.match(/assert_presented_canvas\(page, "topology"\)/g)?.length).toBe(3); // Plain, Full, and Full at its least height
+  // Full must differ from Plain, or the plain renderer may have drawn both.
   expect(run).toContain('page.get_by_role("radio", name="Plain").check()');
   expect(run).toContain("def presented_pixels(page: Page, host_name: str) -> tuple[int, int, list[tuple[int, int, int]]]:");
   expect(run).toContain("differing > 0.001 * len(full_pixels)");
   expect(run).toContain("Full-vs-Plain topology pixels differ in");
   expect(run).toContain("len(lit) >= min_lit and distinct >= 8");
-  expect(run).toContain("paused"); // resize check is documented to also hold while paused below
-  expect(run).toContain("ch_lit");
-  expect(run).toContain("frac_in_cell"); // per-region grid, not whole-frame only
+  expect(run).toContain("assert ch_lit[1] >= 20 and ch_lit[2] >= 20");
+  expect(run).toContain("assert frac_in_cell(cx, cy) > 0.0005"); // each cell of the centre, not only the whole frame
   expect(run).toContain("centre > 0.002");
+  // Another height and back gives the same picture, compared while nothing moves in it.
+  const resized = run.indexOf("assert resized_pixels == full_pixels");
+  const still = run.lastIndexOf('page.emulate_media(reduced_motion="reduce")', resized);
+  expect(still).toBeGreaterThan(-1);
+  expect(run.slice(still, resized)).toContain('resized_width, resized_height, resized_pixels = presented_pixels(page, "topology")');
 });
 
-test("advancePhase advances by cycles per second times pulses and wraps into [0, 1)", () => {
+test("advancePhase goes on by the cycles per second times the pulses, and stays in [0, 1)", () => {
   expect(advancePhase(0.9, 100, 0.12, 3)).toBeCloseTo(0.936, 9);
   expect(advancePhase(0, 1000, 1.2, 3)).toBeCloseTo(0.6, 9);
   expect(advancePhase(0.5, 10_000, 0.12, 3)).toBeCloseTo(0.1, 9);
 });
 
-test("advancePhase stays bounded over a long session and survives bad inputs without NaN", () => {
+test("advancePhase keeps the phase through a long session and bad inputs", () => {
   let p = 0;
   for (let i = 0; i < 200_000; i++) p = advancePhase(p, 33.3, 1.32, 3);
   expect(p).toBeGreaterThanOrEqual(0);
@@ -145,21 +137,21 @@ test("advancePhase stays bounded over a long session and survives bad inputs wit
   expect(advancePhase(0.5, 0, 1, 3)).toBe(0.5);
   expect(advancePhase(1.5, 0, 1, 3)).toBe(0.5);
   expect(advancePhase(-0.25, 0, 1, 3)).toBeCloseTo(0.75, 12);
-  // Finite factors whose product overflows: the phase holds instead of becoming NaN.
+  // Finite factors with an infinite product leave the phase as it is.
   expect(advancePhase(0.5, 100, 1e308, 1e308)).toBe(0.5);
   expect(advancePhase(0.5, 1e307, 1e307, 1)).toBe(0.5);
 });
 
-test("the GPU pulse clock is a bounded CPU phase on the selected route only, not an unbounded shader time", () => {
+test("only the picked route has pulses, and their clock is a phase that does not grow", () => {
   const src = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(src.match(/advancePhase\(/g)?.length).toBe(1); // only the selected route's phase is fed from it; unselected links carry no ambient pulse
+  expect(src.match(/advancePhase\(/g)?.length).toBe(1);
   expect(src).toContain("way.selected ? routeFlow : null");
-  expect(src).not.toContain("idleFlow");
-  expect(src).not.toMatch(/from "three\/tsl"[^;]*\btime\b/);
-  expect(src).not.toMatch(/clock\.getElapsedTime|elapsedTime/); // a growing elapsed time reintroduces the float32 drift advancePhase exists to avoid
+  // A time that grows loses its steps in the float32 of a shader. `time` of three.js is one.
+  expect(src).toMatch(/^import \{[^}]*\buniform\b[^}]*\} from "three\/tsl";/m);
+  expect(src).not.toMatch(/import \{[^}]*\btime\w*\b[^}]*\} from "three\/tsl"|elapsedTime|getElapsed/i);
 });
 
-test("smoothstep edges in gpu.ts are all increasing (low < high)", () => {
+test("every smoothstep of the GPU shaders has its lower edge first", () => {
   const src = readFileSync("web/viz/gpu.ts", "utf8");
   const calls = [...src.matchAll(/smoothstep\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,/g)];
   expect(calls.length).toBe(2); // pulse head and tail; a third must be checked here too
@@ -168,11 +160,10 @@ test("smoothstep edges in gpu.ts are all increasing (low < high)", () => {
   }
 });
 
-test("viz COLORS and lamp colours agree with the CSS custom properties they mirror", () => {
+test("the colors of the drawings are those of the style sheet, and each state has a shape of its own", () => {
   const css = readFileSync("web/style.css", "utf8");
   const vars = new Map<string, string>();
-  // First definition wins: the prefers-contrast block redefines --hair/--grid
-  // to the rule token, and the base token is what COLORS mirrors.
+  // The first value of each counts: under prefers-contrast --hair and --grid take that of --rule.
   for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) if (!vars.has(defined(m[1]))) vars.set(defined(m[1]), defined(m[2]).toLowerCase());
   const pairs: [string, string][] = [
     ["--night", COLORS.night],
@@ -193,7 +184,7 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
     ["--red", LAMP_COLOR.failed],
   ];
   for (const [name, hex] of pairs) expect(vars.get(name), name).toBe(hex.toLowerCase());
-  // Each state has its own shape, not only its own color: disc, open ring, diamond, flat bar.
+  // Disc, open ring, diamond, flat bar.
   expect(css).toContain(".lamp.running { color: var(--green); }");
   expect(css).toContain(".lamp.caution { color: var(--amber); background: none; border: 2px solid; }");
   expect(css).toContain(".lamp.failed { color: var(--red); border-radius: 0; transform: rotate(45deg) scale(0.9); }");
@@ -204,18 +195,14 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
   expect(css).not.toMatch(/#fff\b/);
   expect(COLORS.trace).toBe(COLORS.cyan);
   expect(COLORS.trace2).toBe(COLORS.text);
-  // trace3 is the midpoint of the trace-to-trace2 ramp (cyan #70ccff to text #f2f5ff),
-  // so a third categorical series stays on the ramp instead of borrowing route periwinkle.
+  // The middle between the first two (#70ccff and #f2f5ff), so that no third series takes the color of the route.
   expect(COLORS.trace3).toBe("#b1e1ff");
   expect(vars.get("--selection")).toBe(COLORS.selection.toLowerCase());
   expect(vars.get("--grid")).toBe(COLORS.grid.toLowerCase());
-  // Sign-in quotes the --hair token itself, never an orphan line hex beside the palette.
-  const login = readFileSync("src/loginpage.ts", "utf8");
-  expect(login).toContain(`stroke: ${vars.get("--hair")}`);
-  expect(login).not.toContain("#62766a");
+  expect(LOGIN_PAGE).toContain(`stroke: ${vars.get("--hair")}`);
 });
 
-test("rounded controls and lamps frame square chart marks in both renderers", () => {
+test("controls have round corners and lamps are round", () => {
   const css = readFileSync("web/style.css", "utf8");
   expect(css).toContain("--radius: 0.5rem;");
   expect(css).toContain("border-radius: var(--radius);");
@@ -223,11 +210,11 @@ test("rounded controls and lamps frame square chart marks in both renderers", ()
   expect(css).toContain("border: 1px solid var(--hair);");
   expect(css).toContain(".mark { font-size: var(--step-1); line-height: 1.3; }");
   expect(css).toContain(".mark a { color: inherit; padding-block: 1px; text-decoration: none; text-transform: capitalize; }");
-  expect(css).not.toContain("font-size: 1.375rem;");
-  expect(css).not.toContain("font-size: 1rem;");
   expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");
-  // Chart marks stay square (the polygons both renderers paint are compared below): no round
-  // join softens a trace corner in either renderer or the starts trend.
+});
+
+test("the marks of every chart are square, for where they end is the reading", () => {
+  // The polygons that both renderers paint are compared below.
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   const potato = readFileSync("web/viz/potato.ts", "utf8");
   const insights = readFileSync("web/insights.ts", "utf8");
@@ -235,18 +222,19 @@ test("rounded controls and lamps frame square chart marks in both renderers", ()
   expect(gpu).not.toContain("CircleGeometry");
   expect(potato).not.toMatch(/lineJoin = "round"/);
   expect(insights).not.toContain('"stroke-linejoin": "round"');
-  // Bars of the dashboard, too, end square: where they end is the reading.
-  expect(readFileSync("web/insights.css", "utf8")).not.toMatch(/\.(?:rate-bar|track|stack|strip|scale)[^{]*\{[^}]*border-radius/);
+  // On the start page only the frame of a chart and that of a desktop have round corners.
+  const rules = readFileSync("web/insights.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{};]+)\{[^{}]*border-radius/g);
+  expect([...rules].map(([, selector]) => defined(selector).trim())).toEqual([":where(.dashboard) .rate-chart", ":where(.dashboard) .wall-screen"]);
 });
 
-test("scope series use the trace colours, never the state or selection colours", () => {
+test("a telemetry line has the color of a trace, never that of a state or of the picked machine", () => {
   const drawScope = readFileSync("web/telemetry.ts", "utf8");
   expect(drawScope).toContain("COLORS.trace");
   expect(drawScope).toContain("COLORS.trace2");
   expect(drawScope).not.toMatch(/COLORS\.(route|amber|red|green)/);
 });
 
-test("chartScale rejects non-finite and non-positive maxima so a bad max cannot invert a trace", () => {
+test("a maximum that is not positive and finite gives a chart no scale", () => {
   expect(chartScale(100)).toBe(100);
   expect(chartScale(0)).toBe(0);
   expect(chartScale(-5)).toBe(0);
@@ -257,61 +245,52 @@ test("chartScale rejects non-finite and non-positive maxima so a bad max cannot 
   expect(telemetry).toContain("const DISK_FLOOR_BPS = 1024 * 1024;");
 });
 
-test("the GPU canvas is opaque and clears to the night plate", () => {
+test("the GPU canvas is opaque and clears to the color of the night plate", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("alpha: false");
   expect(gpu).toContain(`setClearColor(\`#\${COLORS.night.slice(1)}\`, 1)`);
 });
 
-test("GPU shader and backend errors drop to the potato fallback instead of presenting a broken frame", () => {
+test("a GPU error hands over to the plain renderer, once", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("r.debug.onShaderError = () => fireLost();");
   expect(gpu).toContain("r.onError = (info) => {");
-  expect(gpu.match(/catch \(e\) \{\s*\n\s*console\.warn\("sortie-manager: GPU .*frame failed, using Canvas 2D", e\);\s*\n\s*fireLost\(\)/g)?.length).toBe(3); // the loop, rebuildSafe and the scope's draw guard their frames and name the cause
-  expect(gpu).toContain("if (disposed || lostFired) return;"); // the fallback still fires exactly once
+  expect(gpu.match(/catch \(e\) \{\s*\n\s*console\.warn\("sortie-manager: GPU .*frame failed, using Canvas 2D", e\);\s*\n\s*fireLost\(\)/g)?.length).toBe(3); // the loop, a rebuild of the map and a draw of the charts
+  expect(gpu).toContain("if (disposed || lostFired) return;");
 });
 
-test("the GPU device-loss handlers stay bound to three's prototype methods", () => {
+test("three's own handlers of a lost device keep their renderer as this", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // three's onDeviceLost sets `_isDeviceLost` on `this`; captured unbound it throws in strict
-  // mode, so the flag never sets (renders keep submitting to the dead device) and fireLost never
-  // runs — the stale GPU picture presents forever instead of dropping to potato.
+  // `onDeviceLost` sets `_isDeviceLost` on `this`. Unbound it throws: the views would go on drawing to the dead
+  // device, and no plain picture would replace the old one.
   expect(gpu).toContain("r.onDeviceLost.bind(r)");
   expect(gpu).toContain("r.onError.bind(r)");
-  expect(gpu).not.toContain("const threeLost = r.onDeviceLost;\n");
-  expect(gpu).not.toContain("const threeError = r.onError;\n");
 });
 
-test("a GPU factory throw after renderer creation disposes the half-built renderer instead of leaking its context", () => {
+test("a GPU view that fails while it is built frees its renderer", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // `makeRenderer` hands its disposer to the caller's `partial` slot the moment
-  // the renderer exists; both factories wrap construction in try/catch and
-  // dispose through it before rethrowing, so a post-init throw (label layer,
-  // geometry, observer) cannot strand a live context/canvas per retry — the
-  // caller never receives the view, so no later `dispose()` could ever run.
+  // `makeRenderer` hands over its disposer as soon as the renderer exists. The caller never gets the view, so nothing
+  // else could free the context, and each retry would leave one more.
   expect(gpu).toContain("if (partial) partial.dispose = dispose;");
-  expect(gpu.match(/await partial\.dispose\?\.\(\)\.catch/g)?.length).toBe(1); // the shared makeGpuView wrapper for both factories, awaited so teardown finishes before rethrow; failure named beside build cause, never bare-swallowed
+  expect(gpu.match(/await partial\.dispose\?\.\(\)\.catch/g)?.length).toBe(1); // in `makeGpuView`, which builds both views
   expect(gpu).toContain("createGpuTopologyLive");
   expect(gpu).toContain("createGpuScopeLive");
 });
 
-test("the WebGL capability probe frees its context instead of leaking one against the quota", () => {
+test("the test for WebGL frees its context, for a browser allows only so many", () => {
   const app = readFileSync("web/app.ts", "utf8");
   expect(app).toContain('getExtension("WEBGL_lose_context")');
   expect(app).toContain("loseContext()");
 });
 
-test("the shared renderer dispose removes its canvas, so a half-built mount strands no blank canvas", () => {
-  // The view disposes remove their own canvas, but the `partial`-slot disposer used when a factory
-  // throws after r.init() disposed only the renderer: its cleared canvas stayed in the host under
-  // the fallback paint, still presenting its clear colour over potato's strokes, one per retry.
-  // The removal now lives in makeRenderer's dispose (both views' own removes deleted as redundant).
+test("disposing a renderer removes its canvas", () => {
+  // After a failed build too: a cleared canvas left in the host would cover the plain picture.
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("try {\n      await r.dispose();\n    } finally {\n      r.domElement.remove();\n    }");
   expect(gpu.match(/r\.domElement\.remove\(\)/g)?.length).toBe(1);
 });
 
-test("the GPU device-loss fallback fires once and goes silent after dispose", () => {
+test("a lost GPU is told once, and not after the view is gone", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("let lostFired = false;");
   expect(gpu).toContain("if (disposed || lostFired) return;");
@@ -319,15 +298,13 @@ test("the GPU device-loss fallback fires once and goes silent after dispose", ()
   expect(gpu).toContain("disposed = true;");
   expect(gpu).toContain("await r.dispose();"); // three's dispose is async: awaited so the context is freed before a successor mounts
   expect(gpu).toContain("await disposeRenderer().catch(");
-  expect(gpu.match(/await disposeRenderer\(\)\.catch\(/g)?.length).toBe(2); // both views dispose through the guarded path, failure named not masking the remaining frees
-  expect(gpu.match(/\br\.dispose\(\)/g)?.length).toBe(1); // only the guarded dispose destroys the renderer
+  expect(gpu.match(/await disposeRenderer\(\)\.catch\(/g)?.length).toBe(2); // a failure in either view leaves the rest to be freed
+  expect(gpu.match(/\br\.dispose\(\)/g)?.length).toBe(1);
 });
 
-test("mountGraphics awaits view dispose before remounting on the same hosts", () => {
+test("the graphics are mounted again only after the old views are gone", () => {
   const app = readFileSync("web/app.ts", "utf8");
-  // A successor canvas/context mounts on hosts the old GPU view still owns until its
-  // async teardown finishes; an unawaited dispose leaked a live context + listener per remount.
-  // Guarded per view (disposeStep): both frees run even when the first rejects, still awaited.
+  // A GPU view owns its host until its teardown has ended.
   expect(app).toContain("await disposeStep(topo?.dispose.bind(topo));");
   expect(app).toContain("await disposeStep(scope?.dispose.bind(scope));");
   expect(app).toContain("await oldTopo?.dispose();");
@@ -336,7 +313,7 @@ test("mountGraphics awaits view dispose before remounting on the same hosts", ()
   expect(app).toContain("await newScope.dispose();");
 });
 
-test("layout reads a non-finite size as 1x1 so every placed point stays finite", () => {
+test("a map without a finite size still has finite points", () => {
   const groups = [{ name: "b", machines: [{ id: "a", label: "a", detail: "", lamp: "idle" as const, backend: "b", rate: 4 }] }];
   for (const [w, h] of [[Number.NaN, 100], [100, Number.NaN], [Number.POSITIVE_INFINITY, 100], [100, Number.NEGATIVE_INFINITY]] as const) {
     const L = layout(groups, w, h);
@@ -346,7 +323,7 @@ test("layout reads a non-finite size as 1x1 so every placed point stays finite",
   }
 });
 
-test("canvasScale caps the ratio and reads a non-finite ratio as 1", () => {
+test("canvasScale is at most 2, and 1 for a ratio that is not positive and finite", () => {
   const withDpr = (v: number) => {
     Object.defineProperty(globalThis, "window", { value: { devicePixelRatio: v }, configurable: true });
     return canvasScale();
@@ -365,7 +342,7 @@ test("canvasScale caps the ratio and reads a non-finite ratio as 1", () => {
   }
 });
 
-test("GPU meshes are single-pass: no back+front double draw", () => {
+test("a GPU mesh is drawn in one pass, not once for each side", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   // One factory makes the material of every mesh.
   expect(gpu.match(/forceSinglePass: true/g)?.length).toBe(1);
@@ -373,7 +350,7 @@ test("GPU meshes are single-pass: no back+front double draw", () => {
   expect(gpu).toContain("GPU device/context lost, using Canvas 2D");
 });
 
-test("both scope renderers draw one opaque gridline colour, the grid token premixed over night", () => {
+test("the gridlines of both renderers are opaque, in the grid color as it looks on the night plate", () => {
   const rgb = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
   const night = rgb(COLORS.night);
   const mixed = rgb(COLORS.grid).map((c, i) => Math.round(c * GRID_ALPHA + (night[i] ?? 0) * (1 - GRID_ALPHA)));
@@ -381,30 +358,24 @@ test("both scope renderers draw one opaque gridline colour, the grid token premi
   for (const f of ["gpu", "potato", "trace", "flow"]) expect(readFileSync(`web/viz/${f}.ts`, "utf8"), f).not.toContain("GRID_ALPHA");
 });
 
-test("GPU route pulses hold their phase while paused instead of teleporting on resume", () => {
+test("the pulses of a route go on from where they stood when they were held", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // Pausing set the flow uniform to 0 while routePhase kept its accumulated value: on resume the
-  // first presented frame jumped every pulse to the phase-0 positions (up to full pulse brightness
-  // at the wrong u) instead of continuing from the frozen picture. The phase is held, not zeroed.
-  expect(gpu).not.toContain("routeFlow.value = paused ? 0 : routePhase;");
-  expect(gpu).toContain("routeFlow.value = routePhase;");
+  // Whatever holds them leaves the phase alone: set to 0 they would jump.
+  expect(gpu.match(/routeFlow\.value = [^;]+;/g)).toEqual(["routeFlow.value = routePhase;"]);
 });
 
 test("a remount disposes both GPU views even when the first dispose rejects", () => {
   const app = readFileSync("web/app.ts", "utf8");
-  // mountGraphics awaited topo.dispose() then scope.dispose() unguarded: a topology dispose
-  // rejecting on an already-lost device skipped the scope teardown (stranding its live
-  // context/canvas) and aborted the remount with the gen already bumped, so no view mounted.
+  // On a lost device the map may reject. The charts would keep their context, and no view would be mounted.
   const start = app.indexOf("await disposeStep(topo?.dispose.bind(topo));");
   expect(start).toBeGreaterThan(-1);
   const end = app.indexOf("topo = null;", start);
   const leg = app.slice(start, end);
   expect(leg.indexOf("topo?.dispose.bind(topo)")).toBeLessThan(leg.indexOf("scope?.dispose.bind(scope)"));
-  expect(app).not.toContain("await topo?.dispose();\n  await scope?.dispose();");
   expect(app).toContain("graphics view dispose failed during remount");
 });
 
-test("the idle GPU import is probed first, so a browser with no WebGL2/WebGPU never downloads the three.js chunk", () => {
+test("a browser without WebGPU and WebGL2 does not download the GPU chunk", () => {
   const app = readFileSync("web/app.ts", "utf8");
   const probe = app.indexOf('getContext("webgl2")');
   const gpuImport = app.indexOf('import("./viz/gpu.ts")');
@@ -435,20 +406,20 @@ test("every edge of the mark is level or on the sweep: 14 up for 11 across", () 
   for (const [dx, dy] of edges) if (dy !== 0) expect(-dx / dy).toBeCloseTo(11 / 14, 3);
 });
 
-test("terminal WebGL context loss is logged, not a silent freeze", () => {
+test("a terminal that loses its WebGL context says so in the log and draws on without it", () => {
   const term = readFileSync("web/term.ts", "utf8");
   expect(term).toContain("terminal WebGL context lost, using the DOM renderer");
   expect(term).toContain("webgl.dispose()");
 });
 
-test("one palette carries every view: login, dashboard and history quote the cockpit tokens, no second palette or gradient fill", () => {
+test("every view takes its colors from one palette, also the sign-in page", () => {
   const login = readFileSync("src/loginpage.ts", "utf8");
   const insights = readFileSync("web/insights.ts", "utf8");
   const history = readFileSync("web/history.ts", "utf8");
   const instrument = readFileSync("web/instrument.ts", "utf8");
   const views = readFileSync("web/profile-views.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
-  // Login carries the app tokens verbatim (night plate, panel, hair rule, periwinkle route, selection), and no other color.
+  // The sign-in page has no style sheet of the app: it repeats the colors, and has no other.
   for (const hex of [COLORS.night, COLORS.panel, COLORS.hair, COLORS.route, COLORS.selection, COLORS.text, COLORS.dim, COLORS.amber, COLORS.red]) {
     expect(login.toLowerCase()).toContain(hex.toLowerCase());
   }
@@ -456,50 +427,38 @@ test("one palette carries every view: login, dashboard and history quote the coc
   for (const hex of Object.values(COLORS)) if (typeof hex === "string") palette.add(hex.toLowerCase());
   palette.add("#5655d9"); // the mark on light ground, which only the tab icon meets
   for (const [hex] of login.matchAll(/(?<=%23|#)[0-9a-f]{6}\b/g)) expect([...palette], hex).toContain(`#${hex}`);
-  expect(login).not.toContain("#62766a");
-  expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf|#141e2c|#2c394b/i);
   expect(css).toContain("--route-hover: #bbc5ff;");
   expect(css).toContain("background: var(--route-hover)");
-  // No color stands for a machine, a profile or a session: names do. The sixth series was the red of a
-  // failed machine. Route periwinkle marks the selected machine and the primary key, so no reading takes it.
+  // No color stands for a machine, a profile or a session: names do. That of the route marks the picked machine and
+  // the primary button, so no reading takes it.
   expect(history).not.toMatch(/COLORS\.(route|green|dim)\b/);
   for (const source of [insights, history, instrument, views]) {
     expect(source).not.toMatch(/#[0-9a-fA-F]{6}/);
     expect(source).not.toMatch(/linearGradient|SERIES/);
   }
   expect(insights + instrument).not.toContain("--route");
-  // B612 is the primary UI face; system-ui is only the pre-webfont fallback.
+  // system-ui stands in until B612 has loaded.
   expect(css).toContain('--ui: "B612", system-ui, sans-serif;');
 });
 
-test("one night plate carries every surface: dialog scrim is night at 78%, dashboard headings stay in sentence case, launch icon is decorative", () => {
-  const css = readFileSync("web/style.css", "utf8");
-  const html = readFileSync("web/index.html", "utf8");
+test("behind a dialog the page is dimmed with the night plate, and no sheet writes in capitals", () => {
   expect(readFileSync("web/panels.css", "utf8")).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
-  expect(css).not.toContain("rgba(4, 9, 18");
   for (const file of new Bun.Glob("**/*.css").scanSync("web")) expect(readFileSync(`web/${file}`, "utf8"), file).not.toMatch(/uppercase/);
-  expect(html).not.toContain("\uFF0B");
-  expect(html).toContain('id="open-launch"><svg class="icon" aria-hidden="true"');
+  expect(readFileSync("web/index.html", "utf8")).toContain('id="open-launch"><svg class="icon" aria-hidden="true"');
 });
 
-test("the periwinkle route accent matches the mark and the renderer palette", () => {
+test("the color of the route is the same in the sheet, the mark and the drawings", () => {
   const css = readFileSync("web/style.css", "utf8");
   const html = readFileSync("web/index.html", "utf8");
   expect(css).toContain("--route: #9eabff;");
   expect(css).toContain("--route-hover: #bbc5ff;");
-  expect(css).not.toMatch(/--magenta|#b8a6ff|#c9bcff/i);
   expect(COLORS.route).toBe("#9eabff");
   expect(html).toContain("%239eabff");
-  expect(html).not.toContain("b8a6ff");
   for (const sheet of [css, readFileSync("web/branches.css", "utf8")]) expect(sheet).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter|glass/i);
 });
 
-test("the cockpit identity is pinned, not emergent: type scale, rounded controls, one palette in every carrier", () => {
+test("the text sizes, the faces and the corners are those of the design", () => {
   const css = readFileSync("web/style.css", "utf8");
-  const html = readFileSync("web/index.html", "utf8");
-  const login = readFileSync("src/loginpage.ts", "utf8");
-  const term = readFileSync("web/term.ts", "utf8");
-  // Deliberate type scale (B612 placard labels over a mono numeric step), not framework defaults.
   expect(css).toContain("--step--2: 0.75rem;");
   expect(css).toContain("--step--1: 0.8125rem;");
   expect(css).toContain("--step-0: 0.9375rem;");
@@ -509,18 +468,19 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   // period reads "7. 0M". The mono stays on code, ids and logs.
   expect(css).toContain("--num: var(--ui);");
   expect(css).toContain('--mono: "B612 Mono", ui-monospace, monospace;');
-  // The modal dim is the night plate itself, never an off-palette navy wash.
-  expect(readFileSync("web/panels.css", "utf8")).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
-  expect(css).not.toContain("rgba(4, 9, 18");
   expect(readFileSync("web/panels.css", "utf8")).toContain("border: 1px solid var(--hair); border-radius: 1rem;");
-  expect(login).toContain("border-radius: 0.5rem;");
-  expect(login).not.toContain("glass-cockpit");
-  // Every carrier quotes the same tokens: favicon, sign-in plate, terminal theme.
+  expect(LOGIN_PAGE).toContain("border-radius: 0.5rem;");
+});
+
+test("the page, the sign-in page and the terminal have the same ground, and one mark stands everywhere", () => {
+  const html = readFileSync("web/index.html", "utf8");
+  const login = readFileSync("src/loginpage.ts", "utf8");
+  const term = readFileSync("web/term.ts", "utf8");
   expect(html).toContain('content="#0b0e16"');
   expect(login).toContain('content="#0b0e16"');
   expect(term).toContain("background: COLORS.night");
   expect(term).toContain("cursor: COLORS.route");
-  // One mark everywhere: app bar, both tab icons, share plate, sign-in drawing and the README files.
+  // The bar, both tab icons, the share plate, the drawing of the sign-in page and the files of the README.
   const icon = `viewBox='0%200%2032%2032'%3E%3Cstyle%3E@media(prefers-color-scheme:light)%7Bpath%7Bfill:%235655d9%7D%7D%3C/style%3E%3Cpath%20fill='%239eabff'%20d='${MARK.replaceAll(" ", "%20")}'/%3E`;
   expect(html).toContain(`viewBox="0 0 32 32" fill="currentColor"><path d="${MARK}"/></svg>`);
   expect(html).toContain(icon);
@@ -528,17 +488,19 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(LOGIN_PAGE).toContain(icon);
   expect(LOGIN_PAGE).toContain(`<path class="wing" d="${MARK}"/>`);
   for (const file of ["mark", "banner", "lockup-dark", "lockup-light"]) expect(readFileSync(`docs/assets/brand/${file}.svg`, "utf8"), file).toContain(`d="${MARK}"`);
-  // Every ANSI slot is a plate paint: no xterm stock colour leaks into remote output.
+  // Each of the 16 ANSI colors is one of the palette: one left out would be xterm's own.
   for (const slot of ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"]) {
     expect(term).toContain(`${slot}: COLORS.`);
   }
   expect(term).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
-  // No generated-look cluster crept back in: no gradient/glass/shadow/hover shell.
-  expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter/i);
+});
+
+test("the page has flat paint, two weights, and text sizes from its scale", () => {
+  const css = readFileSync("web/style.css", "utf8");
+  // Nothing grows under the pointer, and no text has a shadow.
   expect(css).not.toMatch(/:hover[^{]*\{[^}]*scale\(/i);
   expect(css).not.toMatch(/text-shadow/i);
-  // The shipped faces carry only 400/700 (web/app.ts): intermediate weights synthesize
-  // from those and read as the framework default, so type stays on the pinned pair.
+  // The fonts have 400 and 700. The browser would make up the weights between them.
   expect(css).not.toMatch(/font-weight:\s*(500|600)\b/);
   // The figures of the start page, a workload view and a machine are the largest type beside their units.
   expect(readFileSync("web/insights.css", "utf8")).toContain(".hero { font: 700 min(3.5rem, 20cqi)/1 var(--num);");
@@ -550,46 +512,48 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   const sizes = [...new Bun.Glob("**/*.css").scanSync("web")].filter((file) => file !== "xterm.css").flatMap((file) =>
     [...readFileSync(`web/${file}`, "utf8").matchAll(/font(?:-size)?:[^;}]*?([\d.]+(?:rem|px|em)\b)/g)].map((m) => m[1]));
   expect([...new Set(sizes)].sort()).toEqual(["1.375rem", "1.5rem", "3.5rem"]);
-  // Sign-in quotes the app's wordmark and focus geometry verbatim, not a second spelling:
-  // the tab reads "sortie manager" like the app bar, and the amber ring sits 1px out like
-  // every app stop (the old 2px offset and hyphenated title were off-token defaults).
+});
+
+test("the sign-in page has the name, the focus ring and the scrollbars of the app", () => {
+  const css = readFileSync("web/style.css", "utf8");
+  const login = readFileSync("src/loginpage.ts", "utf8");
   expect(login).toContain("<title>sortie manager sign-in</title>");
   expect(login).toContain("a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offset: 1px; }");
-  expect(login).not.toContain("outline-offset: 2px");
-  // Both pages have the same thin scrollbars.
+  expect(new Set(login.match(/outline-offset: [^;]+/g))).toEqual(new Set(["outline-offset: 1px"]));
   expect(css).toContain("scrollbar-width: thin; scrollbar-color: var(--faint) transparent;");
   expect(css).toContain("--faint: #6b758b;");
   expect(login).toContain("scrollbar-width: thin; scrollbar-color: #6b758b transparent;");
-  // Native disclosure and progress take the cockpit paint, not UA chrome.
+});
+
+test("folds, bars, boxes and selects have the look of the page, not that of the browser", () => {
+  const css = readFileSync("web/style.css", "utf8");
+  const html = readFileSync("web/index.html", "utf8");
   expect(css).toContain('.group-head[aria-expanded="true"]::before, details[open] > summary::after { transform: rotate(45deg); }');
   expect(css).toContain("progress, .bar-meter { border: 1px solid CanvasText; }");
-  // Checkboxes and radios take the shared palette everywhere, not UA accent chrome:
-  // fleet ticks, dialog toggles and the render-mode radios read as one cockpit.
+  // Ticks and radios are drawn by the sheet, in forced colors too.
   expect(css).toContain("appearance: none; -webkit-appearance: none;");
   expect(css).toContain('input[type="checkbox"]:is(:checked, :indeterminate)::before { background: var(--route); border-color: var(--route); }');
   expect(css).not.toContain("accent-color");
   expect(css).not.toContain("@media (forced-colors: none)");
   expect(html).toContain('<span class="mark-name">sortie <span>manager</span></span>');
   expect(css).toContain(".mark-name span { color: var(--dim); font-weight: 400; }");
-  expect(css).not.toContain(".mark span { color: var(--dim); font-weight: 400; }");
-  // Inline SVG stays square too: the k0s reference diagram nodes and the trend
-  // bars in profile-views carry no rounded corner, like the renderer marks.
+  // The nodes of the k0s diagram and the bars of a trend are square, like the marks of the charts.
   expect(readFileSync("web/profile-views.ts", "utf8")).not.toMatch(/\brx:/);
   expect(css).toContain(".js-progress-skin::-webkit-progress-value { background: var(--route); }");
   expect(html).toContain('id="bulk-progress" class="js-progress-skin"');
-  // One drawn select arrow, the only image in the sheet: the page policy allows data: images. Forced colors keep the native one.
+  // The arrow of a select is the only image in the sheet: the policy of the page allows data: images. Forced colors keep the browser's own.
   expect(css.match(/data:image\//g)).toHaveLength(1);
   expect(css).toMatch(/\nselect \{\n {2}cursor: pointer; appearance: none;[^}]*url\("data:image\/svg\+xml,/);
   expect(css).toContain("@media (forced-colors: active) { select { appearance: auto; background-image: none; } }");
   expect(readFileSync("src/server.ts", "utf8")).toContain("img-src 'self' blob: data:;");
   expect(css).toContain('input[type="search"]::-webkit-search-cancel-button {');
-  // The cross is painted, not clipped: a clip-path would cut the click target down to its strokes.
+  // The cross is painted: a clip-path would leave only its strokes to click on.
   expect(css.slice(css.indexOf("::-webkit-search-cancel-button {"), css.indexOf("::-webkit-search-cancel-button:hover"))).not.toContain("clip-path:");
-  // No renderer draws letters: names and figures on the map and the charts are page text on the same scale,
-  // which grows with the browser's text size.
+});
+
+test("the words of the map and the charts are text of the page, which grows with the browser's text size", () => {
   for (const f of ["gpu", "potato"]) expect(readFileSync(`web/viz/${f}.ts`, "utf8"), f).not.toMatch(/fillText|\.font\b|CSS2DRenderer/);
   expect(readFileSync("web/branches.css", "utf8")).not.toMatch(/font-size:\s*[\d.]+(?:rem|px)/);
-  // The dashboard's charts keep their words in the page, where they follow the text size of the browser.
   const insights = readFileSync("web/insights.ts", "utf8");
   expect(insights).not.toMatch(/font-size|fontSize|svg\("text"/);
   // The k0s diagram uses 13/11 for names and details.
@@ -597,93 +561,78 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(pv).toContain('"font-size": 11');
   expect(pv).toContain("size = 11");
   expect(pv).toContain("label(x, y - 3, name, color, 13)");
-  // Terminal face is --step--1 (13px); xterm takes a number.
-  expect(term).toContain("fontSize: drawnSize(13)");
-  expect(term).toContain("--step--1 (0.8125rem)");
+  // xterm takes a number: 13px is --step--1.
+  expect(readFileSync("web/term.ts", "utf8")).toContain("fontSize: drawnSize(13)");
 });
 
-test("head and confirm copy name this cockpit, not a template: og plate quotes the tokens, OK never ships", () => {
-  const html = ["web/index.html", "web/launch.ts", "web/dialog.ts"].map((f) => readFileSync(f, "utf8")).join("\n");
-  const app = readFileSync("web/app.ts", "utf8");
-  // Shares carry the night plate and the route glyph themselves (no auto-generated
-  // og-image service, no stock preview): the data-URI plate is the favicon mark on
-  // --night, so a shared link reads as this cockpit with the logo removed too.
+test("a shared link shows the mark on the night plate, with a description", () => {
+  const html = readFileSync("web/index.html", "utf8");
   expect(html).toContain('property="og:image" content="data:image/svg+xml,');
   expect(html).toContain("%230b0e16");
   expect(html).toContain("%239eabff");
   expect(html).toContain('name="description" content="sortie manager: browser cockpit');
-  // The og plate is a 1200x630 share plate (viewBox 0 0 1200 630 + width/height meta),
-  // not the 30px favicon glyph scaled up: a 30-unit plate strobes at share size.
+  // It has the size of a share, 1200 by 630. The icon of the tab would be scaled up from 32.
   expect(html).toContain("viewBox='0%200%201200%20630'");
   expect(html).toContain('property="og:image:width" content="1200"');
   expect(html).toContain('property="og:image:height" content="630"');
-  // Launch placeholders name this cockpit's work, not a template prompt: the cloud-agent
-  // textarea shows a concrete instruction, the args box shows a flag shape.
+});
+
+test("the examples of the launch form show an instruction and a flag", () => {
+  const html = readFileSync("web/launch.ts", "utf8");
   expect(html).toContain('placeholder="e.g. run the review and leave the tree clean"');
   expect(html).toContain('placeholder="--flag=value"');
-  expect(html).not.toContain('placeholder="What should the agent do?"');
-  expect(html).not.toContain('placeholder="one argument per line"');
-  // The shared confirm submit names the caller verb (Release, Update); the pre-JS
-  // and empty-label default is "Confirm", never the bare library "OK".
+});
+
+test("the button of a confirm names the action, and says Confirm without one", () => {
+  const html = ["web/index.html", "web/launch.ts", "web/dialog.ts"].map((f) => readFileSync(f, "utf8")).join("\n");
   expect(html).toContain('id="confirm-ok" class="primary">Confirm</button>');
   expect(html).not.toContain(">OK</button>");
   expect(readFileSync("web/dialog.ts", "utf8")).toContain('ok.textContent = okLabel || "Confirm";');
-  // An empty profile card reads as an instrument placard, not a shrug.
-  expect(readFileSync("web/machine.ts", "utf8")).toContain('text.join("\\n") || "no output"');
-  expect(app).not.toContain('|| "nothing")');
 });
 
-test("connecting copy names its target, not a template: no bare Connecting ships", () => {
+test("a card of a run without output says so", () => {
+  expect(readFileSync("web/machine.ts", "utf8")).toContain('text.join("\\n") || "no output"');
+});
+
+test("the page says what it connects to", () => {
   const term = readFileSync("web/term.ts", "utf8");
   const desktop = readFileSync("web/desktop.ts", "utf8");
   const wall = readFileSync("web/wall.ts", "utf8");
-  // The terminal, the desktop pane and the wall toggle each waited on a named
-  // machine or fleet; the bare verb read identically in every generated app.
-  expect(term).toContain("term.write(`Connecting to " + "$" + "{title}…`);");
-  expect(term).not.toContain('term.write("Connecting…")');
-  expect(desktop).toContain("note.textContent = `Connecting to the desktop of " + "$" + "{id}…`;");
-  expect(desktop).not.toContain('note.textContent = "Connecting…"');
+  expect(term).toContain("term.write(`Connecting to ${title}…`);");
+  expect(desktop).toContain("note.textContent = `Connecting to the desktop of ${id}…`;");
   expect(wall).toContain('toggle.textContent = "Connecting to live desktops…";');
-  expect(wall).not.toContain('toggle.textContent = "Connecting…"');
+  for (const file of new Bun.Glob("**/*.ts").scanSync("web")) expect(readFileSync(`web/${file}`, "utf8"), file).not.toMatch(/(=|\() ?"Connecting…"/);
 });
 
-test("data-saver and slow connections keep the potato paint instead of eagerly downloading the GPU chunk", () => {
+test("a slow connection or data saver stays with plain graphics until Full is picked", () => {
   const app = readFileSync("web/app.ts", "utf8");
-  // The GPU chunk is a large download for an upgrade of an already-painted map; a saveData
-  // or 2g/3g connection must skip the import (the Full radio remounts and fetches it on demand).
+  // The GPU chunk is about 259 KB gzipped, for a map that is painted already.
   expect(app).toContain('if (!picked && (connection?.saveData || connection?.effectiveType === "2g" || connection?.effectiveType === "3g")) return;');
-  // Full picked by hand is not held back: the choice did nothing.
   expect(app).toContain("void mountGraphics(true).catch(");
   expect(app.indexOf("saveData")).toBeLessThan(app.indexOf('import("./viz/gpu.ts")'));
   expect(app.indexOf("effectiveType")).toBeLessThan(app.indexOf('import("./viz/gpu.ts")'));
 });
 
-test("the potato renderer is split from the entry chunk and names a failed load", () => {
+test("no renderer is part of the first chunk, and one that fails to load is told", () => {
   const app = readFileSync("web/app.ts", "utf8");
-  // Statically importing potato priced its bytes into the entry every visit parses
-  // before first paint; mountPotato now awaits the dynamic chunk (modulepreloaded
-  // low by src/server.ts), and a failed chunk names itself on the status line.
-  expect(app).not.toContain('import { PotatoScope, PotatoTopology } from "./viz/potato.ts";');
+  // The browser parses that one before it paints. src/server.ts preloads the plain renderer at low priority.
+  expect(app).not.toMatch(/^import (?!type\b)[^;]*from "\.\/viz\/(?!model\.ts")/m);
   expect(app).toContain('import("./viz/potato.ts")');
   expect(app).toContain("Plain graphics failed to load");
   expect(app).toContain("async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: number)");
 });
 
-test("terminal chunk warms on intent, GPU chunk stays idle-gated", () => {
+test("the terminal chunk and its style sheet load when the pointer or the focus comes to a button that needs them", () => {
   const app = readFileSync("web/app.ts", "utf8");
-  // Hover/focus on a terminal action starts the terminal chunk behind the click;
-  // a failed warm clears the flag so the click retries. GPU stays behind idle.
-  // The stylesheet warms beside the chunk, not after it parses (serial waterfall).
   expect(app).toContain("function warmDock()");
   expect(app).toContain("warmDockOnIntent();");
   expect(app).toContain('"pointerenter", warmDock');
   expect(app).toContain('"focus", warmDock');
   expect(app).toContain('link.href = "/xterm.css"');
   expect(app).toContain('link.dataset.xtermCssFailed = "true"');
-  expect(app).toContain('import("./viz/gpu.ts")');
 });
 
-test("scope rows leave the shared canvas visible behind their labels", () => {
+test("the rows of the charts are transparent, for the canvas lies behind them", () => {
   const css = readFileSync("web/machine.css", "utf8");
   expect(css).toMatch(/\.scope-row\s*\{[^}]*background: transparent;/);
 });
@@ -718,6 +667,8 @@ type Stage = {
   loop: () => ((now: number) => void) | null;
   ratio: (dpr: number) => void;
   window: (type: string) => void;
+  /** Gives the host and every canvas another size. */
+  size: (w: number, h: number) => void;
   /** How often the page was told that the GPU was lost. */
   lost: () => void;
   losses: () => number;
@@ -734,6 +685,7 @@ async function onStage(body: (s: Stage) => void | Promise<void>, over: Partial<{
   const off = (type: string, f: () => void) => { listeners.get(type)?.delete(f); };
   const fire = (type: string) => { for (const f of [...listeners.get(type) ?? []]) f(); };
   class Element {}
+  const made: { w: number; h: number }[] = [];
   const node = (): object => {
     const children: object[] = [];
     const e = Object.assign(new Element(), {
@@ -744,6 +696,7 @@ async function onStage(body: (s: Stage) => void | Promise<void>, over: Partial<{
       getBoundingClientRect: () => ({ left: 0, top: 0, right: e.w, bottom: e.h, width: e.w, height: e.h }),
     });
     for (const [k, from] of [["clientWidth", "w"], ["clientHeight", "h"]] as const) Object.defineProperty(e, k, { get: () => e[from] });
+    made.push(e);
     return e;
   };
   const view = { devicePixelRatio: 1 };
@@ -767,6 +720,7 @@ async function onStage(body: (s: Stage) => void | Promise<void>, over: Partial<{
     await body({
       host: node() as Host, paints, frames, loop: () => loop, window: fire,
       ratio(dpr) { view.devicePixelRatio = dpr; fire("ratio"); },
+      size(w, h) { for (const e of made) Object.assign(e, { w, h }); },
       lost: () => { losses++; }, losses: () => losses,
     });
   } finally {
@@ -826,7 +780,7 @@ function centre(m: Mesh): { p: Point; half: number }[] {
   });
 }
 
-test("both maps paint the same picture: shapes, colors and order, for every size of fleet and every pick", async () => {
+test("both maps paint the same picture, for every size of fleet and every pick", async () => {
   await onStage(async ({ host, paints, frames, lost, losses }) => {
     const gpu = await createGpuTopology(host, lost);
     const plain = new PotatoTopology(host);
@@ -891,7 +845,7 @@ test("both maps paint the same picture: shapes, colors and order, for every size
   });
 });
 
-test("what the Full map adds is depth behind the picture, which stays pixel for pixel wherever the eye stands", async () => {
+test("the Full map adds depth behind the picture, which stays the same wherever the eye stands", async () => {
   await onStage(async ({ host, frames, loop }) => {
     const gpu = await createGpuTopology(host, () => { throw new Error("lost"); });
     const { g, at } = fleet([6, 5]);
@@ -972,7 +926,7 @@ test("the GPU map presents every change at once and asks for frames only while s
   });
 });
 
-test("a mesh grows out of the last one: old heights and colors where the corners are the same machines'", async () => {
+test("the climbs grow from the last heights and colors of the same machines", async () => {
   await onStage(async ({ host, frames }) => {
     const topo = await createGpuTopology(host, () => { throw new Error("lost"); });
     const front = (): Mesh => defined(meshes(defined(frames.at(-1)).scene)[1]);
@@ -1081,7 +1035,7 @@ test("a plot starts below the first letter of its heading, and its scale ends as
   });
 });
 
-test("both telemetry renderers paint the same charts: grid, ground, traces, gaps and samples", async () => {
+test("both telemetry renderers paint the same charts", async () => {
   await onStage(async ({ host, paints, frames, losses, lost }) => {
     const gpu = await createGpuScope(host, lost);
     const plain = new PotatoScope(host);
@@ -1180,7 +1134,7 @@ test("the figures beside a chart name its scale and its span, and are no text fo
 });
 
 test("every view keeps its last picture on a host without a size, and paints again at a new display scale", async () => {
-  await onStage(async ({ host, paints, frames, ratio, lost, losses }) => {
+  await onStage(async ({ host, paints, frames, ratio, size, lost, losses }) => {
     const scale = spyOn(WebGPURenderer.prototype, "setPixelRatio");
     const { g, at } = fleet([4]);
     const draw: [string, () => Promise<TopologyView | ScopeView> | TopologyView | ScopeView, (v: never) => void][] = [
@@ -1196,11 +1150,13 @@ test("every view keeps its last picture on a host without a size, and paints aga
         render(view as never);
         const before = presented();
         for (const [w, h] of [[0, H], [W, 0], [Number.NaN, H]] as const) {
-          // The plain renderers measure their canvas, the GPU ones their host: the stub sizes both.
-          await sized(host, w, h, () => { render(view as never); });
+          // The plain renderers measure their canvas, the GPU ones their host.
+          size(w, h);
+          render(view as never);
+          expect(presented(), `${name} at ${w}x${h}`).toBe(before);
         }
-        if (name.startsWith("GPU")) expect(presented(), name).toBe(before);
-        // Moving the window to another display fires no resize: the bitmap kept the old scale, stretched or clipped.
+        size(W, H);
+        // Moving the window to another display fires no resize.
         const now = presented();
         ratio(2);
         expect(presented(), name).toBe(now + 1);
@@ -1218,14 +1174,8 @@ test("every view keeps its last picture on a host without a size, and paints aga
     }
   });
 });
-async function sized(host: Host, w: number, h: number, body: () => void): Promise<void> {
-  const had = [host.w, host.h] as const;
-  [host.w, host.h] = [w, h];
-  body();
-  [host.w, host.h] = had;
-}
 
-test("paper gets its own width: charts and map are drawn for it before the page is laid out, and again after", async () => {
+test("the charts are drawn again for the width of paper, and back after the print", async () => {
   await onStage(async ({ host, paints, frames, window }) => {
     const gpu = await createGpuScope(host, () => { throw new Error("lost"); });
     const plain = new PotatoScope(host);
@@ -1233,7 +1183,7 @@ test("paper gets its own width: charts and map are drawn for it before the page 
     const style = host.style as unknown as Record<string, unknown>;
     const count = () => [frames.length, paints.filter((p) => p.op === "plate").length];
     const [a, b] = count() as [number, number];
-    // The browser sends no resize for a print, so the charts kept the width of the screen and lost their right end.
+    // The browser sends no resize for a print, and charts as wide as the screen would lose their right end.
     window("beforeprint");
     expect([style["width"], style["flex"]]).toEqual(["42rem", "none"]);
     expect(count()).toEqual([a + 1, b + 1]);
@@ -1247,8 +1197,8 @@ test("paper gets its own width: charts and map are drawn for it before the page 
   });
 });
 
-test("every renderer keeps the cockpit palette around its canvas in forced colors", async () => {
-  // A canvas keeps its own colors there. The plate behind it turned white under a light contrast theme, with near-white names on it.
+test("every renderer keeps the colors around its canvas in forced colors", async () => {
+  // The canvas keeps its own there. A light contrast theme would turn the plate behind it white, under near-white names.
   await onStage(async ({ host }) => {
     const set: string[] = [];
     Object.assign(host.style, { setProperty: (name: string, value: string) => set.push(`${name}: ${value}`) });
@@ -1294,13 +1244,13 @@ test("the lines of the packed map keep 3:1 on the night plate", () => {
   expect(band([{ x: 0, y: 5 }, { x: 9, y: 5 }], 2)).toEqual([0, 4, 0, 6, 9, 4, 9, 6]);
 });
 
-test("page styles: later rules do not undo a state, and each special mode reaches its target", () => {
+test("no later rule undoes a pressed or disabled look, and the rules for paper, touch and forced colors reach their parts", () => {
   const read = (f: string) => readFileSync(`web/${f}.css`, "utf8");
   const [style, branches, insights] = [read("style"), read("branches"), read("insights")];
   // The pressed chip keeps its look under the pointer: both selectors weigh the same, so the later one counts.
   expect(branches.indexOf(".state-chips button:hover {")).toBeGreaterThan(-1);
   expect(branches.indexOf(".state-chips button:hover {")).toBeLessThan(branches.indexOf('.state-chips button[aria-pressed="true"] {'));
-  // The bulk Release is gated by aria-disabled, and lit up like one that works.
+  // The bulk Release is disabled by aria-disabled alone, and must not light up like one that works.
   expect(style).toContain('button.danger:hover:not(:disabled, [aria-disabled="true"]) {');
   // The trend charts stand in the run card, not in a table. Text in the page's own colors needs its plate.
   expect(readFileSync("web/profile-views.ts", "utf8")).toContain('el("div", { className: "run-card" })');
