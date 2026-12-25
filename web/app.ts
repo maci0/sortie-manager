@@ -766,7 +766,7 @@ function fleetRow(i: Item): HTMLLIElement {
     else syncBulk();
   });
   const b = el("button", { type: "button", className: "pick" });
-  b.setAttribute("aria-label", `${i.name || i.repo || i.id}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}${i.labels?.length ? `, labels ${i.labels.join(", ")}` : ""}`);
+  b.setAttribute("aria-label", `${i.name || i.repo || i.id}, ${i.id}, ${i.machine}, ${rate !== null && lamp === "running" ? `${tok(rate)} tok/s, ` : ""}${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}${i.labels?.length ? `, labels ${i.labels.join(", ")}` : ""}`);
   // No title on the pick button: it duplicated the aria-label on hover (WCAG 4.1.2),
   // like the End button; the clipped-spans tooltip below stays on non-interactive text.
   b.dataset.id = i.id;

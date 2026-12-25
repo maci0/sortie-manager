@@ -290,11 +290,13 @@ test("the middle of a machine's button is that machine's at every density", () =
 test("names cut alike show their ends, on stations too, and the hidden unit of a rate takes no letters", () => {
   onMap(({ draw, picker, panel, tiles, drawn }) => {
     picker.value = "repo";
-    const repos = ["stgn-platform-team/console", "stgn-platform-team/gateway", "stgn-platform-team/worker"];
+    const repos = ["acme/platform-team-customer-service-console", "acme/platform-team-customer-service-gateway", "acme/platform-team-customer-service-worker"];
     draw(Array.from({ length: 17 }, (_, i) => item(`m${i}`, { repo: defined(repos[i % 3]) })));
     const heads = panel.all().filter((e) => e.className.startsWith("station")).map((e) => defined(e.kids[0] as FakeElement).textContent);
     expect(new Set(heads).size).toBe(3);
-    expect(heads.map((h) => h.split("/").at(-1))).toEqual(["console", "gateway", "worker"]);
+    expect(heads).toEqual(["…service-console", "…service-gateway", "…customer-service-worker"]); // without the one owner: the list says it
+    draw([item("a"), item("b", { repo: "acme/site" }), item("c", { repo: "other/docs" }), item("d", { repo: null })]);
+    expect(panel.all().filter((e) => e.className.startsWith("station")).map((e) => defined(e.kids[0] as FakeElement).textContent)).toEqual(["acme/docs", "acme/site", "No repository", "other/docs"]);
     picker.value = "profile";
     const many = Array.from({ length: 26 }, (_, i) => item(`worker-${10 + i}`, { profile: "gauntlet" }));
     draw(many, graphOf(many, { rate: 415 }));

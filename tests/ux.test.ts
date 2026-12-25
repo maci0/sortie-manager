@@ -1247,16 +1247,21 @@ test("the sheet of one area names its area in every rule, so it changes nothing 
   const areas: [string, RegExp][] = [
     ["insights", /^(body:not\(\.potato\) )?(\.dashboard(?![\w-])|:where\(\.dashboard\))/],
     ["history", /^((dialog)?\.history(?![\w-])|:where\(\.history\))/],
+    // The frame of the page: names that only its parts have.
+    ["branches", /^((#|:where\(#lanes\)|\.(bar|map|map-head|map-foot|state-chips|render-mode|topology|topo-tip|deck|machine|machine-head|fleet|fleet-list|activity-list|card|commits|lamp|core|bar-meter|stack|readings)(?![\w-]))|html$|body$)/],
+    ["shell", /^(#|:root$|\.(bar|deck|bulk|activity|activity-[a-z]+|fleet|fleet-tools|fleet-head|search|dash-row|dock)(?![\w-]))/],
+    ["desktop", /^\.(dock|desktop-[a-z]+|wall-screen|pane\.desktop)(?![\w-])/],
     ["machine", /^(body:not\(\.potato\) )?(#|:is\(#|:where\(#machine-body\)|\.(actions|machine-head|machine-name|records|field)(?![\w-]))/],
   ];
   for (const [sheet, own] of areas) {
-    const css = readFileSync(`web/${sheet}.css`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    // The ink of a printed page is the whole page's.
+    const css = defined(readFileSync(`web/${sheet}.css`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").split(sheet === "shell" ? "@media print" : "\0")[0]);
     // Commas inside :is(), :where() and :not() do not part selectors.
     const selectors = [...css.matchAll(/([^{};]+)\{[^{}]*\}/g)].flatMap(([, s]) => {
       let depth = 0;
       return [...(s ?? "")].map((c) => { depth += Number(c === "(") - Number(c === ")"); return c === "," && !depth ? "\n\n" : c; }).join("").split("\n\n");
     }).map((s) => s.trim()).filter(Boolean);
-    expect(selectors.length, sheet).toBeGreaterThan(50);
+    expect(selectors.length, sheet).toBeGreaterThan(sheet === "desktop" ? 15 : 40);
     for (const s of selectors) expect(s, sheet).toMatch(own);
   }
 });

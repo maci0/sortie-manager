@@ -145,7 +145,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The selected machine keeps its name on a map too full for names.
 - [Fixed] The name beside a machine on the map follows what lies under the pointer when the map is laid out again (a pick, a search, new figures). It stayed at its old place with its old text.
 - [Fixed] On a map too full for names, a press on the middle of a machine's button, as voice control and some screen readers do, opens that machine and not a neighbour.
-- [Fixed] Backends, hosts and repositories whose names begin alike show their ends on the map. All four repositories of one owner read "stgn-platform-team/…". Machine names get the room that the hidden unit of a rate took.
+- [Fixed] Backends, hosts and repositories whose names begin alike show their ends on the map. Repositories of one owner go by their own names, which the machine list does already. Machine names get the room that the hidden unit of a rate took.
+- [Fixed] A row of the machine list says its token rate to a screen reader too.
 - [Fixed] **Connections** says how each host is reached at every size of fleet. From a few hosts on it showed counts only.
 - [Fixed] A machine that runs gauntlet and has no token rate yet reads `n/a` on the map, not "gauntlet".
 - [Fixed] In Full graphics, a machine at 0 tok/s stands flat on its airway as in Plain. In some window heights it had a block as high as one with a few tok/s.

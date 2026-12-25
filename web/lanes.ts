@@ -232,7 +232,10 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     : right.length - left.length || natural(a, b));
   // Connections: a row of its own for every backend or SSH host, named with how it is reached.
   const names = rows.map(([name]) => name);
-  const called = new Map(names.map((name) => [name, calling(name, names)]));
+  // The owner of every repository on the map says nothing on any station: the list says it once.
+  const owners = mode === "repo" ? [...new Set(names.filter((n) => n.includes("/")).map((n) => n.slice(0, n.indexOf("/") + 1)))] : [];
+  const owner = owners.length === 1 ? owners[0] ?? "" : "";
+  const called = new Map(names.map((name) => [name, mode === "repo" ? ["", name.startsWith(owner) ? name.slice(owner.length) : name] as [string, string] : calling(name, names)]));
   const groupsOf = rows.map(([name, machines]) => ({ name, machines, chars: defined(called.get(name))[1].length, ...(mode === "links" && { caption: linkOf(name).length + 14, short: linkOf(name).length }) }));
   const still = !gauntlet.size; // only gauntlet reports a rate
   const L = layout(groupsOf, w, h, text, mode === "links", still);
