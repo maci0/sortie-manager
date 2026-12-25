@@ -195,6 +195,14 @@ HERE = Path(__file__).resolve().parent
 ANSWER_MS = 60_000
 
 
+def wait_until(page: Page, expression: str, arg: object = None) -> None:
+    """Asks the page until `expression` is true. `page.wait_for_function` asks a second time with `eval`, which the page's CSP refuses."""
+    until = time.monotonic() + ANSWER_MS / 1000
+    while not page.evaluate(expression, arg):
+        assert time.monotonic() < until, f"still false after {ANSWER_MS} ms: {expression}"
+        page.wait_for_timeout(50)
+
+
 def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) -> None:
     def capture(name: str) -> None:
         page.screenshot(path=output / f"{name}.png", animations="disabled")
@@ -666,7 +674,9 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     view.select_option("k0s")
     cluster = page.get_by_role("table", name="Kubernetes workers")
     expect(cluster.get_by_role("cell", name="ok", exact=True)).to_have_count(6, timeout=30000)
-    expect(page.get_by_text("EC2 peer relay")).to_be_visible()
+    # The plan of the lab is drawn twice, and the width of the card picks one.
+    relay = page.get_by_text("EC2 peer relay")
+    expect(relay.filter(visible=True)).to_have_count(1)
     # Paths appear once every machine is sampled: two rounds of 2 s telemetry frames.
     expect(page.get_by_text("Peer paths: 24 peer relay, 1 DERP")).to_be_visible(timeout=30000)
     path_filter = page.get_by_label("Workers by peer path")
@@ -678,6 +688,15 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     map_toggle.click()
     path_filter.select_option("Peer relay")
     expect(cluster.locator("tbody tr:visible")).to_have_count(6)
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(relay.filter(visible=True)).to_have_count(1)
+    plan = page.locator(".plan:visible")
+    assert plan.evaluate("""(plan) => {
+        const card = plan.closest(".card").getBoundingClientRect();
+        return [...plan.querySelectorAll("rect, text")].every((e) => { const r = e.getBoundingClientRect(); return r.left >= card.left && r.right <= card.right; });
+    }"""), "the plan of the lab is cut off on a phone"
+    assert plan.evaluate("(p) => Math.min(...[...p.querySelectorAll('text')].map((t) => parseFloat(t.getAttribute('font-size')) * p.getScreenCTM().a))") >= 11
+    page.set_viewport_size({"width": 1440, "height": 960})
 
     seed = sessions["items"][0]
     sessions["items"] = []
@@ -993,7 +1012,7 @@ def races(page: Page, base: str) -> None:
     expect(page.locator("#launch-status")).to_have_text("No longer offered: profile mine. Check what is selected instead before you launch.")
     page.locator("#launch-profile").select_option("shell")
     page.keyboard.press("Escape")
-    page.wait_for_function("JSON.parse(localStorage.getItem('sortie-manager.launch-draft')).profile === 'shell'")  # stored a moment after the key
+    wait_until(page, "JSON.parse(localStorage.getItem('sortie-manager.launch-draft')).profile === 'shell'")  # stored a moment after the key
 
     # A field that was emptied stays empty: the env file of the last launch belongs to another project.
     stored = page.evaluate("[localStorage.getItem('sortie-manager.launch'), localStorage.getItem('sortie-manager.launch-draft')]")
@@ -1228,7 +1247,7 @@ def races(page: Page, base: str) -> None:
     for width, height in ((1440, 900), (1024, 768), (2560, 1300), (1440, 600), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
         page.evaluate("scrollTo(0, 0)")
-        page.wait_for_function("(w) => innerWidth === w", arg=width)
+        wait_until(page, "(w) => innerWidth === w", width)
         expect(failed).to_be_in_viewport()
         assert not (under := covered()), f"{width}x{height}: under a notice: {under}"
     page.set_viewport_size({"width": 1440, "height": 900})
