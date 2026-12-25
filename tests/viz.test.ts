@@ -419,10 +419,10 @@ test("the GPU scope lone-sample plate sits on its sample and draws at full brigh
   // negating it would mirror the plate to the opposite edge of the chart.
   expect(gpu).toContain("m.position.set(p.x, p.y, 0)");
   expect(gpu).not.toContain("m.position.set(p.x, -p.y, 0)");
-  // A plate's centre uv.x is 0.5, which the ribbon material reads as half-age: only ribbons take the age fade.
   expect(gpu).toContain("traceMaterial(s.color, true)");
   expect(gpu).toContain(`dot ? \`\${hex} dot\` : hex`);
-  expect(gpu).toMatch(/if \(dot\) m\.blending = NormalBlending;\n\s+else \{[^}]*const age = uv\(\)\.x;[^}]*m\.opacityNode = float\(1\)\.sub\(smoothstep\(0\.42, 0\.5, d\)\)\.mul\(mix\(float\(0\.25\), float\(1\), pow\(age, float\(1\.5\)\)\)\);/);
+  // Old samples are as bright as new ones, as in potato: the opacity is the ribbon's edge alone.
+  expect(gpu).toMatch(/if \(dot\) m\.blending = NormalBlending;\n\s+else \{[^}]*m\.opacityNode = float\(1\)\.sub\(smoothstep\(0\.42, 0\.5, d\)\);/);
 });
 
 test("the GPU device-loss fallback fires once and goes silent after dispose", () => {
@@ -761,7 +761,9 @@ test("data-saver and slow connections keep the potato paint instead of eagerly d
   const app = readFileSync("web/app.ts", "utf8");
   // The GPU chunk is ~259 KB gz for an upgrade of an already-painted map; a saveData
   // or 2g/3g connection must skip the import (the Full radio remounts and fetches it on demand).
-  expect(app).toContain('connection?.saveData || connection?.effectiveType === "2g" || connection?.effectiveType === "3g") return;');
+  expect(app).toContain('if (!picked && (connection?.saveData || connection?.effectiveType === "2g" || connection?.effectiveType === "3g")) return;');
+  // Full picked by hand is not held back: the choice did nothing.
+  expect(app).toContain("void mountGraphics(true).catch(");
   expect(app.indexOf("saveData")).toBeLessThan(app.indexOf('import("./viz/gpu.ts")'));
   expect(app.indexOf("effectiveType")).toBeLessThan(app.indexOf('import("./viz/gpu.ts")'));
 });
@@ -823,8 +825,8 @@ test("topology links and hub squares read one set of widths in both renderers", 
   }
   // Additive links brighten where they overlap at the hub; only the scope trace adds.
   expect(gpu.match(/blending: AdditiveBlending/g)?.length).toBe(1);
-  const half = (at: number): number => Math.round((Number.parseInt(COLORS.rule.slice(at, at + 2), 16) + Number.parseInt(COLORS.night.slice(at, at + 2), 16)) / 2);
-  expect<string>(COLORS.ruleFaint).toBe(`#${[1, 3, 5].map((at) => half(at).toString(16).padStart(2, "0")).join("")}`);
+  const mixed = (at: number): number => Math.round(0.6 * Number.parseInt(COLORS.rule.slice(at, at + 2), 16) + 0.4 * Number.parseInt(COLORS.night.slice(at, at + 2), 16));
+  expect<string>(COLORS.ruleFaint).toBe(`#${[1, 3, 5].map((at) => mixed(at).toString(16).padStart(2, "0")).join("")}`);
   expect(readFileSync("web/branches.css", "utf8")).toContain(".branches button::before { background: CanvasText; }");
 });
 

@@ -260,6 +260,11 @@ export class Registry {
   }
 
   renderInto(lines: string[]): void {
+    /** One gauge per kind above zero, sorted for a stable page: a zero series per kind would be five idle gauges. */
+    const byKind = (name: string, help: string, counts: ReadonlyMap<string, number>): void => {
+      const busy = [...counts].filter(([, n]) => n > 0).sort(([a], [b]) => codepoint(a, b));
+      if (busy.length) lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} gauge`, ...busy.map(([kind, n]) => `${name}{kind="${escLabel(kind)}"} ${n}`));
+    };
     if (this.http.size) {
       lines.push(`# HELP sortie_manager_http_requests_total HTTP requests finished, by route and status class.`, `# TYPE sortie_manager_http_requests_total counter`);
       for (const [key, n] of [...this.http].sort(([a],[b])=>codepoint(a,b))) {
@@ -300,11 +305,8 @@ export class Registry {
       `# TYPE sortie_manager_ssh_probes_in_flight gauge`,
       `sortie_manager_ssh_probes_in_flight ${this.sshInFlight}`,
     );
-    // Per-kind in-flight only for kinds in flight: a zero series per kind would be five idle gauges. Sorted for a stable page.
-    for (const kind of [...this.sshInFlightByKind.keys()].sort(codepoint)) {
-      const n = this.sshInFlightByKind.get(kind) ?? 0;
-      if (n > 0) lines.push(`sortie_manager_ssh_probes_in_flight{kind="${escLabel(kind)}"} ${n}`);
-    }
+    // Under a name of their own: beside the total, `sum()` over one name counts every probe twice.
+    byKind("sortie_manager_ssh_probes_in_flight_by_kind", "sortie ssh probes running now, by kind.", this.sshInFlightByKind);
     if (this.streamTotal.size) {
       lines.push(`# HELP sortie_manager_streams_total Streaming spawns finished, by kind and outcome.`, `# TYPE sortie_manager_streams_total counter`);
       for (const [key, n] of [...this.streamTotal].sort(([a],[b])=>codepoint(a,b))) {
@@ -334,11 +336,7 @@ export class Registry {
       `# TYPE sortie_manager_ssh_probes_waiting gauge`,
       `sortie_manager_ssh_probes_waiting ${this.sshWait}`,
     );
-    // Per-kind waiting immediately under the family's HELP/TYPE so exposition stays grouped.
-    for (const kind of [...this.sshWaitByKind.keys()].sort(codepoint)) {
-      const n = this.sshWaitByKind.get(kind) ?? 0;
-      if (n > 0) lines.push(`sortie_manager_ssh_probes_waiting{kind="${escLabel(kind)}"} ${n}`);
-    }
+    byKind("sortie_manager_ssh_probes_waiting_by_kind", "sortie ssh probes queued behind the concurrency bound, by kind.", this.sshWaitByKind);
     lines.push(
       // Streaming spawns alive now (`/ws/term`, `/ws/desktop`, collector streams): the saturation
       // gauge behind the 256 cap, always present like the ssh gauges so a scraper alerting on a

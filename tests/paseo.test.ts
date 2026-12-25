@@ -278,9 +278,7 @@ if (viaJson) {
     expect(await (await fetch(route(second), { headers: auth })).json()).toEqual({ version: "1.2.3-bun.4", localPort: null, agents: null });
     expect(await (await start(local)).json()).toEqual({ localPort: local });
     expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
-    // Object-level deny side: DELETE shares the GET/POST fleet+profile gate, so a
-    // non-paseo session or an unknown id cannot stop a tunnel it does not own,
-    // and the live forward above survives both refused DELETEs.
+    // A DELETE for a non-Paseo session or an unknown id is refused, and the live forward above stays.
     expect((await fetch(route("20261212-140002"), { method: "DELETE", headers: auth })).status).toBe(409);
     expect((await fetch(route("20261212-140099"), { method: "DELETE", headers: auth })).status).toBe(409);
     expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
@@ -477,6 +475,13 @@ if (viaJson) {
     reply("ls", { error: { kind: "internal", message: "state directory unreadable" } });
     expect(await list()).toBe(502);
     expect(await forwards()).toBe("forward");
+    // Its forward can still be stopped.
+    const stopped = await fetch(`${base}/api/sessions/${id}/paseo`, { method: "DELETE", headers: auth });
+    expect([stopped.status, await stopped.json()]).toEqual([200, { localPort: null }]);
+    await waitClosed(local);
+    reply("ls", items(id, second));
+    expect(await list()).toBe(200);
+    expect((await start(local)).status).toBe(200);
     // `sortie ls` skips a session file it cannot read and still exits 0.
     reply("ls", items(second));
     reply("status", { error: { kind: "internal", message: `session ${id} is corrupt` } });

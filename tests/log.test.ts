@@ -315,19 +315,19 @@ test("ssh in-flight splits by kind while running, and the total stays", () => {
   r.renderInto(lines);
   const text = lines.join("\n");
   expect(text).toContain("sortie_manager_ssh_probes_in_flight 3");
-  expect(text).toContain('sortie_manager_ssh_probes_in_flight{kind="journal"} 2');
-  expect(text).toContain('sortie_manager_ssh_probes_in_flight{kind="scrape"} 1');
+  expect(text).toContain('sortie_manager_ssh_probes_in_flight_by_kind{kind="journal"} 2');
+  expect(text).toContain('sortie_manager_ssh_probes_in_flight_by_kind{kind="scrape"} 1');
   r.sshEnd("ok", 0.1, "journal");
   const after: string[] = [];
   r.renderInto(after);
   const afterText = after.join("\n");
-  expect(afterText).not.toContain('sortie_manager_ssh_probes_in_flight{kind="journal"} 2');
+  expect(afterText).not.toContain('sortie_manager_ssh_probes_in_flight_by_kind{kind="journal"} 2');
   // An end for a kind with nothing running clamps at zero instead of going negative.
   r.sshEnd("ok", 0.1, "journal");
   r.sshEnd("ok", 0.1, "journal");
   const settled: string[] = [];
   r.renderInto(settled);
-  expect(settled.join("\n")).toContain("sortie_manager_ssh_probes_in_flight{kind=\"scrape\"} 1");
+  expect(settled.join("\n")).toContain("sortie_manager_ssh_probes_in_flight_by_kind{kind=\"scrape\"} 1");
 });
 
 test("process uptime is always present", () => {
@@ -448,7 +448,7 @@ test("a refused probe counts once under its kind and never touches in-flight", (
   expect(text).toContain(`sortie_manager_ssh_probes_total{kind="journal",outcome="error"} 1`);
   expect(text).not.toContain(`kind="other"`);
   expect(text).toContain("sortie_manager_ssh_probes_in_flight 1");
-  expect(text).toContain(`sortie_manager_ssh_probes_in_flight{kind="journal"} 1`);
+  expect(text).toContain(`sortie_manager_ssh_probes_in_flight_by_kind{kind="journal"} 1`);
 });
 
 test("runInRequest binds rid and registry for one async handling, and nothing outside it", async () => {
@@ -836,15 +836,15 @@ test("ssh waiting splits by kind only while queued; the total gauge is unchanged
   r.sshQueued("totally-bogus-kind");
   const mid = (() => { const l: string[] = []; r.renderInto(l); return l.join("\n"); })();
   expect(mid).toContain("sortie_manager_ssh_probes_waiting 3");
-  expect(mid).toContain('sortie_manager_ssh_probes_waiting{kind="journal"} 1');
-  expect(mid).toContain('sortie_manager_ssh_probes_waiting{kind="scrape"} 1');
-  expect(mid).toContain('sortie_manager_ssh_probes_waiting{kind="other"} 1');
+  expect(mid).toContain('sortie_manager_ssh_probes_waiting_by_kind{kind="journal"} 1');
+  expect(mid).toContain('sortie_manager_ssh_probes_waiting_by_kind{kind="scrape"} 1');
+  expect(mid).toContain('sortie_manager_ssh_probes_waiting_by_kind{kind="other"} 1');
   r.sshDequeued("journal");
   r.sshDequeued("scrape");
   r.sshDequeued("totally-bogus-kind");
   const done = (() => { const l: string[] = []; r.renderInto(l); return l.join("\n"); })();
   expect(done).toContain("sortie_manager_ssh_probes_waiting 0");
-  expect(done).not.toContain("sortie_manager_ssh_probes_waiting{");
+  expect(done).not.toContain("sortie_manager_ssh_probes_waiting_by_kind{");
 });
 
 test("registry renders series in code-point order, not UTF-16 unit order", () => {

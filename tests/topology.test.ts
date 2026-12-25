@@ -51,14 +51,15 @@ test("many hubs in a short panel stay inside it", () => {
 
 test("more hubs than one stack can hold go side by side, each machine inside the panel and each caption in its own stack", () => {
   // From the 19th SSH host on, machines were below the edge of the map in a 1440x960 window.
-  for (const hosts of [20, 30, 45, 60]) {
-    const machines: MachineNode[] = Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, label: "", detail: "", lamp: "running", backend: `ssh host-${i % hosts}` }));
-    const L = layout({ machines, selected: null, activity: null }, 1046, 267);
+  // Low and narrow maps: from the 37th and the 17th on.
+  for (const [hosts, w, h] of [[20, 1046, 267], [30, 1046, 267], [45, 1046, 267], [60, 1046, 267], [80, 1000, 168], [40, 296, 239]] as const) {
+    const machines: MachineNode[] = Array.from({ length: hosts > 60 || w < 1000 ? hosts : 200 }, (_, i) => ({ id: `m${i}`, label: "", detail: "", lamp: "running", backend: `ssh host-${i % hosts}` }));
+    const L = layout({ machines, selected: null, activity: null }, w, h);
     const r = dotRadius(L);
     for (const [id, p] of L.machines) {
       expect(p.y - r).toBeGreaterThan(0);
-      expect(p.y + r).toBeLessThan(267);
-      expect(p.x + r).toBeLessThan(1046);
+      expect(p.y + r).toBeLessThan(h);
+      expect(p.x + r).toBeLessThan(w);
       expect(pickMachine(L, p.x, p.y)).toBe(id);
     }
     const hubs = [...L.backends.values()];

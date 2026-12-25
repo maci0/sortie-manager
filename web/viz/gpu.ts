@@ -25,7 +25,7 @@ import {
   type Material,
   type Object3D,
 } from "three/webgpu";
-import { abs, color, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
+import { abs, color, float, fract, pow, smoothstep, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { advancePhase, link } from "./flow.ts";
 import { COLORS, HUB_HALF_PX, HUB_STROKE_PX, LABEL_GAP_PX, LAMP_COLOR, LINK_PX, canvasScale, chartScale, dotRadius, routeCaption, layout, pickMachine, scopeHeaderInset, warpRow, watchScale, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
@@ -410,8 +410,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
   // JSON.stringify over the whole fleet per poll paid a full serialisation (and a
   // large throwaway string) to answer "did anything change". Copies, not the
   // caller's array: an in-place mutation between draws must read as a change,
-  // exactly as re-serialising current values did. Machine node fields are all
-  // strings (MachineNode), so field equality is exact.
+  // exactly as re-serialising current values did. `rate` is not compared: `detail` spells it.
   let drawnMachines: Graph["machines"] | null = null;
   let drawnSelected: string | null = null;
   let lastFrame = 0;
@@ -495,7 +494,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
   };
 }
 
-/** `u` runs 0..1 along the ribbon; shaders read it as `uv.x`. */
+/** `u` runs 0..1 along a link, where the pulse shader reads it as `uv.x`; a trace has no use for it. */
 type TracePoint = { x: number; y: number; u: number };
 
 function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
@@ -545,16 +544,12 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
 
 async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null }): Promise<ScopeView> {
   const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
-  r.domElement.style.position = "absolute";
-  r.domElement.style.inset = "0";
-  r.domElement.style.width = "100%";
-  r.domElement.style.height = "100%";
   r.domElement.style.pointerEvents = "none";
   const scene = new Scene();
   const camera = new OrthographicCamera(0, 1, 1, 0, -1, 1);
   const materials = new Map<string, MeshBasicNodeMaterial>();
   // A lone-sample plate needs its own variant, a solid square like potato's: the ribbon's edge falloff would cut
-  // it to a dash, its age fade would dim it, and additive blending would brighten it over a grid line.
+  // it to a dash, and additive blending would brighten it over a grid line.
   const traceMaterial = (hex: string, dot = false) => {
     const key = dot ? `${hex} dot` : hex;
     let m = materials.get(key);
@@ -566,9 +561,8 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       if (dot) m.blending = NormalBlending;
       else {
         const d = abs(uv().y.sub(0.5)).mul(2); // 0 on the line, 1 at the ribbon edge
-        const age = uv().x; // 0 oldest sample, 1 newest
-        // Flat trace: one hard-edged line, older samples fading like a scope's afterglow; no halo.
-        m.opacityNode = float(1).sub(smoothstep(0.42, 0.5, d)).mul(mix(float(0.25), float(1), pow(age, float(1.5))));
+        // Flat trace, as potato's: one hard-edged line, old samples as bright as new ones; no halo.
+        m.opacityNode = float(1).sub(smoothstep(0.42, 0.5, d));
       }
       materials.set(key, m);
     }
@@ -610,7 +604,6 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       for (const s of chart.series) {
         const n = s.values.length;
         const chartMax = chart.max;
-        const ageDenom = Math.max(n - 1, 1);
         const xs = warpRow(n);
         let run: TracePoint[] = [];
         const flush = () => {
@@ -636,11 +629,10 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
             flush(); // a gap stays a gap; a non-finite sample would poison the ribbon vertices
             continue;
           }
-          const u = j / ageDenom; // true age for the shader's old-to-new fade
           // Share first: ch * clamped overflows to Infinity for a chartMax past ~1e307.
           // GL y grows upward from y0, so a value rises from the bottom edge, not the top (yBase): the
           // mirrored form put zero at the top and max above the chart, the inverse of potato's trace.
-          run.push({ x: x0 + cw * defined(xs[j]), y: y0 + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax), u });
+          run.push({ x: x0 + cw * defined(xs[j]), y: y0 + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax), u: 0 });
         }
         flush();
       }

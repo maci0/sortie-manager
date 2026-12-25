@@ -196,7 +196,8 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
     if (run) {
       if (run.truncated) line("Recent reviews only");
       line(`${run.inFlight}\u00a0active · ${run.reviews}\u00a0completed`);
-      line(`${run.ok}\u00a0passed · ${run.failed}\u00a0failed · ${run.timeouts}\u00a0timed\u00a0out`);
+      line(`${run.ok}\u00a0passed · ${run.failed}\u00a0failed · ${run.timeouts}\u00a0timed\u00a0out${
+        run.skipped ? ` · ${run.skipped}\u00a0skipped` : ""}${run.other ? ` · ${run.other}\u00a0other` : ""}`);
       line(`${(run.live ?? run.tokPerS).toFixed(1)} tok/s${run.live === null || run.live === undefined ? " (10 min)" : ""}`);
     } else line("Review data n/a");
   } else if (daemon) {

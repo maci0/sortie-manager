@@ -174,6 +174,7 @@ describe("Nomad job inspection", () => {
 
   test("scopes logs to the job and task and caps redacted output", async () => {
     let cancelled = false;
+    let body = `TOKEN=hidden\n${cfg.token}\n${"unfinished".repeat(4096)}`;
     const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith("/allocations")) return Response.json(list);
@@ -183,7 +184,7 @@ describe("Nomad job inspection", () => {
       expect(url.searchParams.get("type")).toBe("stderr");
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
-          controller.enqueue(new TextEncoder().encode(`TOKEN=hidden\n${cfg.token}\n${"unfinished".repeat(4096)}`));
+          controller.enqueue(new TextEncoder().encode(body));
         },
         cancel() { cancelled = true; },
       });
@@ -195,9 +196,15 @@ describe("Nomad job inspection", () => {
       expect(get).toHaveBeenCalledTimes(1);
       expect(await nomad(cfg, job, { allocation, task, stream: "stderr" }))
         .toEqual({ text: "TOKEN=[redacted]\n[redacted]\n", truncated: true });
+      // A log of one long line keeps its words, but not the last one: the cut may have split a credential.
+      body = `{"level":"info", "msg":"${"tick ".repeat(3500)}`;
+      const line = await nomad(cfg, job, { allocation, task, stream: "stderr" }) as { text: string; truncated: boolean };
+      expect(line).toMatchObject({ truncated: true });
+      expect(line.text).toMatch(/^\{"level":"info", "msg":"(tick )+$/);
+      expect(line.text.length).toBeGreaterThan(16_000);
       // The oversized reply's unread tail is cancelled, not left to pin its socket.
       expect(cancelled).toBe(true);
-      expect(get).toHaveBeenCalledTimes(3);
+      expect(get).toHaveBeenCalledTimes(5);
     } finally { get.mockRestore(); }
   });
 

@@ -139,10 +139,11 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
     status.classList.remove("bad");
     status.textContent = notice;
     try {
-      await api(`provisioning/${encodeURIComponent(job)}`, { method: "DELETE" });
+      const { cancelled } = await api<{ cancelled: number }>(`provisioning/${encodeURIComponent(job)}`, { method: "DELETE" });
       // Confirm here, not only via the refreshed list (whose counts still read
-      // "0 queued" either way): the user who pressed cancel hears that it landed.
-      notice = "Cancelled queued copies. Any copy already running can still provision a machine.";
+      // "0 queued" either way): the user who pressed cancel hears what it did.
+      notice = cancelled ? `Cancelled ${cancelled} queued ${cancelled === 1 ? "copy" : "copies"}. Any copy already running can still provision a machine.`
+        : "No copy was waiting any more, so nothing was cancelled. A running copy can still provision a machine.";
       status.textContent = notice;
       await refresh(true);
       if (lostFocus()) closeBtn.focus({ preventScroll: true });

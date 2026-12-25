@@ -128,7 +128,11 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       const button = el("button", { type: "button", className: "mini", "aria-label": title,
         "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}`, "aria-hidden": "true" }), " ",
         m.label);
-      if (detail) button.append(el("br"), el("span", { className: typeof m.rate === "number" && detail === m.detail ? "hint live" : "hint" }, detail));
+      // The dot tells the state by color alone, so a state other than running is spelled out.
+      const state = mode === "state" || m.lamp === "running" ? "" : LAMP_NAME[m.lamp];
+      if (detail || state) button.append(el("br"));
+      if (detail) button.append(el("span", { className: typeof m.rate === "number" && detail === m.detail ? "hint live" : "hint" }, detail));
+      if (state) button.append(el("span", { className: "hint" }, detail ? ` · ${state}` : state));
       const percent = tree ? pctOf(m.rate, peak) : null;
       if (percent !== null && detail === m.detail) {
         button.append(share(percent / 100));

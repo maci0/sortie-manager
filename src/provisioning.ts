@@ -27,6 +27,8 @@ type Job = {
   hash: string;
   copies: Copy[];
   run?: (index: number, signal: AbortSignal) => Promise<SortieResult>;
+  /** Called once for each copy that started, failed or was cancelled. */
+  ended?: () => void;
   settled?: number;
   timer?: ReturnType<typeof setTimeout>;
   done: Promise<SortieResult[]>;
@@ -75,7 +77,7 @@ export class Provisioning {
     this.timers = timers ?? REAL_TIMERS;
   }
 
-  submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true; joined?: true } | { kind: "full" | "mismatch" | "budget" } {
+  submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true, ended?: () => void): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true; joined?: true } | { kind: "full" | "mismatch" | "budget" } {
     let hashMatch: [string, Job] | undefined;
     for (const [id, j] of this.jobs) {
       if (j.settled !== undefined && pastMs(this.now(), j.settled, RETAIN_MS)) {
@@ -108,7 +110,7 @@ export class Provisioning {
     if (queued + count > 80) return { kind: "full" };
     const id = this.mintId();
     const { promise: done, resolve } = Promise.withResolvers<SortieResult[]>();
-    const job: Job = { id, ...(key ? { key } : {}), hash, copies: Array.from({ length: count }, () => ({ state: "queued" })), run, done, resolve };
+    const job: Job = { id, ...(key ? { key } : {}), hash, copies: Array.from({ length: count }, () => ({ state: "queued" })), run, ...(ended ? { ended } : {}), done, resolve };
     this.jobs.set(id, job);
     job.timer = this.timers.setTimeout(() => this.cancel(id, "Provisioning queue wait limit reached"), this.waitMs);
     this.pump();
@@ -130,17 +132,21 @@ export class Provisioning {
     }));
   }
 
-  cancel(id: string, message = "Cancelled before provisioning started"): boolean {
+  /** How many queued copies this cancelled, or null for an unknown job. */
+  cancel(id: string, message = "Cancelled before provisioning started"): number | null {
     const job = this.jobs.get(id);
-    if (!job) return false;
+    if (!job) return null;
+    let cancelled = 0;
     for (const copy of job.copies) {
       if (copy.state !== "queued") continue;
+      cancelled++;
       copy.state = "cancelled";
       copy.result = failure("cancelled", message);
+      job.ended?.();
     }
     this.settle(job);
     this.pump();
-    return true;
+    return cancelled;
   }
 
   /** Claim `hash` in flight synchronously, before any await, so a concurrent duplicate on another transport cannot also pass its guard during the claimant's awaits. `release` is idempotent; a hash is claimable again once released. */
@@ -220,6 +226,7 @@ export class Provisioning {
           if (!copyResult.ok && !logged) logLine("warn", "provisioning copy failed", { ...ridField(), job: job.id, copy: index, kind: copyResult.kind, exitCode: copyResult.exitCode }, undefined, this.ts);
           copy.result = copyResult;
           copy.state = copyResult.ok ? "started" : "failed";
+          job.ended?.();
           this.active--;
           this.settle(job);
           this.pump();

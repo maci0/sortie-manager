@@ -284,7 +284,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
           if (value.length > limit - size) {
             data += decoder.decode(value.subarray(0, limit - size), { stream: true });
             await reader.cancel();
-            return { data: data.slice(0, data.lastIndexOf("\n") + 1), truncated: true };
+            return { data, truncated: true };
           }
           size += value.length;
           data += decoder.decode(value, { stream: true });
@@ -323,7 +323,9 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     if (!allocation?.TaskStates || !Object.hasOwn(allocation.TaskStates, action.task)) return null;
     const query = new URLSearchParams({ task: action.task, type: action.stream, origin: "start", plain: "true", follow: "false" });
     const { data, truncated } = await read(`client/fs/logs/${action.allocation}?${query}`, logLimit);
-    const redacted = clean(data);
+    // The cut can fall inside a credential, which redaction then does not know: the last line goes, or in a log of one line its last word.
+    const whole = data.lastIndexOf("\n") + 1 || Math.max(...[" ", "\t", '"', "'"].map((end) => data.lastIndexOf(end))) + 1;
+    const redacted = clean(truncated ? data.slice(0, whole) : data);
     const text = truncateUtf8(redacted, logLimit);
     return { text, truncated: truncated || text !== redacted };
   }

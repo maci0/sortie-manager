@@ -538,15 +538,17 @@ test("fast-path label scan redacts bare provider tokens and addPage skipPrefix d
   expect(out).not.toContain("AKIA1234567890");
   expect(out).not.toContain("sortie_manager_fake");
 
-  // Per-kind waiting gauge lines must stay grouped directly under their own HELP/TYPE.
+  // The per-kind gauge has a name and HELP/TYPE of its own: `sum()` over one name must not count a probe twice.
   const reg = new Registry();
   reg.sshQueued("journal");
   const lines: string[] = [];
   reg.renderInto(lines);
-  const typeAt = lines.indexOf("# TYPE sortie_manager_ssh_probes_waiting gauge");
-  const kindAt = lines.indexOf('sortie_manager_ssh_probes_waiting{kind="journal"} 1');
+  const typeAt = lines.indexOf("# TYPE sortie_manager_ssh_probes_waiting_by_kind gauge");
+  const kindAt = lines.indexOf('sortie_manager_ssh_probes_waiting_by_kind{kind="journal"} 1');
   expect(typeAt).toBeGreaterThan(-1);
-  expect(kindAt).toBe(typeAt + 2);
+  expect(kindAt).toBe(typeAt + 1);
+  const names = Map.groupBy(lines.filter((l) => !l.startsWith("#")), (l) => /^\w+/.exec(l)?.[0]);
+  for (const [name, series] of names) if (series.length > 1) expect(series.every((l) => l.startsWith(`${name}{`)), name).toBe(true);
 });
 
 test("a sample carrying an exemplar keeps its value and loses the exemplar, on both merge paths and in the token sum", () => {

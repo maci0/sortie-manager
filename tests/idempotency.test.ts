@@ -1062,9 +1062,10 @@ test("a lost response keeps the submit key at every keyed submit, so the retry r
   expect(app).not.toContain('if (!(e instanceof ApiError) || !["network", "protocol"].includes(e.kind)) clearSubmitKey(launchSubmit, "launch")');
   // Profile save/delete hold one key per name, released on failure. Two keys would let a save whose answer
   // was lost be replayed after a delete (the next test's server rule): "Saved", with no file.
-  expect(app).toContain("submitKey(profileSubmits, name, putPayload)");
-  expect(app).toContain("submitKey(profileSubmits, name, delPayload)");
-  expect(app).toContain("releaseSubmitKey(profileSubmits, name, e)");
+  const profiles = readFileSync("web/profiles.ts", "utf8");
+  expect(profiles).toContain("submitKey(submits, name, putPayload)");
+  expect(profiles).toContain("submitKey(submits, name, delPayload)");
+  expect(profiles).toContain("releaseSubmitKey(submits, name, e)");
 });
 
 test("a keyed profile PUT replayed after DELETE does not resurrect it, and a keyed DELETE replays without re-trashing", async () => {

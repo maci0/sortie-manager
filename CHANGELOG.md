@@ -4,6 +4,32 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Breaking] The per-kind probe gauges on `/metrics` have names of their own: `sortie_manager_ssh_probes_in_flight_by_kind` and `sortie_manager_ssh_probes_waiting_by_kind`. They shared a name with the total, so `sum()` over it counted every probe twice.
+- [Fixed] The machine budget (`SORTIE_MANAGER_MAX_MACHINES`) counts a started copy once. Until the whole launch had finished, a copy counted as a saved session and as a pending launch, and further launches were refused although there was room. Cancelled copies give their place back at once.
+- [Fixed] The same launch sent twice within the moment in which the budget is checked joins the first one. The second was refused with "launch already in progress".
+- [Fixed] Stopping the manager also ends the `sortie` commands that only read (`ls`, `status`, `info`, `history`, `doctor`). One that hung stayed behind.
+- [Fixed] A Paseo forward can be stopped while `sortie ls` fails.
+- [Fixed] **Cancel queued copies** says how many copies it cancelled. It claimed success when all of them had already started.
+- [Fixed] A Nomad log whose first 16 KiB hold no line break is shown up to its last whole word. It came out empty.
+- [Fixed] A disk that is full, or was, is announced once: a single reading without any disk no longer raises the alert again, on the page and in the metric history.
+- [Fixed] The run state of a machine reads `n/a` when sortie gives none or could not be asked. It said "asking" for good.
+- [Fixed] A bookmark to a machine (`#<id>`) opens it even if the first fleet request after loading the page fails.
+- [Fixed] **Full** graphics picked by hand load on a slow or data-saving connection too. The choice did nothing there.
+- [Fixed] **Clone** clears the box that keeps the VM after the profile exits, like every other field of the form.
+- [Fixed] An artifact download or preview that stops halfway ends after 65 seconds with an error. The dialog stayed busy until it was closed.
+- [Fixed] A terminal that cannot open says so on the page. Some causes went only to the browser's console.
+- [Fixed] The Profiles dialog stays closed when it is closed while a script is being saved, a saved script is not reported as failed when only the list could not be read again, and a name field marked as wrong is clean the next time.
+- [Fixed] The name shown over a machine in the packed **Connections** map is that of the machine a click opens. In some window sizes it was a neighbour's.
+- [Fixed] With many SSH hosts, all machines of the **Connections** map lie inside it. From about 37 hosts on, in a low map, the rest were drawn past its edge.
+- [Fixed] A machine on the map that is not running spells out its state; only the color of its dot told.
+- [Fixed] Telemetry charts keep their height when the text is enlarged to 200% in a narrow window. They shrank to 3 pixels.
+- [Fixed] When the browser asks for more contrast, the filled part of a meter stands out again: the setting lightened the empty part to nearly the same color. The lines of the packed map are lighter, at 3:1.
+- [Fixed] Moving through a grouped fleet list or a readings table by keyboard no longer stops with the focused line under the heading.
+- [Fixed] Printing includes every group of the default map and all rows of a readings table.
+- [Fixed] In a high-contrast theme with a light background, the k0s diagram and the small trend charts keep their dark plate, on which their text can be read.
+- [Fixed] The review counts of a gauntlet machine in the readings table add up: skipped and other reviews are listed.
+- [Changed] **Full** graphics draw old telemetry samples as bright as new ones, as **Plain** does. They faded to a quarter.
+
 ## [0.17.0] - 2026-12-24
 
 - [Added] Works with `sortie` 0.34.0 to 0.36.0.

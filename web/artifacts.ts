@@ -52,14 +52,9 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
     retry.hidden = !listFailed;
     retry.disabled = busy;
   };
-  async function request(mode: string, path?: string) {
+  async function request(mode: string, signal: AbortSignal, path?: string) {
     const query = new URLSearchParams({ mode, ...(path !== undefined ? { path } : {}) });
-    // The 65 s deadline runs on the injected queue, not the real clock a seeded
-    // replay cannot advance (same rule as `src/nomad.ts`); disarmed once the
-    // fetch settles so a completed read never aborts after the fact.
-    const deadline = withDeadline(timers, 65_000, closed.signal);
-    const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/artifacts?${query}`, { signal: deadline.signal })
-      .finally(() => deadline.disarm());
+    const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/artifacts?${query}`, { signal });
     if (!res.ok) {
       // Name the HTTP status when the error body carries no message (a proxy/
       // truncated 502 body): a bare "Artifact request failed" left the user
@@ -82,8 +77,11 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
     controls(mode);
     status.classList.remove("bad");
     status.textContent = mode === "list" ? "Reading artifacts…" : mode === "preview" ? `Reading ${path}…` : `Downloading ${path.split("/").at(-1) ?? "artifact"}…`;
+    // Until the body is read, not only the headers: an answer that stops halfway would leave the dialog busy for good.
+    // On the injected queue, as a seeded replay cannot advance the real clock (same rule as `src/nomad.ts`).
+    const deadline = withDeadline(timers, 65_000, closed.signal);
     try {
-      const res = await request(mode, mode === "list" ? undefined : path);
+      const res = await request(mode, deadline.signal, mode === "list" ? undefined : path);
       if (mode === "list") {
         const result: List = await res.json();
         if (closed.signal.aborted) return;
@@ -120,6 +118,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
       status.classList.add("bad");
       status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts: ${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}. ${mode === "list" ? "Press Retry listing to try again." : "Press the same button to try again, or close and reopen."}`;
     } finally {
+      deadline.disarm();
       busy = false;
       if (!closed.signal.aborted) {
         controls();

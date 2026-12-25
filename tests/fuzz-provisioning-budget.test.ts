@@ -171,7 +171,7 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
             const id = jobs.length && rand() < 0.8 ? (pick(rand, jobs) as ModelJob).id : "job-missing";
             const got = queue.cancel(id);
             const job = jobs.find((j) => j.id === id);
-            expect(got, `${where} cancel ${id}`).toBe(job !== undefined);
+            expect(got, `${where} cancel ${id}`).toBe(job ? job.copies.filter((c) => c.state === "queued").length : null);
             if (job) {
               for (const c of job.copies) if (c.state === "queued") Object.assign(c, { state: "cancelled", message: CANCELLED_MSG });
             }

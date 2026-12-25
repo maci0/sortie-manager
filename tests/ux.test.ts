@@ -11,6 +11,7 @@ const app = readFileSync("web/app.ts", "utf8");
 const html = readFileSync("web/index.html", "utf8");
 const ops = readFileSync("web/operations.ts", "utf8");
 const prov = readFileSync("web/provisioning.ts", "utf8");
+const profiles = readFileSync("web/profiles.ts", "utf8");
 const paseoWeb = readFileSync("web/paseo.ts", "utf8");
 const artifacts = readFileSync("web/artifacts.ts", "utf8");
 const wall = readFileSync("web/wall.ts", "utf8");
@@ -95,7 +96,7 @@ test("bulk button titles track the live disabled reason", () => {
 });
 
 test("dialog-open failures reach the fleet status line, not a closed dialog", () => {
-  expect(app).toContain('guard(openProfiles(false, e.currentTarget as HTMLElement), "action-status")');
+  expect(app).toContain('guard(profiles.then((open) => open(opener), (err: unknown) => { profiles = undefined; throw err; }), "action-status")');
   expect(app).toContain('guard(openLaunch(e.currentTarget as HTMLElement), "action-status")');
 });
 
@@ -166,8 +167,8 @@ test("a typed value in a now-hidden launch field warns at typing time", () => {
 
 test("editing a profile names its unsaved state", () => {
   expect(html).toContain('id="profile-unsaved-row"');
-  expect(app).toContain("function syncProfileUnsaved()");
-  expect(app).toContain('addEventListener("input", syncProfileUnsaved)');
+  expect(profiles).toContain("$(\"profile-unsaved-row\").hidden = !dirty;");
+  expect(profiles).toContain('for (const kind of ["input", "change"]) field.addEventListener(kind, syncUnsaved)');
 });
 
 test("disabled bulk buttons and stopped-machine actions carry the live reason", () => {
@@ -280,9 +281,9 @@ test("boot failure and refused attach launches name the recovery instead of read
   expect(app).toContain("`Release cancelled. ${shortName(i)} keeps running.");
   expect(app).toContain("Prune cancelled. Nothing pruned.");
   expect(app).toContain("`Delete cancelled. Preset ${name} is still listed.");
-  expect(app).toContain("`Delete cancelled. The profile ${name} is kept.");
-  expect(app).toContain("Close cancelled. The unsaved profile edits are kept.");
-  expect(app).toContain("`Load cancelled. The unsaved profile edits are kept.");
+  expect(profiles).toContain("`Delete cancelled. The profile ${name} is kept.");
+  expect(profiles).toContain("Close cancelled. The unsaved profile edits are kept.");
+  expect(profiles).toContain("`Load cancelled. The unsaved profile edits are kept.");
   // A launch terminal that throws before any socket existed names itself on the fleet page
   // instead of vanishing into the submit caller's generic catch.
   expect(app).toContain('`Could not launch: ${errMessage(e)}. Press Launch to try again.`');
@@ -331,12 +332,11 @@ test("discarding profile edits asks first, on switch and on close, on the shared
   // Styled ask(), never a native confirm prompt: those cannot run inside the modal
   // Profiles dialog without trapping focus behind it (WCAG 2.1.1, 2.4.3); same styled
   // ask() as every other destructive confirm (#confirm vs a browser chrome prompt).
-  expect(app).not.toMatch(/\bconfirm\(/);
-  expect(app).toContain('ask("Discard unsaved profile edits and load this profile?"');
-  expect(app).toContain('ask("Discard unsaved profile edits?"');
-  expect(app).toContain('"Discard edits", true');
-  expect(app).not.toContain('confirm("Discard unsaved');
-  expect(app).toContain("return dirty;");
+  expect(app + profiles).not.toMatch(/\bconfirm\(/);
+  expect(profiles).toContain('ask("Discard unsaved profile edits and load this profile?"');
+  expect(profiles).toContain('ask("Discard unsaved profile edits?"');
+  expect(profiles).toContain('"Discard edits", true');
+  expect(profiles).toContain("return dirty;");
 });
 
 test("the fleet empty state clears the profile-view scope as well as the text/state filters", () => {
@@ -499,11 +499,10 @@ test("profile save/delete recovers from an empty name and shows its in-flight la
   // guard): typed name empty, pressed Delete while it was still enabled, and the editor
   // locked until reopen. The in-flight label follows Launch/Doctor: the pressed button
   // names Saving…/Deleting… while the round-trip runs.
-  const saveProfile = app.slice(app.indexOf("async function saveProfile"), app.indexOf("async function boot"));
-  expect(saveProfile).toContain('remove ? "Deleting…" : "Saving…"');
-  expect(saveProfile).toContain("unbusy();");
+  expect(profiles).toContain('remove ? "Deleting…" : "Saving…"');
+  expect(profiles).toContain("unbusy();");
   // Every early return after the disable restores both buttons; the success path too.
-  expect(saveProfile).toContain("saveBtn.disabled = false;");
+  expect(profiles).toContain("saveBtn.disabled = false;");
 });
 
 test("preset delete and prune show in-flight state on the pressed button", () => {
@@ -630,7 +629,8 @@ test("provisioning cancel, Nomad submit and a failed artifact listing name their
   expect(prov).toContain('let notice = "";');
   expect(prov).toContain("say(notice || (jobs.length");
   expect(prov).toContain('button.textContent = "Cancelling…"');
-  expect(prov).toContain('notice = "Cancelled queued copies.');
+  expect(prov).toContain("`Cancelled ${cancelled} queued ${cancelled === 1 ? \"copy\" : \"copies\"}.");
+  expect(prov).toContain("No copy was waiting any more, so nothing was cancelled.");
   expect(prov).toContain("Press Cancel queued copies to try again");
   // Nomad follow-up reload used to clear "Accepted" (and a failed reload replaced
   // it with a load failure, reading as if the submit had failed): the outcome names
@@ -942,7 +942,9 @@ test("select() toggles, so a launch or a reload never re-selects the machine alr
   // Two new machines: attaching to the first could open a shell on someone else's.
   expect(launch).toContain("const [fresh, other] = items.filter((i) => !before.has(i.id));");
   expect(launch).toContain("Launched. Other machines appeared too, so pick yours to attach.");
-  expect(app).toContain("if (!selected) select(location.hash.slice(1));");
+  // The hash is read from the first list that arrives, once.
+  expect(app).toContain("if (fleetLoaded && !selected) select(location.hash.slice(1)); return fleetLoaded;");
+  expect(app).toContain("opened ||= bookmarked();");
 });
 
 test("a launch sortie refused gets a fresh key, and one with no answer keeps its key", () => {
@@ -1006,8 +1008,8 @@ test("a list rebuild keeps focus on every control in it", () => {
 
 test("a refused view change keeps the cleared view, and a failed save keeps the unsaved marker", () => {
   expect(fnBody("function clearFilters(")).toContain('activeView = view.value = "";');
-  // A failed or declined save leaves the edits unsaved: only openProfile's own check hides the marker.
-  expect(fnBody("async function saveProfile(")).not.toContain('$("profile-unsaved-row").hidden = true');
+  // A failed or declined save leaves the edits unsaved: only the dirty check itself touches the marker.
+  expect(profiles.match(/profile-unsaved-row/g)).toHaveLength(1);
 });
 
 test("a control that disables itself for an action gets its keyboard focus back", () => {
@@ -1139,7 +1141,7 @@ test("a refused telemetry stream reads as one that could not open", () => {
 
 test("with Notify on, a hidden tab still reads the fleet", () => {
   // It stopped reading, so the notification came when the user was back on the page.
-  expect(app).toContain('if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet();');
+  expect(app).toContain('if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet()');
 });
 
 test("the graphics choice holds for the page when storage refuses it", () => {

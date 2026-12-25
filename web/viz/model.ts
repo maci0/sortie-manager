@@ -47,8 +47,8 @@ export const COLORS = {
   /** Scope gridline: `grid` at GRID_ALPHA over `night`, premixed because the GPU blends in linear light and came out brighter. */
   gridline: "#343a48",
   rule: "#929db5",
-  /** Connector in the packed grid: `rule` at 0.5 over `night`, premixed for the same reason as `gridline`. */
-  ruleFaint: "#4f5666",
+  /** Connector in the packed grid: `rule` at 0.6 over `night` (3:1 for a line that carries meaning), premixed for the same reason as `gridline`. */
+  ruleFaint: "#5c6475",
   text: "#f2f5ff",
   dim: "#a6b0c6",
   cyan: "#70ccff",
@@ -119,8 +119,8 @@ const MIN_BLOCK_PX = 22;
 const GRID_LABEL_PX = 400;
 const GRID_HUB_GAP_PX = 22;
 const PAD_GRID_RIGHT_PX = 20;
-/** A stack of hubs is split only while it is wider than this: their names need the room. */
-const SPLIT_STACK_PX = 320;
+/** A stack of hubs is split only while it is wider than this. Its names are cut then, but the tip still tells each machine; a dot outside the map is lost. */
+const SPLIT_STACK_PX = 120;
 
 export type Layout = {
   backends: Map<string, Point>;

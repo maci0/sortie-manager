@@ -89,6 +89,27 @@ test("queue shares slots with terminals, deduplicates, and cancels only queued c
   expect(queue.submit("spec", "retry-key", 3, run)).toEqual({ ...job, replay: true });
 });
 
+test("a cancel says how many copies it cancelled, and every copy reports its end once", async () => {
+  const queue = new Provisioning(2);
+  const gate = Promise.withResolvers<void>();
+  let ended = 0;
+  const job = queue.submit("spec", undefined, 4, async (i) => {
+    await gate.promise;
+    if (i) throw new Error("no machine");
+    return { ok: true as const, data: { id: "20261212-140000" } };
+  }, true, () => { ended++; });
+  if (job.kind !== "ok") throw new Error(job.kind);
+  expect(queue.cancel(job.id)).toBe(2);
+  expect(ended).toBe(2);
+  expect(queue.cancel(job.id)).toBe(0); // both others run
+  gate.resolve();
+  await job.done;
+  expect(ended).toBe(4);
+  expect(queue.cancel(job.id)).toBe(0);
+  expect(queue.cancel("no-such-job")).toBeNull();
+  queue.stop();
+});
+
 test("an unkeyed or keyed duplicate joins an overlapping launch regardless of which came first", async () => {
   // The page holds its key across retries, but a retry without one (second tab, curl)
   // of the same spec must join the keyed job's in-flight copies instead of provisioning

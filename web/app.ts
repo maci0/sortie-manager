@@ -17,6 +17,7 @@ import { formatBytes, formatCount } from "./bytes.ts";
 import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
 import { everyMs, REAL_BROWSER_TIMERS, released, withDeadline, type BrowserTimers } from "./timers.ts";
 import type { Card, Item, Run } from "./types.ts";
+import type { Custom, ProfileList } from "./profiles.ts";
 
 const FLEET_POLL_MS = 15_000;
 const PROBE_POLL_MS = 30_000;
@@ -49,7 +50,6 @@ type Meta = {
   backends: string[];
   intervalS: number;
 };
-type Custom = { name: string; path: string; script: string };
 
 type Metrics = TelemetrySample & {
   load: [number, number, number];
@@ -440,7 +440,7 @@ async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: n
   publishViews(topoHost, scopeHost);
 }
 
-async function mountGraphics() {
+async function mountGraphics(picked = false) {
   const gen = ++graphicsGen;
   // Awaited: GPU dispose is async three.js teardown — a successor mounts on the same
   // hosts only after the old context is freed and its canvas listener dropped.
@@ -479,9 +479,9 @@ async function mountGraphics() {
         else browserTimers.setTimeout(done, 0);
       });
       if (gen !== graphicsGen) return;
-      // Data-saver and slow (2g/3g) connections keep the potato paint: the GPU chunk is a ~259 KB gz (1 MB raw) upgrade for a map potato already drew, and the user asked the browser to save data / is on a connection where that download dwarfs the first paint. Switching the Graphics radios to Full remounts and fetches it then.
+      // Data-saver and slow (2g/3g) connections keep the potato paint: the GPU chunk is a ~259 KB gz (1 MB raw) upgrade for a map potato already drew, and the user asked the browser to save data / is on a connection where that download dwarfs the first paint. Full picked in the Graphics radios (`picked`) fetches it all the same.
       const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-      if (connection?.saveData || connection?.effectiveType === "2g" || connection?.effectiveType === "3g") return;
+      if (!picked && (connection?.saveData || connection?.effectiveType === "2g" || connection?.effectiveType === "3g")) return;
       // No WebGL2 and no WebGPU means the GPU chunk (~209 KB brotli) can only fall
       // back to the potato paint already on screen: probe before paying for it.
       // A probe context is cheap and its failure is the same answer the chunk's
@@ -615,6 +615,12 @@ function topologyName(i: Item) {
 }
 
 /** Names the machine under the pointer: the packed grid draws no labels. */
+/** The map as it is drawn: sized inside the border, which `getBoundingClientRect` counts too. One pixel more can move every dot. */
+function drawnLayout(): ReturnType<typeof layoutOf> | null {
+  const host = $("topology");
+  return lastGraph && layoutOf(lastGraph, host.clientWidth, host.clientHeight);
+}
+
 function hoverTopology(e: MouseEvent) {
   // `mousemove` fires faster than the frame rate; coalesce to one layout-thrashing pick
   // per animation frame (read bounds, then write the tip) instead of one per event.
@@ -627,7 +633,8 @@ function hoverTopology(e: MouseEvent) {
     const host = $("topology");
     const tip = $("topo-tip");
     const r = host.getBoundingClientRect();
-    const id = lastGraph && pickMachine(layoutOf(lastGraph, r.width, r.height), clientX - r.left, clientY - r.top);
+    const placed = drawnLayout();
+    const id = placed && pickMachine(placed, clientX - r.left, clientY - r.top - host.clientTop);
     const i = id ? items.find((x) => x.id === id) : undefined;
     host.style.cursor = i ? "pointer" : "";
     tip.hidden = !i;
@@ -1500,7 +1507,7 @@ function renderFacts(status?: Status) {
     ["Labels", i.labels?.length ? i.labels.map((l) => el("span", { className: "label-chip", lang: "und", dir: "auto" }, l)) : na],
     ["Checkout", i.dir || na],
     ["Machine", status?.machine_error ? `${i.machine} (status check failed: ${status.machine_error}). The fleet state above is still listed; reload the page to re-check.` : i.machine],
-    ["Run", status?.run ?? "asking"],
+    ["Run", status ? status.run ?? na : "asking"],
     ["Started", `${localTime(i.created)} (${age(i.created)})`],
     ["Versions", `sortie ${i.sortie_version ?? na}, gauntlet ${i.gauntlet_version ?? na}, microagent ${i.microagent_version ?? na}`],
   ];
@@ -1528,7 +1535,12 @@ function readStatus(id: string) {
       renderFacts(s);
       if ($("action-status").textContent.startsWith("Could not read this machine's status")) setStatus("action-status", "");
     },
-    (e: Error) => id === selected && gen === statusGen && report(`Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`),
+    (e: Error) => {
+      if (id !== selected || gen !== statusGen) return;
+      lastStatus ??= {} as Status;
+      renderFacts(lastStatus);
+      report(`Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`);
+    },
   );
 }
 
@@ -2001,13 +2013,10 @@ function term(kind: string, extra: Record<string, string> = {}) {
   const name = shortName(i);
   // Null prototype: a stray kind (`constructor`, `toString`) must fall through to the kind itself, never an inherited member stringified into the terminal title.
   const titles: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { attach: "attach", logs: "logs", shell: "shell", "session-shell": "session shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" });
-  return dock().then(
-    (d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra }),
-    () => {
-      setStatus("action-status", "Could not open the terminal. It failed to load, so nothing ran. Reload the page, then press the terminal button again.", "bad");
-      return null;
-    },
-  );
+  return dock().then((d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra })).catch(() => {
+    setStatus("action-status", "Could not open the terminal, so nothing ran. Reload the page, then press the terminal button again.", "bad");
+    return null;
+  });
 }
 
 async function act(what: MachineAction, opener?: HTMLElement | null) {
@@ -2066,6 +2075,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
         const ctl = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
         if (ctl) ctl.value = v;
       }
+      (form.elements.namedItem("keep") as HTMLInputElement).checked = false;
       const offers = $<HTMLSelectElement>("launch-profile").value === profile;
       syncLaunchFields();
       syncLaunchCount();
@@ -2142,8 +2152,16 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
 let customs: Custom[] = [];
 /** Why the launch form could not list them, or "": a profile missing from it is then not one that went away. */
 let unread = "";
-/** Generation of the latest profiles fetch: a slow earlier answer must not overwrite a newer one (openLaunch and openProfiles both write `customs` after an await). */
+/** Generation of the latest profiles fetch: a slow earlier answer must not overwrite a newer one. */
 let customsGen = 0;
+/** Reads the saved scripts into `customs`. Null when a newer read owns them now. */
+async function readCustoms(): Promise<ProfileList | null> {
+  const gen = ++customsGen;
+  const r = await api<ProfileList>("profiles");
+  if (gen !== customsGen) return null;
+  customs = r.custom;
+  return r;
+}
 /** Boot's meta fetch; dialogs read it through `needMeta()` so an early click awaits rather than crashing on unset meta. */
 let bootMeta: Promise<boolean> | null = null;
 async function needMeta(): Promise<boolean> {
@@ -2253,12 +2271,10 @@ function storeLaunchDraft(): void {
 let launchPresets: typeof import("./presets.ts");
 
 async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
-  const gen = ++customsGen;
   customs = [];
   unread = "";
   try {
-    const list = (await api<{ custom: Custom[] }>("profiles")).custom;
-    if (gen === customsGen) customs = list;
+    await readCustoms();
   } catch (e) {
     console.warn("sortie-manager: custom profiles unavailable", e);
     unread = `Could not read your profiles: ${errMessage(e)}. Close this form, then press Launch again to use one.`;
@@ -2362,8 +2378,6 @@ const pullSubmits = new Map<string, { key: string; payload: string }>();
 const pruneSubmits = new Map<string, { key: string; payload: string }>();
 // Nomad scopes are `nomad:<job>`: no session id, so never in a map a fleet poll prunes. Submit and stop share one, like a profile's save and delete below.
 const nomadSubmits = new Map<string, { key: string; payload: string }>();
-// Profile scopes are names. A save and a delete share one, so either drops a lost answer's key of the other: the server would replay it.
-const profileSubmits = new Map<string, { key: string; payload: string }>();
 
 /** Production submit-key mint (see `submitKey`). */
 const mintSubmitKey: () => string = () => crypto.randomUUID();
@@ -2703,156 +2717,6 @@ function syncLaunchCount() {
   if (nameInput) nameInput.disabled = many;
 }
 
-/** The script/name as last loaded or saved; null means the blank starter. Dirty edits name themselves here. */
-let profileLoaded: { name: string; script: string } | null = null;
-function syncProfileUnsaved() {
-  const row = document.getElementById("profile-unsaved-row");
-  if (!row) return;
-  const form = $<HTMLFormElement>("profiles-form");
-  const name = (form.elements.namedItem("name") as HTMLInputElement).value;
-  const script = (form.elements.namedItem("script") as HTMLTextAreaElement).value;
-  const dirty = profileLoaded ? name !== profileLoaded.name || script !== profileLoaded.script : name.trim() !== "" || script !== "#!/usr/bin/env bash\nset -euo pipefail\n";
-  row.hidden = !dirty;
-  return dirty;
-}
-
-async function openProfiles(keepEdit = false, opener?: HTMLElement | null) {
-  const gen = ++customsGen;
-  const r = await api<{ builtin: string[]; custom: Custom[] }>("profiles");
-  if (gen !== customsGen) return; // a newer fetch owns `customs` now
-  customs = r.custom;
-  $("builtin-profiles").textContent = r.builtin.join(", ");
-  const form = $<HTMLFormElement>("profiles-form");
-  const nameEl = form.elements.namedItem("name") as HTMLInputElement;
-  const scriptEl = form.elements.namedItem("script") as HTMLTextAreaElement;
-  if (!keepEdit) {
-    nameEl.value = "";
-    scriptEl.value = "#!/usr/bin/env bash\nset -euo pipefail\n";
-    profileLoaded = null;
-    setStatus("profile-status", "");
-    $<HTMLButtonElement>("profile-delete").disabled = true;
-  } else if (nameEl.value) {
-    const found = customs.find((c) => c.name.normalize("NFC") === nameEl.value.normalize("NFC"));
-    if (found) profileLoaded = { name: found.name, script: found.script };
-  }
-  syncProfileUnsaved();
-  $("custom-profiles").replaceChildren(
-    ...(customs.length
-      ? customs.map((c) => {
-          const b = el("button", { type: "button" }, c.name);
-          if (keepEdit && nameEl.value.normalize("NFC") === c.name.normalize("NFC")) b.setAttribute("aria-current", "true");
-          b.addEventListener("click", async () => {
-            // Loading another profile replaces the editor; unsaved edits are lost silently otherwise.
-            // A native confirm prompt cannot run inside the modal Profiles dialog (focus is trapped
-            // behind it and the return path is inconsistent), so use the styled ask() dialog,
-            // which stacks above it and returns focus to this button (WCAG 2.1.1, 2.4.3).
-            if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits and load this profile?", "The unsaved edits to the profile in the editor are lost.", "Discard edits", true))) { setStatus("profile-status", `Load cancelled. The unsaved profile edits are kept. Press ${c.name} again to load it and discard them.`); return; }
-            profileLoaded = { name: c.name, script: c.script };
-            nameEl.value = c.name;
-            scriptEl.value = c.script;
-            syncProfileUnsaved();
-            $<HTMLButtonElement>("profile-delete").disabled = false;
-            setStatus("profile-status", `${c.path}, loaded for editing`);
-            for (const l of $("custom-profiles").querySelectorAll<HTMLButtonElement>("button")) l.removeAttribute("aria-current");
-            b.setAttribute("aria-current", "true");
-          });
-          return el("li", {}, b);
-        })
-      : [el("li", { className: "hint" }, "No scripts yet. Type a name and script, then Save.")]),
-  );
-  const dialog = $<HTMLDialogElement>("profiles");
-  if (!dialog.open) {
-    showDialogRestoringFocus(dialog, opener);
-  }
-  (form.elements.namedItem("name") as HTMLInputElement).focus();
-}
-
-async function saveProfile(remove: boolean) {
-  const saveBtn = $<HTMLButtonElement>("profile-save");
-  const delBtn = $<HTMLButtonElement>("profile-delete");
-  if (saveBtn.disabled) return;
-  saveBtn.disabled = delBtn.disabled = true;
-  const form = $<HTMLFormElement>("profiles-form");
-  const nameEl = form.elements.namedItem("name") as HTMLInputElement;
-  const name = nameEl.value.trim();
-  const script = (form.elements.namedItem("script") as HTMLTextAreaElement).value;
-  const busyBtn = remove ? delBtn : saveBtn;
-  const busyLabel = busyBtn.textContent;
-  busyBtn.setAttribute("aria-busy", "true");
-  busyBtn.textContent = remove ? "Deleting…" : "Saving…";
-  const unbusy = () => {
-    busyBtn.removeAttribute("aria-busy");
-    busyBtn.textContent = busyLabel;
-    saveBtn.disabled = false;
-    delBtn.disabled = !name;
-  };
-  // Save/Delete are button clicks, so the name pattern never runs natively (unlike the
-  // launch submit path): name the first validity failure in the live status, mark the
-  // field invalid, and focus it instead of round-tripping a server reject (WCAG 3.3.1/3.3.3).
-  // Delete with no name keeps its pick-a-profile wording below, so only these gates run here.
-  if ((!remove && !name) || ((remove ? name : name || script) && !nameEl.checkValidity())) {
-    const why = !name || nameEl.validity.valueMissing ? "is required"
-      : nameEl.validity.patternMismatch ? "must be lowercase letters, digits and hyphens, up to 40 characters, starting with a letter or digit"
-      : "is not valid yet";
-    setStatus("profile-status", `Profile name ${why}. Fix it, then ${remove ? "delete" : "save"} again.`, "bad");
-    nameEl.setAttribute("aria-invalid", "true");
-    describeByStatus(nameEl, "profile-status");
-    nameEl.focus();
-    unbusy();
-    return;
-  }
-  try {
-    if (remove) {
-      if (!name) {
-        setStatus("profile-status", "pick a saved profile on the left first", "bad");
-        nameEl.setAttribute("aria-invalid", "true");
-        describeByStatus(nameEl, "profile-status");
-        nameEl.focus();
-        unbusy();
-        return;
-      }
-      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); setStatus("profile-status", `Delete cancelled. The profile ${name} is kept. Press Delete profile to delete it.`); return; }
-      const delPayload = "{}";
-      await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "idempotency-key": submitKey(profileSubmits, name, delPayload) }, body: delPayload });
-      clearSubmitKey(profileSubmits, name);
-      setStatus("profile-status", `Deleted ${name}`, "good");
-      profileLoaded = null;
-    } else {
-      const putPayload = JSON.stringify({ script });
-      const p = await api<Custom>(`profiles/${encodeURIComponent(name)}`, { method: "PUT", headers: { "idempotency-key": submitKey(profileSubmits, name, putPayload) }, body: putPayload });
-      clearSubmitKey(profileSubmits, name);
-      setStatus("profile-status", `Saved ${p.path}`, "good");
-      profileLoaded = { name: p.name, script: p.script };
-      nameEl.removeAttribute("aria-invalid");
-      nameEl.setAttribute("aria-describedby", "profile-name-hint");
-    }
-  } catch (e) {
-    // A lost response keeps its key, so the retry replays instead of re-trashing
-    // (save) or re-deleting (delete) past the restore point.
-    releaseSubmitKey(profileSubmits, name, e);
-    setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile: ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
-    // Validation-style failures name the field: mark it invalid and move focus there (WCAG 3.3.1, 3.3.3).
-    // Delete: focus was on the clicked Delete button, which the catch re-enables
-    // below; leaving it there keeps the retry one press away, so only save moves.
-    if (!remove) {
-      nameEl.setAttribute("aria-invalid", "true");
-      describeByStatus(nameEl, "profile-status");
-      nameEl.focus();
-    }
-    unbusy();
-    return;
-  }
-  unbusy();
-  // Stay in the editor with the saved script; closing first would strand the user at the fleet.
-  if (remove) {
-    nameEl.value = "";
-    (form.elements.namedItem("script") as HTMLTextAreaElement).value = "#!/usr/bin/env bash\nset -euo pipefail\n";
-    delBtn.disabled = true;
-  }
-  syncProfileUnsaved();
-  await openProfiles(true);
-}
-
 async function boot() {
   keepFocus();
   const pulse = "M2 12h5l3-9 4 18 3-9h5";
@@ -2961,7 +2825,7 @@ async function boot() {
     r.addEventListener("change", () => {
       setMode(r.value);
       if ($("action-status").textContent.startsWith("GPU lost")) setStatus("action-status", "");
-      void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
+      void mountGraphics(true).catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
     });
   }
   // Fleet first: the GPU chunk (three.js, ~208 KB brotli) must not hold the fleet list
@@ -3035,7 +2899,7 @@ async function boot() {
     // The tip is visual hover text; the live region carries the same focused machine to a screen reader (WCAG 4.1.3).
     // Position in the map rides with it ("3 of 12, …"): arrows change the machine with no
     // other cue, so a screen-reader user could not tell a wrap from the end of the map.
-    const placed = lastGraph ? [...layoutOf(lastGraph, topoHost.clientWidth, topoHost.clientHeight).machines.keys()] : [];
+    const placed = [...drawnLayout()?.machines.keys() ?? []];
     const at = placed.indexOf(i.id) + 1;
     $("topo-live").textContent = placed.length && at ? `${at} of ${placed.length}, ${name}` : name;
     const box = topoHost.getBoundingClientRect();
@@ -3043,9 +2907,8 @@ async function boot() {
     tip.style.top = "0.5rem";
   };
   const topoStep = (steps: number) => {
-    const r = topoHost.getBoundingClientRect();
-    if (!lastGraph) return;
-    const id = stepMachine(layoutOf(lastGraph, r.width, r.height), topoFocus, steps);
+    const placed = drawnLayout();
+    const id = placed && stepMachine(placed, topoFocus, steps);
     if (!id) return;
     topoFocus = id;
     topo?.onFocus?.(id);
@@ -3057,8 +2920,7 @@ async function boot() {
     else if ((e.key === "Enter" || e.key === " ") && topoFocus) { e.preventDefault(); select(topoFocus, true); }
     else if ((e.key === "Home" || e.key === "End") && lastGraph) {
       e.preventDefault();
-      const ids = [...layoutOf(lastGraph, topoHost.getBoundingClientRect().width, topoHost.getBoundingClientRect().height).machines.keys()];
-      const id = e.key === "Home" ? ids[0] : ids[ids.length - 1];
+      const id = [...drawnLayout()?.machines.keys() ?? []].at(e.key === "Home" ? 0 : -1);
       if (id) { topoFocus = id; topo?.onFocus?.(id); topoName(id); }
     } else if (e.key === "Escape" && topoFocus) {
       e.preventDefault();
@@ -3153,10 +3015,6 @@ async function boot() {
   });
   $("preset-name-save").addEventListener("click", savePresetAs);
   document.getElementById("preset-name-cancel")?.addEventListener("click", () => { $("preset-name-row").hidden = true; setStatus("launch-status", "Preset save cancelled. Nothing saved. Press Save as preset to save again."); $<HTMLButtonElement>("preset-save").focus(); });
-  for (const el of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("#profiles-form input, #profiles-form textarea")) {
-    el.addEventListener("input", syncProfileUnsaved);
-    el.addEventListener("change", syncProfileUnsaved);
-  }
   $("preset-name").addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
     e.preventDefault(); // Enter saves the preset, never launches: see bindDialogKey.
@@ -3183,9 +3041,13 @@ async function boot() {
     if ((e.submitter as HTMLButtonElement | null)?.value !== "launch") return;
     void guard(launch(f), "launch-status");
   });
-  $("open-profiles").addEventListener("click", (e) => void guard(openProfiles(false, e.currentTarget as HTMLElement), "action-status"));
-  $("profile-save").addEventListener("click", () => void guard(saveProfile(false), "profile-status"));
-  $("profile-delete").addEventListener("click", () => void guard(saveProfile(true), "profile-status"));
+  let profiles: Promise<(opener: HTMLElement) => Promise<void>> | undefined;
+  $("open-profiles").addEventListener("click", (e) => {
+    const opener = e.currentTarget as HTMLElement;
+    // One mount for any number of presses: a second would double every listener.
+    profiles ??= import("./profiles.ts").then(({ mountProfiles }) => mountProfiles({ api, ask, guard, setStatus, describeByStatus, submitKey, clearSubmitKey, releaseSubmitKey, readCustoms }));
+    void guard(profiles.then((open) => open(opener), (err: unknown) => { profiles = undefined; throw err; }), "action-status");
+  });
   const syncDoctorFields = () => {
     const backend = $<HTMLSelectElement>("doctor-backend").value;
     for (const l of document.querySelectorAll<HTMLElement>("[data-doctor-backend]")) l.hidden = l.dataset.doctorBackend !== backend;
@@ -3212,21 +3074,6 @@ async function boot() {
   $("launch-close").addEventListener("click", () => { storeLaunchDraft(); $<HTMLDialogElement>("launch").close(); });
   // Escape closes a native dialog without the click handler: keep the same draft either way out.
   $<HTMLDialogElement>("launch").addEventListener("close", storeLaunchDraft);
-  $("profiles-close").addEventListener("click", async () => {
-    if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits?", "Unsaved edits will be lost.", "Discard edits", true))) { setStatus("profile-status", "Close cancelled. The unsaved profile edits are kept. Press Close again to discard them."); return; }
-    $<HTMLDialogElement>("profiles").close();
-  });
-  // Escape is the same door out: cancel the close while edits are unsaved.
-  // The cancel event itself must be stopped synchronously, then the styled ask() (stacked
-  // above Profiles) decides; a native confirm prompt here is unreachable behind the modal.
-  $<HTMLDialogElement>("profiles").addEventListener("cancel", (e) => {
-    if (!syncProfileUnsaved()) return;
-    e.preventDefault();
-    void ask("Discard unsaved profile edits?", "Unsaved edits will be lost.", "Discard edits", true).then((discard) => {
-      if (discard) $<HTMLDialogElement>("profiles").close();
-      else setStatus("profile-status", "Close cancelled. The unsaved profile edits are kept. Press Close again to discard them.");
-    });
-  });
   $("doctor-close-top").addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
   bindDialogKey($<HTMLDialogElement>("launch"), "launch-go");
   bindDialogKey($<HTMLDialogElement>("profiles"), "profile-save");
@@ -3277,7 +3124,9 @@ async function boot() {
     void guard(refreshFleet(true), "fleet-action-status").finally(() => { refresh.disabled = false; });
   };
   // A reload keeps the machine, unless one was picked while meta loaded: select() would toggle that pick off.
-  if (!selected) select(location.hash.slice(1));
+  // Read from the first list that arrives: the first try may have failed.
+  const bookmarked = () => { if (fleetLoaded && !selected) select(location.hash.slice(1)); return fleetLoaded; };
+  let opened = bookmarked();
   // Another machine's bookmark opened in this tab. Any other hash (a skip link) gives way to the pick, for the next reload.
   addEventListener("hashchange", () => {
     const id = location.hash.slice(1);
@@ -3288,7 +3137,7 @@ async function boot() {
   // refreshes at once so a long-hidden page never shows a stale fleet. Notify is
   // the exception: a notification is for a page out of sight.
   everyMs(browserTimers, () => {
-    if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet();
+    if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet().then(() => { opened ||= bookmarked(); });
   }, FLEET_POLL_MS);
   void refreshGauntlet();
   everyMs(browserTimers, () => {

@@ -63,10 +63,14 @@ const DISK_FULL_PCT = 90;
 const MEMORY_PRESSURE_PCT = 10;
 export type Health = { fs: { mount: string; sizeKiB: number; usedKiB: number }[]; psiMemory: number | null; oomKills: number | null };
 
-/** What is wrong in one telemetry sample, by a key that stays the same while the condition lasts. */
-/** Active troubles plus keys a caller must keep already-announced across a missing (`null`) reading of that signal, so an unknown sample never clears a guard a later pressured sample would re-fire. */
+/**
+ * What is wrong in one telemetry sample, by a key that stays the same while the condition lasts.
+ * A key in `carry` stays, with an empty text, while its signal has no reading (`null`, or no disk at all):
+ * dropping it would announce the same condition again with the next sample.
+ */
 export function troubles(m: Health, prevOomKills: number | null, carry?: ReadonlySet<string>): Map<string, string> {
   const out = new Map<string, string>();
+  if (!m.fs.length) for (const key of carry ?? []) if (key.startsWith("disk:")) out.set(key, "");
   for (const f of m.fs) {
     if (!Number.isFinite(f.sizeKiB) || !Number.isFinite(f.usedKiB)) continue;
     // Ratio first: `100 * usedKiB` overflows to Infinity near 1e308 (malformed df counters), which the guard below drops, silencing a full disk.

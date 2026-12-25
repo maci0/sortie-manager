@@ -9,6 +9,7 @@ import { LOGIN_PAGE } from "../src/loginpage.ts";
 const html = readFileSync("web/index.html", "utf8");
 const css = readFileSync("web/style.css", "utf8");
 const panelsCss = readFileSync("web/panels.css", "utf8");
+const insightsCss = readFileSync("web/insights.css", "utf8");
 const app = readFileSync("web/app.ts", "utf8");
 const insights = readFileSync("web/insights.ts", "utf8");
 const dashboard = readFileSync("web/dashboard.ts", "utf8");
@@ -18,6 +19,7 @@ const term = readFileSync("web/term.ts", "utf8");
 const desktop = readFileSync("web/desktop.ts", "utf8");
 const panes = readFileSync("web/panes.ts", "utf8");
 const doctor = readFileSync("web/doctor.ts", "utf8");
+const profiles = readFileSync("web/profiles.ts", "utf8");
 const profileViews = readFileSync("web/profile-views.ts", "utf8");
 const nomad = readFileSync("web/nomad.ts", "utf8");
 const dom = readFileSync("web/dom.ts", "utf8");
@@ -133,8 +135,8 @@ test("confirm dialog defaults to Cancel for destructive actions", () => {
 
 test("doctor and profile errors re-announce and mark the field invalid", () => {
   expect(doctor).toContain('announce.textContent = "";');
-  expect(app).toContain('nameEl.setAttribute("aria-invalid", "true")');
-  expect(app).toContain('describeByStatus(nameEl, "profile-status")');
+  expect(profiles).toContain('nameEl.setAttribute("aria-invalid", "true")');
+  expect(profiles).toContain('describeByStatus(nameEl, "profile-status")');
   // A refused preset name ties the status text to the field without clobbering an existing hint (WCAG 3.3.1).
   expect(app).toContain('describeByStatus(nameEl, "launch-status")');
 });
@@ -243,7 +245,8 @@ test("a11y round 3: separator, slash guard, sort, meters, status, thumbnail, cha
 test("a11y round 4: no native confirm, sort names at creation, nomad poll silent, chart keyboard cursor", () => {
   // Native prompts cannot run inside a modal dialog without trapping focus behind it.
   expect(app).not.toMatch(/\bconfirm\(/);
-  expect(app).toContain('ask("Discard unsaved profile edits?"');
+  expect(profiles).not.toMatch(/\bconfirm\(/);
+  expect(profiles).toContain('ask("Discard unsaved profile edits?"');
   // Sort buttons carry their accessible name before any click, not only after (WCAG 4.1.2).
   expect(profileViews).toContain('"aria-label": `Sort by ${label}`');
   // The 5s Nomad poll never writes the status region or identical rows (WCAG 4.1.3, 2.4.3).
@@ -340,7 +343,8 @@ test("a11y round 6: selection announced, scroll regions focusable, bulk gates re
   expect(dashboard).toContain("Finished or unknown".toLowerCase());
   expect(dashboard).not.toContain("Finished / unknown");
   expect(readFileSync("web/lanes.ts", "utf8")).toContain("LAMP_NAME");
-  expect(css).toContain("summary:focus-visible");
+  expect(css).toContain("\n:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }");
+  expect(css + insightsCss).not.toMatch(/outline: (?:none|0)/);
 });
 
 test("a11y round 7: preset import button, wall inert, separator name, paseo hint, artifact region, summary target", () => {
@@ -459,8 +463,6 @@ test("a11y round 10: title help to describedby, select-all step, scroll rings, t
   expect(html).toContain('id="check-all" aria-describedby="bulk-selection-hint"');
   expect(html).toContain("Tick machines first, then use the bulk actions below.");
   expect(html).toContain('aria-describedby="profile-name-hint"');
-  expect(css).toContain('pre[role="region"]:focus-visible');
-  expect(css).toContain(".agent-tokens:focus-visible");
   expect(html).toContain('id="terminal-hint"');
   expect(html).toContain("Shift plus Tab in a terminal to leave it");
 });
@@ -601,10 +603,7 @@ test("a11y round 16: scroll regions focusable, actions skip link, hint kept on e
   // A role on a list replaces its list semantics, so its items are not counted or announced as a list (1.3.1).
   expect(html).not.toMatch(/<[uo]l\b[^>]*\srole=/);
   expect(html).toContain('class="hint" id="profile-name-hint"');
-  expect(css).toContain(".fleet-list:focus-visible");
   expect(css).toContain("width: 1.5rem; height: 1.5rem; margin-left: 0.25rem;");
-  expect(app).toContain("describeByStatus");
-  expect(app).toContain('describeByStatus(nameEl, "profile-status")');
   expect(app).toContain('el("ul", { className: "commits", tabIndex: 0, "aria-label": "Recent commits. Scrollable."');
   expect(app).not.toContain('title: "Show this commit');
 });
@@ -628,12 +627,10 @@ test("a11y round 17b: worker-row button names its destination", () => {
 test("a11y round 18: profile name validated on click, end-process status names its control", () => {
   // Save/Delete are button clicks: the profile-name pattern never ran
   // natively, so a bad name round-tripped a server reject (marked only on save).
-  const saveProfile = app.slice(app.indexOf("async function saveProfile"), app.indexOf("async function boot"));
-  expect(saveProfile).toContain("!nameEl.checkValidity()");
-  expect(saveProfile).toContain("nameEl.validity.patternMismatch");
-  expect(saveProfile).toContain("Profile name");
-  expect(saveProfile).toContain('describeByStatus(nameEl, "profile-status")');
-  expect(saveProfile).toContain("nameEl.focus();");
+  expect(profiles).toContain("!nameEl.checkValidity()");
+  expect(profiles).toContain("nameEl.validity.patternMismatch");
+  expect(profiles).toContain("Profile name");
+  expect(profiles).toContain("nameEl.focus();");
   // The end-process status names the control by its accessible name, never its
   // multiplication glyph, which AT never announces (4.1.2).
   expect(app).toContain("to end it.");
@@ -709,5 +706,8 @@ test("focus rings are whole at the edges of what scrolls", () => {
   const branches = readFileSync("web/branches.css", "utf8");
   expect(branches).toContain("\n.machine, .machine-head { padding-inline: 3px; margin-inline: -3px; }");
   expect(branches).toContain("\n.machine, .fleet-list, #lanes { scroll-padding-bottom: 3px; }");
+  // Sticky headings: what the keyboard scrolls to stops below them, not under them.
+  expect(branches).toContain("\n.fleet-list .group ~ .row > * { scroll-margin-top: 2.25rem; }");
+  expect(insightsCss).toContain("\n.dashboard .grid tbody button { scroll-margin-top: 2.25rem; }");
   expect(branches).toContain("\n.fleet-list:focus-visible, .activity-list button:focus-visible, .commits .sha:focus-visible { outline-offset: -2px; }");
 });

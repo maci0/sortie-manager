@@ -62,7 +62,7 @@ test("toast severity follows the state the line names, not one amber for all", (
   ]);
   const css = readFileSync("web/style.css", "utf8");
   expect(css).toContain(".toast.failed { border-color: var(--red); }");
-  expect(css).toContain(".toast.caution { border-color: var(--amber); }");
+  expect(css).toContain("border: 1px solid var(--amber); border-radius: var(--radius);\n  overflow-wrap: anywhere;\n}\n/* The outline names the severity"); // caution is the base
   expect(css).toContain("::selection { background: var(--selection); color: var(--text); }");
 });
 
@@ -138,6 +138,14 @@ test("troubles: a full disk, memory pressure and a new OOM kill, each under a st
   expect(troubles({ fs: [], psiMemory: null, oomKills: 4 }, null).size).toBe(0); // first sample: no earlier count to compare
   expect(troubles({ fs: [], psiMemory: 20, oomKills: 4 }, 4).has("oom:4")).toBe(false); // unchanged count is not a new kill
   expect(troubles({ fs: [{ mount: "/nan", sizeKiB: Number.NaN, usedKiB: 1 }], psiMemory: null, oomKills: null }, null).size).toBe(0);
+});
+
+test("a full disk stays announced over a sample without any disk reading", () => {
+  const full = { fs: [{ mount: "/", sizeKiB: 100, usedKiB: 95 }], psiMemory: 0, oomKills: 0 };
+  const known = new Set(troubles(full, 0).keys());
+  const gap = troubles({ ...full, fs: [] }, 0, known);
+  expect([...gap.keys()]).toEqual(["disk:/"]);
+  expect(troubles({ ...full, fs: [{ mount: "/", sizeKiB: 100, usedKiB: 5 }] }, 0, new Set(gap.keys())).size).toBe(0);
 });
 
 test("troubles ignores non-finite telemetry", () => {

@@ -6,6 +6,7 @@
   --grid: #808ba4;
   --rule: #929db5;
   --seam: #282e3e;
+  --track: #282e3e;
   --radius: 0.5rem;
   --hair: #7c879f;
   --text: #f2f5ff;
@@ -114,8 +115,8 @@ button[aria-disabled="true"] { cursor: not-allowed; }
   svg.icon { stroke: CanvasText; }
   button:is(#prune, #activity-toggle) { padding-inline: 0.375rem; }
 }
-/* Higher-contrast preference: meaningful hairlines and chart gridlines step up
-   to the text-secondary token so borders stay findable (WCAG 1.4.11/1.4.3). */
+/* Higher-contrast preference: hairlines step up to the text-secondary token so borders stay
+   findable (WCAG 1.4.11/1.4.3). Meter tracks stay dark, or their fill would be the hard part to see. */
 @media (prefers-contrast: more) {
   :root { --hair: #929db5; --grid: #929db5; --seam: var(--hair); }
   button { border-color: var(--rule); }
@@ -320,7 +321,6 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 .kpi-value.missing { color: var(--dim); font-weight: 400; }
 .kpi-sub { text-wrap: balance; font-size: var(--step--2); color: var(--dim); }
 .kpi.lead .kpi-value { font: 700 var(--step-2)/1.2 var(--num); color: var(--cyan); }
-.agent-tokens:focus-visible, .commits:focus-visible, .activity-list:focus-visible, .fleet-list:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 .topology {
   position: relative; flex: 1; min-height: 7rem; overflow: hidden;
   background: var(--night); border-top: 1px solid var(--seam);
@@ -421,7 +421,7 @@ p, .hint { text-wrap: pretty; }
 .grid td { font-variant-numeric: tabular-nums; padding: 0.5rem 0.375rem; border-bottom: 1px solid var(--seam); white-space: nowrap; }
 .grid tbody tr:hover { background: var(--panel-raised); }
 .grid .num, #filesystems th:last-child, #ifaces th + th, #processes th:not(:nth-child(2)) { text-align: right; }
-.bar-meter { display: inline-block; width: 4rem; height: 0.3125rem; background: var(--seam); vertical-align: middle; margin-right: 0.375rem; }
+.bar-meter { display: inline-block; width: 4rem; height: 0.3125rem; background: var(--track); vertical-align: middle; margin-right: 0.375rem; }
 .bar-meter > span { display: block; height: 100%; background: var(--cyan); }
 .bar-meter.caution > span { background: var(--amber); }
 .bar-meter.failed > span { background: var(--red); }
@@ -440,15 +440,11 @@ p, .hint { text-wrap: pretty; }
 .card > summary h3 { margin: 0; }
 .card[open] > summary { margin-bottom: 0.375rem; }
 .card pre { margin: 0; font: var(--step--1)/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9rem; overflow: auto; text-overflow: ellipsis; }
-pre[role="region"]:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
-/* Disclosure summaries are buttons: keep the amber ring on them too (WCAG 2.4.7). */
-summary:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
-@media (forced-colors: active) { summary:focus-visible { outline: 2px solid Highlight; } }
 .card .status-line { margin: 0; }
 .commits { list-style: none; margin: 0; padding: 0; max-height: 9rem; overflow: auto; font-size: var(--step--1); }
 .commits li { display: grid; grid-template-columns: minmax(4.5rem, auto) 1fr; gap: 0.5rem; align-items: baseline; padding: 0.25rem 0; }
 .commits li + li { border-top: 1px solid var(--seam); }
-.progress { height: 0.5rem; background: var(--seam); overflow: hidden; margin: 0.375rem 0; }
+.progress { height: 0.5rem; background: var(--track); overflow: hidden; margin: 0.375rem 0; }
 .progress > span { display: block; height: 100%; background: var(--route); }
 
 /* The rest of the dock is in panels.css, loaded with web/term.ts. */
@@ -607,7 +603,6 @@ dialog label[hidden] { display: none; }
 }
 /* The outline names the severity the text already spells: failed red, caution amber, plain lapses the rule color. */
 .toast.failed { border-color: var(--red); }
-.toast.caution { border-color: var(--amber); }
 .toast.plain { border-color: var(--rule); }
 
 .grid .close { border: 1px solid var(--rule); background: transparent; padding: 0 0.25rem; min-width: 1.5rem; min-height: 1.5rem; color: var(--dim); }
@@ -639,8 +634,8 @@ summary { cursor: pointer; min-height: 1.5rem; display: flex; align-items: cente
 summary:hover::after, .group-head:hover::before { border-color: var(--route); }
 summary::-webkit-details-marker { display: none; }
 /* Native progress takes the cockpit bars (route fill on the seam track), not the OS chrome. */
-.js-progress-skin { width: 16rem; max-width: 100%; height: 0.5rem; appearance: none; border: 0; background: var(--seam); }
-.js-progress-skin::-webkit-progress-bar { background: var(--seam); }
+.js-progress-skin { width: 16rem; max-width: 100%; height: 0.5rem; appearance: none; border: 0; background: var(--track); }
+.js-progress-skin::-webkit-progress-bar { background: var(--track); }
 .js-progress-skin::-webkit-progress-value { background: var(--route); }
 .js-progress-skin::-moz-progress-bar { background: var(--route); }
 .cards .card { padding: 1rem 1.25rem; background: var(--panel); }

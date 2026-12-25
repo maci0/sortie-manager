@@ -8,6 +8,7 @@ import { LocalLaunchBudget } from "../src/launch-budget.ts";
 import { parseSchema, type Schema } from "../src/sortie.ts";
 import { startServer } from "../src/server.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { defined } from "../defined.ts";
 import { until } from "./fixtures/until.ts";
 
 const schema: Schema = { version: "test", launch: "run", workloadTTL: true, profiles: ["shell", "bench"], backends: ["ssh"] };
@@ -106,6 +107,91 @@ test("machine admission serializes counts, holds reservations and fails closed",
   const after = await budget.reserve(1, 2, async () => 1);
   expect(after).toHaveProperty("release");
   if ("release" in after) after.release();
+});
+
+test("reserved machines are given back one by one, never more than were taken", async () => {
+  const budget = new LocalLaunchBudget();
+  const three = await budget.reserve(3, 3, async () => 0);
+  if (!("release" in three)) throw new Error(three.message);
+  three.release(1);
+  expect(await budget.reserve(1, 3, async () => 1)).toMatchObject({ status: 429 }); // one saved, two on their way
+  three.release(1);
+  three.release();
+  three.release(1);
+  three.release();
+  expect(await budget.reserve(1, 3, async () => 3)).toMatchObject({ status: 429 });
+  expect(await budget.reserve(3, 3, async () => 0)).toHaveProperty("release");
+});
+
+/** A server on a `sortie` of its own: `info` answers the lines of `sessions`, and one waiting launch adds a line for each file `one`. */
+function budgetServer(maxMachines: number, info = `printf '{"sessions":%s}\\n' "$(wc -l < "$d/sessions")"`) {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-budget-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(join(dir, "sessions"), "");
+  writeFileSync(sortie, `#!/bin/sh
+d='${dir}'
+if [ "$3" = info ]; then
+  ${info}
+  exit
+fi
+while ! mv "$d/one" "$d/taken" 2>/dev/null; do sleep 0.02; done
+echo x >> "$d/sessions"
+printf '{"id":"20261211-1221%s"}\\n' "$(wc -l < "$d/sessions" | awk '{ printf "%02d", $1 }')"
+`, { mode: 0o700 });
+  const server = startServer({ ...loadConfig({}), launchLimits: { maxMachines }, port: 0, sortie, profilesDir: dir }, schema, "test-token");
+  const base = `http://127.0.0.1:${server.port}`;
+  const headers = { origin: base, cookie: "sortie_manager=test-token" };
+  return {
+    dir,
+    launch: (count: number, extra: object = {}) => fetch(`${base}/api/provisioning`, { method: "POST", headers, body: JSON.stringify({ count, spec: { ...spec, dir, ...extra } }) }),
+    states: async () => ((await (await fetch(`${base}/api/provisioning`, { headers })).json()) as { jobs: { copies: { state: string }[] }[] }).jobs.map((j) => j.copies.map((c) => c.state)),
+    server,
+    end: () => { server.stopAll(); rmSync(dir, { recursive: true, force: true }); },
+  };
+}
+
+test("a started copy counts once, as a saved session, while the rest of its launch still runs", async () => {
+  const { dir, launch, states, end } = budgetServer(3);
+  try {
+    expect((await launch(2)).status).toBe(202);
+    writeFileSync(join(dir, "one"), "");
+    await until(async () => (await states())[0]?.includes("started") ?? false);
+    expect((await states())[0]).toContain("running");
+    // One saved, one on its way: room for a third.
+    expect((await launch(1)).status).toBe(202);
+    expect((await launch(1, { ttlSeconds: 60 })).status).toBe(429);
+  } finally { end(); }
+});
+
+test("the same launch sent twice while the machines are counted joins one job", async () => {
+  const { dir, launch, states, end } = budgetServer(5, `while ! [ -e "$d/count" ]; do sleep 0.02; done; echo '{"sessions":0}'`);
+  try {
+    const both = [launch(1), launch(1)];
+    await Bun.sleep(50); // both requests are in: the first is counting, the second waits
+    writeFileSync(join(dir, "count"), "");
+    const [first, second] = await Promise.all(both);
+    expect([first?.status, second?.status]).toEqual([202, 202]);
+    const jobs = await Promise.all([first?.json(), second?.json()]) as { id: string; joined?: boolean }[];
+    expect(jobs[0]?.id).toBe(defined(jobs[1]).id);
+    expect(jobs.filter((j) => j.joined)).toHaveLength(1);
+    expect(await states()).toHaveLength(1);
+  } finally { end(); }
+});
+
+test("stopping the server ends a sortie call that only reads", async () => {
+  const { dir, launch, server, end } = budgetServer(5, `echo $$ > "$d/pid"; exec sleep 60`);
+  const { restore } = captureStderr();
+  try {
+    const pending = launch(1).catch(() => null);
+    const pidFile = join(dir, "pid");
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    expect(alive()).toBe(true);
+    server.stopAll();
+    await until(() => !alive());
+    await pending;
+  } finally { restore(); end(); }
 });
 
 test("a full launch budget refusal logs once with counts", async () => {

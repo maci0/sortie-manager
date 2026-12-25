@@ -504,6 +504,8 @@ export class MetricHistory {
       state.uptime = m.uptimeS;
     }
     state.down = false;
+    // `df` answered nothing: the disks are unknown, not empty, so their guards stay (as for PSI below).
+    if (!m.fs.length) for (const key of state.active) if (key.startsWith("disk:")) active.add(key);
     for (const disk of m.fs.slice(0, 32)) {
       const fill = percent(disk.usedKiB, disk.sizeKiB);
       if (fill === null || fill < 90) continue;

@@ -400,12 +400,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     ws.send(encoder.encode(message));
     sendExit(ws, d, 2, close, reason);
   };
+  /** Ends the `sortie` calls that only read when the server stops: in a group of their own, they would outlive it with nothing to time them out. */
+  const stopping = new AbortController();
+  const readSortie = (args: string[], opts: { cwd?: string; timeoutMs?: number; maxBytes?: number; logFailure?: boolean } = {}): Promise<SortieResult> => {
+    const { cwd, ...rest } = opts;
+    return sortieJSON(cfg, args, cwd, { logFailure: true, signal: stopping.signal, ...rest });
+  };
+  /** Launches of a spec that wait for the machine budget. The same launch sent again waits here, then joins the job. */
+  const admitting = new Map<string, Promise<void>>();
   const reserveLaunch = async (count: number) => {
     if (cfg.launchLimits?.maxMachines === undefined) return { release: () => {} };
     return launchBudget.reserve(count, cfg.launchLimits.maxMachines, async () => {
       // `logFailure` logs the failure once with rid/duration/kind; a caller-side second
       // line here read as two failures for one `info` call and doubled every outage.
-      const r = await sortieJSON(cfg, ["info"], undefined, { timeoutMs: 5_000, maxBytes: 8192, logFailure: true });
+      const r = await readSortie(["info"], { timeoutMs: 5_000, maxBytes: 8192 });
       if (!r.ok) return null;
       // sortie 0.33.1 and later counts the records it can read and warns about the rest; each of those can be a machine.
       if (r.warnings) throw new Error(r.warnings.join("; "));
@@ -753,12 +761,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** `sortie port` reconnects forever, so each listing ends the forwards of sessions pruned here or removed elsewhere. `ls` skips a session file it cannot read and still succeeds: a missing row counts only once `status` answers `not_found`. */
   async function lsFresh(): Promise<SortieResult> {
     const forwards = paseoTunnels.ids();
-    const r = await sortieJSON(cfg, ["ls"], undefined, { logFailure: true });
+    const r = await readSortie(["ls"]);
     if (!r.ok) return r;
     const rows = (r.data as { items?: { id?: unknown }[] } | null)?.items;
     if (!Array.isArray(rows)) return r;
     await Promise.all(forwards.filter((id) => !rows.some((row) => row?.id === id)).map(async (id) => {
-      const s = await sortieJSON(cfg, ["status", "--", id]);
+      const s = await readSortie(["status", "--", id], { logFailure: false });
       if (!s.ok && s.kind === "not_found") paseoTunnels.stop(id);
     }));
     // `<id>: machine status unknown: …` of a listed machine can differ on every poll, and its page shows it.
@@ -1194,7 +1202,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return query ? json({ items: logSearch.search(query) }, 200, req) : bad("invalid log search filters");
     }
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "timeline") {
-      const result = await sortieJSON(cfg, ["history", "--", id], undefined, { logFailure: true });
+      const result = await readSortie(["history", "--", id]);
       if (!result.ok) return fromSortie(result, req);
       const items = timelineItems(result.data, id);
       if (!items) logLine("warn", "invalid sortie history response", { rid, id }, undefined, ts);
@@ -1304,7 +1312,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         : undefined;
       return fromSortie({ ok: true, data: items === undefined ? data : { ...(data as Record<string, unknown>), items, ...(ls.warnings ? { warnings: ls.warnings } : {}) } }, req);
     }
-    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", "--", id], undefined, { logFailure: true }), req);
+    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await readSortie(["status", "--", id]), req);
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "artifacts") {
       const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", input), ts);
       if ("error" in result) return bad(result.error, result.status);
@@ -1332,15 +1340,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return json(result, 200, req);
     }
     if (p.length === 3 && p[0] === "sessions" && p[2] === "paseo" && (m === "GET" || m === "POST" || m === "DELETE")) {
+      // Only a Paseo session ever gets a forward, so a live one stops without the fleet list: `sortie ls` may be failing.
+      if (m === "DELETE" && paseoTunnels.ids().includes(id)) {
+        paseoTunnels.stop(id);
+        return json({ localPort: null });
+      }
       const fleet = await lsCached();
       if (!fleet.ok) return fromSortie(fleet);
       const rows = (fleet.data as { items?: { id: string; profile: string; machine: string }[] } | null)?.items;
       const session = Array.isArray(rows) ? rows.find((row) => row?.id === id) : undefined;
       if (session?.profile !== "paseo") return bad("A Paseo session is required", 409);
-      if (m === "DELETE") {
-        paseoTunnels.stop(id);
-        return json({ localPort: null });
-      }
+      if (m === "DELETE") return json({ localPort: null });
       if (m === "GET") {
         const result = session.machine === "running" ? await profileProbe(id, paseoProbe(id, true), true) : null;
         const out = result?.out ?? "";
@@ -1595,7 +1605,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (dirIn !== undefined && dir === undefined) {
         return bad("dir must be an existing absolute directory");
       }
-      const r = await sortieJSON(cfg, args, dir, { logFailure: true });
+      const r = await readSortie(args, dir === undefined ? {} : { cwd: dir });
       // Doctor exits 1 for a failed check and still prints its report; only a report-less failure is an error.
       // The report is redacted like every other displayed remote line (probes, journal, scrape,
       // /metrics): a failed check's message can carry a credential the checker printed, and
@@ -1622,7 +1632,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
     if (route === "provisioning" && m === "GET") return json({ jobs: provisioning.list() }, 200, req);
     if (p[0] === "provisioning" && p.length === 2 && m === "DELETE") {
-      return provisioning.cancel(id) ? json({ id }) : bad("provisioning job not found", 404);
+      const cancelled = provisioning.cancel(id);
+      return cancelled === null ? bad("provisioning job not found", 404) : json({ id, cancelled });
     }
     if (m === "POST" && (route === "launch" || route === "provisioning")) {
       const b = ((await body(req)) ?? {}) as { spec?: unknown; count?: unknown };
@@ -1635,10 +1646,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // admission is taken; the hash scope frees at terminal exit, so a later
       // deliberate launch runs again.
       // Claim the hash synchronously (no await between claim and the wsLaunches peek) so a concurrent terminal open cannot slip past during reserveLaunch: the claim covers both an in-flight provisioning job and a claimant still awaiting reserveLaunch.
+      // The same launch may be waiting for the budget, with no job to join yet: wait for its outcome.
+      for (let first = admitting.get(hash); first; first = admitting.get(hash)) await first;
       const hashClaim = count === 1 ? provisioning.claimHash(hash, true) : null;
       if (count === 1 && (!hashClaim || wsLaunches.peek(`launch:${hash}`, hash))) { hashClaim?.(); return bad("launch already in progress", 409); }
       let admission: Awaited<ReturnType<typeof reserveLaunch>>;
-      try { admission = await reserveLaunch(count); } catch (e) { hashClaim?.(); throw e; }
+      const settled = Promise.withResolvers<void>();
+      admitting.set(hash, settled.promise);
+      try { admission = await reserveLaunch(count); } catch (e) { hashClaim?.(); throw e; } finally {
+        // The job below is submitted before a waiting launch runs on: nothing awaits in between.
+        admitting.delete(hash);
+        settled.resolve();
+      }
       const inRequest = snapshotRequestContext();
       const job = provisioning.submit(hash, idempotencyKey(req.headers) ?? undefined, count, (index, signal) => inRequest(async (): Promise<SortieResult> => {
         const result = cleanLaunchResult(await launchCopy(cfg, argv, cwd, index, { signal, timeoutMs: PROVISION_RUNTIME_MS }));
@@ -1648,9 +1667,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return result;
         }
         return { ok: false, kind: result.kind, exitCode: result.exitCode, message: tailChars(result.message, 2048) };
-      }), "release" in admission);
+      }), "release" in admission, () => {
+        // Copy by copy: `sortie info` counts a started one from here on, and the others need no machine.
+        if ("release" in admission) admission.release(1);
+      });
       if ("release" in admission) {
-        if (job.kind === "ok" && !job.replay) void job.done.then(() => { admission.release(); hashClaim?.(); });
+        if (job.kind === "ok" && !job.replay) void job.done.then(() => hashClaim?.());
         else { admission.release(); hashClaim?.(); }
       } else { hashClaim?.(); if (job.kind === "budget") return bad(admission.message, admission.status); }
       if (job.kind !== "ok") {
@@ -1928,7 +1950,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         let bytes = novncBytes.get(mod);
         if (!bytes) {
           if (IS_EMBEDDED) {
-            const embedded = await loadEmbeddedAssets();
+            let embedded: Awaited<ReturnType<typeof loadEmbeddedAssets>>;
+            try {
+              embedded = await loadEmbeddedAssets();
+            } catch (e) {
+              return fail500(`cannot read noVNC module ${mod}`, e, "novnc_module");
+            }
             const found = embedded?.novnc.get(mod);
             if (!found) return finish(bad("not found", 404));
             novncVersion ??= embedded?.novncVersion ?? "unknown";
@@ -1936,8 +1963,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             novncBytes.set(mod, bytes);
           } else {
             const file = Bun.file(join(NOVNC_ROOT, ...mod.split("/")));
-            if (!(await file.exists())) return finish(bad("not found", 404));
             try {
+              if (!(await file.exists())) return finish(bad("not found", 404));
               novncVersion ??= new TextDecoder("utf-8", { fatal: true }).decode(await Bun.file(join(NOVNC_ROOT, "package.json")).bytes()).match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
             } catch (e) {
               return fail500(`cannot read noVNC version for ${mod}`, e, "novnc_version");
@@ -2732,6 +2759,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; logLine("error", "shutdown cleanup step failed", { ...errFields(e) }, undefined, ts); } };
     step(() => clearProcessContext(reg, logSearch.append, ts));
     step(() => provisioning.stop());
+    step(() => stopping.abort());
     step(() => paseoTunnels.stopAll());
     // Parked idle collectors hold a 45 s stop timer outside `Collector.stop`:
     // clear them here or they fire into a stopped server (a second `stop()` on a

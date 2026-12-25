@@ -406,8 +406,12 @@ test("history alerts are not re-notified when a sample replays after a restart",
     expect(logged).toEqual([]);
     expect(store.read(query({ alerts: "1" }), t + 5000).events).toHaveLength(4);
     // A genuinely new incident after the primed one clears still fires: the
-    // clear sample (disk gone, pressure gone) resets the guards.
-    store.sample(a, t + 60_000, { ...m, psi: { memory: 0 }, fs: [] });
+    // clear sample (disk emptied, pressure gone) resets the guards. One without
+    // any disk is no reading, and clears nothing.
+    store.sample(a, t + 50_000, { ...m, psi: { memory: 20 }, fs: [] });
+    store.sample(a, t + 51_000, { ...m, psi: { memory: 20 } });
+    expect(logged).toEqual([]);
+    store.sample(a, t + 60_000, { ...m, psi: { memory: 0 }, fs: m.fs.map((disk) => ({ ...disk, usedKiB: 0 })) });
     store.sample(a, t + 61_000, { ...m, psi: { memory: 20 } });
     expect(logged).toEqual(["disk-full:/ is 91% full", "memory-pressure:Memory pressure reached 10%"]);
     // Replaying the primed-then-cleared incident frames again (at-least-once

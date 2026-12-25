@@ -1,7 +1,8 @@
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 
-type Admission = { release: () => void } | { status: 429 | 503; message: string };
+/** `release(n)` gives back `n` of the reserved machines, `release()` all that are left. */
+type Admission = { release: (n?: number) => void } | { status: 429 | 503; message: string };
 
 export class LocalLaunchBudget {
   private reserved = 0;
@@ -54,11 +55,11 @@ export class LocalLaunchBudget {
       if (current === null || !Number.isSafeInteger(current) || current < 0) return refuse({ status: 503, message: "Cannot read the local sortie session count. Launch blocked by the machine budget." }, { reason: "count unreadable", current: current === null ? null : "invalid" });
       if (current + reserved + count > max) return refuse(full, { reason: "full", current });
       this.reserved += count;
-      let released = false;
-      return { release: () => {
-        if (released) return;
-        released = true;
-        this.reserved -= count;
+      let left = count;
+      return { release: (n = left) => {
+        const freed = Math.min(n, left);
+        left -= freed;
+        this.reserved -= freed;
       } };
     } finally {
       this.waiting--;

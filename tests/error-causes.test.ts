@@ -247,7 +247,7 @@ test("view dispose steps, backup verify close, read cancel, and download revokes
   // The device-loss remount and the render-radio remount name a failed mount
   // alike; the initial boot mount stays deliberately unhandled (its catch
   // arm would duplicate the radio arm's line on the same failure).
-  expect(app.match(/void mountGraphics\(\)\.catch\(/g)?.length).toBe(2);
+  expect(app.match(/void mountGraphics\((?:true)?\)\.catch\(/g)?.length).toBe(2);
   expect(app).toContain("const graphics = mountGraphics();");
 });
 
