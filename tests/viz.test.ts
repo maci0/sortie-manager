@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { LOGIN_PAGE, MARK } from "../src/loginpage.ts";
 import { draw } from "../web/history.ts";
 import { SERIES } from "../web/series.ts";
 import { AdditiveBlending, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, WebGPURenderer } from "three/webgpu";
@@ -211,9 +212,9 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
   expect(COLORS.trace3).toBe("#b1e1ff");
   expect(vars.get("--selection")).toBe(COLORS.selection.toLowerCase());
   expect(vars.get("--grid")).toBe(COLORS.grid.toLowerCase());
-  // Sign-in quotes the --hair token itself, never an orphan border hex beside the palette.
+  // Sign-in quotes the --hair token itself, never an orphan line hex beside the palette.
   const login = readFileSync("src/loginpage.ts", "utf8");
-  expect(login).toContain(`border: 1px solid ${vars.get("--hair")}`);
+  expect(login).toContain(`stroke: ${vars.get("--hair")}`);
   expect(login).not.toContain("#62766a");
 });
 
@@ -547,6 +548,25 @@ test("the idle GPU import is probed first, so a browser with no WebGL2/WebGPU ne
   expect(app).toContain("if (!gpuCapable) return;");
 });
 
+test("every edge of the mark is level or on the sweep: 14 up for 11 across", () => {
+  const edges: [number, number][] = [];
+  let [x, y, startX, startY] = [0, 0, 0, 0];
+  const go = (nx: number, ny: number) => { edges.push([nx - x, ny - y]); [x, y] = [nx, ny]; };
+  for (const [, op, args] of MARK.matchAll(/([MLHhlz])([^MLHhlz]*)/g)) {
+    const n = (defined(args).match(/-?[\d.]+/g) ?? []).map(Number);
+    if (op === "z") { go(startX, startY); continue; }
+    if (op === "h") { go(x + defined(n[0]), y); continue; }
+    for (let i = 0; i < n.length; i += 2) {
+      const [a, b] = [defined(n[i]), defined(n[i + 1])];
+      if (op === "M" && i === 0) [x, y, startX, startY] = [a, b, a, b];
+      else if (op === "l") go(x + a, y + b);
+      else go(a, b);
+    }
+  }
+  expect(edges).toHaveLength(12);
+  for (const [dx, dy] of edges) if (dy !== 0) expect(-dx / dy).toBeCloseTo(11 / 14, 3);
+});
+
 test("terminal WebGL context loss is logged, not a silent freeze", () => {
   const term = readFileSync("web/term.ts", "utf8");
   expect(term).toContain("terminal WebGL context lost, using the DOM renderer");
@@ -559,11 +579,13 @@ test("one palette carries every view: login, dashboard series and history quote 
   const history = readFileSync("web/history.ts", "utf8");
   const series = readFileSync("web/series.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
-  // Login carries the app tokens verbatim (night plate, panel, hair rule, periwinkle route, selection).
-  for (const hex of [COLORS.night, COLORS.panel, COLORS.hair, COLORS.raised, COLORS.route, COLORS.selection, COLORS.text, COLORS.dim]) {
+  // Login carries the app tokens verbatim (night plate, panel, hair rule, periwinkle route, selection), and no other color.
+  for (const hex of [COLORS.night, COLORS.panel, COLORS.hair, COLORS.route, COLORS.selection, COLORS.text, COLORS.dim, COLORS.amber, COLORS.red]) {
     expect(login.toLowerCase()).toContain(hex.toLowerCase());
   }
-  expect(login).toContain("border: 1px solid #7c879f");
+  const palette = new Set([...css.matchAll(/--[\w-]+: (#[0-9a-f]{6});/g)].map((m) => defined(m[1])));
+  for (const hex of Object.values(COLORS)) if (typeof hex === "string") palette.add(hex.toLowerCase());
+  for (const [hex] of login.matchAll(/(?<=%23|#)[0-9a-f]{6}\b/g)) expect([...palette], hex).toContain(`#${hex}`);
   expect(login).not.toContain("#62766a");
   expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf|#141e2c|#2c394b/i);
   expect(css).toContain("--route-hover: #bbc5ff;");
@@ -626,18 +648,21 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(css).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
   expect(css).not.toContain("rgba(4, 9, 18");
   expect(css).toContain("border: 1px solid var(--hair); border-radius: 1rem;");
-  expect(login).toContain("border-radius: 1rem;");
+  expect(login).toContain("border-radius: 0.5rem;");
   expect(login).not.toContain("glass-cockpit");
   // Every carrier quotes the same tokens: favicon, sign-in plate, terminal theme.
   expect(html).toContain('content="#0b0e16"');
   expect(login).toContain('content="#0b0e16"');
   expect(term).toContain("background: COLORS.night");
   expect(term).toContain("cursor: COLORS.route");
-  // Sign-in carries the wordmark favicon too, not the browser default: one mark everywhere.
-  expect(login).toContain("%239eabff");
-  // The sign-in heading draws the same route glyph as the app bar, not the wordmark alone.
-  expect(login).toContain('viewBox="0 0 30 30" fill="currentColor"><path d="M1 17 12 3h17L18 17h-7l7-9h-3l-7 9zM1 27l6-7h10l-6 7z"/></svg>sortie <span>manager</span>');
-  expect(login).toContain("h1 svg { flex: none; color: #9eabff; margin-right: 0.25rem; }");
+  // One mark everywhere: app bar, both tab icons, share plate, sign-in drawing and the README files.
+  const icon = `viewBox='0%200%2032%2032'%3E%3Cpath%20fill='%239eabff'%20d='${MARK.replaceAll(" ", "%20")}'/%3E`;
+  expect(html).toContain(`viewBox="0 0 32 32" fill="currentColor"><path d="${MARK}"/></svg>`);
+  expect(html).toContain(icon);
+  expect(html.split(MARK.replaceAll(" ", "%20"))).toHaveLength(3);
+  expect(LOGIN_PAGE).toContain(icon);
+  expect(LOGIN_PAGE).toContain(`<path class="wing" d="${MARK}"/>`);
+  for (const file of ["mark", "banner", "lockup-dark", "lockup-light"]) expect(readFileSync(`docs/assets/brand/${file}.svg`, "utf8"), file).toContain(`d="${MARK}"`);
   // Every ANSI slot is a plate paint: no xterm stock colour leaks into remote output.
   for (const slot of ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"]) {
     expect(term).toContain(`${slot}: COLORS.`);

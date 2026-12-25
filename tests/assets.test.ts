@@ -556,19 +556,23 @@ test("Try again on the sign-in page sends the token again, which the address bar
   const answers: (() => Promise<{ ok: boolean }>)[] = [() => Promise.reject(new Error("down")), async () => ({ ok: false }), async () => ({ ok: true })];
   const posts: string[] = [];
   const status = { textContent: "" };
+  const title = { textContent: "" };
+  const page = { className: "wait" };
   const retry = { hidden: true, focus() {}, press: () => {}, addEventListener(_type: string, fn: () => void) { this.press = fn; } };
   const location = { hash: "#tok", pathname: "/login", href: "", reload() { throw new Error("a reload has no token"); } };
   const scope = {
     location, history: { replaceState() {} }, addEventListener() {}, setTimeout: () => 0,
-    document: { getElementById: (id: string) => (id === "signin-retry" ? retry : status) },
+    document: { getElementById: (id: string) => ({ signin: page, "signin-title": title, "signin-status": status, "signin-retry": retry })[id] },
     fetch: (_url: string, init: { body: string }) => { posts.push(init.body); return defined(answers.shift())(); },
   };
   runInNewContext(script, scope);
   await Bun.sleep(0);
+  expect([page.className, title.textContent]).toEqual(["bad", "No answer from sortie-manager"]);
   expect([status.textContent, retry.hidden]).toEqual(["Could not reach sortie-manager to sign in. Check that it is still running, then press Try again. If it was restarted, open its new link.", false]);
   retry.press();
-  expect([status.textContent, retry.hidden]).toEqual(["Signing in…", true]);
+  expect([page.className, title.textContent, status.textContent, retry.hidden]).toEqual(["wait", "Signing in…", "", true]);
   await Bun.sleep(0);
+  expect([page.className, title.textContent]).toEqual(["bad", "This link was refused"]);
   expect(status.textContent).toContain("After ten failed attempts the right link is refused as well: wait a minute");
   retry.press();
   await Bun.sleep(0);
@@ -578,4 +582,18 @@ test("Try again on the sign-in page sends the token again, which the address bar
   retry.hidden = true;
   runInNewContext(script, { ...scope, location: { ...location, hash: "" } });
   expect([retry.hidden, posts.length]).toEqual([true, 3]);
+  expect([page.className, title.textContent]).toEqual(["ask", "This address has no token"]);
+  // A token that stays in the address bar is named, and nothing is sent.
+  runInNewContext(script, { ...scope, history: { replaceState() { throw new Error("blocked"); } } });
+  expect([page.className, title.textContent, retry.hidden, posts.length]).toEqual(["bad lost", "Close this tab", true, 3]);
+});
+
+test("the sign-in and refused pages ask the browser for nothing but the sign-in itself", async () => {
+  const { LOGIN_PAGE, refusedPage } = await import("../src/loginpage.ts");
+  for (const html of [LOGIN_PAGE, refusedPage("signedOut"), refusedPage("sessionOver"), refusedPage("crossSite")]) {
+    expect(html).not.toMatch(/url\(|@import|@font-face|\ssrc=|xlink|<(?:img|iframe|object|use)\b/i);
+    for (const [, target] of html.matchAll(/href="([^"]*)"/g)) expect(target).toMatch(/^(?:data:image\/svg\+xml,|\/$)/);
+    // Pre-auth bytes: the drawing and the outlined name included.
+    expect(Bun.gzipSync(html, { level: 9 }).byteLength).toBeLessThan(5_600);
+  }
 });

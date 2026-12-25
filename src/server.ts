@@ -1,7 +1,7 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { isGone } from "../machinestate.ts";
-import { CLI_HELP, installGlobalErrorCapture, packageVersion, parseCliArgs, readyFields } from "./cli.ts";
+import { CLI_HELP, installGlobalErrorCapture, packageVersion, parseCliArgs, readyFields, screenOf, signInText, usageText } from "./cli.ts";
 import { expandSeparator, rawArgv } from "./argv.ts";
 import { LocalLaunchBudget } from "./launch-budget.ts";
 import { MetricHistory, parseHistoryQuery, verifyHistoryFile } from "./history.ts";
@@ -12,6 +12,7 @@ import { timingSafeEqual } from "node:crypto";
 import { existsSync, statSync, writeSync } from "node:fs";
 import http from "node:http";
 import { isAbsolute, join } from "node:path";
+import { isatty } from "node:tty";
 import { assetResponse as assetResponseBase, FONT_CC, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
 import { IS_EMBEDDED, loadEmbeddedAssets } from "./embedded.ts";
@@ -330,7 +331,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Wire compression for the polled read replies and the fixed login page (assets.ts
   // negotiateJson): applied at the one /api finish point and once for the login page,
   // GET only, at/above the floor, so every GET list (sessions, gauntlet, history, logs)
-  // shrinks on the repeated polls and the pre-auth first page (3,269 B) does not ship
+  // shrinks on the repeated polls and the pre-auth first page (12 KB) does not ship
   // identity either, without a caller-by-caller fork. Interactive POST replies and
   // small errors stay identity: their bodies are tiny and already acted on. A
   // negotiated GET body carries Vary even when it falls back to identity (no
@@ -906,10 +907,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return res;
   }
 
-  /** The fixed login page's bytes, encoded once: negotiating per request would re-compress the same 3.3 KB on every sign-in. */
+  /** The fixed login page's bytes, encoded once: negotiating per request would re-compress the same 12 KB on every sign-in. */
   const loginBytes = new TextEncoder().encode(LOGIN_PAGE);
 
-  /** The fixed login page (same bytes every sign-in) with the asset rank: br chose 1,242 B over 3,269 B identity in the 2026-12-12 sizing, zstd/gzip next, identity on any failure. `no-store` is unchanged; Vary rides on identity too, so a shared cache keys the page per encoding. */
+  /** The fixed login page (same bytes every sign-in) with the asset rank: br chose 4.3 KB over 12 KB identity in the 2026-12-25 sizing, zstd/gzip next, identity on any failure. `no-store` is unchanged; Vary rides on identity too, so a shared cache keys the page per encoding. */
   async function loginPageResponse(req: Request): Promise<Response> {
     const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", vary: "Accept-Encoding", ...loginHeaders(serverPort) });
     try {
@@ -1153,12 +1154,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** `denied` for a page opened in a tab: the same status, in words instead of JSON. */
   function refusedVisit(req: Request, no: Response): Response {
     if (req.method !== "GET" || req.headers.get("sec-fetch-mode") !== "navigate" || (no.status !== 401 && no.status !== 403)) return no;
-    const words = no.status === 403
-      ? 'A link on another site led here. <a href="/">Open sortie manager</a>'
-      : sessionExpired()
-        ? "Sign-ins end after 7 days. Restart sortie-manager and open the new link it prints."
-        : "To sign in, open the link that sortie-manager printed at startup.";
-    return new Response(refusedPage(words), { status: no.status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...loginHeaders(serverPort) } });
+    const why = no.status === 403 ? "crossSite" : sessionExpired() ? "sessionOver" : "signedOut";
+    return new Response(refusedPage(why), { status: no.status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...loginHeaders(serverPort) } });
   }
 
   function statsCollector(id: string): Collector | null {
@@ -2846,7 +2843,7 @@ async function main() {
     try { writeSync(fd, text); } catch (e) { if (errnoCode(e) !== "EPIPE") throw e; }
   };
   if (cli.kind === "help") {
-    cliWrite(1, CLI_HELP(packageVersion()));
+    cliWrite(1, CLI_HELP(packageVersion(), undefined, screenOf(isatty(1), process.env)));
     return;
   }
   if (cli.kind === "version") {
@@ -2854,8 +2851,7 @@ async function main() {
     return;
   }
   if (cli.kind === "usage") {
-    cliWrite(2, `${cli.message}\n`);
-    cliWrite(2, CLI_HELP(packageVersion()));
+    cliWrite(2, usageText(cli.message, packageVersion(), screenOf(isatty(2), process.env)));
     process.exit(2);
   }
   // Offline restore proof (docs/recovery.md): before loadConfig, like
@@ -3001,7 +2997,7 @@ async function main() {
   logLine("info", "ready", readyFields(cfg, server.port ?? cfg.port, schema), undefined, ts);
   // `sortie manager` reads this line, as spelled here, from stdout and opens the link. The token is
   // in no other output: the logs on stderr can be kept or shared.
-  cliWrite(1, `open http://${BIND_HOST}:${server.port}/login#${token}\n`);
+  cliWrite(1, signInText(`http://${BIND_HOST}:${server.port}/login#${token}`, packageVersion(), screenOf(isatty(1), process.env)));
 }
 
 if (import.meta.main) await main();

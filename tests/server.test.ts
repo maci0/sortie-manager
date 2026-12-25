@@ -307,7 +307,7 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect(offered.headers.get("vary")).toBe("Accept-Encoding");
   expect(offered.headers.get("cache-control")).toBe("no-store");
   // Bun's fetch transparently decodes the br body, so the text round-trip proves the
-  // encoding was valid; the wire size (1,242 B) is pinned by the direct negotiateJson
+  // encoding was valid; the wire size is pinned by the direct negotiateJson
   // sizing in tests/assets.test.ts and the curl wire checks in tests/release.test.ts.
   expect(await offered.text()).toBe(html);
   const identity = await fetch(`${base}/login`, { headers: { "accept-encoding": "identity" } });
@@ -1402,6 +1402,7 @@ test("a visit to the start page that is refused is answered in words, with the s
     expect(signedOut).toMatchObject({ status: 401, type: "text/html; charset=utf-8", csp: true });
     expect(signedOut.text).toContain("To sign in, open the link that sortie-manager printed at startup.");
     expect(signedOut.text).not.toContain("<script");
+    expect(signedOut.text).toContain("<code>sortie manager</code>");
     const linked = await visit({ ...authed, "sec-fetch-site": "cross-site" });
     expect(linked.status).toBe(403);
     expect(linked.text).toContain('<a href="/">Open sortie manager</a>');
@@ -1409,7 +1410,10 @@ test("a visit to the start page that is refused is answered in words, with the s
     // Scripts keep the JSON.
     expect((await (await fetch(at)).json() as { error: { kind: string } }).error.kind).toBe("auth");
     clock += 7 * 86_400_000;
-    expect((await visit(authed)).text).toContain("Restart sortie-manager and open the new link it prints.");
+    const over = (await visit(authed)).text;
+    expect(over).toContain("<h1>This session is over</h1>");
+    expect(over).toContain("Restart sortie-manager and open the new link it prints.");
+    expect(over).toContain("<code>sortie manager</code>");
     const api = await fetch(`${at}api/meta`, { headers: authed });
     expect(api.status).toBe(401);
     expect((await api.json() as { error: { message: string } }).error.message).toBe("sign-ins end after 7 days: restart sortie-manager and open the new link it prints");

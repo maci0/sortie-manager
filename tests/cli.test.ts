@@ -8,7 +8,7 @@ import { loadConfig } from "../src/config.ts";
 import { MetricHistory, historyConfig } from "../src/history.ts";
 import { expandSeparator } from "../src/argv.ts";
 import { readArtifacts } from "../src/artifacts.ts";
-import { CLI_HELP, installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/cli.ts";
+import { CLI_HELP, installGlobalErrorCapture, parseCliArgs, readyFields, screenOf, signInText, usageText } from "../src/cli.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { parseSchema } from "../src/sortie.ts";
 import { splitFrames } from "../src/frames.ts";
@@ -294,6 +294,32 @@ test("help names the command that runs this copy: the standalone binary has no b
   const source = CLI_HELP("1.2.3");
   const shared = source.split("\n").filter((l) => !/^ {7}bun start|^ {2}make demo/.test(l)).join("\n");
   expect(shared.replaceAll("bun src/server.ts", "sortie-manager")).toBe(standalone);
+});
+
+test("a terminal gets color and notes, a pipe the same bytes as ever", () => {
+  const plain = (s: string) => Bun.stripANSI(s);
+  const pipe = screenOf(false, { TERM: "xterm" });
+  const color = screenOf(true, { TERM: "xterm" });
+  expect(pipe).toEqual({ tty: false, color: false });
+  expect(color).toEqual({ tty: true, color: true });
+  expect(screenOf(true, { TERM: "dumb" })).toEqual({ tty: true, color: false });
+  expect(screenOf(true, { NO_COLOR: "1" })).toEqual({ tty: true, color: false });
+  expect(screenOf(true, { NO_COLOR: "" })).toEqual({ tty: true, color: true });
+  const link = "http://127.0.0.1:7777/login#abc";
+  expect(signInText(link, "1.2.3", pipe)).toBe(`open ${link}\n`);
+  for (const screen of [color, screenOf(true, { NO_COLOR: "1" })]) {
+    const shown = signInText(link, "1.2.3", screen);
+    expect(plain(shown).split("\n")).toContain(`open ${link}`);
+    expect(shown.split("abc")).toHaveLength(2);
+    expect(shown.includes("\x1b")).toBe(screen.color);
+  }
+  const help = CLI_HELP("1.2.3", false, color);
+  expect(help).toContain("\x1b[");
+  expect(plain(help)).toBe(CLI_HELP("1.2.3", false, pipe));
+  for (const line of CLI_HELP("1.2.3").split("\n")) if (!line.includes("/path/to/")) expect(line.length, line).toBeLessThanOrEqual(80);
+  // A pipe gets the whole help after the error, a terminal the way to it.
+  expect(usageText("sortie-manager: bad", "1.2.3", pipe, false)).toBe(`sortie-manager: bad\n${CLI_HELP("1.2.3", false)}`);
+  expect(plain(usageText("sortie-manager: bad", "1.2.3", color, false))).toBe("sortie-manager: bad\nAll options: bun src/server.ts --help\n");
 });
 
 test("server --version prints the package.json version on stdout, exit 0", async () => {

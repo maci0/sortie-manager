@@ -66,61 +66,92 @@ export function packageVersion(): string {
   }
 }
 
+/** What a file descriptor shows: `tty` adds the lines written for a person, `color` the escapes. A pipe gets neither, so scripts and `sortie manager` read the plain text. */
+export type Screen = { tty: boolean; color: boolean };
+export const screenOf = (tty: boolean, env: Record<string, string | undefined>): Screen => ({ tty, color: tty && !env["NO_COLOR"] && env["TERM"] !== "dumb" });
+const PIPE: Screen = { tty: false, color: false };
+const paint = (screen: Screen, sgr: string, text: string): string => (screen.color ? `\x1b[${sgr}m${text}\x1b[0m` : text);
+const BOLD = "1";
+/** Bright blue, the nearest of the terminal's own sixteen colors to the mark. */
+const MARKED = "94";
+const RED = "1;31";
+
+const commandName = (standalone: boolean): string => (standalone ? "sortie-manager" : "bun src/server.ts");
+
 /** Help text. `standalone` is the compiled binary (`make build`), which has neither `bun`, `package.json` nor `make` beside it. */
-export const CLI_HELP = (version: string, standalone: boolean = EMBEDDED_VERSION !== null): string => {
-  const command = standalone ? "sortie-manager" : "bun src/server.ts";
+export const CLI_HELP = (version: string, standalone: boolean = EMBEDDED_VERSION !== null, screen: Screen = PIPE): string => {
+  const command = commandName(standalone);
+  const head = (t: string): string => paint(screen, BOLD, t);
+  const name = (t: string): string => paint(screen, MARKED, t);
   return [
-    `sortie-manager ${version}: browser cockpit for sortie (fleet, terminals, profiles)`,
+    head(`sortie-manager ${version}`),
+    "Browser cockpit for sortie: fleet, terminals and profiles.",
     "",
-    `Usage: ${command} [OPTIONS]`,
-    ...(standalone ? [] : ["       bun start [OPTIONS]        (same entry point, via package.json)"]),
+    `${head("Usage:")} ${command} [OPTIONS]`,
+    ...(standalone ? [] : ["       bun start [OPTIONS]        the same, through package.json"]),
     "",
-    "The server binds 127.0.0.1 only. It takes no positional arguments; its sole",
-    "subcommand-like modes are --backup-history/--verify-history below. Configuration is by environment variable only (no --config flag;",
-    "Bun auto-loads .env files from the working directory, real environment wins).",
+    "Without an option it serves on 127.0.0.1 only and prints a sign-in link. It runs",
+    "in the foreground until SIGINT, SIGTERM or SIGHUP. There are no positional",
+    "arguments and no --config flag: settings are environment variables. Bun also",
+    "loads .env files from the working directory; the real environment wins.",
     "",
-    "Options:",
-    "  -h, --help       Print this help to stdout and exit 0",
-    "  -V, --version    Print the version to stdout and exit 0",
-    "  --backup-history <dest>",
-    "                   Write a consistent, fsynced snapshot of the history",
-    "                   database to absolute <dest> (must not exist, mode 0600)",
-    "                   and exit 0 without serving or spawning sortie; needs",
-    "                   SORTIE_MANAGER_HISTORY. See docs/recovery.md.",
-    "  --verify-history <source>",
-    "                   Read-only restore proof of absolute <source>: exit 0 iff",
-    "                   the history file would open on restore (integrity, foreign",
-    "                   keys, schema pin, privacy gate); exit 1 naming the first",
-    "                   failure, without modifying it. No config consulted.",
+    head("Options:"),
+    `  ${name("-h, --help")}       Print this help and exit`,
+    `  ${name("-V, --version")}    Print the version and exit`,
+    `  ${name("--backup-history")} <dest>`,
+    "                   Write a consistent, fsynced snapshot of the history database",
+    "                   to absolute <dest> (must not exist, mode 0600) and exit.",
+    "                   Needs SORTIE_MANAGER_HISTORY. Does not serve or start sortie.",
+    `  ${name("--verify-history")} <source>`,
+    "                   Check, read-only, that absolute <source> would open on",
+    "                   restore: integrity, foreign keys, schema pin, privacy gate.",
+    "                   Names the first failure and exits 1. Reads no settings.",
+    "                   docs/recovery.md explains both.",
     "",
-    "Environment (SORTIE_MANAGER_*; unknown names abort startup, exit 2):",
-    "  SORTIE_MANAGER_PORT            Port on 127.0.0.1 (default 7777, range 1..65535)",
-    "  SORTIE_MANAGER_SORTIE          sortie executable: PATH name or absolute path (default sortie)",
-    "  SORTIE_MANAGER_INTERVAL        Telemetry seconds per watched machine (default 2, range 1..60)",
-    "  SORTIE_MANAGER_PROFILES_DIR    Custom profile scripts dir (default $XDG_CONFIG_HOME/sortie-manager/profiles)",
-    "  SORTIE_MANAGER_MAX_MACHINES, SORTIE_MANAGER_MAX_TTL_SECONDS",
-    "                                 Optional launch budgets (see config.example)",
-    "  SORTIE_MANAGER_NOMAD           Absolute path to a Nomad catalog file (optional)",
-    "  SORTIE_MANAGER_OTLP_TOKEN, SORTIE_MANAGER_HISTORY,",
-    "  SORTIE_MANAGER_HISTORY_WATCH, SORTIE_MANAGER_ALERT_ROUTES",
-    "                                 Optional ingest/history settings (see config.example, README)",
-    "  XDG_CONFIG_HOME, HOME          Relocate the default profiles dir (exact names); sortie inherits both",
+    `${head("Environment")} (an unknown SORTIE_MANAGER_* name stops startup):`,
+    `  ${name("SORTIE_MANAGER_PORT")}             Port on 127.0.0.1, 1 to 65535. Default 7777`,
+    `  ${name("SORTIE_MANAGER_SORTIE")}           Name on PATH or absolute path. Default sortie`,
+    `  ${name("SORTIE_MANAGER_INTERVAL")}         Seconds between samples, 1 to 60. Default 2`,
+    `  ${name("SORTIE_MANAGER_PROFILES_DIR")}     Your launch scripts. Default`,
+    "                                  $XDG_CONFIG_HOME/sortie-manager/profiles",
+    `  ${name("SORTIE_MANAGER_MAX_MACHINES")}     Most machines at a time`,
+    `  ${name("SORTIE_MANAGER_MAX_TTL_SECONDS")}  Longest workload lifetime, also the default`,
+    `  ${name("SORTIE_MANAGER_NOMAD")}            Absolute path of a Nomad job catalog`,
+    `  ${name("SORTIE_MANAGER_OTLP_TOKEN")}       Bearer token that allows trace ingestion`,
+    `  ${name("SORTIE_MANAGER_HISTORY")}          Absolute path of the metric history file`,
+    `  ${name("SORTIE_MANAGER_HISTORY_WATCH")}    Session IDs to record, comma-separated`,
+    `  ${name("SORTIE_MANAGER_ALERT_ROUTES")}     history, log or both`,
+    `  ${name("XDG_CONFIG_HOME, HOME")}           Move the default profiles directory (exact`,
+    "                                  names); sortie inherits both",
+    "  config.example and README.md give the details.",
     "",
-    "Exit codes: 0 ok/help/version/graceful shutdown · 1 runtime failure",
-    "            (sortie missing, port taken) · 2 usage or config error.",
-    "Logs are JSON lines on stderr; stdout carries only the login link.",
-    "Serving runs in the foreground until SIGINT, SIGTERM or SIGHUP (exit 0;",
-    "SIGHUP not under nohup). Launches in progress are rolled back by sortie",
-    "0.33.1 and later.",
-    "A second start on a taken port refuses, exit 1 (idempotent to start).",
+    head("Exit codes:"),
+    "  0  help, version, or a stop by signal (SIGHUP is ignored under nohup)",
+    "  1  runtime failure: sortie missing, port taken",
+    "  2  usage or settings error",
     "",
-    "Examples:",
+    `${head("Output:")} the sign-in link is on stdout, the log on stderr as JSON lines.`,
+    "Launches in progress at a stop are rolled back by sortie 0.33.1 and later.",
+    "",
+    head("Examples:"),
     `  ${command}`,
     `  SORTIE_MANAGER_PORT=8080 ${command}`,
     `  SORTIE_MANAGER_HISTORY=/path/to/metrics.db ${command} --backup-history /path/to/snapshot.db`,
     ...(standalone ? [] : ["  make demo        # serve the invented fleet without a real sortie"]),
     "",
   ].join("\n");
+};
+
+/** Answer to a wrong argument. A terminal gets the error and where to look, as the whole help would push the error out of sight. */
+export const usageText = (message: string, version: string, screen: Screen = PIPE, standalone: boolean = EMBEDDED_VERSION !== null): string =>
+  screen.tty ? `${paint(screen, RED, message)}\nAll options: ${commandName(standalone)} --help\n` : `${message}\n${CLI_HELP(version, standalone)}`;
+
+/** The sign-in link. `sortie manager` reads the `open` line, as spelled here, from a pipe; a terminal gets the same line with what to know about it. */
+export const signInText = (link: string, version: string, screen: Screen = PIPE): string => {
+  const line = `open ${link}`;
+  return screen.tty
+    ? `\n${paint(screen, BOLD, `Sortie Manager ${version}`)}\nOpen this link to sign in:\n\n${paint(screen, MARKED, line)}\n\nIt gives a shell on every machine, so keep it private. It works until\nsortie-manager stops, for 7 days at most. Stop with Ctrl-C.\n\n`
+    : `${line}\n`;
 };
 
 /** Result of parsing the server's argv, before any config is loaded. `usage` carries the full stderr line naming the offending argument (or the missing value), so the caller prints it plus help to stderr and exits 2. `backup` carries the validated snapshot destination of `--backup-history <dest>`. */

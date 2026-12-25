@@ -132,6 +132,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A refused launch or preflight names the field as the form does ("Checkout does not exist", "Label 2 must be KEY=VALUE"). It used the names of the API (`dir`, `labels[1]`).
 - [Fixed] A log search with more than 100 matches says that it shows the newest 100. It reported 100 as the total. `GET /api/logs` returns `more`.
 - [Fixed] Render progress reads "frame 97 of 1 to 250".
+- [Changed] The mark is redrawn: every slanted edge has the same slope, and its level edges fall on whole pixels at 16 and 32 px. The header, the tab icon, sign-in, the share image and the README use the same drawing.
+- [Changed] Sign-in is a full page in the colors of the cockpit. A line runs to the mark while it signs in, and stops at a red diamond for a refused link or an amber ring where a step is yours. Each case has a headline and says what to do next, with the command to copy where a restart helps.
+- [Changed] On a terminal, the sign-in link comes with a short note, and a wrong argument prints the error and where to find help instead of the whole help. Pipes get what they got before. `NO_COLOR` is respected. `--help` is regrouped and fits 80 columns.
+- [Internal] The README opens with a banner and a picture, and groups the features by task.
 
 ## [0.17.0] - 2026-12-24
 

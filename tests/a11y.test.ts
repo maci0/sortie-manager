@@ -424,10 +424,16 @@ test("a11y: stopped reason, bulk gates, group state, shortcut, desktop tools, si
   // Desktop disabled tools describe via the live note; connect clears its stale text (WCAG 4.1.2).
   expect(desktop).toContain('b.setAttribute("aria-describedby", note.id)');
   expect(desktop).toContain('note.textContent = "";');
-  // Failed sign-in offers a labeled, focused Try again; status text is body-size (WCAG 2.1.1/2.4.7).
+  // Failed sign-in offers a labeled, focused Try again without scrolling its message away; the text is
+  // larger than the app's body (WCAG 2.1.1/2.4.7).
   expect(LOGIN_PAGE).toContain('id="signin-retry" hidden>Try again');
-  expect(LOGIN_PAGE).toContain("retryBtn.hidden = false; retryBtn.focus()");
-  expect(LOGIN_PAGE).toContain("#signin-status { margin: 0; color: #a6b0c6; font-size: 0.9375rem; }");
+  expect(LOGIN_PAGE).toContain("retryBtn.hidden = false; retryBtn.focus({ preventScroll: true });");
+  expect(LOGIN_PAGE).toMatch(/body \{[^}]*font: 1\.0625rem\/1\.55 /);
+  expect(LOGIN_PAGE).not.toMatch(/(?:^|\n)(?:p|#signin-status) \{[^}]*font-size/);
+  // Headline and message are one announcement; the drawing is named once and nothing moves on request.
+  expect(LOGIN_PAGE).toMatch(/role="status" aria-live="polite">\n<h1 id="signin-title">/);
+  expect(LOGIN_PAGE).toContain('<svg role="img" aria-label="Sortie Manager"');
+  expect(LOGIN_PAGE).toMatch(/prefers-reduced-motion: reduce\) \{ \.route \.pulse \{ display: none; \}/);
 });
 
 test("a11y round 9: machine action names, tab name, bulk hint, toast hold, desktop alt, remote lang", () => {
@@ -560,7 +566,10 @@ test("a11y round 14: hair/grid 3:1, forced-colors progress edge, GPU canvas hidd
   expect(css).toContain(".js-progress-skin { border: 1px solid CanvasText; }");
   expect(css).toContain("  .stack, .progress, progress, .bar-meter, .core { border: 1px solid CanvasText; }");
   const loginpage = readFileSync("src/loginpage.ts", "utf8");
-  expect(loginpage).toContain("border: 1px solid #7c879f");
+  // The unlit route is the hair line, and the failed and waiting stops differ by shape, not color alone.
+  expect(loginpage).toContain("stroke: #7c879f");
+  expect(loginpage).toContain('<path class="bad-stop" fill="#ff8896"');
+  expect(loginpage).toContain('<circle class="ask-stop"');
   expect(loginpage).not.toContain("#62766a");
   expect(loginpage).not.toContain("#2c3830");
   // The GPU bitmap is visual-only from mount, not only after publishViews sweeps (WCAG 1.1.1/4.1.2).
