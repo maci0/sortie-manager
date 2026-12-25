@@ -1239,3 +1239,22 @@ test("the styles that arrive with the first dialog change nothing on the page be
   // What may stand alone: names that only the parts in this file have.
   for (const head of heads) expect(head).toMatch(/^\.(dialog-|dock|tabs?\b|panes?\b|xterm|history-|required-marker|lamp(:is|\.queued))/);
 });
+
+test("the sheet of one area names its area in every rule, so it changes nothing on the others", () => {
+  // All of them stay on the page once loaded. `.rate` of the start page was a rate in the machine list too, and pushed its figure over the unit.
+  const areas: [string, RegExp][] = [
+    ["insights", /^(body:not\(\.potato\) )?(\.dashboard(?![\w-])|:where\(\.dashboard\))/],
+    ["history", /^((dialog)?\.history(?![\w-])|:where\(\.history\))/],
+    ["machine", /^(body:not\(\.potato\) )?(#|:is\(#|:where\(#machine-body\)|\.(actions|machine-head|machine-name|records|field)(?![\w-]))/],
+  ];
+  for (const [sheet, own] of areas) {
+    const css = readFileSync(`web/${sheet}.css`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    // Commas inside :is(), :where() and :not() do not part selectors.
+    const selectors = [...css.matchAll(/([^{};]+)\{[^{}]*\}/g)].flatMap(([, s]) => {
+      let depth = 0;
+      return [...(s ?? "")].map((c) => { depth += Number(c === "(") - Number(c === ")"); return c === "," && !depth ? "\n\n" : c; }).join("").split("\n\n");
+    }).map((s) => s.trim()).filter(Boolean);
+    expect(selectors.length, sheet).toBeGreaterThan(50);
+    for (const s of selectors) expect(s, sheet).toMatch(own);
+  }
+});

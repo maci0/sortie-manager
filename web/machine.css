@@ -37,18 +37,18 @@
 #machine-body { container: machine / inline-size; padding-top: 1rem; }
 #machine-body > * { margin-block: 0 1rem; }
 /* A machine that is gone has no telemetry, and no run but for the Paseo forward that may still be up. One never heard from shows no empty instruments. */
-.gone > :is(div.section-head, .scope), :is(.gone, .silent) #busiest, .silent > .scope,
-.gone > #run:has(> #paseo-controls[hidden]), .gone > #profile-title:has(+ #run > #paseo-controls[hidden]) { display: none; }
-.section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.125rem 0.75rem; }
+:where(#machine-body).gone > :is(div.section-head, .scope), :where(#machine-body):is(.gone, .silent) #busiest, :where(#machine-body).silent > .scope,
+:where(#machine-body).gone > #run:has(> #paseo-controls[hidden]), :where(#machine-body).gone > #profile-title:has(+ #run > #paseo-controls[hidden]) { display: none; }
+:where(#machine-body) .section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.125rem 0.75rem; }
 #machine-body > .section-head { margin-block: 1.5rem 0.625rem; }
 #machine-body > .section-head:first-of-type { margin-top: 0; }
-h3.section-head, .section-head h3 { margin: 0; font-size: var(--step-1); font-weight: 700; letter-spacing: -0.02em; text-transform: none; color: var(--text); }
-.section-head .hint { margin: 0; font-weight: 400; letter-spacing: 0; font-size: var(--step--1); font-variant-numeric: tabular-nums; }
-.section-head .hint.bad { color: var(--amber); }
-.section-head button { margin-left: auto; }
+:where(#machine-body) h3.section-head, :where(#machine-body) .section-head h3 { margin: 0; font-size: var(--step-1); font-weight: 700; letter-spacing: -0.02em; text-transform: none; color: var(--text); }
+:where(#machine-body) .section-head .hint { margin: 0; font-weight: 400; letter-spacing: 0; font-size: var(--step--1); font-variant-numeric: tabular-nums; }
+:where(#machine-body) .section-head .hint.bad { color: var(--amber); }
+:where(#machine-body) .section-head button { margin-left: auto; }
 #machine-body :is(h4, .sheet > h3) { margin: 0; text-transform: none; font-size: var(--step--1); font-weight: 400; letter-spacing: 0; color: var(--dim); }
-.unit { color: var(--dim); font-weight: 400; }
-b { font-weight: 700; }
+:where(#machine-body) .unit { color: var(--dim); font-weight: 400; }
+:where(#machine-body) b { font-weight: 700; }
 
 #troubles { list-style: none; padding: 0; border: 1px solid var(--hair); border-radius: 0.75rem; background: var(--panel); }
 #troubles:has(> .caution) { border-color: var(--amber); }
@@ -60,7 +60,7 @@ b { font-weight: 700; }
 #troubles .next { display: block; max-width: 75ch; color: var(--dim); font-size: var(--step--1); }
 
 /* The run: one panel, divided by seams. */
-#run, .sheet { border: 1px solid var(--seam); border-radius: 0.75rem; background: var(--panel); }
+#run, :where(#machine-body) .sheet { border: 1px solid var(--seam); border-radius: 0.75rem; background: var(--panel); }
 #run { overflow: hidden; }
 /* One sentence needs no panel. */
 #run:not(:has(> :is(#run-card, #paseo-controls):not([hidden]), .cell, .short)) { border: 0; background: none; }
@@ -68,62 +68,62 @@ b { font-weight: 700; }
 #run:has(> #run-card:not([hidden]), .cell, .short) #profile-cards > :is(.hint, .status-line) { padding: 0.75rem 1.25rem; background: var(--panel); }
 #run-card { display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; padding: 1rem 1.25rem; }
 #run-card[hidden], #run-traces[hidden] { display: none; }
-.figure { flex: 1 1 6.5rem; display: grid; align-content: start; gap: 0.125rem; min-width: 0; font-variant-numeric: tabular-nums; }
-.figure.reviews { flex-basis: 12.5rem; }
-.figure-name, .figure-note { color: var(--dim); font-size: var(--step--1); }
-.figure-note { font-size: var(--step--2); }
-.figure-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.375rem; min-height: 2.1rem; }
+:where(#machine-body) .figure { flex: 1 1 6.5rem; display: grid; align-content: start; gap: 0.125rem; min-width: 0; font-variant-numeric: tabular-nums; }
+:where(#machine-body) .figure.reviews { flex-basis: 12.5rem; }
+:where(#machine-body) .figure-name, :where(#machine-body) .figure-note { color: var(--dim); font-size: var(--step--1); }
+:where(#machine-body) .figure-note { font-size: var(--step--2); }
+:where(#machine-body) .figure-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.375rem; min-height: 2.1rem; }
 /* "n/a" is small and still stands on the line of the numbers beside it. */
-.figure-line:has(> .missing)::before { content: "\200b"; font: 700 1.375rem/1.5 var(--num); margin-right: -0.375rem; }
-.figure-value { font: 700 1.375rem/1.5 var(--num); letter-spacing: -0.02em; white-space: nowrap; }
-.figure-value b { font: inherit; }
-.figure-value.missing { color: var(--dim); font-size: var(--step-0); font-weight: 400; letter-spacing: 0; }
-.figure-line .unit { font-size: var(--step--1); }
-.figure.lead { flex-basis: 8.5rem; }
-.figure.lead .figure-value { font-size: var(--step-2); line-height: 1.2; }
-.figure.lead .figure-value:not(.missing) { color: var(--cyan); }
-.whole { white-space: nowrap; }
-.whole.bad, dd.bad { color: var(--red); }
-.whole.caution, .readings dd.caution { color: var(--amber); }
+:where(#machine-body) .figure-line:has(> .missing)::before { content: "\200b"; font: 700 1.375rem/1.5 var(--num); margin-right: -0.375rem; }
+:where(#machine-body) .figure-value { font: 700 1.375rem/1.5 var(--num); letter-spacing: -0.02em; white-space: nowrap; }
+:where(#machine-body) .figure-value b { font: inherit; }
+:where(#machine-body) .figure-value.missing { color: var(--dim); font-size: var(--step-0); font-weight: 400; letter-spacing: 0; }
+:where(#machine-body) .figure-line .unit { font-size: var(--step--1); }
+:where(#machine-body) .figure.lead { flex-basis: 8.5rem; }
+:where(#machine-body) .figure.lead .figure-value { font-size: var(--step-2); line-height: 1.2; }
+:where(#machine-body) .figure.lead .figure-value:not(.missing) { color: var(--cyan); }
+:where(#machine-body) .whole { white-space: nowrap; }
+:where(#machine-body) .whole.bad, :where(#machine-body) dd.bad { color: var(--red); }
+:where(#machine-body) .whole.caution, :where(#machine-body) .readings dd.caution { color: var(--amber); }
 #run-card > .hint { flex: 1 1 100%; margin: 0; font-size: var(--step--1); }
 
 /* Shares of one total. The joints lie at the sweep of the mark: 11 across for 14 down. */
-.figure.agents { flex: 1 1 60%; gap: 0.375rem; }
-.figure.since { flex: 0 1 15rem; }
-.shares { --cut: 0.393rem; display: flex; height: 0.5rem; }
-.shares > span { min-width: 0.875rem; flex: 0 1 0; clip-path: polygon(var(--cut) 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%); }
-.shares > span + span { margin-left: calc(2px - var(--cut)); }
-.shares > span:first-child { clip-path: polygon(0 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%); }
-.shares > span:last-child { clip-path: polygon(var(--cut) 0, 100% 0, 100% 100%, 0 100%); }
-.shares-key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.125rem 1.5rem; font-size: var(--step--1); }
-.shares-key li { display: flex; align-items: baseline; gap: 0.375rem; min-width: 0; overflow-wrap: anywhere; }
-.swatch { flex: none; width: 0.625rem; height: 0.625rem; }
+:where(#machine-body) .figure.agents { flex: 1 1 60%; gap: 0.375rem; }
+:where(#machine-body) .figure.since { flex: 0 1 15rem; }
+:where(#machine-body) .shares { --cut: 0.393rem; display: flex; height: 0.5rem; }
+:where(#machine-body) .shares > span { min-width: 0.875rem; flex: 0 1 0; clip-path: polygon(var(--cut) 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%); }
+:where(#machine-body) .shares > span + span { margin-left: calc(2px - var(--cut)); }
+:where(#machine-body) .shares > span:first-child { clip-path: polygon(0 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%); }
+:where(#machine-body) .shares > span:last-child { clip-path: polygon(var(--cut) 0, 100% 0, 100% 100%, 0 100%); }
+:where(#machine-body) .shares-key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.125rem 1.5rem; font-size: var(--step--1); }
+:where(#machine-body) .shares-key li { display: flex; align-items: baseline; gap: 0.375rem; min-width: 0; overflow-wrap: anywhere; }
+:where(#machine-body) .swatch { flex: none; width: 0.625rem; height: 0.625rem; }
 #run-traces { display: flex; flex-wrap: wrap; gap: 0.125rem 1.5rem; padding: 0.625rem 1.25rem; border-top: 1px solid var(--seam); color: var(--dim); font-size: var(--step--1); }
-.trace b { color: var(--text); }
-.trace b.missing { color: var(--dim); font-weight: 400; }
+:where(#machine-body) .trace b { color: var(--text); }
+:where(#machine-body) .trace b.missing { color: var(--dim); font-weight: 400; }
 
 #profile-cards { display: flex; flex-wrap: wrap; gap: 1px; background: var(--seam); }
 #run > #run-card:not([hidden]) ~ #profile-cards { border-top: 1px solid var(--seam); }
 #run:not(:has(.cell, .short)) > #profile-cards { background: none; }
-.cell { flex: 1 1 min(22rem, 100%); min-width: 0; padding: 0.875rem 1.25rem 1rem; background: var(--panel); }
+:where(#machine-body) .cell { flex: 1 1 min(22rem, 100%); min-width: 0; padding: 0.875rem 1.25rem 1rem; background: var(--panel); }
 #machine-body .cell h4 { margin-bottom: 0.375rem; }
-.cell pre { margin: 0; font: var(--step--1)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; text-overflow: ellipsis; }
-.cell pre:focus-visible, .commits:focus-visible { outline-offset: 2px; }
-.cell .progress { margin: 0.5rem 0; }
-.cell .hint { margin: 0; font-size: var(--step--1); }
-.short { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 0.25rem 2rem; margin: 0; padding: 0.625rem 1.25rem; background: var(--panel); font-size: var(--step--1); }
-.short > div { display: flex; gap: 0.5rem; min-width: 0; overflow-wrap: anywhere; }
-dt { color: var(--dim); }
-.short dd, .pairs dd, .fact dd, .readings dd { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; }
-.pairs { margin: 0; font-size: var(--step--1); }
+:where(#machine-body) .cell pre { margin: 0; font: var(--step--1)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; text-overflow: ellipsis; }
+:where(#machine-body) .cell pre:focus-visible, :where(#machine-body) .commits:focus-visible { outline-offset: 2px; }
+:where(#machine-body) .cell .progress { margin: 0.5rem 0; }
+:where(#machine-body) .cell .hint { margin: 0; font-size: var(--step--1); }
+:where(#machine-body) .short { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 0.25rem 2rem; margin: 0; padding: 0.625rem 1.25rem; background: var(--panel); font-size: var(--step--1); }
+:where(#machine-body) .short > div { display: flex; gap: 0.5rem; min-width: 0; overflow-wrap: anywhere; }
+:where(#machine-body) dt { color: var(--dim); }
+:where(#machine-body) .short dd, :where(#machine-body) .pairs dd, :where(#machine-body) .fact dd, :where(#machine-body) .readings dd { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; }
+:where(#machine-body) .pairs { margin: 0; font-size: var(--step--1); }
 /* A long name (an image digest, a path) breaks and leaves its value the larger part. */
-.pairs > div { display: grid; grid-template-columns: minmax(7rem, min(40%, 16rem)) minmax(0, 1fr); gap: 0.875rem; padding: 0.25rem 0; overflow-wrap: anywhere; }
-.pairs > div + div { border-top: 1px solid var(--seam); }
-.commits { list-style: none; margin: 0; padding: 0; max-height: 12rem; overflow: auto; font-size: var(--step--1); }
-.commits li { display: grid; grid-template-columns: minmax(4.5rem, auto) 1fr; gap: 0.75rem; align-items: baseline; padding: 0.125rem 0; }
-.commits li + li { border-top: 1px solid var(--seam); }
-.commits .sha { border: 0; background: transparent; padding: 0.25rem 0; min-height: 1.5rem; min-width: 4.5rem; text-align: left; font-family: var(--mono); color: var(--route); overflow: hidden; white-space: nowrap; }
-.commits .sha:hover { text-decoration: underline; color: var(--route-hover); }
+:where(#machine-body) .pairs > div { display: grid; grid-template-columns: minmax(7rem, min(40%, 16rem)) minmax(0, 1fr); gap: 0.875rem; padding: 0.25rem 0; overflow-wrap: anywhere; }
+:where(#machine-body) .pairs > div + div { border-top: 1px solid var(--seam); }
+:where(#machine-body) .commits { list-style: none; margin: 0; padding: 0; max-height: 12rem; overflow: auto; font-size: var(--step--1); }
+:where(#machine-body) .commits li { display: grid; grid-template-columns: minmax(4.5rem, auto) 1fr; gap: 0.75rem; align-items: baseline; padding: 0.125rem 0; }
+:where(#machine-body) .commits li + li { border-top: 1px solid var(--seam); }
+:where(#machine-body) .commits .sha { border: 0; background: transparent; padding: 0.25rem 0; min-height: 1.5rem; min-width: 4.5rem; text-align: left; font-family: var(--mono); color: var(--route); overflow: hidden; white-space: nowrap; }
+:where(#machine-body) .commits .sha:hover { text-decoration: underline; color: var(--route-hover); }
 #paseo-controls { padding: 0.875rem 1.25rem; border-top: 1px solid var(--seam); background: var(--panel); }
 #paseo-controls[hidden] { display: none; }
 #paseo-controls > .row > label { flex: 0 1 11rem; color: var(--dim); font-size: var(--step--1); }
@@ -132,60 +132,60 @@ dt { color: var(--dim); }
 #paseo-controls .hint { margin: 0.5rem 0 0; font-size: var(--step--1); }
 
 /* Instruments: a chart on night with its live values, its readings on the panel below. One canvas lies behind them all. */
-.scope { position: relative; display: grid; gap: 0.75rem; background: var(--night); }
-.scope > canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.instrument { position: relative; display: grid; grid-template: auto 1fr / minmax(0, 1fr); border: 1px solid var(--seam); border-radius: 0.75rem; overflow: hidden; }
-.instrument[hidden] { display: none; }
+:where(#machine-body) .scope { position: relative; display: grid; gap: 0.75rem; background: var(--night); }
+:where(#machine-body) .scope > canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+:where(#machine-body) .instrument { position: relative; display: grid; grid-template: auto 1fr / minmax(0, 1fr); border: 1px solid var(--seam); border-radius: 0.75rem; overflow: hidden; }
+:where(#machine-body) .instrument[hidden] { display: none; }
 /* Square corners: the canvas behind the row is not clipped by it, and no mark may show outside. */
-.scope-row {
+:where(#machine-body) .scope-row {
   position: relative; min-height: 9rem;
   background: transparent;
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; align-content: flex-start; gap: 0 1rem;
   padding: 0.5rem 1rem 6.25rem;
 }
 #machine-body .scope-name { flex: none; font-size: var(--step-0); font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text); }
-.scope-value { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 1rem; font: var(--step--1)/1.5 var(--num); font-variant-numeric: tabular-nums; color: var(--dim); overflow-wrap: anywhere; }
-.scope-value b { font-size: var(--step-1); letter-spacing: -0.02em; }
-.scope-value .line-1:not(.missing) b { color: var(--cyan); }
-.scope-value .line-2, .scope-value:not(.missing) .line-2 { color: var(--dim); }
-.scope-value .line-2:not(.missing) b { color: var(--text); }
-.missing { color: var(--dim); }
-.under { overflow-x: auto; padding: 0.625rem 1rem 0.5rem; background: var(--panel); border-top: 1px solid var(--seam); }
-.readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12.5rem, 100%), 1fr)); column-gap: 1.5rem; margin: 0; font-size: var(--step--1); }
-.readings > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 0.75rem; padding: 0.25rem 0; }
-.readings .wide { grid-column: 1 / -1; }
-.readings dd { margin-left: auto; }
-.readings .gauge { width: 3rem; }
-.readings .cache dt::before { content: ""; display: inline-block; width: 0.625rem; height: 0.625rem; margin-right: 0.375rem; background: #b1e1ff; }
-.readings .num, #processes .num > .num, #filesystems td .num { display: inline-block; min-width: 3.5rem; text-align: right; }
+:where(#machine-body) .scope-value { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 1rem; font: var(--step--1)/1.5 var(--num); font-variant-numeric: tabular-nums; color: var(--dim); overflow-wrap: anywhere; }
+:where(#machine-body) .scope-value b { font-size: var(--step-1); letter-spacing: -0.02em; }
+:where(#machine-body) .scope-value .line-1:not(.missing) b { color: var(--cyan); }
+:where(#machine-body) .scope-value .line-2, :where(#machine-body) .scope-value:not(.missing) .line-2 { color: var(--dim); }
+:where(#machine-body) .scope-value .line-2:not(.missing) b { color: var(--text); }
+:where(#machine-body) .missing { color: var(--dim); }
+:where(#machine-body) .under { overflow-x: auto; padding: 0.625rem 1rem 0.5rem; background: var(--panel); border-top: 1px solid var(--seam); }
+:where(#machine-body) .readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12.5rem, 100%), 1fr)); column-gap: 1.5rem; margin: 0; font-size: var(--step--1); }
+:where(#machine-body) .readings > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 0.75rem; padding: 0.25rem 0; }
+:where(#machine-body) .readings .wide { grid-column: 1 / -1; }
+:where(#machine-body) .readings dd { margin-left: auto; }
+:where(#machine-body) .readings .gauge { width: 3rem; }
+:where(#machine-body) .readings .cache dt::before { content: ""; display: inline-block; width: 0.625rem; height: 0.625rem; margin-right: 0.375rem; background: #b1e1ff; }
+:where(#machine-body) .readings .num, #processes .num > .num, #filesystems td .num { display: inline-block; min-width: 3.5rem; text-align: right; }
 
 /* A maximum that is real: track, square fill, a tick at each quarter. */
-.gauge { position: relative; width: 4rem; height: 0.375rem; }
-.gauge::after {
+:where(#machine-body) .gauge { position: relative; width: 4rem; height: 0.375rem; }
+:where(#machine-body) .gauge::after {
   --tick: conic-gradient(var(--panel) 0 0);
   content: ""; position: absolute; inset: 0;
   background: var(--tick) 25% 0 / 1px 100% no-repeat, var(--tick) 50% 0 / 1px 100% no-repeat, var(--tick) 75% 0 / 1px 100% no-repeat;
 }
 
 /* Used memory, then cache, against all of it. */
-.gauge.memory { display: flex; width: 100%; height: 0.75rem; margin: 0.125rem 0 0.5rem; background: var(--track); }
-.memory > span { background: var(--cyan); }
-.memory > .cache { background: #b1e1ff; }
+:where(#machine-body) .gauge.memory { display: flex; width: 100%; height: 0.75rem; margin: 0.125rem 0 0.5rem; background: var(--track); }
+:where(#machine-body) .memory > span { background: var(--cyan); }
+:where(#machine-body) .memory > .cache { background: #b1e1ff; }
 
-.cores { display: grid; grid-template-columns: repeat(auto-fit, minmax(1.5rem, 1fr)); gap: 0.375rem 0.25rem; margin-bottom: 0.5rem; }
-.cores:empty { min-height: 3rem; }
-.core { position: relative; height: 3rem; padding-bottom: 1.125rem; }
-.core::before { content: ""; position: absolute; inset: 0 0 1.125rem; background: var(--track); }
-.core .level { position: absolute; inset: auto 0 1.125rem; height: calc((100% - 1.125rem) * var(--level)); background: var(--cyan); }
-.core-id { position: absolute; inset: auto 0 0; text-align: center; font: var(--step--2)/1 var(--num); color: var(--dim); }
-.core.missing::before { background: none; border: 1px dashed var(--rule); }
+:where(#machine-body) .cores { display: grid; grid-template-columns: repeat(auto-fit, minmax(1.5rem, 1fr)); gap: 0.375rem 0.25rem; margin-bottom: 0.5rem; }
+:where(#machine-body) .cores:empty { min-height: 3rem; }
+:where(#machine-body) .core { position: relative; height: 3rem; padding-bottom: 1.125rem; }
+:where(#machine-body) .core::before { content: ""; position: absolute; inset: 0 0 1.125rem; background: var(--track); }
+:where(#machine-body) .core .level { position: absolute; inset: auto 0 1.125rem; height: calc((100% - 1.125rem) * var(--level)); background: var(--cyan); }
+:where(#machine-body) .core-id { position: absolute; inset: auto 0 0; text-align: center; font: var(--step--2)/1 var(--num); color: var(--dim); }
+:where(#machine-body) .core.missing::before { background: none; border: 1px dashed var(--rule); }
 /* Past 32 cores the bars are thin: every fourth carries its number. */
-.cores.many { grid-template-columns: repeat(auto-fill, minmax(0.75rem, 1fr)); gap: 0.25rem 0.125rem; }
-.cores.many .core { height: 2.375rem; }
-.cores.many .core-id { white-space: nowrap; text-align: left; }
-.cores.many .core:not(:nth-child(4n + 1)) .core-id { display: none; }
+:where(#machine-body) .cores.many { grid-template-columns: repeat(auto-fill, minmax(0.75rem, 1fr)); gap: 0.25rem 0.125rem; }
+:where(#machine-body) .cores.many .core { height: 2.375rem; }
+:where(#machine-body) .cores.many .core-id { white-space: nowrap; text-align: left; }
+:where(#machine-body) .cores.many .core:not(:nth-child(4n + 1)) .core-id { display: none; }
 @media (prefers-reduced-motion: no-preference) {
-  body:not(.potato) .core .level { transition: height 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+  body:not(.potato) :where(#machine-body) .core .level { transition: height 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 }
 
 #machine-body .grid th { padding: 0.25rem 0.5rem; font-size: var(--step--2); letter-spacing: 0; text-transform: none; border-bottom-color: var(--seam); }
@@ -193,34 +193,34 @@ dt { color: var(--dim); }
 #machine-body .grid tbody tr:last-child td { border-bottom: 0; }
 #machine-body .grid :is(th, td):first-child { padding-left: 0; }
 #machine-body .grid :is(th, td):last-child { padding-right: 0; }
-.instrument .grid { margin-bottom: 0.375rem; }
+:where(#machine-body) .instrument .grid { margin-bottom: 0.375rem; }
 #filesystems th:last-child, #ifaces th + th, #processes th:not(:nth-child(2)) { text-align: right; }
 #filesystems .gauge { width: 3.5rem; margin-right: 0; }
 #filesystems td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 5rem; }
-.sheets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(30rem, 100%), 1fr)); gap: 0.75rem; }
-.sheet { padding: 0.875rem 1.25rem 0.75rem; }
+:where(#machine-body) .sheets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(30rem, 100%), 1fr)); gap: 0.75rem; }
+:where(#machine-body) .sheet { padding: 0.875rem 1.25rem 0.75rem; }
 #machine-body .sheet > :is(h3, h4) { margin-bottom: 0.375rem; }
 #processes td:nth-child(2) { width: 34%; }
 #processes td:is(:nth-child(3), :nth-child(5)) { white-space: nowrap; }
 #processes .bar-meter { width: clamp(3rem, 7.5cqi, 16rem); height: 0.375rem; margin-right: 0.75rem; }
-.grid .close { border: 0; background: transparent; padding: 0; min-width: 1.75rem; min-height: 1.75rem; color: var(--dim); }
-.grid .close .icon { width: 0.875rem; height: 0.875rem; margin: 0; }
-.grid .close:hover:not(:disabled) { color: var(--red); background: var(--panel-raised); }
+:where(#machine-body) .grid .close { border: 0; background: transparent; padding: 0; min-width: 1.75rem; min-height: 1.75rem; color: var(--dim); }
+:where(#machine-body) .grid .close .icon { width: 0.875rem; height: 0.875rem; margin: 0; }
+:where(#machine-body) .grid .close:hover:not(:disabled) { color: var(--red); background: var(--panel-raised); }
 #processes td[colspan] { text-align: left; }
 #processes td:last-child { width: 2.5rem; padding-block: 0.125rem; text-align: right; }
 
 /* Facts: two columns of name and value, every name in one line with the others. */
-.sheet-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17.5rem, 100%), 1fr)); gap: 0 2.5rem; }
-.sheet dl { margin: 0; font-size: var(--step--1); }
-.fact { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 0.875rem; padding: 0.25rem 0; }
-.fact dd { overflow-wrap: anywhere; }
+:where(#machine-body) .sheet-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17.5rem, 100%), 1fr)); gap: 0 2.5rem; }
+:where(#machine-body) .sheet dl { margin: 0; font-size: var(--step--1); }
+:where(#machine-body) .fact { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 0.875rem; padding: 0.25rem 0; }
+:where(#machine-body) .fact dd { overflow-wrap: anywhere; }
 /* Without a host beside it the session takes both columns. */
-.sheet-columns:has(> #kernel:empty) { display: block; }
-.sheet-columns:has(> #kernel:empty) > #facts { columns: 2 17.5rem; column-gap: 2.5rem; }
-.fact { break-inside: avoid; }
-.distro { width: 1em; height: 1em; vertical-align: -0.125em; margin-right: 0.375rem; }
-.label-chips { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-.label-chip {
+:where(#machine-body) .sheet-columns:has(> #kernel:empty) { display: block; }
+:where(#machine-body) .sheet-columns:has(> #kernel:empty) > #facts { columns: 2 17.5rem; column-gap: 2.5rem; }
+:where(#machine-body) .fact { break-inside: avoid; }
+:where(#machine-body) .distro { width: 1em; height: 1em; vertical-align: -0.125em; margin-right: 0.375rem; }
+:where(#machine-body) .label-chips { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+:where(#machine-body) .label-chip {
   display: inline-block; max-width: 100%; padding: 0 0.375rem;
   border: 1px solid var(--rule); border-radius: 0.25rem;
   background: var(--night); font: var(--step--2)/1.5 var(--mono); color: var(--text);
@@ -256,19 +256,19 @@ dt { color: var(--dim); }
 #artifact-preview { margin: 0; padding: 0.625rem 0.75rem; border: 1px solid var(--seam); border-radius: var(--radius); background: var(--night); font: var(--step--1)/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
 
 @container machine (min-width: 40rem) {
-  .scope { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .instrument:last-of-type:not([hidden]) { grid-column: 1 / -1; }
+  :where(#machine-body) .scope { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :where(#machine-body) .instrument:last-of-type:not([hidden]) { grid-column: 1 / -1; }
   /* Many cores take the whole width, and the others pair up below. */
-  .scope:has(.many) > :is(.instrument:first-of-type, .instrument:has(+ .instrument[hidden])) { grid-column: 1 / -1; }
-  .scope:has(.many) > .instrument:last-of-type { grid-column: auto; }
-  .many ~ .readings .wide { grid-column: span 2; }
+  :where(#machine-body) .scope:has(.many) > :is(.instrument:first-of-type, .instrument:has(+ .instrument[hidden])) { grid-column: 1 / -1; }
+  :where(#machine-body) .scope:has(.many) > .instrument:last-of-type { grid-column: auto; }
+  :where(#machine-body) .many ~ .readings .wide { grid-column: span 2; }
 }
 @container machine (min-width: 82rem) {
-  .scope { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
-  .instrument:last-of-type:not([hidden]) { grid-column: auto; }
-  .scope:has(.many) { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .scope:has(.many):has(> .instrument[hidden]) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .scope:has(.many) > .instrument:has(+ .instrument[hidden]) { grid-column: auto; }
+  :where(#machine-body) .scope { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  :where(#machine-body) .instrument:last-of-type:not([hidden]) { grid-column: auto; }
+  :where(#machine-body) .scope:has(.many) { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  :where(#machine-body) .scope:has(.many):has(> .instrument[hidden]) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  :where(#machine-body) .scope:has(.many) > .instrument:has(+ .instrument[hidden]) { grid-column: auto; }
 }
 /* Two instruments share a tablet, four a wide screen: less room for each than on a desktop with two. */
 @container machine ((min-width: 40rem) and (max-width: 56rem)) or (min-width: 82rem) {
@@ -277,14 +277,14 @@ dt { color: var(--dim); }
 }
 @container machine (max-width: 30rem) {
   #run-card { gap: 0.875rem 1rem; padding: 0.875rem 1rem; }
-  .figure { flex-basis: 40%; }
-  .figure.lead, .figure.since { flex-basis: 100%; }
-  .cell, .short, .sheet, #paseo-controls, #run-traces, #troubles li { padding-inline: 1rem; }
-  .scope-row, .under { padding-inline: 0.875rem; }
+  :where(#machine-body) .figure { flex-basis: 40%; }
+  :where(#machine-body) .figure.lead, :where(#machine-body) .figure.since { flex-basis: 100%; }
+  :where(#machine-body) .cell, :where(#machine-body) .short, :where(#machine-body) .sheet, #paseo-controls, #run-traces, #troubles li { padding-inline: 1rem; }
+  :where(#machine-body) .scope-row, :where(#machine-body) .under { padding-inline: 0.875rem; }
   #processes .bar-meter { display: none; }
   #machine-body #processes :is(th, td) { padding-inline: 0.25rem; }
   #processes td:nth-child(2) { min-width: 5.5rem; }
-  .fact { grid-template-columns: 5rem minmax(0, 1fr); }
+  :where(#machine-body) .fact { grid-template-columns: 5rem minmax(0, 1fr); }
 }
 @media (max-width: 40rem) {
   .records li { grid-template-columns: 0.5rem minmax(0, 1fr); }
@@ -308,12 +308,12 @@ dt { color: var(--dim); }
   #filesystems td:first-child { flex: 1 1 60%; }
   #filesystems td:last-child::before { content: "of "; }
   #filesystems .gauge { margin-right: 0.5rem; }
-  .fact { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  :where(#machine-body) .fact { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 
 @media (max-width: 60rem), (max-height: 42rem) {
   .actions button, #back-to-summary { min-height: 2.75rem; }
-  .grid td:not(.num) { overflow-wrap: anywhere; }
+  :where(#machine-body) .grid td:not(.num) { overflow-wrap: anywhere; }
 }
 @media (max-width: 40rem) {
   .machine-head:has(#machine-actions:not([hidden])) .machine-name { grid-template-columns: minmax(0, 1fr) auto; gap: 0 0.5rem; }
@@ -329,17 +329,17 @@ dt { color: var(--dim); }
   .machine-name #back-to-summary { grid-area: auto; margin: 0.375rem 0 0; }
 }
 @media (pointer: coarse) {
-  .actions button, .commits .sha { min-height: 2.75rem; }
-  .grid .close { min-width: 2.75rem; min-height: 2.75rem; }
+  .actions button, :where(#machine-body) .commits .sha { min-height: 2.75rem; }
+  :where(#machine-body) .grid .close { min-width: 2.75rem; min-height: 2.75rem; }
 }
 @media (forced-colors: active) {
-  .core::before { border: 1px solid CanvasText; }
-  .core .level, .shares, .swatch, .gauge, .readings .cache dt::before { forced-color-adjust: none; }
+  :where(#machine-body) .core::before { border: 1px solid CanvasText; }
+  :where(#machine-body) .core .level, :where(#machine-body) .shares, :where(#machine-body) .swatch, :where(#machine-body) .gauge, :where(#machine-body) .readings .cache dt::before { forced-color-adjust: none; }
   /* The charts keep their dark ground, the readings below follow the system. */
-  .scope-row, .scope > canvas { forced-color-adjust: none; }
-  .under { forced-color-adjust: auto; background: Canvas; }
+  :where(#machine-body) .scope-row, :where(#machine-body) .scope > canvas { forced-color-adjust: none; }
+  :where(#machine-body) .under { forced-color-adjust: auto; background: Canvas; }
 }
 @media print {
-  .cell pre, .commits { max-height: none; overflow: visible; }
-  .core .level, .shares, .swatch, .gauge { print-color-adjust: exact; }
+  :where(#machine-body) .cell pre, :where(#machine-body) .commits { max-height: none; overflow: visible; }
+  :where(#machine-body) .core .level, :where(#machine-body) .shares, :where(#machine-body) .swatch, :where(#machine-body) .gauge { print-color-adjust: exact; }
 }

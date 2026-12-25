@@ -173,7 +173,7 @@ test("dialogs and card grids reflow at 200% zoom", () => {
   expect(panelsCss).toMatch(/@media \(max-height: 30rem\) \{\n {2}dialog\[open\] \{ display: block; overflow: auto; \}/);
   for (const width of ["12.5rem", "17.5rem", "30rem"]) expect(machineCss).toContain(`repeat(auto-fit, minmax(min(${width}, 100%), 1fr))`);
   // With large text a tile's 15rem were wider than the card, and the desktops wall widened the page.
-  expect(readFileSync("web/insights.css", "utf8")).toMatch(/\n\.wall \{[^}]*minmax\(min\(15rem, 100%\), 1fr\)/);
+  expect(readFileSync("web/insights.css", "utf8")).toMatch(/\n:where\(\.dashboard\) \.wall \{[^}]*minmax\(min\(15rem, 100%\), 1fr\)/);
   expect(css).not.toContain("box-shadow: inset 2px 0 0 Highlight");
 });
 

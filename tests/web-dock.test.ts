@@ -304,7 +304,7 @@ test("focus rings inside scrolling panels are drawn inside, and a selected tab i
 test("in forced colors the history lanes, their playhead and a terminal keep their own palette", () => {
   // Under a light contrast theme the chart's bright line vanished. Its canvas paints its own night plate.
   const history = readFileSync("web/history.css", "utf8");
-  expect(history.slice(history.indexOf("@media (forced-colors: active)"))).toContain(".history-graph, .cursor, .flag { forced-color-adjust: none; }");
+  expect(history.slice(history.indexOf("@media (forced-colors: active)"))).toContain(":where(.history) .history-graph, :where(.history) .cursor, :where(.history) .flag { forced-color-adjust: none; }");
   expect(readFileSync("web/history.ts", "utf8")).toContain("ctx.fillStyle = COLORS.night;\n  ctx.fillRect(0, 0, width, height);");
   // A terminal without Full graphics lost its cursor, selection, reverse video and colors.
   const css = readFileSync("web/panels.css", "utf8");

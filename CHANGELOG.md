@@ -163,6 +163,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] An action that a machine cannot take now stays reachable by keyboard and says why it is off.
 - [Fixed] The result of an action is in view wherever the page is scrolled: beside the machine's name, or in a toast. It was at the top of the page only.
 - [Changed] The metric history and **Artifacts** use the same dialog form as the rest.
+- [Internal] Every rule of a stylesheet that loads on demand names the area it belongs to, and a test keeps it so. The sheets stay on the page, and short names such as `.rate` reached into other areas.
 
 ## [0.17.0] - 2026-12-24
 
