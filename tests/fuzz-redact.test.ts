@@ -462,6 +462,25 @@ test("redact hides a value on the line after its name", () => {
   }
 });
 
+test("redact hides the value of a name nested under a name without one", () => {
+	for (const [text, shown] of [
+		["credentials:\n  password: hunter2\n", "credentials:\n  password: [redacted]\n"],
+		["registry_credentials:\n  - password: hunter2", "registry_credentials:\n  - password: [redacted]"],
+		["smtp_password:\napi_token: abc123", "smtp_password:\napi_token: [redacted]"],
+		["secret_key =\naccess_token = zzz", "secret_key =\naccess_token = [redacted]"],
+		["SECRET_KEY=\nACCESS_TOKEN=zzz\nA=1", "SECRET_KEY=\nACCESS_TOKEN=[redacted]\nA=1"],
+		["password:\n  c2VjcmV0a2V5key==", "password:\n  [redacted]"], // a value, though it reads like a name with a sign
+		["db:\n  password: |\n    hunter2\n\n    more\n  port: 5432", "db:\n  password: [redacted]\n    [redacted]\n  port: 5432"],
+		["- token: >-\n    ab\n    cd\nnext: 1", "- token: [redacted]\n  [redacted]\nnext: 1"],
+	] as const) {
+		expect(redact(text)).toBe(shown);
+		expect(redact(shown)).toBe(shown);
+	}
+	const start = performance.now();
+	for (const text of [`password: |\n${"   \n".repeat(40_000)}`, `password: |\n${"  a\n".repeat(40_000)}`, `${"  token".repeat(5000)}:\n`]) redact(text);
+	expect(performance.now() - start).toBeLessThan(2000);
+});
+
 test("redact drops an unfinished escape sequence without the lines or the text it does not own", () => {
   // `Bun.stripANSI` reads an unfinished title to the end of the text: one cut-off sequence hid the error after it.
   expect(redact("\x1b]0;build\nssh: refused\nfatal: gave up")).toBe("\nssh: refused\nfatal: gave up");

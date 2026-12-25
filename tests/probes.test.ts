@@ -124,6 +124,8 @@ test("process lists name their columns and write ages, and an empty one says so"
   const agents = (rows: string) => parseProbe("gauntlet", `@@processes\n${rows}@@end\n`).find((c) => c.title === "Agents");
   expect(agents("  7191  5400 gauntlet -j 6 --push\n 30912   130 microagent  -p\n")).toMatchObject({ lines: ["  PID     AGE  COMMAND", " 7191  1h 30m  gauntlet -j 6 --push", "30912      2m  microagent  -p"] });
   expect(agents("")).toMatchObject({ lines: ["none found"] });
+  expect(agents("@@nops\n")).toMatchObject({ lines: ["n/a, this machine has no ps command"] });
+  for (const profile of ["gauntlet", "k0s"]) expect(probeScript(profile, "20261211-122110")).toContain("command -v ps >/dev/null 2>&1 || echo @@nops;");
 });
 
 test("an incomplete answer is named, not rendered as empty cards", () => {

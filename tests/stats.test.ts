@@ -564,7 +564,7 @@ test("collector df leg requires a data row before accepting a fallback (header-o
   // the parser keys columns off a bare `6%` capacity token and strict-decimal
   // numbers, so a remote login locale must not localize df/awk output framing.
   expect(leg).toContain('LC_ALL=C df "$@"');
-  expect(leg).toContain('env LC_ALL=C timeout 3 df "$@"');
+  expect(leg).toContain(String.raw`env LC_ALL=C timeout 3 df \"\$@\"`);
   expect(script).toContain("LC_ALL=C awk '");
   const dir = mkdtempSync(join(tmpdir(), "dfstub-"));
   writeFileSync(join(dir, "df"), '#!/bin/sh\ncase "$*" in\n  *"-kPT"*) printf \'Filesystem Type 1024-blocks Used Available Capacity Mounted on\\n\'; exit 0 ;;\n  *"-kP"*) exit 1 ;;\n  *) printf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vdc 1000 500 500 50%% /\\n\' ;;\nesac\n', { mode: 0o755 });
@@ -579,7 +579,7 @@ test("collector df leg requires a data row before accepting a fallback (header-o
 });
 
 /** The `df` leg of the shipped collector script, run under `sh` with stand-ins on PATH. */
-async function dfLeg(stubs: Record<string, string>, mode?: "summary", times = 1): Promise<string[]> {
+async function dfLeg(stubs: Record<string, string>, mode?: "summary", times = 1, wrap: string[] = []): Promise<string[]> {
   const script = collectorScript(1, mode);
   const at = script.indexOf("echo @@df;");
   const marker = "printf '%s\\n' \"$_df\";";
@@ -587,8 +587,10 @@ async function dfLeg(stubs: Record<string, string>, mode?: "summary", times = 1)
   const dir = mkdtempSync(join(tmpdir(), "dfleg-"));
   try {
     for (const [name, body] of Object.entries(stubs)) writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-    const proc = Bun.spawn(["sh", "-c", leg], { stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
-    return (await new Response(proc.stdout).text()).split("\n").filter((l) => l.startsWith("/dev/")).map((l) => l.split(" ").at(-1) ?? "");
+    const proc = Bun.spawn([...wrap, "sh", "-c", leg], { stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+    const text = await new Response(proc.stdout).text();
+    proc.kill();
+    return text.split("\n").filter((l) => l.startsWith("/dev/")).map((l) => l.split(" ").at(-1) ?? "");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -623,6 +625,34 @@ test("a df that no signal ends costs its own rows, and is not started again whil
   expect(readFileSync(calls, "utf8")).toBe("-kPT\n-kPTl\n-kPTl\n-kPTl\n");
   rmSync(dirname(calls), { recursive: true, force: true });
 }, 20_000);
+
+test("a mount that answers again is back, also where nothing reaps the df that waited for it", async () => {
+  // PID 1 is a program that never waits for the children it inherits, as in many containers.
+  const own = ["unshare", "-Urpf", "--kill-child", "--mount-proc"];
+  if (!Bun.which("timeout") || !Bun.which("unshare") || Bun.spawnSync([...own, "true"], { stdout: "ignore", stderr: "ignore" }).exitCode !== 0) return;
+  const row = (dev: string, mount: string) => `echo '/dev/${dev} 1000 500 500 50% ${mount}'`;
+  const once = join(mkdtempSync(join(tmpdir(), "dfonce-")), "once");
+  // The first question takes 3 s. The round after it ends when that df has.
+  const df = `case "$*" in *l*) sleep 1.5;; *) mkdir ${once} 2>/dev/null && sleep 3; nas=1;; esac; echo header; ${row("vda", "/")}; [ -z "$nas" ] || ${row("vdc", "/mnt/nas")}`;
+  expect(await dfLeg({ df }, undefined, 2, [...own, "sh", "-c", '"$@" & exec sleep 12 > /dev/null', "sh"])).toEqual(["/", "/", "/mnt/nas"]);
+  rmSync(dirname(once), { recursive: true, force: true });
+}, 20_000);
+
+test("a df that answers leaves no process behind, also where nothing reaps one that lost its parent", async () => {
+  const own = ["unshare", "-Urpf", "--kill-child", "--mount-proc"];
+  if (!Bun.which("timeout") || !Bun.which("unshare") || Bun.spawnSync([...own, "true"], { stdout: "ignore", stderr: "ignore" }).exitCode !== 0) return;
+  const zombies = `"$@"; sleep 0.2; echo "/dev/zombies $(grep -ls '^State:.Z' /proc/[0-9]*/status | wc -l)"`;
+  expect(await dfLeg({ df: "echo header; echo '/dev/vda 1000 500 500 50% /'" }, undefined, 3, [...own, "sh", "-c", `(${zombies}) & exec sleep 12 > /dev/null`, "sh"])).toEqual(["/", "/", "/", "0"]);
+}, 20_000);
+
+test("a share with spaces in its name is listed, and a file the container engine mounts is not", () => {
+  const fs = (...rows: string[]) => defined(parseSample(new Map([["uptime", ["1.00 1"]], ["loadavg", ["0 0 0 1/2 3"]], ["df", rows]]), null, 4)).fs.map((f) => [f.mount, f.type, f.sizeKiB]);
+  const typed = "Filesystem Type 1024-blocks Used Available Capacity Mounted on";
+  const plain = "Filesystem 1024-blocks Used Available Capacity Mounted on";
+  expect(fs(typed, "//nas/Media Files cifs 1000 990 10 99% /mnt/my media", "//nas/Old Files cifs 2000 100 1900 5% /mnt/old")).toEqual([["/mnt/my media", "cifs", 1000], ["/mnt/old", "cifs", 2000]]);
+  expect(fs(plain, "//nas/Media Files 1000 990 10 99% /mnt/media")).toEqual([["/mnt/media", "", 1000]]);
+  expect(fs(typed, "overlay overlay 1000 400 600 40% /", "/dev/sda1 ext4 9000 8900 100 99% /dev/termination-log")).toEqual([["/", "overlay", 1000]]);
+});
 
 test("an interface that has just appeared does not hide the packet errors of the others", () => {
   const at = (uptime: number, net: string[]) => defined(parseSample(new Map([["uptime", [`${uptime}.00 1`]], ["loadavg", ["0 0 0 1/2 3"]], ["netdev", net]]), null, 4));

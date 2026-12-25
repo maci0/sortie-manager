@@ -172,7 +172,7 @@ test("a deleted preset stays restorable from the browser trash (docs/recovery.md
 });
 
 test("an overwritten preset restores its prior form from the same trash (docs/recovery.md)", () => {
-  // The ordering that makes this true is `web/app.ts` `savePresetAs` (source-pinned in
+  // The ordering that makes this true is `web/launch-presets.ts` `savePresetAs` (source-pinned in
   // tests/ux.test.ts): it trashes the prior form through `trashLost` before the live
   // write, refuses the save when that write fails, and skips the trash on an identical
   // re-save, the profile preservation rule in `src/profiles.ts`. Here the pure pieces
@@ -195,7 +195,7 @@ test("an overwritten preset restores its prior form from the same trash (docs/re
 });
 
 test("an import overwriting a live preset restores its prior form from the same trash (docs/recovery.md)", () => {
-  // The ordering that makes this true is `web/app.ts` `importPresets` (source-pinned in
+  // The ordering that makes this true is `web/launch-presets.ts` `importPresets` (source-pinned in
   // tests/ux.test.ts): it trashes each overwritten live form through `trashLost` before
   // the live write, refuses the import whole when that write fails, and trashes nothing
   // for identical forms. Here the pure pieces that ordering composes: an import wins by

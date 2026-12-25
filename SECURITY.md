@@ -153,9 +153,9 @@ moving to a current release. There is no backport promise.
   (`wsDesktopSend`/`DESKTOP_STALL_MS` in `src/desktopws.ts`); a backpressured
   terminal send arms the same 30 s bound (`termStall`/`TERM_STALL_MS`
   in `src/desktopws.ts`, cleared on drain/close/exit/stop) so a non-draining
-  reader cannot pin its stream slot for the socket's life, and every collector
-  `awk` leg redirects `</dev/null` (`collectorScript`, `src/stats.ts`) so an
-  empty operand set reaches EOF instead of reading the held-open ssh stdin
+  reader cannot pin its stream slot for the socket's life, and the
+  collector starts one `awk` for each readable file and none without one
+  (`collectorScript`, `src/stats.ts`), so no `awk` reads the held-open ssh stdin
   (blocking the detailed loop or eating watch-mode `next` lines), and a stats
   subscriber whose send fails is dropped and closed so it cannot pin its
   collector (`src/collector.ts` `send`); artifact downloads name the saved file (`Content-Disposition: attachment; filename="<basename>"; filename*=UTF-8''<percent-encoded basename>`, quotes/CR/LF/backslash/control/non-ASCII stripped from the ASCII fallback, `src/server.ts`); telemetry parser rejects negative

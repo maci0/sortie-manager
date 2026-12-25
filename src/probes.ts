@@ -52,6 +52,8 @@ const PSLIST =
   // mawk/BusyBox, so the args column start (and the byte cap the server
   // re-cuts by grapheme) would otherwise depend on the remote awk+locale.
   "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, \"-\", substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, \"-\", substr($0, c ? c : index($0,$4)); next} !c {c=index($0,\"COMMAND\")}'; }; ";
+/** Minimal images have no `ps`: an empty list then says nothing. */
+const NO_PS = "command -v ps >/dev/null 2>&1 || echo @@nops;";
 /**
  * Loopback HTTP fetch for the kubelet/nomad cards, by capability probe: curl where present,
  * else wget (BusyBox/musl images ship wget without curl; without the fallback the card would
@@ -142,13 +144,13 @@ export function probeScript(profile: string, id: string): string | null {
         // or nothing): list all, keep rows whose command word is exactly the agent.
         // `LC_ALL=C` on the process-match awk (the pslist/socket pins): the
         // field-3 basename test must not ride a UTF-8 login locale's rules.
-        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | ${notOtherSessions(id)} | cut -c1-${PS_ARGS_BYTES} | head -n 20;`,
+        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | ${notOtherSessions(id)} | cut -c1-${PS_ARGS_BYTES} | head -n 20; ${NO_PS}`,
       ].join(" ");
       break;
     case "k0s":
       body = [
         // `grep -v '@@'`: this script's own shell names the kubelet section.
-        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | grep -v '@@' | cut -c1-${PS_ARGS_BYTES} | head -n 10;`,
+        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | grep -v '@@' | cut -c1-${PS_ARGS_BYTES} | head -n 10; ${NO_PS}`,
         `echo @@kubelet; ${fetchCmd(KUBELET_HEALTHZ)};`,
         `echo @@datadir; ls ${K0S_DATA_DIR} 2>/dev/null | head -n 20; [ -r ${K0S_DATA_DIR} ] || echo @@nodatadir;`,
         TAILSCALE_STATUS,
@@ -167,7 +169,7 @@ export function probeScript(profile: string, id: string): string | null {
     case "blender":
       body = [
         // Several sessions can render on one machine: launch.sh keeps this one's pid, except in a container.
-        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk -v p="$(cat ~/.sortie/${id}/profile.pid 2>/dev/null)" '/[b]lender / && (p == "" || $1 == p)' | cut -c1-${PS_ARGS_BYTES} | head -n 5;`,
+        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk -v p="$(cat ~/.sortie/${id}/profile.pid 2>/dev/null)" '/[b]lender / && (p == "" || $1 == p)' | cut -c1-${PS_ARGS_BYTES} | head -n 5; ${NO_PS}`,
         scriptRunLog(id),
       ].join(" ");
       break;
@@ -356,9 +358,9 @@ function resultCard(line: string | undefined): Card | null {
 }
 
 /** `pslist` rows as aligned columns under a header. A row in any other form leaves the list as it came. */
-function processCard(title: string, lines: string[]): Card {
+function processCard(title: string, lines: string[], noPs: boolean): Card {
   const rows = lines.map((l) => /^\s*(\d+)\s+(\d+|-)\s+(.*)$/.exec(l));
-  if (!lines.length || rows.includes(null)) return { kind: "lines", title, lines: lines.length ? lines : ["none found"] };
+  if (!lines.length || rows.includes(null)) return { kind: "lines", title, lines: lines.length ? lines : [noPs ? "n/a, this machine has no ps command" : "none found"] };
   const table = [["PID", "AGE", "COMMAND"], ...rows.map((r) => [defined(r?.[1]), r?.[2] === "-" ? "n/a" : duration(Number(r?.[2])), defined(r?.[3])])];
   const width = (column: number) => Math.max(...table.map((row) => defined(row[column]).length));
   const [pid, age] = [width(0), width(1)];
@@ -397,11 +399,11 @@ export function parseProbe(profile: string, output: string): Card[] {
     case "gauntlet":
       cards.push({ kind: "lines", title: "Commits on the machine", lines: get("commits") });
       cards.push({ kind: "lines", title: "Uncommitted work", lines: get("worktree").length ? get("worktree") : [s.has("noworktree") ? "n/a" : "clean"] });
-      cards.push(processCard("Agents", get("processes")));
+      cards.push(processCard("Agents", get("processes"), s.has("nops")));
       break;
     case "k0s":
       cards.push({ kind: "kv", title: "Worker", rows: [["Kubelet health", get("kubelet").join(" ") || "n/a"], ["Data dir entries", s.has("nodatadir") ? "n/a" : String(get("datadir").length)]] });
-      cards.push(processCard("Processes", get("processes")));
+      cards.push(processCard("Processes", get("processes"), s.has("nops")));
       {
         const ts = tailscaleCard(s.get("tailscale")?.[0]);
         if (ts) cards.push(ts);

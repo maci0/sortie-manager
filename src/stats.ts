@@ -48,7 +48,7 @@ const SECTOR_BYTES = 512; // /proc/diskstats always counts 512-byte sectors
 /** `df` types that are not storage the workload fills. */
 const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "fuse.squashfuse", "fuse.snapfuse", "iso9660", "proc", "sysfs", "overlay", "efivarfs", "ramfs", "composefs", "autofs"]);
 /** Files of the host that a container engine mounts into each container, from a disk that is not the container's. */
-const CONTAINER_FILES = new Set(["/etc/hosts", "/etc/hostname", "/etc/resolv.conf"]);
+const CONTAINER_FILES = new Set(["/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/dev/termination-log"]);
 /** Where a running AppImage mounts itself: read-only, always full, its FUSE type named after its file. */
 const APPIMAGE_MOUNT = /\/\.mount_[^/]+$/;
 /** Whole disks only: partitions would double-count their parent's I/O. */
@@ -143,11 +143,12 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
     // Run once to test it: the `timeout` of a BusyBox before 1.30 takes its seconds as `-t 2`.
     '_to=0; if timeout 1 true >/dev/null 2>&1; then _to=1; fi;',
     "_nl=$(printf '\\nx'); _nl=${_nl%x};",
-    // One reading into `_df`, with `_late=1` when it hung; the first line is the pid of the background `df`.
-    `_dfr() { _late=0; if [ "$_to" -eq 0 ]; then _df=$(LC_ALL=C df "$@" 2>/dev/null); return; fi; _df=$({ sh -c 'echo "$$"; exec env LC_ALL=C timeout 3 df "$@"' df "$@" 2>/dev/null & } | timeout 2 cat) || _late=1; _pid=\${_df%%"$_nl"*}; case "$_df" in *"$_nl"*) _df=\${_df#*"$_nl"};; *) _df=;; esac; };`,
+    // One reading into `_df`, with `_late=1` when it hung; the first line is the pid of `df`. It stays a child, which its shell reaps, unless it hangs.
+    `_dfr() { _late=0; if [ "$_to" -eq 0 ]; then _df=$(LC_ALL=C df "$@" 2>/dev/null); return; fi; _df=$(sh -c 'sh -c "echo \\$\\$; exec env LC_ALL=C timeout 3 df \\"\\$@\\"" df "$@" | { timeout 2 cat || kill -PIPE $$; }' df "$@" 2>/dev/null) || _late=1; _pid=\${_df%%"$_nl"*}; case "$_df" in *"$_nl"*) _df=\${_df#*"$_nl"};; *) _df=;; esac; };`,
     '_rows() { case "$_df" in *"$_nl"*) ;; *) return 1;; esac; };',
     "_stuck=; _local=1;",
-    `_dfs() { if [ -z "$_stuck" ] || ! kill -0 "$_stuck" 2>/dev/null; then _stuck=; _local=1; for _a in -kPT -kP -k; do _dfr "$_a" "$@"; [ "$_late" -eq 0 ] || break; _rows && break; done; [ "$_late" -eq 1 ] || return 0; _stuck=$_pid; fi;`,
+    // A container whose PID 1 reaps nothing keeps an ended df as a zombie, which `kill -0` still finds.
+    `_dfs() { if [ -z "$_stuck" ] || ! kill -0 "$_stuck" 2>/dev/null || grep -qs '^State:[[:space:]]*Z' "/proc/$_stuck/status"; then _stuck=; _local=1; for _a in -kPT -kP -k; do _dfr "$_a" "$@"; [ "$_late" -eq 0 ] || break; _rows && break; done; [ "$_late" -eq 1 ] || return 0; _stuck=$_pid; fi;`,
     `for _a in -kPTl -kPl; do [ "$_local" -eq 1 ] || break; _dfr "$_a" "$@"; if [ "$_late" -eq 1 ]; then _stuck=$_pid; _local=0; elif _rows; then return 0; fi; done; _dfr -kP /; };`,
     'gpu=0; if [ "$_to" -eq 1 ] && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
     ...(mode === "summary" || mode === "watch" ? [
@@ -504,7 +505,8 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   // every field check below, so no fabricated row can result.
   const dfRows: string[] = [];
   let heldDev = "";
-  for (const line of (s.get("df") ?? []).slice(1)) {
+  const [dfHead = "", ...dfLines] = s.get("df") ?? [];
+  for (const line of dfLines) {
     const trimmed = line.trim();
     if (trimmed && !/\s/.test(trimmed)) {
       heldDev = trimmed;
@@ -517,14 +519,14 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   }
   for (const line of dfRows) {
     const f = line.trim().split(/\s+/);
-    // With `-T` the row is dev type size used avail cap mount; without it (BSD/BusyBox
-    // fallback) type is absent and the mount starts one field earlier. The capacity
-    // token (`6%`) sits at index 5 with a type, 4 without — that, not numeric shape
-    // (both rows are numeric there), distinguishes the two.
+    // dev [type] size used avail cap mount, counted from the capacity (`6%`): a share has spaces in its device
+    // (`//nas/Media Files`), and only `-T` prints a type, which the header says.
     const capAt = f.findIndex((t) => /^\d+%$/.test(t));
-    const hasType = capAt === 5;
-    const [dev = "", type = hasType ? (f[1] ?? "") : "", size = "", used = "", avail = ""] = hasType ? f : [f[0] ?? "", "", f[1] ?? "", f[2] ?? "", f[3] ?? ""];
-    const mount = f.slice(hasType ? 6 : 5).join(" ");
+    const hasType = /^Filesystem\s/.test(dfHead) ? /\sType\s/.test(dfHead) : capAt === 5;
+    const [size = "", used = "", avail = ""] = f.slice(Math.max(0, capAt - 3), Math.max(0, capAt));
+    const type = hasType ? (f[capAt - 4] ?? "") : "";
+    const dev = f.slice(0, Math.max(0, capAt - (hasType ? 4 : 3))).join(" ");
+    const mount = f.slice(capAt + 1).join(" ");
     // No type column: a pseudo filesystem shows its name as the device (or the
     // mount, for a tmpfs under /dev/shm whose device column reads `shm`).
     // The root of a container is an overlay, and what its workload fills.

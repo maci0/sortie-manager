@@ -52,8 +52,8 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
     return true;
   }
 
-  /** Stored preset trash, refusing writes while unreadable (`storedTrash` in
-   * `web/presets.ts` corrupt rule): a corrupt trash parsed as empty used to be
+  /** Stored preset trash, refusing writes while unreadable (`trashCorrupt` in
+   * `web/presets.ts`): a corrupt trash parsed as empty used to be
    * overwritten with `[victim]` alone, destroying every older restore copy. */
   function storedTrash(): { list: Preset[]; corrupt: boolean } {
     const raw = storeGet(PRESET_TRASH_KEY);

@@ -161,6 +161,24 @@ test("artifacts are listed by a Python whose scandir takes no descriptor (3.6, R
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
+test("artifacts are listed where ~/.sortie is a link to another disk, not where the session is one", async () => {
+  const id = "20261212-120000";
+  const linked = "20261212-130000";
+  const home = mkdtempSync(join(tmpdir(), "artifacts-linked-"));
+  const list = (session: string) => readArtifacts(session, new URLSearchParams("mode=list"), async (script, input) => {
+    const p = Bun.spawn(["sh", "-c", script], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdin: new Blob([input]), stdout: "pipe", stderr: "inherit" });
+    return { out: await new Response(p.stdout).text(), code: await p.exited };
+  });
+  try {
+    mkdirSync(join(home, "disk", id, "artifacts"), { recursive: true });
+    writeFileSync(join(home, "disk", id, "artifacts", "report.txt"), "done");
+    symlinkSync(join(home, "disk", id), join(home, "disk", linked));
+    symlinkSync(join(home, "disk"), join(home, ".sortie"));
+    expect(await list(id)).toEqual({ entries: [{ path: "report.txt", size: 4 }], truncated: false });
+    expect(await list(linked)).toMatchObject({ status: 404 });
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("artifact probe failures carry the bound rid so the response pivots to the log line", async () => {
   const { captureStderr } = await import("./fixtures/capture-stderr.ts");
   const { runInRequest } = await import("../src/requestctx.ts");

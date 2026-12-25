@@ -5,6 +5,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - [Breaking] The per-kind probe gauges on `/metrics` have names of their own: `sortie_manager_ssh_probes_in_flight_by_kind` and `sortie_manager_ssh_probes_waiting_by_kind`. They shared a name with the total, so `sum()` over it counted every probe twice.
+- [Security] A credential below a name without a value is hidden in artifact previews and Nomad logs: `password: …` under `credentials:` in YAML, `token = …` under an empty `secret_key =`, and a YAML block (`password: |`). The name was hidden and the value shown.
 - [Security] Redaction hides more of what remote text can hold: variables such as `DB_PASS`, `SMTP_PASS` and `MYSQL_PWD`, `--passphrase`, passwords behind `curl -sSu` and `--proxy-user`, the rest of a value with a space in an argument list, keys of xAI, Tailscale, Google, GitLab, npm and Hugging Face, and a whole private key, also where a log put something in front of each line, `ps` joined them, or the text starts within the key. Of a key, only the first line was recognized. A URL password at the end of a shown process line is hidden too: the line was cut before the `@` that tells it. A tokenizer, a keyboard, Python's `KeyError`, sortie's "deploy key" and "ssh-agent keys" errors, `OLD_PWD=/home/me` and `TESTS_PASS=12` keep their text.
 - [Fixed] With an SQLite older than 3.51.3, a second opening of the metric history (a backup with `sqlite3`, a second manager) could delete readings that were only in the write-ahead log. The manager gave up its lock on the file while it opened it.
 - [Fixed] An SSH launch or preflight without a host uses sortie's own default (`SORTIE_HOST` or the context in `config.yaml`), as `sortie run --backend=ssh` does. The form insisted on a host.
@@ -121,6 +122,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] While a pull or release runs, messages about other actions keep naming it, since it is the reason why **Pull work** and **Release** are off.
 - [Fixed] Results of **Check updates** and **Update** for several machines give the session id with each name: two machines of one repository looked the same.
 - [Fixed] Opening **Profiles** right after **Launch machine** opens only the profiles. Both dialogs opened, and the launch form said that a saved script was no longer offered.
+- [Fixed] Telemetry leaves no dead processes behind in containers whose first process does not collect them. A long session could reach the process limit of the container. A network mount that hung once and answers again is back under **Filesystems** there too.
+- [Fixed] A share with spaces in its name (`//nas/Media Files`) is listed under **Filesystems** and raises the disk alert. `/dev/termination-log` in a Kubernetes pod no longer does.
+- [Fixed] **Artifacts** works where `~/.sortie` is a link to another disk.
+- [Fixed] **Agents** and **Processes** say that a machine has no `ps` command. They said "none found".
 - [Changed] `--verify-history` refuses a snapshot that its owner cannot write: a restore needs mode `0600`.
 - [Internal] The preset row of the launch form loads with that form (`web/launch-presets.ts`). The first load of the page is 1.8 kB smaller.
 - [Internal] Two comments in the map code say what it draws today.

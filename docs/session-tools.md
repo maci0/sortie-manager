@@ -8,7 +8,7 @@ Have the workload write files under `~/.sortie/<id>/artifacts/`. Select **Artifa
 
 The list is capped at 250 files and 20,000 directory entries scanned. Preview reads up to 32 KiB, drops a partial final line when truncated, and redacts recognized credential patterns. Downloads are attachments capped at 4 MiB per file and carry the original bytes. Use `sortie artifacts pull ID DEST` for larger files or to collect a directory.
 
-The authenticated route is `GET /api/sessions/ID/artifacts`. It accepts `mode=list`, `mode=preview&path=relative/path`, or `mode=download&path=relative/path`. Artifact paths travel via SSH stdin. The reader opens files relative to the session's artifacts directory and rejects traversal and symlinks at every path component.
+The authenticated route is `GET /api/sessions/ID/artifacts`. It accepts `mode=list`, `mode=preview&path=relative/path`, or `mode=download&path=relative/path`. Artifact paths travel via SSH stdin. The reader opens files relative to the session's artifacts directory and rejects traversal and symlinks at every path component. `~/.sortie` itself may be a symbolic link.
 
 ## Paseo
 

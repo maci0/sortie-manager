@@ -117,8 +117,9 @@ def run():
             stack.callback(os.close, fd)
             return fd
         fd = opened(os.path.expanduser("~"), os.O_RDONLY | os.O_DIRECTORY)
-        for part in (".sortie", sys.argv[1]):
-            fd = opened(part, directory, fd)
+        # People move ~/.sortie to a larger disk with a link. Below it, links are refused.
+        fd = opened(".sortie", os.O_RDONLY | os.O_DIRECTORY, fd)
+        fd = opened(sys.argv[1], directory, fd)
         try:
             fd = opened("artifacts", directory, fd)
         except FileNotFoundError:
