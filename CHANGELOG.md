@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Added] The top-left header line shows both the sortie version and the sortie-manager version (`sortie X.Y.Z · manager A.B.C`), served as `managerVersion` on `GET /api/meta`.
+
 ## [0.19.0] - 2026-12-25
 
 - [Changed] Minor release rolling up the 0.18.1 to 0.18.5 server, remote-script, SQLite history, and browser performance improvements, macOS in-process SIGHUP handling, and internal helper deduplication.

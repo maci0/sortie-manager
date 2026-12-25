@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loopbackHosts, startServer } from "../src/server.ts";
+import { packageVersion } from "../src/cli.ts";
 import { REDACT_MARGIN } from "../src/redact.ts";
 import { Registry } from "../src/registry.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
@@ -426,8 +427,9 @@ test("sessions pass sortie's JSON through; meta comes from sortie schema", async
   expect(sessionsBody.items[0]?.id).toBe("20261211-122115");
   // fake-sortie's ls has `deploy_key`, which no reader in web/ knows, so the server drops it.
   expect(sessionsBody.items[0]).not.toHaveProperty("deploy_key");
-  const meta = (await (await fetch(`${base}/api/meta`, { headers: authed })).json()) as { version: string; launch: string; profiles: string[] };
+  const meta = (await (await fetch(`${base}/api/meta`, { headers: authed })).json()) as { version: string; managerVersion: string; launch: string; profiles: string[] };
   expect(meta.version).toBe("9.9.9");
+  expect(meta.managerVersion).toBe(packageVersion());
   expect(meta.profiles).toEqual(["gauntlet", "shell"]);
   // The page does not need the profiles folder's path, so meta leaves it out.
   expect(meta).not.toHaveProperty("profilesDir");

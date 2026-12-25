@@ -85,7 +85,7 @@ Origin. The rules are in [4.1](#41-browser-and-server).
 | `GET /healthz` (and `HEAD`) | Host | `ok`. Starts nothing |
 | `GET /metrics` | Host | This process's own series. With the cookie, and without a foreign Origin or cross-site stamp, the fleet's too |
 | `POST /api/otlp/v1/traces` | Host, trace bearer | Counts trace spans ([6.5](#65-agent-traces)). 404 while no bearer is set |
-| `GET /api/meta` | Cookie | sortie schema, interval, launch limits, Nomad job IDs, whether history is on. No local paths |
+| `GET /api/meta` | Cookie | sortie schema, manager version, interval, launch limits, Nomad job IDs, whether history is on. No local paths |
 | `GET /api/sessions`, `/api/sessions/:id` | Cookie | `sortie ls` without `deploy_key`, with its warnings about unreadable records; or `sortie status` |
 | `GET /api/sessions/:id/probe` | Cookie | Runs the profile's probe on the machine (`src/probes.ts`) |
 | `GET /api/sessions/:id/timeline` | Cookie | Runs `sortie history`, newest 100 events (`src/timeline.ts`) |

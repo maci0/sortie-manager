@@ -43,8 +43,8 @@ test("the first read of the fleet does not wait for meta", () => {
   const firstRead = boot.indexOf("const fleetReady = refreshFleet();");
   expect(firstRead).toBeGreaterThan(-1);
   expect(firstRead).toBeLessThan(boot.indexOf("await metaReady"));
-  // The version is named as that of sortie: under the name of the manager a bare "v0.36.0" would read as its own.
-  expect(app).toContain('${meta ? `\\u00a0· sortie\\u00a0${meta.version}` : ""}`');
+  // Both sortie and manager versions are labelled under the brand so neither reads as the other.
+  expect(app).toContain('const versions = meta ? `\\u00a0· sortie\\u00a0${meta.version}${meta.managerVersion ? `\\u00a0· manager\\u00a0${meta.managerVersion}` : ""}` : "";');
 });
 
 test("the fleet count has the version whether meta or the first read of the fleet comes last", () => {

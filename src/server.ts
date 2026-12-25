@@ -1227,7 +1227,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
     }
     if (m === "GET" && route === "meta") {
-      return json({ ...schema, ...(cfg.launchLimits ? { launchLimits: cfg.launchLimits } : {}), ...(history ? { metricHistory: true } : {}), ...(cfg.nomad ? { nomadJobs: cfg.nomad.jobs.map(j => j.ID) } : {}), intervalS: cfg.intervalS }, 200, req);
+      return json({ ...schema, managerVersion: packageVersion(), ...(cfg.launchLimits ? { launchLimits: cfg.launchLimits } : {}), ...(history ? { metricHistory: true } : {}), ...(cfg.nomad ? { nomadJobs: cfg.nomad.jobs.map(j => j.ID) } : {}), intervalS: cfg.intervalS }, 200, req);
     }
     if (route === "nomad" && cfg.nomad && (m === "POST" || m === "GET")) {
       const input = m === "POST" ? await body(req) as { job?: unknown; action?: unknown } | null : null;

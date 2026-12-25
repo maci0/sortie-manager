@@ -46,6 +46,7 @@ type Meta = {
   metricHistory?: boolean;
   nomadJobs?: string[];
   version: string;
+  managerVersion?: string;
   profiles: string[];
   backends: string[];
   intervalS: number;
@@ -643,8 +644,9 @@ function showFleetCount() {
   }
   const all = items.length;
   const note = !all ? "No machines" : all > 1 && running === all ? `All ${all} running` : `${running} of ${all} running`;
-  // The version is sortie's, as what it can do is what the page offers. A narrow header breaks before it only.
-  fleetNote(`${note.replaceAll(" ", "\u00a0")}${meta ? `\u00a0· sortie\u00a0${meta.version}` : ""}`);
+  // Both sortie and manager versions stand beside the fleet count. A narrow header breaks between segments only.
+  const versions = meta ? `\u00a0· sortie\u00a0${meta.version}${meta.managerVersion ? `\u00a0· manager\u00a0${meta.managerVersion}` : ""}` : "";
+  fleetNote(`${note.replaceAll(" ", "\u00a0")}${versions}`);
   const alarm = $("alarm");
   if (!failed && alarm === document.activeElement) $("machine-title").focus({ preventScroll: true });
   alarm.hidden = !failed;
