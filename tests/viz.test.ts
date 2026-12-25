@@ -556,11 +556,9 @@ test("the words of the map and the charts are text of the page, which grows with
   expect(readFileSync("web/branches.css", "utf8")).not.toMatch(/font-size:\s*[\d.]+(?:rem|px)/);
   const insights = readFileSync("web/insights.ts", "utf8");
   expect(insights).not.toMatch(/font-size|fontSize|svg\("text"/);
-  // The k0s diagram uses 13/11 for names and details.
-  const pv = readFileSync("web/profile-views.ts", "utf8");
-  expect(pv).toContain('"font-size": 11');
-  expect(pv).toContain("size = 11");
-  expect(pv).toContain("label(x, y - 3, name, color, 13)");
+  // The k0s plan is a drawing: its words scale with its boxes. Each of its two shapes has a size of its own.
+  const plans = [...readFileSync("web/profile-views.ts", "utf8").matchAll(/box: "[^"]+", size: (\d+)/g)].map((m) => Number(m[1]));
+  expect(plans).toEqual([11, 12]);
   // xterm takes a number: 13px is --step--1.
   expect(readFileSync("web/term.ts", "utf8")).toContain("fontSize: drawnSize(13)");
 });
