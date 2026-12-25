@@ -336,9 +336,8 @@ telemetry stays `null` and is shown as `n/a`.
 `tests/frames.test.ts`, `tests/fuzz-remote-parsers.test.ts`,
 `tests/fuzz-remote-json.test.ts`, `tests/server-cache.test.ts`.
 
-**Open risks.** A machine can still report plausible false values. A negative
-memory reading of a process is parsed and shown as zero. Terminals and desktops
-show what the machine sends.
+**Open risks.** A machine can still report plausible false values. Terminals and
+desktops show what the machine sends.
 
 ### 4.4 Services on the machine's own loopback
 

@@ -188,6 +188,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A view-only desktop preview goes on after a clipboard message of more than 4 KiB. The filter waited for the rest of the message and passed on no more requests for updates.
 - [Fixed] A request body that is not JSON or not UTF-8 is refused without the parser's own message, which quoted a piece of the body.
 - [Fixed] In a fleet of more than 512 machines the token rates of those not read for the longest are dropped first. The first ones ever read went, also while they were read every minute.
+- [Fixed] A process that reports a negative memory size shows `n/a`, not 0%.
+- [Changed] The documents are rewritten for the people who read them. The threat model is sorted by boundary and states each control and open risk once, `SECURITY.md` lists what the server promises and what it does not, and [recovery](docs/recovery.md) starts from what you see. It also has a way to restore a deleted preset.
 - [Internal] Comments say what the code cannot show, once and in plain sentences, and several that were wrong are corrected.
 
 ## [0.17.0] - 2026-12-24

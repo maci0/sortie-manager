@@ -370,13 +370,13 @@ test("a sample with a non-numeric uptime or load is rejected, and a zero window 
   expect(m.cpuPct).toBeNull();
 });
 
-test("a busy delta at counter scale reads as 100%, not missing, and wild RSS/ticks clamp in top", () => {
+test("a busy delta at counter scale reads as 100%, not missing, a negative RSS as missing, and a huge one as 100%", () => {
   const fr = (up: string, cpu: string, pid: string) =>
     `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\n${cpu}\n@@meminfo\nMemTotal: 100000 kB\n@@pids\n${pid}\n@@end\n`;
   const a = defined(parseSample(defined(splitFrames(fr("100", "cpu 0 0 0 1000 0 0 0 0", "5 100 0 1000 100 proc")).frames[0]), null, 4));
   const b = defined(parseSample(defined(splitFrames(fr("102", "cpu 1e308 0 0 1000 0 0 0 0", "5 200 0 1000 -500 proc")).frames[0]), a, 4));
   expect(toMetrics(b, a).cpuPct).toBe(100);
-  expect(b.top).toEqual([{ pid: 5, started: 1000, cpu: 50, mem: 0, elapsedS: 92, comm: "proc" }]);
+  expect(b.top).toEqual([{ pid: 5, started: 1000, cpu: 50, mem: null, elapsedS: 92, comm: "proc" }]);
   const c = defined(parseSample(defined(splitFrames(fr("102", "cpu 1e308 0 0 1000 0 0 0 0", "5 200 0 1000 999999999 proc")).frames[0]), a, 4));
   expect(c.top?.[0]?.mem).toBe(100);
 });

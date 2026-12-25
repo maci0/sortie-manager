@@ -268,9 +268,9 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
     const cpu = round1(Math.min(cpuPct, cpuCap));
     if (rows.length >= TOP_PROCESSES && !(cpu > floor)) continue; // cannot displace the weakest kept row
     // Divide first: rss * page can overflow where the share is finite.
-    const memPct = pageKiB !== null && memTotalKiB && Number.isFinite(p.rssPages) ? (p.rssPages / memTotalKiB) * pageKiB * 100 : null;
-    // A resident set cannot be negative or exceed RAM: clamp, and read an overflow as 100.
-    const mem = memPct === null ? null : round1(Number.isFinite(memPct) ? Math.min(100, Math.max(0, memPct)) : memPct > 0 ? 100 : 0);
+    const memPct = pageKiB !== null && memTotalKiB && Number.isFinite(p.rssPages) && p.rssPages >= 0 ? (p.rssPages / memTotalKiB) * pageKiB * 100 : null;
+    // A resident set cannot exceed RAM: an overflow reads as 100 too.
+    const mem = memPct === null ? null : round1(Math.min(100, memPct));
     keepTop(rows, {
       pid,
       started: p.start,
