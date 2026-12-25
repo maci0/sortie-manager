@@ -84,7 +84,7 @@ export function troubles(m: Health, prevOomKills: number | null, carry?: Readonl
   }
   if (m.psiMemory !== null && Number.isFinite(m.psiMemory) && m.psiMemory >= MEMORY_PRESSURE_PCT) out.set("psi", `memory pressure ${m.psiMemory}%`);
   else if (m.psiMemory === null && carry?.has("psi")) out.set("psi", "");
-  if (m.oomKills !== null && prevOomKills !== null && Number.isFinite(m.oomKills) && Number.isFinite(prevOomKills) && m.oomKills > prevOomKills) out.set(`oom:${m.oomKills}`, `the kernel killed a process for memory (${m.oomKills} since boot)`);
+  if (m.oomKills !== null && prevOomKills !== null && Number.isFinite(m.oomKills) && Number.isFinite(prevOomKills) && m.oomKills > prevOomKills) out.set(`oom:${m.oomKills}`, `the kernel killed a process for memory, ${m.oomKills} since boot`);
   return out;
 }
 
@@ -223,6 +223,11 @@ export class Activity {
   toast(text: string, severity: "failed" | "caution" | "plain" = "plain", id?: string): void {
     const box = byId("toasts");
     const dismissOf = (e: Element | null) => e?.querySelector<HTMLElement>(".shut");
+    // Said again, it takes the place of the one still on screen, unless the keyboard is in that one.
+    const said = `${id ?? ""} ${text}`;
+    const twin = [...box.children].find((e) => (e as HTMLElement).dataset.said === said);
+    if (twin?.contains(document.activeElement)) return;
+    if (twin) this.removeToast(twin as HTMLElement);
     while (box.children.length >= TOASTS_MAX) {
       const gone = defined(box.firstElementChild);
       if (gone.contains(document.activeElement)) dismissOf(gone.nextElementSibling)?.focus();
@@ -235,6 +240,7 @@ export class Activity {
       el("p", {}, ...(about && rest ? [el("strong", {}, about), rest] : [text])),
       ...(id === undefined ? [] : [el("button", { type: "button", onclick: () => { this.removeToast(t); this.select(id); } }, "Open")]),
       dismiss);
+    t.dataset.said = said;
     box.append(t);
     // The clock runs while the page is seen and the toast is neither hovered nor focused.
     // Under reduced motion it never starts (`setTimeout(Infinity)` would fire at once).

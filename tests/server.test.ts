@@ -835,6 +835,8 @@ test("kill takes one validated pid and reports the machine's refusal", async () 
   expect(((await gone.json()) as { error: { message: string } }).error.message).toBe(
     "bash: kill: (99) - No such process",
   );
+  // A refusal of sortie itself is JSON on stderr: the page gets its message, not the JSON.
+  expect(await (await kill({ pid: 98 })).json()).toMatchObject({ error: { message: "no session matches 98" } });
 });
 
 test("every /api and /metrics reply carries x-request-id, minted or echoed", async () => {

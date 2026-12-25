@@ -164,6 +164,11 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The result of an action is in view wherever the page is scrolled: beside the machine's name, or in a toast. It was at the top of the page only.
 - [Changed] The metric history and **Artifacts** use the same dialog form as the rest.
 - [Internal] Every rule of a stylesheet that loads on demand names the area it belongs to, and a test keeps it so. The sheets stay on the page, and short names such as `.rate` reached into other areas.
+- [Fixed] A refusal of sortie while a process is ended, or a journal or metrics page is read, shows its message. It was the raw JSON.
+- [Fixed] A notification that comes again replaces the one still on screen, so the same line no longer stands there three times.
+- [Fixed] The tab icon has a darker blue on light browser themes, where it was hard to see. The artifact list shows sizes in KiB and MiB and has no stray arrow, and the check boxes of the metric history are no longer cut off at the left.
+- [Fixed] A machine page prints its charts and shares dark on white. They came out as black blocks with labels nobody could read.
+- [Fixed] The time at the playhead of the metric history stands over the lanes, where it no longer hides the times below them. A press on a wide window read an earlier moment than the one under the pointer. An empty fleet no longer asks to select a machine.
 
 ## [0.17.0] - 2026-12-24
 

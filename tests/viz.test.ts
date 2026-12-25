@@ -620,6 +620,7 @@ test("one palette carries every view: login, dashboard and history quote the coc
   }
   const palette = new Set([...css.matchAll(/--[\w-]+: (#[0-9a-f]{6});/g)].map((m) => defined(m[1])));
   for (const hex of Object.values(COLORS)) if (typeof hex === "string") palette.add(hex.toLowerCase());
+  palette.add("#5655d9"); // the mark on light ground, which only the tab icon meets
   for (const [hex] of login.matchAll(/(?<=%23|#)[0-9a-f]{6}\b/g)) expect([...palette], hex).toContain(`#${hex}`);
   expect(login).not.toContain("#62766a");
   expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf|#141e2c|#2c394b/i);
@@ -688,7 +689,7 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(term).toContain("background: COLORS.night");
   expect(term).toContain("cursor: COLORS.route");
   // One mark everywhere: app bar, both tab icons, share plate, sign-in drawing and the README files.
-  const icon = `viewBox='0%200%2032%2032'%3E%3Cpath%20fill='%239eabff'%20d='${MARK.replaceAll(" ", "%20")}'/%3E`;
+  const icon = `viewBox='0%200%2032%2032'%3E%3Cstyle%3E@media(prefers-color-scheme:light)%7Bpath%7Bfill:%235655d9%7D%7D%3C/style%3E%3Cpath%20fill='%239eabff'%20d='${MARK.replaceAll(" ", "%20")}'/%3E`;
   expect(html).toContain(`viewBox="0 0 32 32" fill="currentColor"><path d="${MARK}"/></svg>`);
   expect(html).toContain(icon);
   expect(html.split(MARK.replaceAll(" ", "%20"))).toHaveLength(3);

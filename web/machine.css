@@ -342,4 +342,7 @@
 @media print {
   :where(#machine-body) .cell pre, :where(#machine-body) .commits { max-height: none; overflow: visible; }
   :where(#machine-body) .core .level, :where(#machine-body) .shares, :where(#machine-body) .swatch, :where(#machine-body) .gauge { print-color-adjust: exact; }
+  /* Drawn for the night ground. On paper the charts turn over in lightness, not in hue, and the pale shares turn darker. */
+  :where(#machine-body) .scope > canvas { filter: invert(1) hue-rotate(180deg); }
+  :where(#machine-body) .shares, :where(#machine-body) .swatch { filter: brightness(0.62); }
 }

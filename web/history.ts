@@ -193,7 +193,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
   const lanes = el("ul", { className: "history-list lanes", "aria-label": "Sessions, one lane each" });
   const axis = el("div", { className: "axis" });
   const flag = el("span", { className: "flag", "aria-hidden": "true" });
-  const playhead = el("div", { className: "playhead", tabIndex: 0, role: "slider", "aria-label": "Moment to read", "aria-valuemin": "0" });
+  const playhead = el("div", { className: "playhead", tabIndex: 0, role: "slider", "aria-label": "Moment to read", "aria-valuemin": "0" }, flag);
   const graph = el("div", { className: "recorder", hidden: true }, lanes, axis, playhead);
   const legend = el("p", { className: "hint key", hidden: true });
   const events = el("ul", { className: "history-list events" });
@@ -387,7 +387,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       paint = () => {
         const width = playhead.clientWidth || 600;
         const ticks = timeTicks(shown.start, shown.start + last() * shown.step, Math.max(2, Math.floor(width / 110)));
-        axis.replaceChildren(timeAxis(ticks, along), flag);
+        axis.replaceChildren(timeAxis(ticks, along));
         for (const row of rows) draw(row.canvas, { ...row.lane, ticks: ticks.map((t) => along(t.at)) });
       };
       graph.hidden = legend.hidden = !points.length;

@@ -208,6 +208,9 @@ case ${1:-} in
       # The starttime must be read comm-aware (field 20 after the parenthesised comm, as in
       # PID_FILTER): a naive $22 split misreads processes whose comm holds spaces/parens.
       [[ $script == *'"6000"'* && $script == *'f[20]'* ]] || { cli_err '%s\n' 'kill: (4242) - No such process'; exit 1; }
+    elif [[ $script == 'kill 98' ]]; then
+      # sortie itself refuses, before it reaches the machine.
+      cli_err '%s\n' 'connecting' '{"error":{"kind":"remote","message":"no session matches 98"}}'; exit 1
     elif [[ $script == kill\ * ]]; then
       cli_err '%s\n' 'bash: kill: (99) - No such process'
       exit 1

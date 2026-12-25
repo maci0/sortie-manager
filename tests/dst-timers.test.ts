@@ -97,6 +97,7 @@ test("Activity toasts dismiss off the injected queue, not real time", async () =
       textContent: "",
       className: "",
       type: "",
+      dataset: {} as Record<string, string>,
       removed: false,
       addEventListener(name: string, fn: Listener) { el.listeners.set(name, fn); },
       getAttribute: () => null,

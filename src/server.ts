@@ -39,7 +39,7 @@ import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntle
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { errnoCode } from "./errno.ts";
-import { cleanDoctorReport, cleanLaunchResult, jsonDepth, MAX_JSON_DEPTH, parseSchema, prunedOrError, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
+import { cleanDoctorReport, cleanLaunchResult, jsonDepth, MAX_JSON_DEPTH, parseSchema, parseSortieError, prunedOrError, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { SESSION_ID } from "./session.ts";
 import { PID_MAX } from "./pid.ts";
 import { Collector, type StatsData } from "./collector.ts";
@@ -161,6 +161,12 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
     "content-security-policy":
       "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
   };
+}
+
+/** Why a probe failed: the last line it wrote. A refusal of sortie itself is JSON there, of which only the message is for people. */
+function probeFault(err: string, code: number, what: string): string {
+  const line = lastLines(err, 1);
+  return (line && redactedTail(parseSortieError(line, code).message, 1000)) || `${what} exited ${code}`;
 }
 
 /** The names a browser on this computer reaches the server by. It leaves out port 80. */
@@ -686,7 +692,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const { out, err, code, spawn } = await sshProbe(id, journalScript(id), "journal");
       const stats = parseJournal(out);
       if (stats) return stats;
-      const error = redactedTail(lastLines(err, 1), 1000) || `journal probe exited ${code}`;
+      const error = probeFault(err, code, "journal probe");
       return spawn ? { error, spawn: true } : { error };
     }, (r) => "error" in r);
   }
@@ -728,7 +734,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         else readings.delete(id);
       }
       if (code !== 0) {
-        const error = redactedTail(lastLines(err, 1), 1000) || `metrics scrape exited ${code}`;
+        const error = probeFault(err, code, "metrics scrape");
         return spawn ? { ok: false, error, spawn: true } : { ok: false, error };
       }
       return { ok: true, text: out };
@@ -1527,7 +1533,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const killRun = async (): Promise<{ ok: true } | { ok: false; message: string }> => {
         const script = started === undefined ? `kill ${pid}` : `s=$(LC_ALL=C awk '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); print f[20]}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
         const { err, code } = await sshProbe(id, script, "kill");
-        return code === 0 ? { ok: true as const } : { ok: false as const, message: redactedTail(lastLines(err, 1), 1000) || `kill exited ${code}` };
+        return code === 0 ? { ok: true as const } : { ok: false as const, message: probeFault(err, code, "kill") };
       };
       const clientKillKey = idempotencyKey(req.headers);
       const done = await killActions.guarded(clientKillKey, killKey, killKey, killRun);

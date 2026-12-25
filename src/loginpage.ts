@@ -31,7 +31,7 @@ const page = (state: State, body: string): string => `<!doctype html>
 <title>sortie manager sign-in</title>
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b0e16">
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Cpath%20fill='%239eabff'%20d='${MARK.replaceAll(" ", "%20")}'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Cstyle%3E@media(prefers-color-scheme:light)%7Bpath%7Bfill:%235655d9%7D%7D%3C/style%3E%3Cpath%20fill='%239eabff'%20d='${MARK.replaceAll(" ", "%20")}'/%3E%3C/svg%3E">
 <style>
 body { margin: 0; background: #0b0e16; color: #f2f5ff; font: 1.0625rem/1.55 "B612", system-ui, sans-serif; }
 main { --u: min(1.39vw, 2.3vh, 1.75rem); display: grid; grid-template-rows: minmax(calc(17 * var(--u)), 1fr) 0 minmax(55vh, max-content); box-sizing: border-box; min-height: 100svh; padding: 0 8vw; overflow: hidden; }

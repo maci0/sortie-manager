@@ -136,7 +136,7 @@ test("troubles: a full disk, memory pressure and a new OOM kill, each under a st
   expect([...troubles({ fs, psiMemory: 9.99, oomKills: 3 }, 3)]).toEqual([["disk:/workspace", "/workspace is 90% full"]]);
   expect([...troubles({ fs: [], psiMemory: 10, oomKills: 4 }, 3)]).toEqual([
     ["psi", "memory pressure 10%"],
-    ["oom:4", "the kernel killed a process for memory (4 since boot)"],
+    ["oom:4", "the kernel killed a process for memory, 4 since boot"],
   ]);
   expect(troubles({ fs: [], psiMemory: null, oomKills: 4 }, null).size).toBe(0); // first sample: no earlier count to compare
   expect(troubles({ fs: [], psiMemory: 20, oomKills: 4 }, 4).has("oom:4")).toBe(false); // unchanged count is not a new kill
@@ -266,6 +266,24 @@ test("a toast raised in a hidden tab keeps its whole time for the return", () =>
     expect(toasts()).toHaveLength(1);
     timers.advance(1);
     expect(toasts()).toHaveLength(0);
+  } finally { dom.restore(); }
+});
+
+test("the same notification again replaces the one on screen, and one that holds the keyboard stays", () => {
+  const { dom, timers, activity, toasts } = toastPage();
+  try {
+    activity.toast("repo-a: gone");
+    timers.advance(15_000);
+    activity.toast("repo-a: gone");
+    activity.toast("repo-a: gone", "plain", "id-b"); // another machine of the same name keeps its own Open button
+    expect(dom.get("toasts").querySelectorAll("p")).toHaveLength(2);
+    timers.advance(15_000);
+    expect(dom.get("toasts").querySelectorAll("p")).toHaveLength(2);
+    const [first] = toasts();
+    first?.focus();
+    activity.toast("repo-a: gone");
+    expect(dom.document.activeElement).toBe(first as NonNullable<typeof first>);
+    expect(dom.get("toasts").querySelectorAll("p")).toHaveLength(2);
   } finally { dom.restore(); }
 });
 

@@ -1,6 +1,7 @@
 /* Telemetry history: one lane for each session over a shared time axis, read at one moment by the playhead. */
 dialog.history { width: min(76rem, 96vw); }
-.history .dialog-body { display: grid; align-content: start; gap: 0.875rem; }
+/* In a dialog at its full height a row would shrink to the least height of what is in it. */
+.history .dialog-body { display: grid; grid-auto-rows: max-content; align-content: start; gap: 0.875rem; }
 .history .dialog-body > * { margin: 0; }
 .history h3 { margin: 0; color: var(--text); font-size: var(--step-0); font-weight: 700; letter-spacing: 0; text-transform: none; }
 :where(.history) .history-filters { align-items: flex-end; }
@@ -10,14 +11,14 @@ dialog.history { width: min(76rem, 96vw); }
 :where(.history) .sessions { border: 0; padding: 0; }
 :where(.history) .sessions legend { padding: 0; font-size: var(--step--1); color: var(--text); }
 :where(.history) .sessions legend span { margin-left: 0.5rem; color: var(--dim); }
-:where(.history) .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 0 1rem; max-height: 7.5rem; margin-top: 0.25rem; overflow: auto; }
+:where(.history) .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 0 1rem; max-height: 7.5rem; margin: 0.25rem 0 0 -0.25rem; padding-left: 0.25rem; overflow: auto; }
 :where(.history) .picks label { display: flex; align-items: center; gap: 0.5rem; min-height: 1.75rem; }
 :where(.history) .picks b, .history .name b, :where(.history) .event b { color: var(--text); }
 :where(.history) .picks b { font-weight: 400; }
 .history .session { color: var(--dim); font-size: var(--step--2); }
 
 /* Names and figures frame the plots, which all start and end on the same line. */
-:where(.history) .recorder { position: relative; display: grid; grid-template-columns: minmax(7rem, 10rem) minmax(0, 1fr) minmax(8rem, 11rem); column-gap: 1rem; }
+:where(.history) .recorder { position: relative; padding-top: 1.375rem; display: grid; grid-template-columns: minmax(7rem, 10rem) minmax(0, 1fr) minmax(8rem, 11rem); column-gap: 1rem; }
 :where(.history) .recorder[hidden] { display: none; }
 :where(.history) .history-list { list-style: none; margin: 0; padding: 0; font-size: var(--step--1); }
 :where(.history) .lanes { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
@@ -38,12 +39,14 @@ dialog.history { width: min(76rem, 96vw); }
 :where(.history) .lane-facts .hint { margin: 0; font-size: var(--step--2); }
 /* The square rides on the scale, which leaves 13 px over it for the alert marks. */
 :where(.history) .cursor { position: absolute; inset-block: 13px 1px; width: 1px; margin-left: -0.5px; background: var(--rule); pointer-events: none; }
+:where(.history) .lanes > li:first-child .cursor { top: 0; }
 :where(.history) .cursor i { position: absolute; left: -3px; width: 7px; height: 7px; margin-bottom: -3px; background: var(--text); }
 :where(.history) .axis { grid-column: 2; position: relative; height: 1.75rem; border-top: 1px solid var(--rule); }
 :where(.history) .axis .time-axis { position: absolute; inset: 0; color: var(--dim); font-size: var(--step--2); }
 :where(.history) .axis .time-axis span { position: absolute; top: 0.375rem; transform: translateX(-50%); white-space: nowrap; }
-:where(.history) .flag { position: absolute; top: 0.25rem; padding: 0 0.375rem; background: var(--text); color: var(--night); font-size: var(--step--2); line-height: 1.125rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
-:where(.history) .playhead { position: absolute; grid-column: 2; inset: 0; cursor: crosshair; touch-action: pan-y; }
+/* The head of the playhead: over the lanes, where it hides no label of the axis. */
+:where(.history) .flag { position: absolute; top: 0; padding: 0 0.375rem; background: var(--text); color: var(--night); font-size: var(--step--2); line-height: 1.125rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+:where(.history) .playhead { position: absolute; grid-column: 2 / 3; inset: 0; cursor: crosshair; touch-action: pan-y; }
 .history .key { margin: 0; }
 :where(.history) .events { margin-top: 0.25rem; }
 :where(.history) .events > li + li { border-top: 1px solid var(--seam); }
@@ -61,7 +64,7 @@ dialog.history { width: min(76rem, 96vw); }
   :where(.history) .lane-reading { font-size: var(--step-0); }
   :where(.history) .lanes .session { white-space: nowrap; }
   :where(.history) .bounds { display: none; }
-  :where(.history) .axis, :where(.history) .playhead { grid-column: 1; }
+  :where(.history) .axis, :where(.history) .playhead { grid-column: 1 / 2; }
   :where(.history) .history-filters > label { flex: 1 1 9rem; }
   :where(.history) .event { grid-template-columns: 0.5rem minmax(0, 1fr); padding-block: 0.375rem; }
   :where(.history) .event > span:nth-child(n + 3) { grid-column: 2; }

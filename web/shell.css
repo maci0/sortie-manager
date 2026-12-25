@@ -55,9 +55,10 @@
 @media print {
   :root {
     color-scheme: light; --night: #ffffff; --panel: #ffffff; --panel-raised: #ffffff; --selection: #ffffff; --seam: #8b93a5; --track: #d5d9e3; --hair: #6b758b; --rule: #6b758b; --grid: #6b758b;
-    --text: #0b0e16; --dim: #454d60; --cyan: #00628f; --route: #3a45b5; --amber: #855500; --red: #b01f38; --green: #0a6b4e; --idle: #59627a;
+    --text: #0b0e16; --dim: #454d60; --cyan: #00628f; --route: #3a45b5; --route-hover: #3a45b5; --amber: #855500; --red: #b01f38; --green: #0a6b4e; --idle: #59627a;
   }
-  .bar button:not(#alarm), .fleet-tools, .search, .fleet-head label, .bulk, .activity-foot { display: none; }
+  .bar button:not(#alarm), .deck [role="separator"], .fleet-tools, .search, .fleet-head label, .bulk, .activity-foot { display: none; }
   .bar #alarm { background: none; color: var(--red); }
   .fleet-head { margin-block: 0 0.5rem; }
+  .machine-head { margin-top: 0.75rem; }
 }

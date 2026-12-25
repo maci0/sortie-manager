@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { openArtifacts } from "../web/artifacts.ts";
 import { heldText, launchPlan, type Plan } from "../web/launch.ts";
 import { mountDoctor, verdict } from "../web/doctor.ts";
@@ -826,6 +827,13 @@ test("the history dialog compares at most eight sessions: a ninth cannot be tick
   h.tick(0, false);
   expect(h.boxes().some((box) => box.disabled)).toBe(false);
   expect(new URLSearchParams((h.net.calls.at(-1)?.path ?? "").split("?")[1]).get("ids")?.split(",")).toEqual(ids.slice(1, 8));
+});
+
+test("the playhead covers the plots and nothing beside them, so a press reads the moment under it", () => {
+  // With one line named, a positioned box runs on to the edge of the grid: a press landed up to a fifth of the hour early.
+  const css = readFileSync("web/history.css", "utf8");
+  expect(css).toContain(".playhead { position: absolute; grid-column: 2 / 3; inset: 0;");
+  expect(css).toContain("  :where(.history) .axis, :where(.history) .playhead { grid-column: 1 / 2; }");
 });
 
 test("the playhead reads every lane at one moment, by keyboard and from an alert, and names missing readings", async () => {

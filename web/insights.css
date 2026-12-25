@@ -279,8 +279,10 @@
 @container (max-width: 18rem) {
   :where(.dashboard) .hero small { font-size: var(--step--1); }
   :where(.dashboard) .rates:not(.packed) .rate:not(.idle) .where, :where(.dashboard) .strips .time-axis { display: none; }
-  :where(.dashboard) .agents li:not(.hint) { grid-template-columns: minmax(0, 1fr) auto; }
+  :where(.dashboard) .agents li:not(.hint) { grid-template-columns: minmax(0, 1fr) auto; gap: 0 0.75rem; margin-bottom: 0.5rem; }
   :where(.dashboard) .agents .track { grid-area: 2 / 1 / auto / -1; }
+  :where(.dashboard) .dimensions .dash-row { flex-wrap: wrap; gap: 0 0.75rem; }
+  :where(.dashboard) .dimensions .track { order: 1; flex: 1 1 100%; }
   .dashboard .strips { padding-bottom: 0; }
   :where(.dashboard) .strips .dash-row { grid-template-columns: 0.5rem minmax(0, 1fr) auto; }
   :where(.dashboard) .strip { grid-area: 2 / 2 / auto / -1; }

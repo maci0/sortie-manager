@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { formatBytes } from "./bytes.ts";
 import { mountDialog } from "./dialog.ts";
 import styles from "./machine.css" with { type: "text" };
 import { adoptStyles, dropPeriod, remoteText, showDialogRestoringFocus } from "./dom.ts";
@@ -7,7 +8,7 @@ import { REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.
 adoptStyles(styles);
 const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
   <div class="dialog-head">
-    <h2 id="artifact-title">Session artifacts</h2>
+    <h2 id="artifact-title"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7l-4-4v4h4M9 12h6M9 16h6"/></svg>Session artifacts</h2>
     <form method="dialog"><button class="shut">Close</button></form>
   </div>
   <div class="dialog-body">
@@ -92,7 +93,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
         const result: List = await res.json();
         if (closed.signal.aborted) return;
         files.replaceChildren(...result.entries.map(file =>
-          new Option(`${file.path} · ${file.size.toLocaleString()} bytes`, file.path)));
+          new Option(`${file.path} · ${formatBytes(file.size)}`, file.path)));
         // A list, not a drop-down: what the run left shows at once. A list picks no first entry by itself.
         files.size = Math.min(8, Math.max(2, result.entries.length));
         files.selectedIndex = 0;

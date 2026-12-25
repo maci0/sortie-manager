@@ -901,6 +901,9 @@ function renderFleet() {
   }
   // Restore keyboard focus after each list rebuild: every control in it carries a focus key.
   const listFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const hint = $("machine-hint");
+  if (!items.length && hint.textContent === PICK_HINT) hint.textContent = "";
+  else if (items.length && !selected && !hint.textContent) hint.textContent = PICK_HINT;
   const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : emptyFleetText());
   if (fleetLoaded && !items.length) {
     const launchBtn = el("button", { type: "button", className: "mini" }, "Launch a machine");
@@ -1769,7 +1772,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
     case "artifacts":
       try {
         const { openArtifacts } = await import("./artifacts.ts");
-        if (current()?.id === i.id) openArtifacts(i.id, opener, browserTimers, nameAndId(i));
+        if (current()?.id === i.id) openArtifacts(i.id, opener, browserTimers, `${shortName(i)} · ${i.id}`);
       } catch (e) {
         if (current()?.id === i.id) setStatus("action-status", `Could not open artifacts: ${errMessage(e)}. Press Artifacts to try again.`, "bad");
       }
@@ -2012,7 +2015,7 @@ async function boot() {
       meta = await api<Meta>("meta");
       showFleetCount();
       if (meta.metricHistory) {
-        const button = el("button", { type: "button" }, icon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2"), "History");
+        const button = el("button", { type: "button", id: "open-history" }, icon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2"), "History");
         // Mount once, like Nomad/Resources/Provisioning: a remount per first
         // click would append a fresh dialog (and its ResizeObserver, which
         // disconnects only on close) to the body on every reopen cycle the
