@@ -1,4 +1,4 @@
-/* Parts whose code loads on demand: check lists, resources, Nomad jobs, history, job timeline, log search and the terminal dock. */
+/* Parts whose code loads on demand: check lists, resources, Nomad jobs, job timeline, log search and the terminal dock. */
 #resources .bar-meter { width: 2.5rem; }
 #resources > .status-line { margin-top: 0.75rem; }
 .checks-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.375rem; font-size: var(--step--1); }
@@ -25,23 +25,12 @@
 }
 #nomad-rows:empty, #nomad-log-text:empty { display: none; }
 
-.history-list, .ops-list {
+.ops-list {
   list-style: none; margin: 0.5rem 0; padding: 0;
   display: grid; gap: 0.375rem; font-size: var(--step--1);
 }
 .ops-list > li { padding: 0.375rem 0.625rem; border: 1px solid var(--seam); border-radius: var(--radius); background: var(--panel); overflow-wrap: anywhere; }
-.history-list > li { padding: 0.25rem 0; border-bottom: 1px solid var(--seam); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.history-list > li:last-child { border: 0; }
-.history-list > .hint { margin: 0; }
-/* Pull the list out of the form gap so it sits with its heading. */
-dialog h3 + .history-list { margin-top: -0.875rem; }
-.history-filters > label { flex-basis: 9rem; }
 dialog h3 { margin: 0; }
-/* Chromium ignores a plain background and text color on a checked option in a focused list. */
-select[multiple] option:checked { background: linear-gradient(var(--selection) 0 0); color: var(--text); -webkit-text-fill-color: var(--text); }
-/* Min-height, not a fixed height (WCAG 1.4.4/1.4.12): at 200% zoom / text-spacing
-   the canvas grows instead of clipping its drawn series. */
-.history-graph { width: 100%; min-height: 230px; }
 #log-search-form { margin-top: 0.5rem; align-items: flex-end; }
 /* The list fills its panel, which clips a ring outside it. */
 #log-search-results:focus-visible { outline-offset: -2px; }
@@ -75,8 +64,8 @@ select[multiple] option:checked { background: linear-gradient(var(--selection) 0
   /* That outline outranks the focus ring, so focus widens it. */
   .tab-select[aria-selected="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }
   .pane:focus-within { outline: 2px solid Highlight; }
-  /* Series lines and their keys are told apart by color; a terminal shows its cursor, selection and reverse video with backgrounds. */
-  .history-graph, .history-list > li > span, .pane .xterm { forced-color-adjust: none; background: var(--night); }
+  /* A terminal shows its cursor, selection and reverse video with backgrounds. */
+  .pane .xterm { forced-color-adjust: none; background: var(--night); }
 }
 @media (max-width: 60rem), (max-height: 42rem) { .panes { height: 60vh; } }
 @media (max-width: 60rem), (max-height: 42rem), (pointer: coarse) {

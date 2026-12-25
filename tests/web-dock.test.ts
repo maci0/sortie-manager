@@ -300,13 +300,16 @@ test("focus rings inside scrolling panels are drawn inside, and a selected tab i
   expect(forced.slice(0, forced.indexOf("\n}"))).toContain('.tab-select[aria-selected="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }');
 });
 
-test("in forced colors the history chart, its color keys and a terminal keep their own palette", () => {
-  // Under a light contrast theme the chart's near-white line vanished and every key had the same color.
+test("in forced colors the history lanes, their playhead and a terminal keep their own palette", () => {
+  // Under a light contrast theme the chart's bright line vanished. Its canvas paints its own night plate.
+  const history = readFileSync("web/history.css", "utf8");
+  expect(history.slice(history.indexOf("@media (forced-colors: active)"))).toContain(".history-graph, .cursor, .flag { forced-color-adjust: none; }");
+  expect(readFileSync("web/history.ts", "utf8")).toContain("ctx.fillStyle = COLORS.night;\n  ctx.fillRect(0, 0, width, height);");
   // A terminal without Full graphics lost its cursor, selection, reverse video and colors.
   const css = readFileSync("web/panels.css", "utf8");
   const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
   const rules = forced.slice(0, forced.indexOf("\n}"));
-  expect(rules).toContain(".history-graph, .history-list > li > span, .pane .xterm { forced-color-adjust: none; background: var(--night); }");
+  expect(rules).toContain(".pane .xterm { forced-color-adjust: none; background: var(--night); }");
   // The terminal's own background would cover a ring drawn inside the pane.
   expect(rules).toContain("\n  .pane:focus-within { outline: 2px solid Highlight; }");
 });

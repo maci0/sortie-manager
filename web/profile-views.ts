@@ -5,7 +5,8 @@ import type { Card, Item, Run } from "./types.ts";
 import { runBulk } from "./bulk.ts";
 import { nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
-import { el, svg } from "./dom.ts";
+import { el, meter, share, svg } from "./dom.ts";
+import { figure, spanOf } from "./instrument.ts";
 import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
 import { lampOf } from "./viz/model.ts";
 import { meanStep } from "./mean.ts";
@@ -42,20 +43,21 @@ const profiles: Record<string, Focus> = {
   vllm: { title: "Inference capacity", field: "Host", metrics: ["gpu", "vram", "temperature", "send"] },
   ray: { title: "Ray jobs", field: "Job and exit", metrics: ["cpu", "gpu", "memory", "write"], probe: true },
 };
+const REVIEWS = ["In flight", "Completed", "Passed", "Failed", "Timed out", "Skipped"] as const;
 const script: Focus = { title: "Script runs", field: "Script and exit", metrics: ["cpu", "memory", "write"], probe: true };
 
 export function profileFocus(name: string): Focus {
   return Object.hasOwn(profiles, name) ? defined(profiles[name]) : script;
 }
 
-function network(): HTMLElement {
+/** The lab's plan. Each route carries the number of peer paths seen on it once the workers answered. */
+function network(): { card: HTMLElement; observe: (seen: ReadonlyMap<string, number>) => void } {
   const card = dashCard("k0s · Grok lab reference architecture");
   card.classList.add("wide");
   const diagram = svg("svg", { viewBox: "-20 0 780 156", width: "100%", role: "img",
     "aria-label": "Controller and Tailscale gateway connect directly to workers over UDP. Encrypted worker traffic uses the EC2 peer relay in us-east-1 on UDP 40000, with public DERP fallback." });
   diagram.style.minWidth = "37rem";
   diagram.style.maxHeight = "13rem";
-  const blue = "var(--cyan)", signal = "var(--route)", gold = "var(--amber)";
   // Diagram faces quote the cockpit scale in viewBox px (780 wide): name at --step--1 (13px),
   // detail/edge captions at --step--2 (11px); CSS var() sizes resolve against the rendered
   // width, not the viewBox, so they would not hold the plate proportions.
@@ -63,29 +65,41 @@ function network(): HTMLElement {
     const node = svg("text", { x, y, fill: color, "text-anchor": "middle", "font-size": size });
     node.textContent = text;
     diagram.append(node);
+    return node;
   }
-  function node(x: number, y: number, name: string, detail: string, color: string, width = 170) {
-    diagram.append(svg("rect", { x: x - width / 2, y: y - 23, width, height: 46, fill: "var(--panel)", stroke: color }));
+  function node(x: number, y: number, name: string, detail: string, color = "var(--text)", width = 170) {
+    diagram.append(svg("rect", { x: x - width / 2, y: y - 23, width, height: 46, fill: "var(--panel-raised)", stroke: "var(--hair)" }));
     label(x, y - 3, name, color, 13);
     label(x, y + 13, detail, "var(--dim)");
   }
+  // Routes bend at the sweep of the mark, 14 up for 11 across.
   for (const [d, stroke, dash] of [
-    ["M177 78 H205 V30 H280 M205 78 V126 H280", blue, "none"],
-    ["M450 30 H504 Q520 30 520 46 V110 Q520 126 504 126 H450 M520 78 H575", signal, "none"],
-    ["M450 30 Q470 30 470 60 V96 Q470 126 450 126", gold, "4 4"],
+    ["M177 78 H195 L232.7 30 H280 M195 78 L232.7 126 H280", "var(--cyan)", "none"],
+    ["M450 30 H500 L537.7 78 M450 126 H500 L537.7 78 H575", "var(--route)", "none"],
+    ["M365 53 V103", "var(--dim)", "4 4"],
   ] as const) diagram.append(svg("path", { d, stroke, "stroke-width": 2, "stroke-dasharray": dash, fill: "none" }));
-  node(82, 78, "Controller + gateway", "API 26443 · Konnectivity 28132", blue, 190);
-  node(365, 30, "Worker A", "Pod bridge", "var(--green)");
-  node(365, 126, "Worker B", "Pod bridge", "var(--green)");
-  node(660, 78, "EC2 peer relay", "us-east-1 · UDP 40000", signal);
-  label(138, 40, "Direct UDP", blue);
-  label(386, 82, "Public DERP fallback", gold);
-  label(658, 40, "Encrypted worker traffic", signal);
+  node(82, 78, "Controller + gateway", "API 26443 · Konnectivity 28132", undefined, 190);
+  node(365, 30, "Worker A", "Pod bridge");
+  node(365, 126, "Worker B", "Pod bridge");
+  node(660, 78, "EC2 peer relay", "us-east-1 · UDP 40000");
+  // The fallback route runs behind its caption: a plate keeps the words readable.
+  diagram.append(svg("rect", { x: 275, y: 70, width: 180, height: 17, fill: "var(--panel)" }));
+  const routes: [string, string, SVGElement][] = [
+    ["Direct", "Direct UDP", label(170, 40, "Direct UDP", "var(--dim)")],
+    ["DERP", "Public DERP fallback", label(365, 82, "Public DERP fallback", "var(--dim)")],
+    ["Peer relay", "Encrypted worker traffic", label(642, 40, "Encrypted worker traffic", "var(--dim)")],
+  ];
   const scroll = el("div", { tabIndex: 0, role: "region", "aria-label": "k0s network diagram" }, diagram);
   scroll.dataset.focusKey = "k0s-diagram";
   scroll.style.overflowX = "auto";
   card.append(scroll);
-  return card;
+  return { card, observe(seen) {
+    for (const [tag, name, text] of routes) {
+      const count = seen.get(tag) ?? 0;
+      text.textContent = count ? `${name} · ${count} ${count === 1 ? "path" : "paths"}` : name;
+      text.setAttribute("fill", count ? "var(--text)" : "var(--dim)");
+    }
+  } };
 }
 
 export type Sampling = {
@@ -115,24 +129,26 @@ export function renderTotals(frames: Render[]): { started: number; total: number
   return { started, total };
 }
 
-function meter(label: string, fraction: number, color: string): HTMLElement {
-  const bar = el("div", { className: "progress", "aria-hidden": "true" });
-  const fill = el("span");
-  // Clamp like `share` in dom.ts: an out-of-range or non-finite fraction (an
-  // overflowing average upstream) must not emit an invalid width.
-  fill.style.width = `${pctOf(fraction, 1) ?? 0}%`;
-  fill.style.background = color;
-  bar.style.marginTop = "0.25rem";
-  bar.append(fill);
-  return el("div", {}, label, bar);
+/** A share of a whole: the figure, then its bar. */
+function gauge(label: string, bar: HTMLElement): HTMLElement {
+  return el("div", { className: "gauge" }, bar, el("span", {}, label));
 }
 
-function metric(key: Metric, value: number | null | undefined): HTMLElement | string {
+const RATES: ReadonlySet<Metric> = new Set(["read", "write", "receive", "send"]);
+/** Full disks and full memory end a machine's work; a busy processor is the point of it. */
+const FILLS: ReadonlySet<Metric> = new Set(["memory", "vram", "disk"]);
+
+function spell(key: Metric, value: number | null | undefined): string {
   // An overflowing fleet average (sums near 1e308) is missing, never "Infinity%".
   if (value === null || value === undefined || !Number.isFinite(value)) return "n/a";
   if (key === "temperature") return `${value.toFixed(1)} °C`;
-  if (["read", "write", "receive", "send"].includes(key)) return formatRate(value);
-  return meter(`${value.toFixed(0)}%`, value / 100, key === "gpu" || key === "cpu" ? "var(--cyan)" : "var(--route)");
+  return RATES.has(key) ? formatRate(value) : `${value.toFixed(0)}%`;
+}
+
+function metric(key: Metric, value: number | null | undefined): HTMLElement | string {
+  const text = spell(key, value);
+  if (text === "n/a" || value === null || value === undefined || RATES.has(key) || key === "temperature") return text;
+  return gauge(text, FILLS.has(key) ? meter(value / 100) : share(value / 100));
 }
 
 /** Whether every line of a table cell only says its reading is absent. */
@@ -140,11 +156,24 @@ export function noReading(lines: readonly (string | null)[]): boolean {
   return lines.length > 0 && lines.every((t) => /^(?:(?:Review data |Frame range )?n\/a|Probe unavailable)$/.test(t ?? ""));
 }
 
-/** One summary figure. A meter's bar goes under the detail line, so those lines align across cells with and without one. */
-function summaryCell(name: string, value: HTMLElement | string, sub: string, tone = "", chart?: SVGElement): HTMLElement {
-  const figure = el("div", { className: value === "n/a" ? "kpi-value missing" : "kpi-value" }, value);
-  const bar = figure.querySelector(".progress");
-  return el("div", { className: `kpi${tone}` }, el("div", { className: "kpi-name" }, name), figure, el("div", { className: "kpi-sub" }, sub), ...(bar ? [bar] : []), ...(chart ? [chart] : []));
+/** One channel of the board: the fleet's average as its figure, the scans before it as a trace, and every machine's own reading on one scale under it. */
+function summaryCell(name: string, value: string, sub: readonly string[], trace?: SVGElement, scale?: HTMLElement): HTMLElement {
+  return el("div", { className: "kpi" }, el("div", { className: "kpi-name" }, name),
+    el("div", { className: "kpi-line" }, el("div", { className: value === "n/a" ? "kpi-value missing" : "kpi-value" }, ...figure(value)), ...(trace ? [trace] : [])),
+    ...(scale ? [scale] : []), ...sub.filter(Boolean).map((line) => el("div", { className: "kpi-sub" }, line)));
+}
+
+/** Where each machine stands on one scale, 0 to `max`, and the average as the bright edge. */
+function scaleOf(average: number, values: readonly number[], max: number): HTMLElement {
+  const at = (v: number) => `${pctOf(v, max) ?? 0}%`;
+  const body = el("span");
+  body.style.width = at(average);
+  const marks = values.length > 1 ? values.map((v) => {
+    const mark = el("i");
+    mark.style.left = at(v);
+    return mark;
+  }) : [];
+  return el("div", { className: "scale", "aria-hidden": "true" }, body, ...marks);
 }
 
 export function compareReading(a: number | null | undefined, b: number | null | undefined, ascending: boolean): number {
@@ -157,20 +186,20 @@ export function compareReading(a: number | null | undefined, b: number | null | 
 }
 
 function trend(key: Metric, values: (number | null)[]): SVGElement {
-  const rates = ["read", "write", "receive", "send"].includes(key);
+  const rates = RATES.has(key);
   // A non-finite scan average names no peak (it would make every height NaN);
   // it labels n/a below like a missing scan.
   const finite = values.map(v => v !== null && Number.isFinite(v) ? v : null);
   const peak = Math.max(rates || key === "temperature" ? 1 : 100, ...finite.map(v => v ?? 0));
   const labels = finite.map(v => v === null ? "n/a" : rates ? formatRate(v) : v.toFixed(1) + (key === "temperature" ? " °C" : "%"));
   const description = `${metrics[key]} averages by scan, oldest first: ${labels.join(", ")}`;
-  const chart = svg("svg", { viewBox: "0 0 120 28", width: 120, height: 28, role: "img", "aria-label": description });
+  const chart = svg("svg", { viewBox: "0 0 120 28", preserveAspectRatio: "xMaxYMax slice", role: "img", "aria-label": description });
   const title = svg("title", {});
   title.textContent = description;
   chart.append(title);
   if (values.length < 6) {
     // --step--2 (0.6875rem=11px) in the 120-unit trend plate.
-    const count = svg("text", { x: 0, y: 19, fill: "var(--dim)", "font-size": 11 });
+    const count = svg("text", { x: 114 - 12 * values.length, y: 19, "text-anchor": "end", fill: "var(--dim)", "font-size": 11 });
     count.textContent = `${values.length} scans`;
     chart.append(count);
   }
@@ -181,7 +210,7 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
     // itself), which drew an infinite rect instead of a full-height one.
     const height = Math.max(1, 26 * (value / peak));
     chart.append(svg("rect", { x: 120 - (values.length - index) * step, y: 27 - height, width: step - 2, height,
-      fill: index === values.length - 1 ? "var(--cyan)" : "var(--route)" }));
+      fill: index === values.length - 1 ? "var(--cyan)" : "var(--wash)" }));
   });
   return chart;
 }
@@ -190,24 +219,30 @@ function frameOf(reading: Reading): Render | undefined {
   return reading.cards?.find((c) => c.kind === "progress");
 }
 
-function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HTMLElement {
-  const box = el("div");
+const liveRate = (run: Run | { error: string } | undefined): boolean => run !== undefined && !("error" in run) && run.live !== null && run.live !== undefined;
+
+/** One number for each review reading, in the order of `REVIEWS`. `mixed` marks the averages among live rates; without one the heading says it for all. */
+function reviewCells(run: Run, mixed: boolean): HTMLElement[] {
+  const cells = [run.inFlight, run.reviews, run.ok, run.failed, run.timeouts, run.skipped].map((n, at) =>
+    el("td", { className: `num${n ? at === 3 ? " failed" : "" : " zero"}` }, String(n)));
+  if (run.other) cells[1]?.append(el("div", { className: "hint" }, `${run.other} with another outcome`));
+  const rate = el("td", { className: "num" }, (run.live ?? run.tokPerS).toFixed(1));
+  if (mixed && !liveRate(run)) rate.append(el("div", { className: "hint" }, "10 min average"));
+  return [...cells, rate];
+}
+
+function details(i: Item, reading: Reading, path = ""): HTMLElement {
+  const box = el("div", { className: "notes" });
   const line = (text: string) => box.append(el("div", {}, text));
   const { cards, daemon } = reading;
   if (i.profile === "gauntlet") {
-    if (run) {
-      if (run.truncated) line("Recent reviews only");
-      line(`${run.inFlight}\u00a0active · ${run.reviews}\u00a0completed`);
-      line(`${run.ok}\u00a0passed · ${run.failed}\u00a0failed · ${run.timeouts}\u00a0timed\u00a0out${
-        run.skipped ? ` · ${run.skipped}\u00a0skipped` : ""}${run.other ? ` · ${run.other}\u00a0other` : ""}`);
-      line(`${(run.live ?? run.tokPerS).toFixed(1)} tok/s${run.live === null || run.live === undefined ? " (10 min)" : ""}`);
-    } else line("Review data n/a");
+    line("Review data n/a");
   } else if (daemon) {
     line(daemon.agents ? `${daemon.agents.running} running / ${daemon.agents.total} agents` : "Agents n/a");
     line(`${daemon.version ?? "n/a"} · ${daemon.localPort ? `localhost:${daemon.localPort}` : "No tunnel"}`);
   } else if (i.profile === "blender") {
     const frame = frameOf(reading);
-    if (frame) box.append(meter(frame.label, frame.done / frame.total, "var(--green)"));
+    if (frame) box.append(gauge(frame.label, share(frame.done / frame.total)));
     else line("Frame range n/a");
   } else if (i.profile === "ghrunner") {
     line(`sortie-${i.id}`);
@@ -225,17 +260,7 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
       continue;
     }
     if (card.title === "Nomad client") {
-      const placement = el("dl", {});
-      placement.style.display = "grid";
-      placement.style.gridTemplateColumns = "repeat(auto-fit, minmax(8rem, 1fr))";
-      placement.style.gap = "0.4rem";
-      placement.style.margin = "0.3rem 0";
-      for (const [name, value] of card.rows) {
-        const data = el("dd", {}, value);
-        data.style.margin = "0";
-        placement.append(el("div", {}, el("dt", { className: "hint" }, name), data));
-      }
-      box.prepend(placement);
+      box.prepend(el("dl", {}, ...card.rows.map(([name, value]) => el("div", {}, el("dt", { className: "hint" }, name), el("dd", {}, value)))));
       continue;
     }
     const limit = 4;
@@ -250,7 +275,7 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
 
 /** What the reader set on a board. A changed fleet rebuilds the board, which takes it over. */
 type Choice = { sort: Metric | "progress" | undefined; ascending: boolean; filter: string };
-let active: { profile: string; choice: () => Choice | undefined; seen: Item[]; reorder: (items: Item[]) => void; panel: HTMLElement; controller: AbortController; update: () => void } | undefined;
+let active: { profile: string; choice: () => Choice | undefined; seen: Item[]; reorder: (items: Item[]) => void; panel: HTMLElement; plan?: HTMLElement; controller: AbortController; update: () => void } | undefined;
 
 /** The fields the board rebuild keys on, in one tuple per item. `name`/`host` are optional
  *  on the wire type, so absent reads exactly like the JSON this replaced spelled it (`null`). */
@@ -296,7 +321,7 @@ export function profilePanel(profile: string, items: Item[], runs: Record<string
     active = { profile, seen, controller, ...board(profile, items, runs, select, context, controller.signal, kept) };
   } else active.reorder(items);
   active.update();
-  return profile === "k0s" ? [active.panel, network()] : [active.panel];
+  return active.plan ? [active.panel, active.plan] : [active.panel];
 }
 
 function board(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling, lifetime: AbortSignal, kept?: Choice) {
@@ -306,19 +331,20 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   const refresh = el("button", { type: "button", className: "mini" }, "Refresh readings");
   refresh.dataset.focusKey = "readings-refresh";
   const body = el("tbody");
-  const columns = ["Machine", focus.field, ...focus.metrics.map(k => metrics[k])];
-  const heading = el("tr", {}, ...columns.map(name => el("th", { scope: "col" }, name)));
+  const reviews = profile === "gauntlet";
+  const mixed = reviews && items.some((i) => liveRate(runs[i.id]));
+  const columns = ["Machine", ...(reviews ? [...REVIEWS, mixed ? "tok/s" : "tok/s, 10 min average"] : [focus.field]), ...focus.metrics.map(k => metrics[k])];
+  const heading = el("tr", {}, ...columns.map((name, n) => el("th", { scope: "col", className: reviews && n ? "num" : "" }, name)));
   const header = el("thead", {}, heading);
   const table = el("table", { className: "grid", "aria-label": focus.title }, header, body);
-  const scroll = el("div", { tabIndex: 0, role: "region", "aria-label": `${focus.title} readings` }, table);
+  const scroll = el("div", { className: "board", tabIndex: 0, role: "region", "aria-label": `${focus.title} readings` }, table);
   scroll.dataset.focusKey = "readings";
-  scroll.style.overflow = "auto";
-  scroll.style.maxHeight = "26rem";
   const panel = dashCard(focus.title, summary, scroll);
   panel.classList.add("wide");
   const rows = new Map<string, HTMLTableRowElement>();
   const readings = new Map<string, Partial<Snapshot> & { progress: number | null }>();
   const cluster = profile === "k0s";
+  const plan = cluster ? network() : undefined;
   const states = new Map<string, string[]>();
   const peerRows = new Map<string, () => void>();
   const paths = el("div", { className: "hint" });
@@ -345,6 +371,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     if (cluster) {
       const totals = names.slice(1, 7).filter(name => observations.has(name)).map(name => `${name} ${observations.get(name)}`);
       paths.textContent = totals.length ? `Peer observations · ${totals.join(" · ")}` : "Peer paths n/a";
+      plan?.observe(observations);
     }
     const selected = filters.value;
     filters.replaceChildren(...names.map(name => {
@@ -373,26 +400,23 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   }
   const workers = items.map(i => {
     const name = shortName(i);
-    const button = el("button", { type: "button", className: "mini", "aria-label": `Open machine ${nameAndId(i)}` }, name);
+    const button = el("button", { type: "button", className: "link", "aria-label": `Open machine ${nameAndId(i)}` }, name);
     button.dataset.focusKey = `session:${i.id}`;
     button.onclick = () => select(i.id, true);
-    const identity = el("td", {}, button, el("div", { className: "hint" },
-      el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), ` ${i.machine} · ${i.backend}`));
-    identity.style.minWidth = "10rem";
-    if (name !== i.id) identity.append(el("div", { className: "hint" }, i.id));
-    const info = el("td");
-    info.style.whiteSpace = "normal";
-    info.style.overflowWrap = "anywhere";
-    info.style.minWidth = "10rem";
+    const run = runs[i.id];
+    const counted = reviews && run && !("error" in run) ? run : undefined;
+    const lamp = lampOf(i.machine);
+    const identity = el("td", { className: "who" }, el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }), button,
+      el("div", { className: "hint" }, el("span", { className: `state ${lamp}` }, i.machine), ` · ${[i.backend, ...(name === i.id ? [] : [i.id]), ...(counted?.truncated ? ["recent reviews only"] : [])].join(" · ")}`));
+    const info = el("td", { className: "info", colSpan: reviews ? REVIEWS.length + 1 : 1 });
     const cells = focus.metrics.map(() => el("td", { className: "num missing" }, "n/a"));
-    const row = el("tr", {}, identity, info, ...cells);
+    const row = el("tr", {}, identity, ...(counted ? reviewCells(counted, mixed) : [info]), ...cells);
     rows.set(i.id, row);
     if ((cluster || profile === "blender") && !isUp(i.machine)) states.set(i.id, ["Not running"]);
     body.append(row);
-    const run = runs[i.id];
     function paint(reading: Reading) {
       const show = () => {
-        const box = details(i, reading, run && !("error" in run) ? run : undefined, cluster ? filters.value : "");
+        const box = details(i, reading, cluster ? filters.value : "");
         info.replaceChildren(box);
         info.classList.toggle("missing", noReading([...box.children].map((c) => c.textContent)));
       };
@@ -404,9 +428,11 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   }).filter(({ i }) => isUp(i.machine));
   if (!focus.metrics.length || !workers.length) {
     summary.remove();
-    return { panel, reorder, update() {}, choice: () => kept };
+    return { panel, ...(plan && { plan: plan.card }), reorder, update() {}, choice: () => kept };
   }
   const tools = el("div", { className: "row readings" }, status, refresh);
+  const reporting = el("span", { className: "hint" });
+  tools.prepend(reporting);
   summary.after(tools);
   if (cluster || profile === "blender") {
     if (cluster) tools.before(paths);
@@ -433,8 +459,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     const label = key === "progress" ? "Frame progress" : metrics[key];
     // Name from creation, not only after the first click: a screen reader listing the
     // sort controls before any click must hear each one's purpose (WCAG 4.1.2). The
-    // glyph stays visual only; the label below replaces it once sorted.
-    const button = el("button", { type: "button", className: "mini", "aria-label": `Sort by ${label}` }, `${label} `, el("span", { "aria-hidden": "true" }, "↕"));
+    // style sheet draws the direction from `aria-sort`, so no glyph can join the name.
+    const button = el("button", { type: "button", className: "mini", "aria-label": `Sort by ${label}` }, label);
     button.dataset.focusKey = `metric:${key}`;
     if (key !== "progress") cell.className = "num";
     cell.replaceChildren(button);
@@ -453,9 +479,6 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       const selected = sort === h.key;
       if (selected) h.cell.setAttribute("aria-sort", ascending ? "ascending" : "descending");
       else h.cell.removeAttribute("aria-sort");
-      // Glyph is decorative: keep it aria-hidden so it never leaks into the name when
-      // a rebuilt button loses aria-label between renders (WCAG 4.1.2).
-      h.button.replaceChildren(`${h.label} `, el("span", { "aria-hidden": "true" }, selected ? ascending ? "↑" : "↓" : "↕"));
       h.button.setAttribute("aria-label", `Sort by ${h.label}${selected ? ascending ? ", ascending" : ", descending" : ""}`);
     }
   }
@@ -501,11 +524,14 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       const checked = count === workers.length ? dateOf(context.nowMs()) : null;
       status.textContent = count !== workers.length ? `Checking ${count} / ${workers.length}` : checked === null ? "Checked" : `Checked ${checked.toLocaleTimeString(undefined, { timeZoneName: "short" })}`;
       if (count !== workers.length && history[0]?.length) return;
+      // The same number of machines behind every figure is said once.
+      const together = sums.every((s) => s.count === sums[0]?.count);
+      reporting.textContent = together ? `${sums[0]?.count ?? 0} / ${workers.length} reporting` : "";
       summary.replaceChildren();
       if (profile === "blender") {
         const totals = renderTotals(frames);
-        summary.append(summaryCell("Frames started", totals ? meter(`${totals.started} / ${totals.total}`, totals.started / totals.total, "var(--green)") : "n/a",
-          `Ranges summed · ${frames.length} / ${workers.length} reporting`, " lead"));
+        summary.append(summaryCell("Frames started", totals ? `${totals.started} / ${totals.total}` : "n/a",
+          ["Ranges summed", `${frames.length} / ${workers.length} reporting`], undefined, totals ? scaleOf(totals.started, [], totals.total) : undefined));
       }
       focus.metrics.forEach((k, n) => {
         const s = defined(sums[n]);
@@ -515,8 +541,12 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
           series.push(average);
           if (series.length > 24) series.shift();
         }
-        summary.append(summaryCell(`Avg ${metrics[k]}`, metric(k, average), `${s.count} / ${workers.length} reporting`, "",
-          series.length > 1 && series.some(v => v !== null) ? trend(k, series) : undefined));
+        const values = [...readings.values()].flatMap((r) => { const v = r[k]; return v !== null && v !== undefined && Number.isFinite(v) ? [v] : []; });
+        const [low, high] = [Math.min(...values), Math.max(...values)];
+        const spread = values.length > 1 ? spanOf(spell(k, low), spell(k, high)) : "";
+        summary.append(summaryCell(`Avg ${metrics[k]}`, spell(k, average), [spread, together ? "" : `${s.count} / ${workers.length} reporting`],
+          series.length > 1 && series.some(v => v !== null) ? trend(k, series) : undefined,
+          average !== null && (values.length > 1 || !RATES.has(k)) ? scaleOf(average, values, RATES.has(k) ? high : 100) : undefined));
       });
     }
     const partial = new Set<string>();
@@ -617,5 +647,5 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       pending = timers.setTimeout(() => { pending = undefined; void scan(); }, 250);
     }
   }
-  return { panel, reorder, update, choice: () => ({ sort, ascending, filter: filters.value }) };
+  return { panel, ...(plan && { plan: plan.card }), reorder, update, choice: () => ({ sort, ascending, filter: filters.value }) };
 }

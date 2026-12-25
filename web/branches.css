@@ -19,8 +19,8 @@
 @media (max-width: 33rem) {
   #processes tr > :first-child { padding-right: 0.5rem; }
 }
-/* A long name (an image digest, a path) breaks and leaves its value the larger part. */
-.facts:not(.wide) { grid-template-columns: fit-content(40%) minmax(0, 1fr); }
+/* A benchmark's name stays whole (26 characters in a third of the page). A longer one (an image digest, a path) breaks and leaves its value room. */
+.facts:not(.wide) { grid-template-columns: fit-content(62%) minmax(0, 1fr); }
 .facts:not(.wide) dt { overflow-wrap: anywhere; }
 .map .map-head { gap: 0.5rem 0.875rem; padding: 0.75rem 1.125rem; }
 #map-title { margin-right: auto; }

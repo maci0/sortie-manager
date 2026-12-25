@@ -44,6 +44,8 @@ export class FakeElement {
   set id(v: string) { this.setAttribute("id", v); }
   get className(): string { return this.getAttribute("class") ?? ""; }
   set className(v: string) { this.setAttribute("class", v); }
+  get role(): string | null { return this.getAttribute("role"); }
+  set role(v: string) { this.setAttribute("role", v); }
   get type(): string { return this.getAttribute("type") ?? ""; }
   set type(v: string) { this.setAttribute("type", v); }
   get hidden(): boolean { return this.hasAttribute("hidden"); }

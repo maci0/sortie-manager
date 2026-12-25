@@ -323,7 +323,8 @@ test("Nomad busy disables every action and failures name the retry", () => {
 test("a failed history load clears the stale chart and names the recovery", () => {
   expect(history).toContain("Could not load history:");
   expect(history).toContain("Press Refresh to try again");
-  expect(history).toContain("graph.hidden = true;");
+  expect(history).toMatch(/if \(generation !== revision\) return;\n\s+clear\(\);/);
+  expect(history).toContain("graph.hidden = legend.hidden = alerts.hidden = true;");
   expect(history).toContain("Pick another session, metric or range");
   expect(history).toContain("Launch a machine and wait for it to report");
 });
@@ -522,21 +523,12 @@ test("preset delete and prune show in-flight state on the pressed button", () =>
   expect(app).toContain('pruneBtn.textContent = "Pruning…"');
 });
 
-test("cancelling a Nomad submit or stop, and a blocked History load, name what did not happen", () => {
+test("cancelling a Nomad submit or stop, and a full History selection, name what did not happen", () => {
   expect(nomad).toContain("Submit cancelled. Nothing sent. Press Submit job to submit");
   expect(nomad).toContain("Stop cancelled. The job keeps running. Press Stop job to stop");
   expect(nomad).not.toContain('{ status.textContent = ""; return; }');
-  expect(history).toContain("Select up to eight sessions");
-  const blocked = history.slice(history.indexOf("if (ids.length > 8)"), history.indexOf('status.textContent = "Reading history'));
-  expect(blocked).toContain("graph.hidden = true;");
-  expect(blocked).toContain("paint = undefined;");
-  // The blocked exit is load()'s last act from that path: without restoring the
-  // in-flight label a superseded load left Refresh disabled on "Reading…" with
-  // no click that could recover it (the deselect-and-Refresh recovery the
-  // status line names was itself the dead button).
-  expect(blocked).toContain("refresh.disabled = false;");
-  expect(blocked).toContain('refresh.textContent = "Refresh";');
-  expect(blocked).toContain('refresh.removeAttribute("aria-busy")');
+  // A ninth session cannot be ticked, so no load is blocked (run in web-dialogs.test.ts).
+  expect(history).toContain('"Eight is the most at once. Clear one to tick another."');
 });
 
 test("remaining fleet-page failures name the action and the retry, not a bare cause", () => {
@@ -667,13 +659,13 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   const insights = readFileSync("web/insights.ts", "utf8");
   const pv = readFileSync("web/profile-views.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
-  expect(insights).toContain("function overflowRow(title: string, rest: HTMLElement[], collapsed: string)");
-  expect(insights).toContain("more.textContent = open ? `Fold to " + "$" + "{DASH_ROWS} rows` : collapsed;");
+  expect(insights).toContain("function overflowRow(title: string, rest: HTMLElement[], collapsed: string, fold = `Fold to ${DASH_ROWS} rows`)");
+  expect(insights).toContain("more.textContent = open ? fold : collapsed;");
   expect(insights).not.toContain('"Show less"');
   expect(insights).toContain("const dashExpanded = new Set<string>();");
-  expect(insights).toContain('`and ' + '$' + '{h.restGroups} more with ' + '$' + '{h.restMachines} ' + '$' + '{h.restMachines === 1 ? "machine" : "machines"}`');
-  expect(insights).toContain('`and ' + '$' + '{rest.length} more`');
-  expect(insights).not.toContain('el("li", { className: "hint" }, ' + '`and `');
+  expect(insights).toContain("`and ${h.restGroups} more with ${machines(h.restMachines)}`");
+  expect(insights).toContain("`and ${rest} more`");
+  expect(insights).not.toContain('el("li", { className: "hint" }, `and `');
   expect(doctor).toContain('runBtn.textContent = "Checking…"');
   // The wall toggle lives in web/wall.ts since 610d76b (lazy chunk); pin it there.
   const wall = readFileSync("web/wall.ts", "utf8");
@@ -773,7 +765,7 @@ test("empty preset export and bare sign-in link name the next step, clipped labe
   expect(app).toContain("repoSpan.title = shortName(i)");
   expect(app).toContain('profileSpan.title = [i.repo, hubOf(i), i.branch, i.profile, i.id].filter(Boolean).join(" · ")');
   expect(app).toContain("groupName.title = name");
-  expect(app).toContain("agentSpan.title = name");
+  expect(insights).toContain('el("span", { className: "name", title: name }, name)');
   expect(insights).toContain("nameSpan.title = shortName(i)");
   expect(insights).toContain("whereSpan.title = hubOf(i)");
   expect(alerts).toContain("name.title = event.name");
@@ -1006,8 +998,11 @@ test("a machine without a checkout reads n/a, not an empty value", () => {
   expect(fnBody("function renderFacts(")).toContain('["Checkout", i.dir || na]');
 });
 
-test("totals without one answering machine stay hidden instead of reading zero", () => {
-  expect(fnBody("async function refreshGauntlet(")).toContain("box.hidden = !f.machines;");
+test("totals without one answering machine stay away instead of reading zero", () => {
+  // Null draws no totals; undefined, before the first answer, keeps their place (dashboard.test.ts).
+  const refresh = fnBody("async function refreshGauntlet(");
+  expect(refresh).toContain("fleetTotals = f.machines ? f : null;");
+  expect(refresh.slice(refresh.indexOf("} catch (e) {"))).toMatch(/^[^]*?totalsNote\([^]*?if \(fleetTotals === undefined\) \{\s+fleetTotals = null;/);
 });
 
 test("a list rebuild keeps focus on every control in it", () => {

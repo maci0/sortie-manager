@@ -2,11 +2,11 @@ import { defined } from "../defined.ts";
 import { formatBytes } from "./bytes.ts";
 import { meanStep } from "./mean.ts";
 import { dateOf } from "./time.ts";
-import panels from "./panels.css" with { type: "text" };
-import { adoptStyles, dropPeriod, showDialogRestoringFocus } from "./dom.ts";
+import styles from "./history.css" with { type: "text" };
+import { adoptStyles, dropPeriod, el, showDialogRestoringFocus } from "./dom.ts";
+import { figure, timeAxis, timeTicks } from "./instrument.ts";
 import { COLORS, GRID_ALPHA, canvasScale, watchScale } from "./viz/model.ts";
-import { SERIES } from "./series.ts";
-adoptStyles(panels);
+adoptStyles(styles);
 
 type Result = {
   sessions: { id: string }[];
@@ -20,22 +20,25 @@ type Result = {
 };
 
 const hostMetrics = {
-  cpu: "CPU busy %", memory: "Memory used %", diskRead: "Disk read", diskWrite: "Disk write",
-  networkIn: "Network in", networkOut: "Network out", gpu: "GPU busy %",
-  gpuMemory: "GPU memory used %", gpuTemperature: "Hottest GPU °C",
+  cpu: "CPU busy", memory: "Memory used", diskRead: "Disk read", diskWrite: "Disk write",
+  networkIn: "Network in", networkOut: "Network out", gpu: "GPU busy",
+  gpuMemory: "GPU memory used", gpuTemperature: "Hottest GPU",
 };
-const workloadMetrics = { workloadCpu: "Process-group CPU % of one core", workloadMemory: "Process-group RSS % of RAM" };
+const workloadMetrics = { workloadCpu: "Process group CPU, share of one core", workloadMemory: "Process group memory, share of RAM" };
+const ranges = { "1h": "Hour", "24h": "Day", "7d": "7 days" };
+/** The server reads at most this many sessions at once. */
+const MOST = 8;
+/** Lanes of the first view: enough to compare, few enough to read. */
+const FIRST = 4;
 /** Drawn against the full 0 to 100, as on the machine page: a scale up to the highest reading would draw 40% busy as if it were the limit. */
 const percents = new Set(["cpu", "memory", "gpu", "gpuMemory"]);
 const byteRates = new Set(["diskRead", "diskWrite", "networkIn", "networkOut"]);
-const reading = (metric: string, v: number): string => byteRates.has(metric) ? formatBytes(v, "/s") : Number(v.toPrecision(3)).toLocaleString();
-// Series colors come from web/series.ts (SERIES, derived from COLORS).
-
-function make<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (text) node.textContent = text;
-  return node;
-}
+const reading = (metric: string, v: number): string => byteRates.has(metric) ? formatBytes(v, "/s") : `${Number(v.toPrecision(3)).toLocaleString()}${metric === "gpuTemperature" ? " °C" : "%"}`;
+/** Alerts after which work is lost. The others are warnings. */
+const grave = (kind: Result["events"][number]["kind"]): boolean => kind === "oom" || kind === "disk-full";
+/** The time zone keeps the repeated hour of a clock change readable (1:30 AM EDT, then EST). An unnameable instant reads n/a, never "Invalid Date". */
+const time = (at: number): string => dateOf(at)?.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short" }) ?? "n/a";
+const span = (ms: number): string => ms < 60_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} ${Math.round(ms / 60_000) === 1 ? "minute" : "minutes"}`;
 
 function options(field: HTMLSelectElement, choices: [string, string][], selected: readonly string[]): void {
   const shown = [...field.options];
@@ -44,16 +47,22 @@ function options(field: HTMLSelectElement, choices: [string, string][], selected
   } else field.replaceChildren(...choices.map(([value, text]) => new Option(text, value, false, selected.includes(value))));
 }
 
-function label(text: string, field: HTMLElement): HTMLLabelElement {
-  const node = make("label", `${text} `);
-  node.append(field);
-  return node;
-}
+/** What one lane draws. Ticks and marks lie from 0 to 1 along it. */
+export type Lane = {
+  points: readonly { bucket: number; value: number | null; peak: number | null }[];
+  buckets: number;
+  max: number;
+  ticks: readonly number[];
+  marks: readonly { at: number; grave: boolean }[];
+};
+/** Pixels over the scale that hold the alert marks. */
+const HEADROOM = 13;
 
-export function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: number): void {
+export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
   const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
   if (!Number.isFinite(width) || width <= 0) return;
-  const height = 230;
+  if (!Number.isFinite(height) || height <= HEADROOM) return;
   // Capped finite scale like the viz canvases (canvasScale, viz/model.ts): a non-finite ratio
   // reads as 1, never as a bitmap size. Round the bitmap like potato's fit(): a fractional
   // width*scale truncated by the canvas coerces the bitmap short of the CSS size, skewing
@@ -64,100 +73,190 @@ export function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], m
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(scale, 0, 0, scale, 0, 0); // not ctx.scale: a repaint must not compound the transform
+  const across = (at: number) => 1 + (width - 2) * at;
+  const x = (bucket: number) => across(bucket / Math.max(1, lane.buckets - 1));
+  const base = height - 1;
+  const y = (v: number) => base - (base - HEADROOM) * (v / lane.max);
   // Opaque, like the Plain map: print drops the panel color behind the canvas, and some lines are near-white.
   ctx.fillStyle = COLORS.night;
   ctx.fillRect(0, 0, width, height);
+
+  // A non-finite value plots at NaN and breaks the stroke past it: both scope renderers skip such samples too.
+  const points = lane.points.flatMap((point) => point.value === null || !Number.isFinite(point.value) ? [] : [{ bucket: point.bucket, value: point.value, peak: point.peak !== null && Number.isFinite(point.peak) ? point.peak : point.value }]);
+  const runs: (typeof points)[] = [];
+  for (const point of points) {
+    const run = runs.at(-1);
+    if (run && run.at(-1)?.bucket === point.bucket - 1) run.push(point);
+    else runs.push([point]);
+  }
+  ctx.fillStyle = COLORS.idle;
+  ctx.globalAlpha = 0.14;
+  let from = 0;
+  for (const run of runs) {
+    const [first, last] = [defined(run[0]).bucket, defined(run.at(-1)).bucket];
+    if (first > from) ctx.fillRect(x(from), HEADROOM, x(first) - x(from), base - HEADROOM);
+    from = last;
+  }
+  // The newest bucket has only begun: it is no gap yet.
+  if (from < lane.buckets - 2) ctx.fillRect(x(from), HEADROOM, x(lane.buckets - 1) - x(from), base - HEADROOM);
+
   ctx.strokeStyle = COLORS.grid;
   ctx.globalAlpha = GRID_ALPHA;
   ctx.lineWidth = 1;
-  for (const f of [0, 0.25, 0.5, 0.75, 1]) {
-    const y = Math.round(3 + (height - 6) * f) + 0.5; // half pixel keeps a 1px line crisp
+  const rule = (x0: number, y0: number, x1: number, y1: number) => {
     ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
     ctx.stroke();
+  };
+  // Half pixels keep a 1px line on one pixel row.
+  for (const f of [0, 0.5, 1]) {
+    const at = Math.floor(y(lane.max * f)) + 0.5;
+    rule(0, at, width, at);
   }
-  ctx.globalAlpha = 1;
-  for (const [index, id] of ids.entries()) {
-    ctx.fillStyle = ctx.strokeStyle = defined(SERIES[index]);
+  for (const tick of lane.ticks) {
+    const at = Math.floor(across(tick)) + 0.5;
+    rule(at, HEADROOM, at, base);
+  }
+
+  ctx.fillStyle = ctx.strokeStyle = COLORS.trace;
+  for (const run of runs) {
+    const [first, last] = [defined(run[0]), defined(run.at(-1))];
+    if (run.length === 1) {
+      // One reading has no line to stroke: mark it with a square.
+      ctx.globalAlpha = 1;
+      ctx.fillRect(x(first.bucket) - 2, y(first.value) - 2, 4, 4);
+      continue;
+    }
+    ctx.globalAlpha = 0.22;
+    ctx.beginPath();
+    ctx.moveTo(x(first.bucket), base);
+    for (const point of run) ctx.lineTo(x(point.bucket), Math.max(HEADROOM, y(point.peak)));
+    ctx.lineTo(x(last.bucket), base);
+    ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    let last = -2;
-    let run = 0;
-    let lastX = 0;
-    let lastY = 0;
-    // A segment with one reading has no line to stroke: mark it with a square.
-    const markLone = () => { if (run === 1) ctx.fillRect(lastX - 2, lastY - 2, 4, 4); };
-    for (const point of result.points) {
-      // A non-finite value plots at NaN/Infinity and breaks the stroke past it (both scope
-      // renderers skip such samples; load() filters them for scale/summary, so this guard
-      // keeps draw() correct for any points it is handed, like the viz paths).
-      if (point.id !== id || point.value === null || !Number.isFinite(point.value)) continue;
-      const x = 2 + (width - 4) * point.bucket / Math.max(1, result.buckets - 1);
-      const y = height - 3 - (height - 6) * (point.value / max);
-      if (point.bucket !== last + 1) {
-        markLone();
-        run = 0;
-        ctx.moveTo(x, y);
-      } else ctx.lineTo(x, y);
-      run++;
-      last = point.bucket;
-      lastX = x;
-      lastY = y;
-    }
-    markLone();
+    ctx.moveTo(x(first.bucket), y(first.value));
+    for (const point of run.slice(1)) ctx.lineTo(x(point.bucket), y(point.value));
     ctx.stroke();
+  }
+
+  for (const mark of lane.marks) {
+    const at = Math.min(width - 6, Math.max(6, across(mark.at)));
+    ctx.fillStyle = ctx.strokeStyle = mark.grave ? COLORS.red : COLORS.amber;
+    ctx.globalAlpha = 0.6;
+    ctx.lineWidth = 1;
+    rule(Math.floor(at) + 0.5, HEADROOM - 1, Math.floor(at) + 0.5, base);
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    if (mark.grave) {
+      ctx.moveTo(at, 1);
+      ctx.lineTo(at + 5, 6);
+      ctx.lineTo(at, 11);
+      ctx.lineTo(at - 5, 6);
+      ctx.fill();
+    } else {
+      ctx.lineWidth = 2;
+      ctx.arc(at, 6, 4, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
   }
 }
 
+type Row = { name: string; canvas: HTMLCanvasElement; cursor: HTMLElement; reading: HTMLElement; values: Map<number, number>; lane: Lane };
+
+/** The sessions as lanes over one time axis, and a playhead that reads all of them at one moment. */
 export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: string) => string = (id) => id): (opener?: HTMLElement | null) => void {
-  const dialog = make("dialog");
-  const heading = make("h2", "Telemetry history");
-  heading.id = "history-title";
+  const dialog = el("dialog", { className: "history" });
+  const heading = el("h2", { id: "history-title" }, "Telemetry history");
   dialog.setAttribute("aria-labelledby", heading.id);
-  const form = make("form");
-  form.method = "dialog";
-  const close = make("button", "Close");
-  const sessions = make("select");
-  sessions.multiple = true;
-  sessions.size = 5;
-  const range = make("select");
-  options(range, [["1h", "Last hour"], ["24h", "Last day"], ["7d", "Last seven days"]], ["1h"]);
-  const metric = make("select");
+  const named = (id: string): (Node | string)[] => nameOf(id) === id ? [el("b", {}, id)] : [el("b", {}, nameOf(id)), " ", el("span", { className: "session" }, id)];
+  const picks = el("div", { className: "picks" });
+  const picked = el("span", {});
+  const boxes = () => [...picks.querySelectorAll<HTMLInputElement>("input")];
+  const chosen = () => boxes().filter((box) => box.checked).map((box) => box.value);
+  const range = Object.entries(ranges).map(([value, text]) => ({ text, box: el("input", { type: "radio", name: "history-range", value, checked: value === "1h" }) }));
+  const metric = el("select");
   options(metric, Object.entries(hostMetrics), ["cpu"]);
-  const workload = make("select");
+  const workload = el("select");
   options(workload, [["", "Whole machine"]], [""]);
-  const refresh = make("button", "Refresh");
-  refresh.type = "button";
-  const status = make("p");
-  status.className = "status-line";
-  status.setAttribute("role", "status");
-  const graph = make("canvas");
-  graph.className = "history-graph";
-  // Decorative only: the series summary list beside it carries the same values as text (WCAG 1.1.1).
-  graph.setAttribute("aria-hidden", "true");
-  // Reserve the chart's height before the first answer lands: `.history-graph`
-  // sizes only a drawn canvas, so the summary and alerts below jumped down
-  // once points arrived. 230 px matches draw()'s fixed height.
-  graph.height = 230;
-  graph.hidden = true;
-  const summary = make("ul");
-  summary.className = "history-list";
-  summary.setAttribute("aria-label", "Series summary in selected units");
-  const events = make("ul");
-  events.className = "history-list";
-  const head = make("div");
-  head.className = "map-head";
-  head.append(heading, close);
-  const filters = make("div");
-  filters.className = "row history-filters";
-  filters.append(label("Range", range), label("Workload", workload), label("Metric", metric), refresh);
-  form.append(head, label("Sessions (up to eight)", sessions), filters, status, graph, summary, make("h3", "Recent alerts"), events);
+  const refresh = el("button", { type: "button" }, "Refresh");
+  const status = el("p", { className: "status-line", role: "status" });
+  const lanes = el("ul", { className: "history-list lanes", "aria-label": "Sessions, one lane each" });
+  const axis = el("div", { className: "axis" });
+  const flag = el("span", { className: "flag", "aria-hidden": "true" });
+  const playhead = el("div", { className: "playhead", tabIndex: 0, role: "slider", "aria-label": "Moment to read", "aria-valuemin": "0" });
+  const graph = el("div", { className: "recorder", hidden: true }, lanes, axis, playhead);
+  const legend = el("p", { className: "hint key", hidden: true });
+  const events = el("ul", { className: "history-list events" });
+  const alerts = el("section", { hidden: true }, el("h3", {}, "Alerts"), events);
+  const form = el("form", { method: "dialog" },
+    el("div", { className: "map-head" }, heading, el("button", {}, "Close")),
+    el("div", { className: "row history-filters" },
+      el("fieldset", { className: "render-mode" }, el("legend", {}, "Range"), ...range.map(({ text, box }) => el("label", {}, box, ` ${text}`))),
+      el("label", {}, "Metric ", metric), el("label", {}, "Workload ", workload), refresh),
+    el("fieldset", { className: "sessions" }, el("legend", {}, "Sessions ", picked), picks),
+    status, graph, legend, alerts);
   dialog.append(form);
   document.body.append(dialog);
 
   let revision = 0;
   let paint: (() => void) | undefined;
+  let rows: Row[] = [];
+  let shown: Pick<Result, "start" | "step" | "buckets"> = { start: 0, step: 1, buckets: 1 };
+  /** Where the reader left the playhead, in epoch ms. `null` follows the newest reading. */
+  let kept: number | null = null;
+  let newest = 0;
+  let step = 0;
+  const last = () => Math.max(0, shown.buckets - 1);
+  const along = (at: number) => Math.min(1, Math.max(0, (at - shown.start) / (Math.max(1, last()) * shown.step)));
+  const rest = () => kept === null ? newest : Math.round(along(kept) * last());
+  function read(bucket: number) {
+    step = Math.min(last(), Math.max(0, bucket));
+    const place = `${100 * step / Math.max(1, last())}%`;
+    const at = time(shown.start + step * shown.step);
+    flag.textContent = at;
+    flag.style.left = place;
+    // Slides past its own middle, so that it stays on the axis at both ends.
+    flag.style.transform = `translateX(-${place})`;
+    const spoken: string[] = [];
+    for (const row of rows) {
+      const value = row.values.get(step);
+      const text = value === undefined ? "n/a" : reading(metric.value, value);
+      row.cursor.style.left = place;
+      const dot = row.cursor.firstElementChild;
+      if (dot instanceof HTMLElement) {
+        dot.hidden = value === undefined;
+        dot.style.bottom = `${100 * (value ?? 0) / row.lane.max}%`;
+      }
+      row.reading.replaceChildren(...figure(text));
+      row.reading.classList.toggle("missing", value === undefined);
+      spoken.push(`${row.name} ${text}`);
+    }
+    playhead.setAttribute("aria-valuemax", String(last()));
+    playhead.setAttribute("aria-valuenow", String(step));
+    playhead.setAttribute("aria-valuetext", `${at}: ${spoken.join(", ")}`);
+  }
+  function keep(bucket: number) {
+    kept = bucket >= newest ? null : shown.start + bucket * shown.step;
+    read(bucket);
+  }
+  const under = (e: PointerEvent) => {
+    const box = playhead.getBoundingClientRect();
+    return Math.round(last() * (e.clientX - box.left) / Math.max(1, box.right - box.left));
+  };
+  playhead.addEventListener("pointermove", (e) => read(under(e)));
+  playhead.addEventListener("pointerdown", (e) => keep(under(e)));
+  playhead.addEventListener("pointerleave", () => read(rest()));
+  playhead.addEventListener("keydown", (e) => {
+    const page = Math.max(1, Math.round(last() / 10));
+    const to = { ArrowLeft: step - 1, ArrowDown: step - 1, ArrowRight: step + 1, ArrowUp: step + 1, PageDown: step - page, PageUp: step + page, Home: 0, End: last() }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    keep(Math.min(last(), Math.max(0, to)));
+  });
+
   const observer = new ResizeObserver(() => paint?.());
   // Disconnect on close, re-observe on open (the opener below): a disconnected
   // observer never revives on its own, so a second open without re-observing
@@ -167,27 +266,40 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
   let unwatch: (() => void) | undefined;
   dialog.addEventListener("close", () => { revision++; observer.disconnect(); unwatch?.(); unwatch = undefined; });
 
+  /** A chart of other readings than the ones the status line names would read as current. */
+  function clear() {
+    lanes.replaceChildren();
+    events.replaceChildren();
+    rows = [];
+    graph.hidden = legend.hidden = alerts.hidden = true;
+    paint = undefined;
+  }
+
+  /** At the limit the open boxes close, so a ninth cannot be ticked. */
+  function limit() {
+    const count = chosen().length;
+    for (const box of boxes()) box.disabled = count >= MOST && !box.checked;
+    picked.textContent = count >= MOST ? "Eight is the most at once. Clear one to tick another." : `${count} of ${boxes().length} shown, eight at most`;
+  }
+
+  /** Rows keep their nodes: a load must not take the box that has the focus or lies under the pointer. */
+  function offer(ids: string[], ticked: string[]) {
+    const known = new Map(boxes().map((box) => [box.value, box]));
+    const same = ids.length === known.size && boxes().every((box, n) => box.value === ids[n]);
+    if (!same) picks.replaceChildren(...ids.map((id) => {
+      const kept = known.get(id)?.closest("label");
+      if (kept) return kept;
+      const box = el("input", { type: "checkbox", value: id });
+      box.addEventListener("change", () => { limit(); void load(); });
+      return el("label", {}, box, " ", el("span", {}, ...named(id)));
+    }));
+    for (const box of boxes()) box.checked = ticked.includes(box.value);
+    limit();
+  }
+
   async function load(initial = false) {
     const generation = ++revision;
-    let ids = [...sessions.selectedOptions].map((item) => item.value);
-    if (ids.length > 8) {
-      status.className = "status-line bad";
-      status.textContent = `Select up to eight sessions. ${ids.length} are selected. Deselect the extra ${ids.length - 8}, then Refresh.`;
-      // Clear the previous chart like a failed load does: keeping it would let the
-      // blocked selection read as the series still on screen.
-      summary.replaceChildren();
-      events.replaceChildren();
-      graph.hidden = true;
-      paint = undefined;
-      // Cleared on the way out like the success/error exits below: this blocked
-      // load is also load()'s last act, so a Refresh left disabled/"Reading…"
-      // from an in-flight load it superseded never recovered — the next
-      // Refresh click was a dead button with no recovery named.
-      refresh.disabled = false;
-      refresh.removeAttribute("aria-busy");
-      refresh.textContent = "Refresh";
-      return;
-    }
+    let ids = chosen();
     status.className = "status-line";
     status.textContent = "Reading history…";
     // In-flight label like Doctor/Resources/Operations: the status line alone
@@ -197,7 +309,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
     refresh.setAttribute("aria-busy", "true");
     refresh.textContent = "Reading…";
     const data = () => {
-      const query = new URLSearchParams({ range: range.value, metric: metric.value, alerts: "1" });
+      const query = new URLSearchParams({ range: range.find(({ box }) => box.checked)?.box.value ?? "1h", metric: metric.value, alerts: "1" });
       if (ids.length) query.set("ids", ids.join(","));
       if (workload.value) query.set("workload", workload.value);
       return api<Result>(`history?${query}`);
@@ -206,74 +318,83 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       let result = await data();
       if (generation !== revision) return;
       if (initial && ids.length === 0 && result.sessions[0]) {
-        ids = [result.sessions[0].id];
+        ids = result.sessions.slice(0, FIRST).map(({ id }) => id);
         result = await data();
         if (generation !== revision) return;
       }
       // The server lists the latest reading first, so its order changes from load to load: rows must not move under the pointer.
       const listed = new Set([...result.sessions.map(({ id }) => id), ...ids]);
-      const choices = [...new Set([...[...sessions.options].map((o) => o.value).filter((id) => listed.has(id)), ...listed])];
-      options(sessions, choices.map((id) => [id, nameOf(id)]), ids);
+      const choices = [...new Set([...boxes().map((box) => box.value).filter((id) => listed.has(id)), ...listed])];
+      offer(choices, ids);
+      // Lanes stand in the order of the boxes, whichever was ticked first.
+      ids = choices.filter((id) => ids.includes(id));
       const group = workload.value;
       const groups = [...new Set([...result.workloads.map(({ name }) => name), ...(group ? [group] : [])])];
       options(workload, [["", "Whole machine"], ...groups.map((name): [string, string] => [name, name])], [group]);
       // Non-finite points name no scale or average (SQLite AVG of extremes can
       // overflow to Infinity): they read as missing, never "Infinity".
       const points = result.points.filter(({ value }) => value !== null && Number.isFinite(value));
-      // Loop max, not Math.max(...spread): spread can overflow the argument limit (and
-      // allocates a values array) on a large point set; points are bounded server-side
-      // today (<=8 ids x ~120 buckets), but the display must not depend on that bound.
       let max = percents.has(metric.value) ? 100 : 1;
-      for (const { value } of points) if (value !== null && value > max) max = value;
-      // `timeZoneName: "short"` keeps the fall-back repeated hour readable (1:30 AM EDT vs EST),
-      // as `localTime` in app.ts already does; a bare `toLocaleString()` renders both instants alike.
-      // An unnameable stored instant reads as no time (`dateOf` null), never "Invalid Date".
-      const time = (at: number) => dateOf(at)?.toLocaleString(undefined, { timeZoneName: "short" }) ?? "n/a";
+      // One pass over points groups them per id: filtering per id was O(ids x points).
+      // Mean, count and peak fold in the same walk, fed only finite values exactly as the filter above kept them.
+      const byId = new Map<string, { count: number; mean: number; peak: number; values: Map<number, number>; points: Result["points"] }>();
+      newest = 0;
+      for (const point of points) {
+        const v = defined(point.value);
+        const top = point.peak !== null && Number.isFinite(point.peak) ? point.peak : v;
+        const agg = byId.get(point.id) ?? { count: 0, mean: 0, peak: -Infinity, values: new Map<number, number>(), points: [] };
+        agg.count += point.count;
+        agg.mean = meanStep(agg.mean, agg.count / point.count, v); // by its share of the readings: the first and last bucket are cut short
+        agg.peak = Math.max(agg.peak, top);
+        agg.values.set(point.bucket, v);
+        agg.points.push(point);
+        byId.set(point.id, agg);
+        // The shade of the highest readings needs its room as much as the line does.
+        max = Math.max(max, top);
+        newest = Math.max(newest, point.bucket);
+      }
+      shown = result;
+      if (kept !== null && (kept < result.start || kept > result.start + last() * result.step)) kept = null;
       status.textContent = points.length
-        ? `${time(result.start)} to ${time(result.start + (result.buckets - 1) * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0 to ${reading(metric.value, max)}`
+        ? `${time(result.start)} to ${time(result.start + last() * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0 to ${reading(metric.value, max)}`
         : !choices.length ? "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then Refresh." : !ids.length ? "Select a session to see its readings." : "No readings for the selected sessions, metric and range. Pick another session, metric or range, then Refresh.";
-      // One pass over points groups them per id: filtering per id was O(ids x points)
-      // (and a second spread-max scanned again). Mean, count and peak fold in the same
-      // walk, fed only finite values exactly as the filter above kept them.
-      const byId = new Map<string, { count: number; mean: number; peak: number }>();
-      for (const { id: pid, count, value, peak } of points) {
-        const v = defined(value);
-        const agg = byId.get(pid) ?? { count: 0, mean: 0, peak: -Infinity };
-        agg.count += count;
-        agg.mean = meanStep(agg.mean, agg.count / count, v); // by its share of the readings: the first and last bucket are cut short
-        agg.peak = Math.max(agg.peak, peak !== null && Number.isFinite(peak) ? peak : v);
-        byId.set(pid, agg);
-      }
-      summary.replaceChildren(...ids.map((id, i) => {
+      const marks = (id: string) => result.events.filter((e) => e.id === id).map((e) => ({ at: along(e.at), grave: grave(e.kind) })).sort((a, b) => Number(a.grave) - Number(b.grave));
+      rows = ids.map((id) => {
         const agg = byId.get(id);
-        const meanText = agg && Number.isFinite(agg.mean) ? reading(metric.value, agg.mean) : "n/a";
-        return make("li", `Series ${i + 1} · ${nameOf(id)} · ${agg ? `average ${meanText} · peak ${reading(metric.value, agg.peak)}` : "n/a"}`);
+        const canvas = el("canvas", { className: "history-graph", "aria-hidden": "true" });
+        const cursor = el("span", { className: "cursor", "aria-hidden": "true" }, el("i"));
+        return { name: nameOf(id), canvas, cursor, reading: el("span", { className: "lane-reading" }), values: agg?.values ?? new Map<number, number>(), lane: { points: agg?.points ?? [], buckets: result.buckets, max, ticks: [], marks: marks(id) } };
+      });
+      lanes.replaceChildren(...rows.map((row, n) => {
+        const agg = byId.get(defined(ids[n]));
+        const facts = agg ? `average ${Number.isFinite(agg.mean) ? reading(metric.value, agg.mean) : "n/a"} · peak ${reading(metric.value, agg.peak)}` : "no readings";
+        return el("li", {}, el("span", { className: "name" }, ...named(defined(ids[n]))),
+          el("span", { className: "lane-plot" }, row.canvas, row.cursor, ...(n ? [] : [el("span", { className: "bounds", "aria-hidden": "true" }, el("span", {}, reading(metric.value, max)), el("span", {}, "0"))])),
+          el("span", { className: "lane-facts" }, row.reading, " ", el("span", { className: "hint" }, facts)));
       }));
-      events.replaceChildren(...result.events.map(({ at, id, detail }) => make("li", `${time(at)} · ${nameOf(id)} · ${detail}`)));
-      if (!result.events.length) {
-        const empty = make("li", "No alerts in this selection.");
-        empty.className = "hint";
-        events.append(empty);
-      }
-      paint = () => draw(graph, result, ids, max);
-      graph.hidden = !points.length;
+      lanes.dataset.lanes = rows.length > 4 ? "many" : rows.length > 1 ? "few" : "one";
+      legend.textContent = `Line: average of ${span(result.step)}. Shade: highest reading. Gray: no readings. Red diamond: disk full or a process killed for memory. Amber ring: memory pressure or connection lost.`;
+      events.replaceChildren(...result.events.map((e) => {
+        const jump = el("button", { type: "button", className: "event" }, el("span", { className: `lamp ${grave(e.kind) ? "failed" : "caution"}`, "aria-hidden": "true" }), el("span", { className: "when" }, time(e.at)), " ", el("span", {}, ...named(e.id)), " ", el("span", {}, e.detail));
+        jump.onclick = () => { keep(Math.floor(along(e.at) * last())); playhead.scrollIntoView({ block: "nearest" }); };
+        return el("li", {}, jump);
+      }));
+      if (!result.events.length) events.append(el("li", { className: "hint" }, "No alerts in this selection."));
+      paint = () => {
+        const width = playhead.clientWidth || 600;
+        const ticks = timeTicks(shown.start, shown.start + last() * shown.step, Math.max(2, Math.floor(width / 110)));
+        axis.replaceChildren(timeAxis(ticks, along), flag);
+        for (const row of rows) draw(row.canvas, { ...row.lane, ticks: ticks.map((t) => along(t.at)) });
+      };
+      graph.hidden = legend.hidden = !points.length;
+      alerts.hidden = !choices.length;
       paint();
-      for (const [index, row] of [...summary.children].entries()) {
-        const key = make("span", "■ ");
-        key.style.color = defined(SERIES[index]);
-        key.setAttribute("aria-hidden", "true");
-        row.prepend(key);
-      }
+      read(rest());
     } catch (error) {
       if (generation !== revision) return;
-      // A failed load keeps no stale chart: the graph, summary and alerts still described the
-      // previous selections, so the next action after a failure read the wrong series as current.
+      clear();
       status.className = "status-line bad";
       status.textContent = `Could not load history: ${dropPeriod(error instanceof Error ? error.message : String(error))}. Press Refresh to try again.`;
-      summary.replaceChildren();
-      events.replaceChildren();
-      graph.hidden = true;
-      paint = undefined;
     } finally {
       // A superseded load must not re-enable Refresh mid-flight for the newer one.
       if (generation === revision) {
@@ -284,7 +405,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
     }
   }
 
-  for (const field of [sessions, range, metric]) field.addEventListener("change", () => void load());
+  for (const field of [metric, ...range.map(({ box }) => box)]) field.addEventListener("change", () => void load());
   workload.addEventListener("change", () => {
     const keys = Object.entries(workload.value ? workloadMetrics : hostMetrics);
     options(metric, keys, [defined(keys[0])[0]]);
@@ -295,6 +416,6 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
     showDialogRestoringFocus(dialog, opener);
     observer.observe(graph);
     unwatch ??= watchScale(() => paint?.());
-    void load(true);
+    void load(chosen().length === 0);
   };
 }

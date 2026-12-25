@@ -143,6 +143,11 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] The activity list and toasts use the words of the machine list (finished, unknown). They said "caution".
 - [Changed] On a phone, the open machine comes before the map.
 - [Fixed] Printed pages use dark colors on white for text, lamps and lines.
+- [Changed] The start page reads from trouble to detail: machines that need attention, the throughput of the fleet with one column per machine and its median, the fleet mix, and the sessions on one time axis. It replaces the profile ring and the separate cards for backends, repositories, versions, oldest and idle machines. An empty fleet shows the first steps.
+- [Changed] Workload views show the average, trend and range of each metric with one tick per machine. Gauntlet machines have a table that sorts by number, and the k0s plan shows how many peers use each path.
+- [Changed] The metric history draws one lane per session on a shared time axis and scale, with units. A playhead reads all lanes at the same moment, by pointer or by keyboard, and an alert moves it to its time.
+- [Fixed] The start page no longer moves when the gauntlet totals arrive.
+- [Fixed] A color no longer stands for a profile or a session, where red looked like a failure. Names stand beside the bars and lines.
 
 ## [0.17.0] - 2026-12-24
 

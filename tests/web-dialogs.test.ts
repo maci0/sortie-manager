@@ -591,68 +591,129 @@ test("a failed history load prints one period after the server's message", async
   expect((dom.document.querySelector("[role=status]") as FakeElement).textContent).toBe("Could not load history: History is off. Press Refresh to try again.");
 });
 
-test("the history dialog keeps its rows in place, names the highest reading as the peak and writes rates in units", async () => {
+/** The history dialog over a held server: what its controls show, and a way to answer a load. */
+function historyDialog(nameOf?: (id: string) => string) {
   dom.restore();
   dom = installDom({ ResizeObserver: class { observe() {} disconnect() {} } });
   const net = heldApi();
-  mountHistory(net.api)();
-  const [a, b] = ["20261211-122115", "20261211-130000"];
-  const answer = (ids: string[], points: { id: string; bucket: number; count: number; value: number; peak: number }[] = []) =>
-    net.answer({ sessions: ids.map((id) => ({ id })), workloads: [], events: [], start: 0, step: 30_000, buckets: 121, points });
-  const [sessions, , , metric] = dom.document.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement, FakeElement];
-  const status = () => (dom.document.querySelector("[role=status]") as FakeElement).textContent;
-  const rows = () => sessions.options.map((o) => o.value);
-  await answer([a, b]);
-  await answer([a, b]);
-  expect(rows()).toEqual([a, b]);
-  const [first, second] = sessions.options as [FakeElement, FakeElement];
+  mountHistory(net.api, nameOf)();
+  type Point = { id: string; bucket: number; count: number; value: number | null; peak: number | null };
+  const all = (selector: string) => dom.document.querySelectorAll(selector);
+  const one = (selector: string) => all(selector)[0] as FakeElement;
+  const boxes = () => all("input[type=checkbox]") as (FakeElement & { checked: boolean })[];
+  return {
+    net, all, one, boxes,
+    answer: (ids: string[], points: Point[] = [], events: { at: number; id: string; kind: string; detail: string }[] = []) =>
+      net.answer({ sessions: ids.map((id) => ({ id })), workloads: [], events, start: 0, step: 30_000, buckets: 121, points }),
+    tick: (n: number, on: boolean) => { const box = boxes()[n] as FakeElement & { checked: boolean }; box.checked = on; box.fire("change"); },
+    metric: () => all("select")[0] as FakeElement,
+    status: () => one("[role=status]").textContent,
+    lanes: () => all(".lanes li").map((lane) => lane.textContent),
+    slider: () => one("[role=slider]"),
+  };
+}
+
+test("the history dialog keeps its rows in place, names the highest reading as the peak and writes rates in units", async () => {
+  const h = historyDialog();
+  const [a, b, c] = ["20261211-122115", "20261211-130000", "20261211-140000"];
+  await h.answer([a, b]);
+  await h.answer([a, b]);
+  // The first look compares the sessions that reported last.
+  expect(h.boxes().map((box) => [box.value, box.checked])).toEqual([[a, true], [b, true]]);
+  const [first, second] = h.boxes();
 
   // The other machine reported last meanwhile. A pick must not move the rows under the pointer, nor build new ones.
-  first.selected = false;
-  second.selected = true;
-  metric.value = "diskRead";
-  sessions.fire("change");
-  await answer([b, a], [{ id: b, bucket: 1, count: 3, value: 30 * 1048576, peak: 80 * 1048576 }, { id: b, bucket: 2, count: 1, value: 50 * 1048576, peak: 60 * 1048576 }]);
-  expect(sessions.options).toEqual([first, second]);
-  expect(sessions.selectedOptions).toEqual([second]);
-  expect(status()).toEndWith("Disk read, scale 0 to 50 MiB/s");
-  expect((dom.document.querySelector(".history-list") as FakeElement).textContent).toContain(`${b} · average 35 MiB/s · peak 80 MiB/s`);
+  h.metric().value = "diskRead";
+  h.tick(0, false);
+  await h.answer([b, a], [{ id: b, bucket: 1, count: 3, value: 30 * 1048576, peak: 80 * 1048576 }, { id: b, bucket: 2, count: 1, value: 50 * 1048576, peak: 60 * 1048576 }]);
+  expect(h.boxes()[0]).toBe(first as never);
+  expect(h.boxes()[1]).toBe(second as never);
+  expect(h.boxes().map((box) => box.checked)).toEqual([false, true]);
+  // The scale holds the highest reading, which the lane shades, not only the averages.
+  expect(h.status()).toEndWith("Disk read, scale 0 to 80 MiB/s");
+  expect(h.lanes()).toEqual([expect.stringContaining("average 35 MiB/s · peak 80 MiB/s")]);
+  expect(h.lanes()[0]).toStartWith(b);
 
-  second.selected = false;
-  sessions.fire("change");
-  await answer([b, a]);
-  expect(status()).toBe("Select a session to see its readings.");
+  h.tick(1, false);
+  await h.answer([b, a]);
+  expect(h.status()).toBe("Select a session to see its readings.");
+  expect(h.one(".recorder").hidden).toBe(true);
 
   // One machine came and one left: the others stay where they are.
-  const c = "20261211-140000";
-  sessions.fire("change");
-  await answer([c, b, a]);
-  expect(rows()).toEqual([a, b, c]);
-  sessions.fire("change");
-  await answer([c, b]);
-  expect(rows()).toEqual([b, c]);
+  h.metric().fire("change");
+  await h.answer([c, b, a]);
+  expect(h.boxes().map((box) => box.value)).toEqual([a, b, c]);
+  h.metric().fire("change");
+  await h.answer([c, b]);
+  expect(h.boxes().map((box) => box.value)).toEqual([b, c]);
 });
 
 test("the history dialog names machines and draws percentages against 100", async () => {
-  dom.restore();
-  dom = installDom({ ResizeObserver: class { observe() {} disconnect() {} } });
-  const net = heldApi();
   const [id, old] = ["20261211-122115", "20261211-130000"];
-  mountHistory(net.api, (x) => x === id ? `ledger (${id})` : x)();
-  const answer = (value: number) => net.answer({ sessions: [{ id }, { id: old }], workloads: [], events: [{ at: 0, id, kind: "oom", detail: "out of memory" }], start: 0, step: 30_000, buckets: 121, points: [{ id, bucket: 1, count: 4, value, peak: value }] });
-  await answer(40);
-  await answer(40);
-  const [sessions, , , metric] = dom.document.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement, FakeElement];
-  const status = () => (dom.document.querySelector("[role=status]") as FakeElement).textContent;
-  expect(sessions.options.map((o) => o.textContent)).toEqual([`ledger (${id})`, old]);
-  expect(status()).toEndWith("CPU busy %, scale 0 to 100");
-  const [summary, events] = dom.document.querySelectorAll(".history-list") as [FakeElement, FakeElement];
-  expect(summary.textContent).toContain(`Series 1 · ledger (${id}) · average 40 · peak 40`);
-  expect(events.textContent).toContain(`ledger (${id}) · out of memory`);
-  metric.value = "gpuTemperature";
-  sessions.fire("change");
-  await answer(61);
-  expect(status()).toEndWith("scale 0 to 61");
+  const h = historyDialog((x) => x === id ? "ledger" : x);
+  const reading = (value: number) => h.answer([id, old], [{ id, bucket: 1, count: 4, value, peak: value }], [{ at: 0, id, kind: "oom", detail: "out of memory" }]);
+  await reading(40);
+  await reading(40);
+  expect(h.all(".picks label").map((row) => row.textContent)).toEqual([` ledger ${id}`, ` ${old}`]);
+  expect(h.status()).toEndWith("CPU busy, scale 0 to 100%");
+  expect(h.lanes()).toEqual([expect.stringMatching(new RegExp(`^ledger ${id}.*average 40% · peak 40%$`)), expect.stringMatching(new RegExp(`^${old}.*no readings$`))]);
+  expect(h.one(".events").textContent).toMatch(new RegExp(` ledger ${id} out of memory$`));
+  h.metric().value = "gpuTemperature";
+  h.metric().fire("change");
+  await reading(61);
+  expect(h.status()).toEndWith("scale 0 to 61 °C");
+});
+
+test("the history dialog compares at most eight sessions: a ninth cannot be ticked", async () => {
+  const h = historyDialog();
+  const ids = Array.from({ length: 10 }, (_, n) => `20261211-1000${10 + n}`);
+  await h.answer(ids);
+  await h.answer(ids);
+  expect(h.boxes().filter((box) => box.checked)).toHaveLength(4);
+  expect(h.boxes().some((box) => box.disabled)).toBe(false);
+  for (const n of [4, 5, 6, 7]) h.tick(n, true);
+  await h.answer(ids);
+  expect(h.boxes().map((box) => box.disabled)).toEqual(ids.map((_, n) => n > 7));
+  expect(h.one(".sessions legend").textContent).toContain("Eight is the most at once. Clear one to tick another.");
+  h.tick(0, false);
+  expect(h.boxes().some((box) => box.disabled)).toBe(false);
+  expect(new URLSearchParams((h.net.calls.at(-1)?.path ?? "").split("?")[1]).get("ids")?.split(",")).toEqual(ids.slice(1, 8));
+});
+
+test("the playhead reads every lane at one moment, by keyboard and from an alert, and names missing readings", async () => {
+  const [a, b] = ["20261211-122115", "20261211-130000"];
+  const h = historyDialog((id) => id === a ? "ledger" : "docs");
+  const points = [{ id: a, bucket: 0, count: 1, value: 10, peak: 10 }, { id: a, bucket: 60, count: 1, value: 20, peak: 20 }, { id: b, bucket: 60, count: 1, value: 70, peak: 75 }, { id: b, bucket: 118, count: 1, value: 80, peak: 80 }];
+  const events = [{ at: 60 * 30_000 + 5000, id: b, kind: "disconnect", detail: "Telemetry disconnected" }];
+  await h.answer([a, b], points, events);
+  await h.answer([a, b], points, events);
+  const said = () => (h.slider().getAttribute("aria-valuetext") ?? "").split(": ").at(-1);
+  const now = () => [h.slider().getAttribute("aria-valuenow"), said()];
+  // At rest it stands on the newest reading of any lane.
+  expect(now()).toEqual(["118", "ledger n/a, docs 80%"]);
+  expect(h.all(".lane-reading").map((r) => r.textContent)).toEqual(["n/a", "80%"]);
+  h.slider().fire("keydown", { key: "Home" });
+  expect(now()).toEqual(["0", "ledger 10%, docs n/a"]);
+  h.slider().fire("keydown", { key: "ArrowLeft" });
+  expect(now()[0]).toBe("0");
+  h.slider().fire("keydown", { key: "PageUp" });
+  expect(now()[0]).toBe("12");
+  h.slider().fire("keydown", { key: "End" });
+  expect(now()[0]).toBe("120");
+  // An alert puts it into the span of time that holds the alert.
+  Object.assign(h.slider(), { scrollIntoView() {} });
+  h.one(".event").click();
+  expect(now()).toEqual(["60", "ledger 20%, docs 70%"]);
+  // The pointer only looks: leaving gives the kept moment back.
+  Object.assign(h.slider(), { getBoundingClientRect: () => ({ left: 100, right: 700 }) });
+  h.slider().fire("pointermove", { clientX: 100 });
+  expect(now()[0]).toBe("0");
+  h.slider().fire("pointerleave");
+  expect(now()[0]).toBe("60");
+  // It stays there over a load of the same range.
+  h.metric().fire("change");
+  await h.answer([a, b], points, events);
+  expect(now()[0]).toBe("60");
 });
 
 test("Read log shows the end of the log, and closing Nomad forgets the last outcome", async () => {

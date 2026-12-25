@@ -167,14 +167,7 @@
       </div>
       <p class="visually-hidden" id="machine-action-hint">Attach opens a terminal attached to the run. Shell opens a shell on the machine; Session shell opens one in this session's directory. Desktop shows the machine's graphical desktop over its VNC server. Pull work pulls this machine's commits into your checkout. Clone opens the launch form with this machine's checkout, backend, host and profile. Release stops the run, releases the machine and deletes its deploy key. Kernel log follows the machine's kernel log in a terminal tab.</p>
     </header>
-    <div id="fleet-stats">
-      <div class="kpis" id="totals" hidden>
-        <div class="kpi lead"><span class="kpi-value" id="totals-rate">n/a</span><span class="kpi-name">Gauntlet tok/s</span></div>
-        <div class="kpi-tiles" id="totals-list"></div>
-        <ul class="agent-tokens" id="agent-tokens" tabindex="0" aria-label="Token totals by agent. Scrollable."></ul>
-      </div>
-      <p class="status-line" id="totals-note" role="status"></p>
-    </div>
+    <p class="status-line" id="totals-note" role="status"></p>
     <div class="dashboard" id="dashboard"></div>
     <p class="status-line" id="action-status" role="status"></p>
     <div id="machine-body" hidden>

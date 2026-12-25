@@ -106,8 +106,10 @@ test("filesystem bar has a text percent beside the decorative bar", () => {
 });
 
 test("dashboard state stack is one labelled image, not colour alone", () => {
-  expect(insights).toContain('bar.setAttribute("role", "img")');
-  expect(insights).toContain("LAMP_NAME[l]");
+  // Behavior in dashboard.test.ts: "a state bar holds one part for each state present".
+  const instrument = readFileSync("web/instrument.ts", "utf8");
+  expect(instrument).toContain('bar.setAttribute("role", "img")');
+  expect(instrument).toContain("LAMP_NAME[l]");
 });
 
 test("commit buttons name the commit they show", () => {
@@ -239,7 +241,8 @@ test("a11y round 3: separator, slash guard, sort, meters, status, thumbnail, cha
   expect(profileViews).toContain("removeAttribute");
   expect(app).toContain("s.textContent === text");
   expect(desktop).toContain("screen.inert = true");
-  expect(insights).toContain("list.tabIndex = 0");
+  // The dashboard's lists fold and grow in place; the one box that scrolls is a tab stop.
+  expect(profileViews).toContain('{ className: "board", tabIndex: 0, role: "region"');
   expect(css).not.toContain("#536378");
   expect(html).toContain('aria-describedby="bulk-hint">Release');
 });
@@ -296,8 +299,9 @@ test("a11y round 6: dialog focus return, sort glyph hidden, separator dimension,
     expect(readFileSync(f, "utf8")).not.toContain(".showModal()");
   }
   expect(app).toContain("withRestoredFocus(d, () =>");
-  // Sort direction glyphs stay aria-hidden through rebuilds; they never join the name (WCAG 4.1.2).
-  expect(profileViews).toContain('el("span", { "aria-hidden": "true" }, selected ? ascending ? "↑" : "↓" : "↕")');
+  // The style sheet draws the sort direction from aria-sort: no glyph can join the name (WCAG 4.1.2).
+  expect(profileViews).not.toMatch(/[↑↓↕]/);
+  for (const way of ["ascending", "descending"]) expect(readFileSync("web/insights.css", "utf8")).toMatch(new RegExp(`th\\[aria-sort="${way}"\\] button::after \\{ clip-path:`));
   // Separator value text names its dimension, not a bare pixel count (WCAG 4.1.2).
   expect(panes).toContain('side ? "wide" : "tall"');
   // Sign-in Retry/link focus is visible, including forced colors (WCAG 2.4.7).
@@ -455,8 +459,9 @@ test("a11y round 10: bulk meter valuetext, history reflow, topology focus inside
   // app.ts so a bar-only reader hears "3 of 12", not a bare percent.
   expect(html).toContain('aria-valuetext="0 of 0"');
   expect(app).toContain('meter.setAttribute("aria-valuemax", String(targets.length))');
-  expect(panelsCss).toContain(".history-graph { width: 100%; min-height: 230px; }");
-  expect(panelsCss).not.toContain(".history-graph { width: 100%; height: 230px; }");
+  // The history lanes are sized in rem: they grow with the text of the browser (WCAG 1.4.4).
+  const historyCss = readFileSync("web/history.css", "utf8");
+  expect(historyCss.match(/\.history-graph \{[^}]*\}/g)?.map((rule) => /(?<!-)height: ([^;]+);/.exec(rule)?.[1])).toEqual([expect.stringMatching(/rem$/), expect.stringMatching(/rem$/), expect.stringMatching(/rem$/)]);
   // Focusable topology host has overflow:hidden: outward ring clips, inside ring shows (WCAG 2.4.7).
   expect(css).toContain('.topology[tabindex="0"]:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }');
   // Toasts pause on keyboard focus as well as hover (WCAG 2.1.1, 2.2.1).
@@ -616,7 +621,6 @@ test("a11y round 16: scroll regions focusable, actions skip link, hint kept on e
   expect(html).toContain('id="machine" tabindex="-1"');
   expect(html).toContain('id="fleet" class="fleet-list" tabindex="0" aria-label="');
   expect(html).toContain('id="activity-list" class="activity-list" tabindex="0" aria-label="');
-  expect(html).toContain('id="agent-tokens" tabindex="0" aria-label="');
   // A role on a list replaces its list semantics, so its items are not counted or announced as a list (1.3.1).
   expect(html).not.toMatch(/<[uo]l\b[^>]*\srole=/);
   expect(html).toContain('class="hint" id="profile-name-hint"');

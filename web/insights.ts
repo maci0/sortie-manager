@@ -3,19 +3,25 @@ import { codepoint } from "../codepoint.ts";
 import { isUp } from "../machinestate.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import { profilePanel, type Sampling } from "./profile-views.ts";
+import type { FleetStats } from "./gauntlet.ts";
 import type { Item, Run } from "./types.ts";
-import { lampOf, LAMP_COLOR } from "./viz/model.ts";
-import { SERIES } from "./series.ts";
-import { adoptStyles, el, svg } from "./dom.ts";
+import { lampOf, type Lamp } from "./viz/model.ts";
+import { adoptStyles, byId, el, svg } from "./dom.ts";
 import { breakdown, head, DASH_ROWS, LAMP_ORDER, LAMP_NAME, type Breakdown } from "./dashboard.ts";
+import { figure, stateBar, timeAxis, timeTicks } from "./instrument.ts";
 import { dateOf, parseInstantMs } from "./time.ts";
 import styles from "./insights.css" with { type: "text" };
 
 adoptStyles(styles);
 
-type Session = { machine: string; created: string; profile: string };
+/** Machines that still get a column or row of their own with its text beside it. More are drawn as one chart. */
+const NAMED = 9;
+/** Columns of the rate chart. The rest is listed under it. */
+const COLUMNS = 80;
+/** Group names shown on one line before "and N more". */
+const NAMES = 12;
 
-export function sessionAges(items: Session[], now: number): number[] {
+export function sessionAges(items: { created: string }[], now: number): number[] {
   // A non-finite clock names no age: `now - at` would be NaN/Infinity, and a NaN
   // age poisons the median and breaks the sort ordering below (comparators
   // returning NaN are treated as 0, leaving ages unsorted). No ages, like no dates.
@@ -28,34 +34,15 @@ export function sessionAges(items: Session[], now: number): number[] {
   return ages.sort((a, b) => b - a);
 }
 
-function caption(text: string): HTMLElement {
-  const label = document.createElement("span");
-  label.textContent = text;
-  label.style.color = "var(--dim)";
-  label.style.fontSize = "var(--step--1)";
-  return label;
+/** The middle of a sorted list, or null for an empty one. */
+export function median(sorted: number[]): number | null {
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length ? defined(sorted[mid]) / 2 + defined(sorted[sorted.length - 1 - mid]) / 2 : null;
 }
 
-/** Group name, bar split by state and count. Click to filter the fleet by group. */
-function breakdownRow(card: string, r: Breakdown, filterText: string, max: number, setFilter: (key: string) => void): HTMLElement {
-  const bar = el("span", { className: "stack" });
-  for (const lamp of LAMP_ORDER) {
-    if (!r.lamps[lamp]) continue;
-    const part = el("span", { className: lamp, "aria-hidden": "true" });
-    part.style.flexGrow = String(r.lamps[lamp]);
-    bar.append(part);
-  }
-  bar.style.width = `${100 * r.total / max}%`;
-  bar.setAttribute("role", "img");
-  bar.setAttribute("aria-label", LAMP_ORDER.filter((l) => r.lamps[l]).map((l) => `${LAMP_NAME[l]} ${r.lamps[l]}`).join(", "));
-  const nameSpan = el("span", { className: "name" }, r.key);
-  nameSpan.title = r.key;
-  const b = el("button", { type: "button", className: "dash-row" }, nameSpan, el("span", { className: "track" }, bar), el("span", { className: "num" }, String(r.total)));
-  b.setAttribute("aria-label", `${r.key}, ${r.total} ${r.total === 1 ? "machine" : "machines"}, filter the fleet to ${filterText}`);
-  b.dataset.focusKey = `dash:${card}:${filterText}`;
-  b.addEventListener("click", () => setFilter(filterText));
-  return el("li", {}, b);
-}
+const machines = (n: number): string => `${n} ${n === 1 ? "machine" : "machines"}`;
+const lampMark = (lamp: Lamp) => el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" });
+const dim = (text: string) => el("span", { className: "dim" }, text);
 
 // Overflow rows beyond DASH_ROWS expand in place, like the lanes tiles (`lanes.ts`):
 // a plain "and N more" hint was a dead end — the rows it counted were reachable only by
@@ -64,7 +51,7 @@ function breakdownRow(card: string, r: Breakdown, filterText: string, max: numbe
 const dashExpanded = new Set<string>();
 let overflowSeq = 0;
 
-function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTMLElement {
+function overflowRow(title: string, rest: HTMLElement[], collapsed: string, fold = `Fold to ${DASH_ROWS} rows`): HTMLElement {
   const more = el("button", { type: "button", className: "mini dash-more" });
   more.dataset.focusKey = `dash-more:${title}`;
   function show(open: boolean) {
@@ -73,7 +60,7 @@ function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTM
     else dashExpanded.delete(title);
     more.setAttribute("aria-expanded", String(open));
     more.setAttribute("aria-controls", rest.map((r) => { if (!r.id) r.id = `dash-overflow-${overflowSeq++}`; return r.id; }).join(" "));
-    more.textContent = open ? `Fold to ${DASH_ROWS} rows` : collapsed;
+    more.textContent = open ? fold : collapsed;
     more.setAttribute("aria-label", `${more.textContent} in ${title}`);
   }
   show(dashExpanded.has(title));
@@ -81,10 +68,10 @@ function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTM
   return el("li", { className: "hint" }, more);
 }
 
-function breakdownCard(setFilter: (key: string) => void, title: string, rows: Breakdown[], filterOf: (key: string) => string = (k) => k, empty = "sortie ls returned no machines."): HTMLElement {
-  const h = head(rows, DASH_ROWS);
-  const rest = rows.slice(h.shown.length).map((r) => breakdownRow(title, r, filterOf(r.key), defined(rows[0]).total, setFilter));
-  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(title, r, filterOf(r.key), defined(rows[0]).total, setFilter)), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${h.restGroups} more with ${h.restMachines} ${h.restMachines === 1 ? "machine" : "machines"}`)] : [])) : el("p", { className: "status-line" }, empty));
+/** `rows` as a list that shows the first `keep` and folds the others behind one button. */
+function folding(title: string, className: string, rows: HTMLElement[], keep: number, collapsed: (rest: number) => string, fold?: string): HTMLElement {
+  const rest = rows.slice(keep);
+  return el("ul", { className }, ...rows, ...(rest.length ? [overflowRow(title, rest, collapsed(rest.length), fold)] : []));
 }
 
 /** Axis values from 0 in even whole-number steps (1, 2, 5, 10, 20, ...), at most four steps, never above `count`. */
@@ -95,80 +82,362 @@ export function countTicks(count: number): number[] {
   return Array.from({ length: Math.floor(count / step) + 1 }, (_, i) => i * step);
 }
 
+export type Context = Sampling & {
+  view: string;
+  now: number;
+  duration: (s: number) => string;
+  since: (stamp: string) => string;
+  setFilter: (key: string) => void;
+  changeView: (profile: string) => void;
+  select: (id: string, focus: boolean) => void;
+  shortName: (item: Item) => string;
+  hubOf: (item: Item) => string;
+  runs: Record<string, Run | { error: string }>;
+  /** Gauntlet totals of the whole fleet: undefined before the first answer, null while a filter narrows the page or when no machine answered. */
+  fleet: (FleetStats & { live: number | null }) | null | undefined;
+  tokRate: (id: string) => number | null;
+  tok: (rate: number) => string;
+  /** "216 ok, 6 timed out", without the zero counts. */
+  outcomes: (s: FleetStats) => string;
+  linesChanged: (s: FleetStats) => string;
+  sorters: Record<"state" | "rate" | "oldest", (a: Item, b: Item) => number>;
+};
+
+/** Start-page machine row with lamp, name, figure and location. Click to open. */
+function machineRow(card: string, i: Item, value: string, { shortName, hubOf, select }: Context, ...more: HTMLElement[]): HTMLElement {
+  const nameSpan = el("span", { className: "name" }, shortName(i));
+  nameSpan.title = shortName(i);
+  const whereSpan = el("span", { className: "where" }, hubOf(i));
+  whereSpan.title = hubOf(i);
+  const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), lampMark(lampOf(i.machine)), nameSpan, whereSpan, ...more, el("span", { className: "num" }, value));
+  b.dataset.focusKey = `machine:${card}:${i.id}`;
+  b.addEventListener("click", (e) => select(i.id, e.detail === 0));
+  return el("li", {}, b);
+}
+
+/** Does anything need me? The machines in trouble, worst first, or one quiet line. */
+function attention(items: Item[], ctx: Context): HTMLElement {
+  const { sorters, since } = ctx;
+  // Codepoint id tie-break: equal sorter keys must order identically on every replay, never by input order.
+  const list = items.filter((i) => ["failed", "caution"].includes(lampOf(i.machine))).sort((a, b) => sorters.state(a, b) || codepoint(a.id, b.id));
+  const count = (lamp: Lamp) => items.filter((i) => lampOf(i.machine) === lamp).length;
+  if (!list.length) {
+    const rest = [["running", count("running")], ["idle", count("idle")]] as const;
+    return el("p", { className: "nominal wide" }, lampMark(count("running") ? "running" : "idle"), "Nothing needs attention", dim(rest.filter(([, n]) => n).map(([lamp, n]) => `${n} ${LAMP_NAME[lamp]}`).join(", ")));
+  }
+  const title = "Needs attention";
+  const rows = list.map((i) => {
+    const row = machineRow(title, i, since(i.created), ctx, el("span", { className: "where repo", title: i.repo ?? "no repo" }, i.repo ?? "no repo"));
+    defined(row.firstElementChild).children[2]?.after(el("span", { className: `state ${lampOf(i.machine)}`, "aria-hidden": "true" }, i.machine));
+    return row;
+  });
+  const card = dashCard(title, folding(title, "dash-list trouble", rows, DASH_ROWS, (rest) => `and ${rest} more`));
+  card.classList.add("wide", "attention");
+  card.querySelector("h3")?.append(dim((["failed", "caution"] as const).filter(count).map((lamp) => `${count(lamp)} ${LAMP_NAME[lamp]}`).join(", ")));
+  return card;
+}
+
+/** Column heights by machine as last drawn, so a new rate moves its column instead of replacing it. */
+const drawn = new Map<string, number>();
+/** The column the arrow keys left, kept across the rebuild each poll makes. */
+let columnAt: string | undefined;
+
+function rateColumn(i: Item, rate: number | null, top: number, text: boolean, { shortName, hubOf, select, tok }: Context): HTMLElement {
+  const name = shortName(i), where = hubOf(i), idle = rate === 0;
+  const at = rate === null ? 0 : top > 0 ? rate / top : 0;
+  const b = el("button", { type: "button", className: `rate${idle ? " idle" : ""}${rate === null ? " unread" : ""}` }, el("span", { className: "rate-bar", "aria-hidden": "true" }, el("span")));
+  b.setAttribute("aria-label", `${name}, ${rate === null ? "rate n/a" : `${tok(rate)} tok/s`}${idle ? ", idle" : ""}, ${where}`);
+  b.title = `${name}, ${where}`;
+  b.dataset.focusKey = `rate:${i.id}`;
+  b.addEventListener("click", (e) => select(i.id, e.detail === 0));
+  if (text) b.append(el("span", { className: rate === null ? "rate-value missing" : "rate-value" }, rate === null ? "n/a" : tok(rate)), el("span", { className: "name" }, name), el("span", { className: "where" }, idle ? "idle" : where));
+  const was = drawn.get(i.id) ?? at;
+  drawn.set(i.id, at);
+  b.style.setProperty("--at", String(was));
+  if (was !== at) requestAnimationFrame(() => b.style.setProperty("--at", String(at)));
+  return b;
+}
+
+/** How fast is the fleet? One headline rate, every machine's own beside it, and what the reviews add up to. */
+function throughput(items: Item[], ctx: Context): HTMLElement[] {
+  const { fleet, runs, tokRate, tok, sorters, shortName, since, select } = ctx;
+  const byRate = (a: Item, b: Item) => sorters.rate(a, b) || codepoint(a.id, b.id);
+  const rated = items.filter((i) => tokRate(i.id) !== null).sort(byRate);
+  const unread = items.filter((i) => i.profile === "gauntlet" && isUp(i.machine) && tokRate(i.id) === null).sort((a, b) => codepoint(a.id, b.id));
+  if (!rated.length && !unread.length) return [];
+  const rates = rated.map((i) => tokRate(i.id) ?? 0);
+  const top = rates[0] ?? 0;
+  const sum = rates.reduce((a, b) => a + b, 0);
+  const total: number | null = fleet ? fleet.live ?? fleet.tokPerS : rated.length && Number.isFinite(sum) ? sum : null;
+  const all = [...rated, ...unread];
+  const pending = fleet === undefined && total === null;
+  if (total === null && !pending) return [el("p", { className: "nominal wide" }, "Throughput n/a", dim(`No gauntlet rates yet from ${machines(all.length)}`))];
+  const basis = pending ? `Reading the reviews of ${machines(all.length)}`
+    : !fleet ? `${machines(rated.length)} shown`
+    : `${machines(fleet.machines)}, ${fleet.live === null ? "counting reviews that finished in the last 10 minutes" : "live from gauntlet's token counters"}`;
+  const hero = el("div", { className: "headline" },
+    el("p", { className: total === null ? "hero missing" : "hero" }, ...(total === null ? ["…", el("small", {}, "tok/s")] : figure(`${tok(total)} tok/s`))),
+    el("p", { className: "hint" }, `${basis}${fleet?.truncated ? ". A long journal counts only its newest reviews" : ""}`));
+
+  // One bar has nothing to stand against, and a row of empty ones says nothing.
+  const charted = (rated.length > 0 || pending) && all.length > 1;
+  const named = all.length <= NAMED;
+  const shown = all.slice(0, COLUMNS);
+  const columns = shown.map((i) => rateColumn(i, tokRate(i.id), top, named, ctx));
+  const chart = el("div", { className: named ? "rates" : "rates packed" }, ...columns);
+  chart.setAttribute("role", "group");
+  chart.setAttribute("aria-label", `Rate of each machine, fastest first${named ? "" : ". Arrow keys move between them"}`);
+  const flow = el("div", { className: "flow" }, hero, ...(charted ? [el("div", { className: "rates-box" }, chart)] : []));
+
+  const idle = items.filter((i) => {
+    const r = runs[i.id];
+    return isUp(i.machine) && r !== undefined && !("error" in r) && r.started !== null && r.inFlight === 0 && tokRate(i.id) === 0;
+  });
+  const open = (i: Item, key: string) => {
+    const b = el("button", { type: "button", className: "link" }, shortName(i));
+    b.dataset.focusKey = `${key}:${i.id}`;
+    b.addEventListener("click", (e) => select(i.id, e.detail === 0));
+    return b;
+  };
+  if (all.length === 1) hero.append(open(defined(all[0]), "only"));
+  if (!named && charted) {
+    const middle = median([...rates].sort((a, b) => a - b));
+    const fact = (name: string, ...value: (Node | string)[]) => el("div", {}, el("dt", {}, name), el("dd", {}, ...value));
+    const [first, last] = [rated[0], rated.at(-1)];
+    hero.append(el("dl", { className: "extremes" },
+      fact("Fastest", ...(first ? [open(first, "fastest"), el("b", {}, tok(top))] : ["…"])),
+      fact("Median", ...(middle === null ? ["…"] : [el("b", {}, tok(middle))])),
+      fact("Slowest", ...(last ? [open(last, "slowest"), el("b", {}, tok(rates.at(-1) ?? 0))] : ["…"])),
+      fact("No rate", ...(pending ? ["…"] : [el("b", {}, String(unread.length))]))));
+    // One tab stop for the chart; the line under it reads the column the pointer or the keyboard is on.
+    const help = `${machines(all.length)}, fastest first`;
+    const readout = el("p", { className: "hint readout" }, help);
+    const say = (n: number) => {
+      const i = defined(shown[n]), rate = tokRate(i.id);
+      readout.replaceChildren(el("b", {}, shortName(i)), ` ${rate === null ? "rate n/a" : `${tok(rate)} tok/s`}, ${ctx.hubOf(i)}, up ${since(i.created)}`);
+    };
+    const rest = () => { readout.textContent = help; };
+    const start = Math.max(0, shown.findIndex((i) => i.id === columnAt));
+    columns.forEach((b, n) => {
+      b.tabIndex = n === start ? 0 : -1;
+      b.addEventListener("pointerenter", () => say(n));
+      b.addEventListener("pointerleave", rest);
+      b.addEventListener("focus", () => { columnAt = defined(shown[n]).id; for (const c of columns) c.tabIndex = c === b ? 0 : -1; say(n); });
+      b.addEventListener("blur", rest);
+    });
+    chart.addEventListener("keydown", (e) => {
+      const n = columns.findIndex((b) => b.tabIndex === 0);
+      const to = { ArrowRight: n + 1, ArrowDown: n + 1, ArrowLeft: n - 1, ArrowUp: n - 1, Home: 0, End: columns.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      columns[Math.max(0, Math.min(columns.length - 1, to))]?.focus();
+    });
+    if (middle !== null && top > 0) {
+      const line = el("span", { className: "median", "aria-hidden": "true" }, `median ${tok(middle)}`);
+      line.style.bottom = `${100 * middle / top}%`;
+      chart.append(line);
+    }
+    defined(flow.lastElementChild).append(readout);
+  }
+  const title = "Throughput";
+  const card = dashCard(title, flow);
+  card.classList.add("wide");
+  card.id = "totals";
+  const over = all.slice(COLUMNS).map((i) => machineRow(title, i, tokRate(i.id) === null ? "n/a" : `${tok(tokRate(i.id) ?? 0)} tok/s`, ctx));
+  if (over.length) card.append(folding(title, "dash-list", over, 0, (rest) => `and ${rest} more`, `Fold to ${COLUMNS} machines`));
+  if (idle.length) {
+    const list = idle.sort((a, b) => sorters.oldest(a, b) || codepoint(a.id, b.id));
+    card.append(el("div", { className: "idle-line" }, el("span", {}, lampMark("caution"), `${machines(list.length)} idle with nothing in flight`),
+      folding("Idle", "names", list.map((i) => el("li", {}, open(i, "idle"), dim(` ${since(i.created)}`))), DASH_ROWS, (rest) => `and ${rest} more`)));
+  }
+  if (fleet || pending) card.append(readings(fleet ?? null, ctx));
+  return [card];
+}
+
+/** What the reviews of the whole fleet add up to. */
+function readings(f: NonNullable<Context["fleet"]> | null, { tok, outcomes, linesChanged }: Context): HTMLElement {
+  const reading = (name: string, value: string, sub = "") => el("div", {}, el("dt", {}, name), el("dd", {}, el("b", { className: value === "n/a" ? "missing" : "" }, value), ...(sub ? [dim(sub)] : [])));
+  // Name breaks a token tie, so equal-token agents render in one order whatever order the JSON keys arrived in.
+  const agents = Object.entries(f?.byAgent ?? {}).sort((a, b) => b[1].tokens - a[1].tokens || codepoint(a[0], b[0]));
+  const top = agents[0]?.[1].tokens || 1;
+  const rows = agents.map(([name, a]) => {
+    const bar = el("span", { className: "track", "aria-hidden": "true" }, el("span"));
+    (bar.firstElementChild as HTMLElement).style.width = `${100 * a.tokens / top}%`;
+    return el("li", {}, el("span", { className: "name", title: name }, name), bar, el("span", { className: "num" }, tok(a.tokens)));
+  });
+  const list = (...rows: HTMLElement[]) => el("section", { className: "agents" }, el("h4", {}, "Tokens by agent"), ...rows);
+  // The first answer takes some seconds. Its place is kept, so that nothing under it moves.
+  if (!f) return el("div", { className: "tally" }, el("dl", {}, ...["Tokens", "Reviews done", "In flight", "Lines changed"].map((name, n) => reading(name, "…", n < 2 ? "\u00a0" : ""))), list());
+  const thinking = f.thinking / f.tokens;
+  return el("div", { className: "tally" },
+    el("dl", {},
+      reading("Tokens", tok(f.tokens), `${Number.isFinite(thinking) ? Math.min(100, Math.round(100 * thinking)) : 0}% thinking`),
+      reading("Reviews done", String(f.reviews), outcomes(f)),
+      reading("In flight", String(f.inFlight)),
+      reading("Lines changed", linesChanged(f))),
+    ...(rows.length ? [list(folding("Tokens by agent", "", rows, 5, (rest) => `and ${rest} more`, "Fold to 5 agents"))] : []));
+}
+
+/** One way to sort the fleet into groups. `states` rows are machine states, which carry their lamp. */
+type Dimension = { title: string; rows: Breakdown[]; total: number; share?: boolean; states?: boolean; filterOf?: (key: string) => string; pick: (key: string) => void };
+
+function groupButton(d: Dimension, r: Breakdown, className: string, ...content: (Node | string)[]): HTMLElement {
+  const filter = d.filterOf?.(r.key) ?? r.key;
+  const b = el("button", { type: "button", className }, ...content);
+  const percent = (100 * r.total / d.total).toFixed(1);
+  b.setAttribute("aria-label", d.share ? `${r.key}, ${r.total} of ${d.total}, ${Number(percent)} percent` : `${r.key}, ${machines(r.total)}, filter the fleet to ${filter}`);
+  b.dataset.focusKey = `dash:${d.title}:${filter}`;
+  b.addEventListener("click", () => d.pick(filter));
+  return b;
+}
+
+const nameOf = (r: Breakdown) => {
+  const span = el("span", { className: "name" }, r.key);
+  span.title = r.key;
+  return span;
+};
+/** The mark of the worst machine in a group, when that one needs attention. */
+const troubleOf = (r: Breakdown): HTMLElement[] => LAMP_ORDER.filter((l) => (l === "failed" || l === "caution") && r.lamps[l]).slice(0, 1).map(lampMark);
+
+function bars(d: Dimension): HTMLElement {
+  const h = head(d.rows, DASH_ROWS);
+  const max = defined(d.rows[0]).total;
+  const rows = d.rows.map((r) => el("li", {}, groupButton(d, r, "dash-row", ...(d.states ? [lampMark(lampOf(r.key))] : []), nameOf(r), stateBar(r, max),
+    el("span", { className: "num" }, String(r.total)), ...(d.share ? [el("span", { className: "share" }, `${Number((100 * r.total / d.total).toFixed(1))}%`)] : []))));
+  return el("section", {}, el("h4", {}, d.title), folding(d.title, "dash-list", rows, DASH_ROWS, () => `and ${h.restGroups} more with ${machines(h.restMachines)}`));
+}
+
+/** Groups of one size say nothing as bars: one line names them. */
+function line(d: Dimension): HTMLElement {
+  const each = defined(d.rows[0]).total;
+  const one = d.rows.length === 1;
+  const names = d.rows.map((r) => el("li", {}, groupButton(d, r, "link", ...(one ? [] : troubleOf(r)), nameOf(r))));
+  return el("section", { className: "line" }, el("h4", {}, d.title),
+    folding(d.title, "names", names, NAMES, (rest) => `and ${rest} more`, `Fold to ${NAMES} names`),
+    dim(one ? each === 1 ? "1 machine" : `all ${each} machines` : `${machines(each)} each`));
+}
+
+/** What is it working on? Every grouping of the fleet in one panel. */
+function mix(items: Item[], { view, hubOf, setFilter, changeView }: Context): HTMLElement {
+  const total = items.length;
+  const versions = breakdown(items.filter((i) => i.gauntlet_version), (i) => i.gauntlet_version ?? "n/a");
+  const labels = breakdown(items.flatMap((i) => (i.labels ?? []).map((label) => ({ machine: i.machine, label }))), (x) => x.label);
+  const gauntlet = items.filter((i) => i.profile === "gauntlet").length;
+  const all: Dimension[] = [
+    view ? { title: "States", rows: breakdown(items, (i) => i.machine), total, share: true, states: true, pick: setFilter }
+      : { title: "Profiles", rows: breakdown(items, (i) => i.profile), total, share: true, pick: changeView },
+    { title: "Backends", rows: breakdown(items, hubOf), total, filterOf: (k) => k.split(" ").pop() ?? k, pick: setFilter },
+    { title: "Repositories", rows: breakdown(items, (i) => i.repo ?? "no repo"), total, pick: setFilter },
+    { title: "Labels", rows: labels, total, pick: setFilter },
+    { title: "Gauntlet versions", rows: versions, total: versions.reduce((n, r) => n + r.total, 0), pick: setFilter },
+  ];
+  const even = (d: Dimension) => d.rows.every((r) => r.total === defined(d.rows[0]).total);
+  const known = all.filter((d) => d.rows.length);
+  const uneven = known.filter((d) => !even(d));
+  const card = dashCard("Fleet mix",
+    ...(uneven.length ? [el("div", { className: "dimensions" }, ...uneven.map(bars))] : []),
+    el("div", { className: "lines" }, ...known.filter(even).map(line),
+      ...(gauntlet && !versions.length ? [el("section", { className: "line" }, el("h4", {}, "Gauntlet versions"), el("span", { className: "missing" }, "n/a"))] : [])));
+  if (total > NAMED) card.classList.add("wide");
+  return card;
+}
+
 /** Where the arrow keys left the chart cursor, while the chart has focus. Kept across the rebuild each poll makes. */
 let cursorAt: number | null = null;
 
-function timeline(items: Session[], now: number, duration: (seconds: number) => string) {
-  const card = dashCard("Current sessions by creation time");
-  card.classList.add("timeline");
+/** Every session as a line from its start to now, oldest first. */
+function sessions(items: Item[], ctx: Context): HTMLElement {
+  const { now, duration, since, sorters } = ctx;
+  const title = "Sessions";
+  const card = dashCard(title);
   const ages = sessionAges(items, now);
   const count = ages.length;
+  const order = [...items].sort((a, b) => sorters.oldest(a, b) || codepoint(a.id, b.id));
   if (!count) {
-    card.append(caption("Creation times unavailable"));
+    card.append(el("p", { className: "hint" }, "Creation times unavailable"), folding(title, "dash-list", order.map((i) => machineRow(title, i, "n/a", ctx)), DASH_ROWS, (rest) => `and ${rest} more`));
     return card;
   }
-  const mid = Math.floor(count / 2);
-  const median = (defined(ages[mid]) + defined(ages[count - 1 - mid])) / 2;
-  const latest = defined(ages[count - 1]);
-  const span = Math.max(60, defined(ages[0]) - latest);
+  const oldest = Math.max(60, defined(ages[0]));
+  const place = (age: number) => 1 - age / oldest;
   // `timeZoneName: "short"` keeps the fall-back repeated hour readable (1:30 AM EDT vs EST);
   // without it two instants an hour apart label identically on the axis that night.
   const label = (age: number) => dateOf(now - age * 1000)?.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" }) ?? "n/a";
-  const detail = caption(`Median age ${duration(median)} · ${count} ${count === 1 ? "start" : "starts"}${count === items.length ? "" : ` · ${items.length - count} undated`}`);
-  const plot = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, "aria-hidden": "true" });
-  const ticks = el("div", { className: "ticks", "aria-hidden": "true" });
-  for (const value of countTicks(count)) {
-    const y = 92 - 84 * value / count;
-    const tick = el("span", {}, String(value));
-    tick.style.top = `${y}%`;
-    ticks.append(tick);
-    plot.append(svg("line", { x1: 0, x2: 600, y1: y, y2: y, stroke: "var(--grid)", "stroke-opacity": 0.35, "stroke-dasharray": "3 4", "vector-effect": "non-scaling-stroke" }));
+  const middle = duration(median(ages) ?? 0);
+  const detail = el("p", { className: "hint" }, `Median age ${middle} · ${count} ${count === 1 ? "start" : "starts"}${count === items.length ? "" : ` · ${items.length - count} undated`}`);
+  const ticks = timeTicks(now - oldest * 1000, now, 4);
+  const axis = timeAxis(ticks, (at) => place((now - at) / 1000));
+  card.append(detail);
+  if (order.length <= NAMED) {
+    // Started together, every line is as long as the next: the ages say it alone.
+    const together = oldest - defined(ages[count - 1]) < oldest / 50;
+    const rows = order.map((i) => {
+      const age = sessionAges([i], now)[0];
+      const strip = el("span", { className: "strip", "aria-hidden": "true" }, ...(age === undefined ? [] : [el("span", { className: lampOf(i.machine) })]));
+      if (age !== undefined) (strip.firstElementChild as HTMLElement).style.width = `${100 * age / oldest}%`;
+      const start = age === undefined ? "start n/a" : `started ${label(age)}`;
+      const row = machineRow(title, i, since(i.created), ctx, ...(together ? [] : [strip]), el("span", { className: "visually-hidden" }, `, ${start}, age `));
+      (row.firstElementChild as HTMLElement).title = start;
+      return row;
+    });
+    const list = el("ul", { className: together ? "dash-list" : "dash-list strips" }, ...rows);
+    card.append(list);
+    if (!together) list.append(el("li", {}, axis));
+    return card;
   }
-  // Cumulative starts for sessions still listed, never a reconstruction of historical fleet size.
-  // The trace stops short of the edge so the end marker fits inside a narrow chart.
-  const end = 584;
-  let path = "M0 92";
-  for (const [j, age] of ages.entries()) path += `H${Math.round(end * (1 - (age - latest) / span))}V${(92 - 84 * (j + 1) / count).toFixed(2)}`;
-  path += `H${end}`;
-  plot.append(svg("path", { d: `${path}V92Z`, fill: defined(SERIES[0]), "fill-opacity": 0.12 }),
-    svg("path", { d: path, stroke: defined(SERIES[0]), "stroke-width": 2, "vector-effect": "non-scaling-stroke", fill: "none", "stroke-linejoin": "miter" }),
-    // The viewBox stretches with the card; a square cap on a non-scaling stroke stays square.
-    svg("path", { d: `M${end} 8h0`, stroke: defined(SERIES[0]), "stroke-width": 9, "stroke-linecap": "square", "vector-effect": "non-scaling-stroke", fill: "none" }));
-  const axis = caption(label(latest + span));
-  axis.className = "time-axis";
-  axis.append(caption(label(latest)));
-  const cursor = svg("line", { y1: 0, y2: 92, stroke: "var(--text)", "vector-effect": "non-scaling-stroke", visibility: "hidden" });
+  const plot = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", "aria-hidden": "true" });
+  const counts = el("div", { className: "ticks", "aria-hidden": "true" });
+  for (const value of countTicks(count)) {
+    const mark = el("span", {}, String(value));
+    mark.style.top = `${100 * value / count}%`;
+    counts.append(mark);
+  }
+  for (const t of ticks) {
+    const x = 600 * place((now - t.at) / 1000);
+    plot.append(svg("line", { x1: x, x2: x, y1: 0, y2: 100, stroke: "var(--seam)", "vector-effect": "non-scaling-stroke" }));
+  }
+  // One path per state: a thousand sessions stay four elements.
+  const lines = new Map<Lamp, string>();
+  let row = 0;
+  for (const i of order) {
+    const age = sessionAges([i], now)[0];
+    if (age === undefined) continue;
+    const lamp = lampOf(i.machine);
+    lines.set(lamp, `${lines.get(lamp) ?? ""}M${(600 * place(age)).toFixed(1)} ${(100 * (row++ + 0.5) / count).toFixed(2)}H600`);
+  }
+  for (const [lamp, d] of lines) plot.append(svg("path", { class: `trace ${lamp}`, d, fill: "none", "stroke-width": count > 60 ? 1.5 : count > 24 ? 2 : 4, "vector-effect": "non-scaling-stroke" }));
+  const cursor = svg("line", { y1: 0, y2: 100, stroke: "var(--text)", "vector-effect": "non-scaling-stroke", visibility: "hidden" });
   plot.append(cursor);
   const summary = detail.textContent;
   let fraction = 0;
   const showAt = (next: number) => {
     fraction = Math.max(0, Math.min(1, next));
-    const age = latest + (1 - fraction) * span;
+    const age = (1 - fraction) * oldest;
     const index = ages.findIndex((a) => a < age - 5e-4);
+    const created = index < 0 ? count : index;
     cursor.setAttribute("visibility", "visible");
-    cursor.setAttribute("x1", String(fraction * end));
-    cursor.setAttribute("x2", String(fraction * end));
-    detail.textContent = `${label(age)} · ${index < 0 ? count : index} of ${count} already created`;
+    cursor.setAttribute("x1", String(fraction * 600));
+    cursor.setAttribute("x2", String(fraction * 600));
+    const newest = order[created - 1];
+    detail.textContent = `${label(age)} · ${created} of ${count} already created${newest ? `, last ${ctx.shortName(newest)}` : ""}`;
   };
+  const leave = () => { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); };
   plot.onpointermove = (e) => {
     const rect = plot.getBoundingClientRect();
-    showAt((e.clientX - rect.left) / rect.width * 600 / end);
+    showAt((e.clientX - rect.left) / rect.width);
   };
-  plot.onpointerleave = () => { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); };
-  // Keyboard cursor: the pointer sweep above is the only way to read a point on the
-  // cumulative line, so a keyboard/switch user gets only the median summary (WCAG
-  // 2.1.1). Arrow keys move the same cursor; the detail line is a live region only
-  // while the chart holds focus, so pointer sweeps do not flood a screen reader.
-  const chart = el("div", { className: "plot", role: "img" }, ticks, plot);
+  plot.onpointerleave = leave;
+  // The keyboard moves the same cursor as the pointer (WCAG 2.1.1). The detail line is a live
+  // region only while the chart holds focus, so pointer sweeps do not flood a screen reader.
+  const chart = el("div", { className: "plot", role: "img" }, counts, plot);
   chart.tabIndex = 0;
   chart.dataset.focusKey = "chart:starts";
-  chart.setAttribute("aria-label", `${count} current ${count === 1 ? "session" : "sessions"} created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}. Arrow keys move through the starts.`);
+  chart.setAttribute("aria-label", `${count} current sessions created between ${label(defined(ages[0]))} and ${label(defined(ages[count - 1]))}. Median age ${middle}. Arrow keys move through the starts.`);
   chart.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); showAt(fraction + 1 / 40); }
     else if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); showAt(fraction - 1 / 40); }
     else if (e.key === "Home") { e.preventDefault(); showAt(0); }
     else if (e.key === "End") { e.preventDefault(); showAt(1); }
-    else if (e.key === "Escape") { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); cursorAt = null; return; }
+    else if (e.key === "Escape") { leave(); cursorAt = null; return; }
     else return;
     cursorAt = fraction;
   });
@@ -180,78 +449,28 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
     cursorAt = resume;
     resume = null;
   });
-  chart.addEventListener("blur", () => { detail.removeAttribute("role"); detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); cursorAt = null; });
-  card.append(detail, chart, axis);
+  chart.addEventListener("blur", () => { detail.removeAttribute("role"); leave(); cursorAt = null; });
+  card.classList.add("wide");
+  card.append(el("div", { className: "starts" }, el("div", {}, chart, axis), folding(title, "dash-list", order.map((i) => machineRow(title, i, since(i.created), ctx)), DASH_ROWS, (rest) => `and ${rest} more`)));
   return card;
 }
 
-function profiles(items: Session[], filter: (key: string) => void, view: string) {
-  const card = dashCard(view ? "Machine states" : "Profile mix");
-  const row = el("div", { className: "mix" });
-  const ring = svg("svg", { viewBox: "0 0 120 120", width: "44%", height: 144, "aria-hidden": "true" });
-  const list = el("div", { className: "legend" });
-  list.tabIndex = 0;
-  list.dataset.focusKey = "legend";
-  list.setAttribute("role", "region");
-  list.setAttribute("aria-label", view ? "Machine state counts" : "Profile counts");
-  const groups = breakdown(items, (i) => view ? i.machine : i.profile);
-  // Every state keeps its own lamp color; profiles past the fifth share one arc and color.
-  const own = view ? groups.length : 5;
-  const colorOf = (index: number) => view ? LAMP_COLOR[lampOf(defined(groups[index]).key)] : defined(SERIES[Math.min(own, index)]);
-  const segments = groups.slice(0, own).map((g) => g.total);
-  if (groups.length > own) segments.push(groups.slice(own).reduce((a, b) => a + b.total, 0));
-  let start = 0;
-  segments.forEach((total, index) => {
-    const share = 100 * total / items.length;
-    const arc = svg("circle", { cx: 60, cy: 60, r: 49, fill: "none", stroke: colorOf(index), "stroke-width": 13,
-      pathLength: 100, "stroke-dasharray": `${share - Math.min(share / 8, segments.length > 1 ? 1 : 0)} 100`,
-      "stroke-dashoffset": -start, transform: "rotate(-90 60 60)" });
-    start += share;
-    ring.append(arc);
-  });
-  groups.forEach(({ key, total }, index) => {
-    const marker = el("span", { className: "lamp", "aria-hidden": "true" });
-    marker.style.background = colorOf(index);
-    const percent = (100 * total / items.length).toFixed(1);
-    const button = el("button", { type: "button", className: "dash-row" }, marker,
-      el("span", { className: "name", title: key }, key), String(total), el("span", { className: "share" }, `(${Number(percent)}%)`));
-    button.setAttribute("aria-label", `${key}, ${total} of ${items.length}, ${percent} percent`);
-    button.dataset.focusKey = `profile:${key}`;
-    button.onclick = () => filter(key);
-    list.append(button);
-  });
-  // SVG text uses viewBox units to scale with the ring.
-  const value = svg("text", { x: 60, y: 64, "text-anchor": "middle", fill: "var(--text)", "font-size": 28, "font-weight": 700, "font-family": "var(--num)" });
-  value.textContent = String(items.length);
-  const unit = svg("text", { x: 60, y: 80, "text-anchor": "middle", fill: "var(--dim)", "font-size": 11 });
-  unit.textContent = items.length === 1 ? "session" : "sessions";
-  ring.append(value, unit);
-  row.append(ring, list);
-  card.append(row);
-  return card;
+/** The page of a fleet without a machine: what to do first. */
+export function firstSteps(): HTMLElement {
+  const go = (id: string, text: string, className = "") => {
+    const b = el("button", { type: "button", className }, text);
+    b.dataset.focusKey = `first:${id}`;
+    b.addEventListener("click", () => byId(id).click());
+    return b;
+  };
+  const step = (title: string, text: string, ...more: HTMLElement[]) => el("li", {}, el("h3", {}, title), el("p", { className: "hint" }, text), ...more);
+  return el("section", { className: "first wide" },
+    el("p", { className: "first-title" }, "No machines yet"),
+    el("ol", {},
+      step("Check a checkout", "Preflight tells whether a backend and profile can start from a repository on this computer.", go("open-doctor", "Open Preflight")),
+      step("Launch a machine", "Pick the checkout, a backend and a profile. The machine starts with a copy of that repository.", go("open-launch", "Launch a machine", "primary")),
+      step("Watch it here", "Its rate, state and age appear on this page. Open it for telemetry, a terminal and its files.")));
 }
-
-function insights(view: string, items: Session[], now: number, duration: (seconds: number) => string, filter: (key: string) => void): HTMLElement {
-  const host = el("div", { className: "wide charts" });
-  host.append(timeline(items, now, duration), profiles(items, filter, view));
-  return host;
-}
-
-type Context = Sampling & {
-  view: string;
-  now: number;
-  duration: (s: number) => string;
-  since: (stamp: string) => string;
-  setFilter: (key: string) => void;
-  changeView: (profile: string) => void;
-  select: (id: string, focus: boolean) => void;
-  shortName: (item: Item) => string;
-  hubOf: (item: Item) => string;
-  runs: Record<string, Run | { error: string }>;
-  tokRate: (id: string) => number | null;
-  tok: (rate: number) => string;
-  sorters: Record<"state" | "rate" | "oldest", (a: Item, b: Item) => number>;
-};
 
 const scrollRegions = () => [...document.querySelectorAll<HTMLElement>('#dashboard [role="region"][data-focus-key]')];
 let shownView: string | undefined;
@@ -271,50 +490,13 @@ function keepScroll(view: string): void {
 }
 
 export function overview(items: Item[], ctx: Context): HTMLElement[] {
-  const { view, now, duration, since, setFilter, changeView, select, shortName, hubOf, runs, tokRate, tok, sorters } = ctx;
+  const { view, runs, select } = ctx;
   keepScroll(view);
-  /** Start-page machine row with lamp, name, figure and location. Click to open. */
-  function machineRow(card: string, i: Item, figure: string): HTMLElement {
-    const nameSpan = el("span", { className: "name" }, shortName(i));
-    nameSpan.title = shortName(i);
-    const whereSpan = el("span", { className: "where" }, hubOf(i));
-    whereSpan.title = hubOf(i);
-    const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), nameSpan, whereSpan, el("span", { className: figure === i.machine ? `num ${lampOf(i.machine)}` : "num" }, figure));
-    b.dataset.focusKey = `machine:${card}:${i.id}`;
-    b.addEventListener("click", (e) => select(i.id, e.detail === 0));
-    return el("li", {}, b);
-  }
-
-  function machineCard(title: string, list: Item[], figure: (i: Item) => string, empty: string): HTMLElement {
-    const rest = list.slice(DASH_ROWS).map((i) => machineRow(title, i, figure(i)));
-    return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(title, i, figure(i))), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${rest.length} more`)] : [])) : el("p", { className: "status-line" }, empty));
-  }
-
-  // Codepoint id tie-break: equal sorter keys must order identically on every replay, never by input order.
-  const attention = items.filter((i) => ["failed", "caution"].includes(lampOf(i.machine))).sort((a, b) => sorters.state(a, b) || codepoint(a.id, b.id));
-  const fastest = items.filter((i) => tokRate(i.id) !== null).sort((a, b) => sorters.rate(a, b) || codepoint(a.id, b.id));
-  const oldest = [...items].sort((a, b) => sorters.oldest(a, b) || codepoint(a.id, b.id));
-  const labeled = items.flatMap((i) => (i.labels ?? []).map((label) => ({ machine: i.machine, label })));
   return [
+    attention(items, ctx),
     ...(view ? profilePanel(view, items, runs, select, ctx) : []),
-    insights(view, items, now, duration, view ? setFilter : changeView),
-    ...(attention.length ? [machineCard("Needs attention", attention, (i) => i.machine, "")] : []),
-    breakdownCard(setFilter, "Backends", breakdown(items, hubOf), (k) => k.split(" ").pop() ?? k),
-    breakdownCard(setFilter, "Repositories", breakdown(items, (i) => i.repo ?? "no repo")),
-    ...(labeled.length ? [breakdownCard(setFilter, "Labels", breakdown(labeled, (x) => x.label))] : []),
-    ...(items.some((i) => i.profile === "gauntlet") || fastest.length ? [
-      machineCard("Top throughput", fastest, (i) => `${tok(tokRate(i.id) ?? 0)} tok/s`, "No gauntlet rates yet."),
-      breakdownCard(setFilter, "Gauntlet versions", breakdown(items.filter((i) => i.gauntlet_version), (i) => i.gauntlet_version ?? "n/a"), undefined, "No gauntlet versions reported."),
-      machineCard(
-        "Idle gauntlet machines",
-        items.filter((i) => {
-          const r = runs[i.id];
-          return isUp(i.machine) && r !== undefined && !("error" in r) && r.started !== null && r.inFlight === 0 && tokRate(i.id) === 0;
-        }),
-        (i) => since(i.created),
-        "No idle gauntlet machines detected.",
-      ),
-    ] : []),
-    machineCard("Oldest sessions", oldest, (i) => since(i.created), "sortie ls returned no machines."),
+    ...throughput(items, ctx),
+    mix(items, ctx),
+    sessions(items, ctx),
   ];
 }

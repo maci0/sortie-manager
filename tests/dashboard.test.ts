@@ -1,14 +1,15 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { countTicks, overview, sessionAges } from "../web/insights.ts";
+import { countTicks, firstSteps, median, overview, sessionAges, type Context } from "../web/insights.ts";
+import { figure, spanOf, stateBar, timeTicks } from "../web/instrument.ts";
 import { compareReading, noReading, profileFocus, renderTotals } from "../web/profile-views.ts";
 import { meanStep } from "../web/mean.ts";
 import { breakdown, head, compareCreated } from "../web/dashboard.ts";
 import { natural } from "../web/dom.ts";
 import { lanes } from "../web/lanes.ts";
 import { REAL_BROWSER_TIMERS } from "../web/timers.ts";
-import { COLORS, LAMP_COLOR, lampOf, type Graph } from "../web/viz/model.ts";
+import { lampOf, type Graph } from "../web/viz/model.ts";
 import type { Item } from "../web/types.ts";
 
 const fleet = [
@@ -135,7 +136,7 @@ test("creation timeline ticks are even whole numbers up to the fleet size", () =
   expect(readFileSync("web/insights.ts", "utf8")).toContain("for (const value of countTicks(count)) {");
 });
 
-type FakeNode = { tag: string; attrs: Record<string, string>; children: (FakeNode | string)[]; style: Record<string, unknown>; dataset: Record<string, string>; on: Record<string, (e: unknown) => void>; tabIndex?: number; role?: string; scrollTop?: number; scrollLeft?: number; textContent?: string; value?: string; onclick?: () => void };
+type FakeNode = { tag: string; className?: string; attrs: Record<string, string>; children: (FakeNode | string)[]; style: Record<string, unknown>; dataset: Record<string, string>; on: Record<string, (e: unknown) => void>; tabIndex?: number; role?: string; scrollTop?: number; scrollLeft?: number; textContent?: string; value?: string; onclick?: () => void };
 /** What `document.querySelectorAll` finds: the dashboard now on the page, reduced to its scroll regions. */
 let page: FakeNode[] = [];
 let frames: (() => void)[] = [];
@@ -151,7 +152,7 @@ function withRecordingDom<T>(body: () => T): T {
       append(...kids: unknown[]) { node.replaceChildren(...node.children, ...kids); }, prepend(...kids: unknown[]) { node.replaceChildren(...kids, ...node.children); },
       replaceChildren(...kids: unknown[]) { node.children = kids; for (const k of kids) if (typeof k === "object") (k as Made).up = node; },
       after(kid: unknown) { place(1, kid); }, before(kid: unknown) { place(0, kid); }, remove() {},
-      get childNodes() { return node.children; }, get cells() { return node.children; }, get rows() { return node.children; },
+      get childNodes() { return node.children; }, get firstElementChild() { return node.children[0] ?? null; }, get lastElementChild() { return node.children.at(-1) ?? null; }, get cells() { return node.children; }, get rows() { return node.children; },
     };
     const place = (offset: number, kid: unknown) => { node.up?.children.splice(node.up.children.indexOf(node) + offset, 0, kid); (kid as Made).up = node.up; };
     return node;
@@ -174,38 +175,153 @@ function withRecordingDom<T>(body: () => T): T {
 const walk = (n: FakeNode | string): FakeNode[] => typeof n === "string" ? [] : [n, ...n.children.flatMap(walk)];
 const words = (n: FakeNode): string => [n.textContent ?? "", ...n.children.map((c) => typeof c === "string" ? c : words(c))].join("");
 
-function dashboard(view: string, machines: (Pick<Item, "machine" | "profile"> & Partial<Item>)[]): FakeNode[] {
+function dashboard(view: string, machines: (Pick<Item, "machine" | "profile"> & Partial<Item>)[], over: Partial<Context> = {}): FakeNode[] {
   const items = machines.map((m, i): Item => ({ id: `s${i}`, backend: "grok", repo: "acme/docs", branch: null, created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null, ...m }));
   return withRecordingDom(() => overview(items, {
     view, now: Date.parse("2026-12-12T01:00:00Z"), interval: 2, nowMs: () => 0, monoMs: () => 0, timers: { ...REAL_BROWSER_TIMERS, setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout> }, runs: {}, api: () => Promise.reject(new Error("no server")),
     duration: (s) => `${s}s`, since: (at) => at, setFilter() {}, changeView() {}, select() {}, shortName: (i) => i.id, hubOf: (i) => i.backend, tokRate: () => null, tok: String,
-    sorters: { state: () => 0, rate: () => 0, oldest: () => 0 },
+    fleet: null, outcomes: () => "", linesChanged: () => "n/a",
+    sorters: { state: () => 0, rate: () => 0, oldest: () => 0 }, ...over,
   }) as unknown as FakeNode[]).flatMap(walk);
 }
+
+const classed = (nodes: FakeNode[], name: string) => nodes.filter((n) => (n.className ?? "").split(" ").includes(name));
 
 test("a profile page paints every machine state in its own lamp color, all six at once", () => {
   // Largest first, so "stopped" is the sixth group: it used to take the sixth series color, the red of a failed machine.
   const states = ["running", "finished", "unknown", "failed", "refused", "stopped"];
   // The gauntlet board has no metrics, so this page needs no sampling.
   const nodes = dashboard("gauntlet", states.flatMap((machine, i) => Array.from({ length: 6 - i }, () => ({ machine, profile: "gauntlet" }))));
-  const wanted = states.map((s) => LAMP_COLOR[lampOf(s)]);
-  expect(nodes.filter((n) => n.tag === "circle").map((n) => n.attrs["stroke"])).toEqual(wanted);
-  expect(nodes.filter((n) => typeof n.style["background"] === "string" && n.style["background"] !== "").map((n) => String(n.style["background"]))).toEqual(wanted);
+  const wanted = states.map(lampOf);
+  const rows = walk(defined(classed(nodes, "dimensions")[0])).filter((n) => n.tag === "button");
+  expect(rows.map((r) => r.attrs["aria-label"]?.split(",")[0])).toEqual(states);
+  expect(rows.map((r) => defined(classed(walk(r), "lamp")[0]).className)).toEqual(wanted.map((lamp) => `lamp ${lamp}`));
+  expect(rows.map((r) => walk(defined(classed(walk(r), "stack")[0])).slice(1).map((n) => n.className))).toEqual(wanted.map((lamp) => [lamp]));
+  // Each state's share of a bar takes the token of its lamp, and no other.
+  const css = readFileSync("web/insights.css", "utf8") + readFileSync("web/style.css", "utf8");
+  for (const [lamp, token] of [["caution", "amber"], ["failed", "red"], ["idle", "idle"]]) expect(css).toMatch(new RegExp(`\\.${lamp} \\{ background: var\\(--${token}\\)`));
 });
 
-test("the profile mix still folds profiles past the fifth into one arc", () => {
-  const nodes = dashboard("", Array.from({ length: 8 }, (_, i) => ({ machine: "running", profile: `p${i}` })));
-  const arcs = nodes.filter((n) => n.tag === "circle").map((n) => n.attrs["stroke"]);
-  expect(arcs).toHaveLength(6);
-  expect(arcs.at(-1)).toBe(COLORS.red);
+test("a mix of ten profiles shows no color but the states, and the row that folds the rest names what it holds", () => {
+  // The sixth and later profiles used to share one red arc without a name: red is a failed machine.
+  const nodes = dashboard("", Array.from({ length: 10 }, (_, i) => ({ machine: "running", profile: `p${i}` })).concat({ machine: "running", profile: "p0" }));
+  expect(classed(nodes, "stack").flatMap((n) => walk(n).slice(1)).map((n) => n.className).filter((c) => c !== "running")).toEqual([]);
+  const more = defined(nodes.find((n) => n.dataset["focusKey"] === "dash-more:Profiles"));
+  expect(more.textContent).toBe("and 4 more with 4 machines");
+  expect(more.attrs["aria-expanded"]).toBe("false");
+  more.onclick?.();
+  expect(more.textContent).toBe("Fold to 6 rows");
+  more.onclick?.();
+});
+
+test("groups of one size take one line, and only uneven ones are drawn as bars", () => {
+  const nodes = dashboard("", [["shell", "acme/a"], ["shell", "acme/b"], ["k0s", "acme/c"]].map(([profile, repo]) => ({ machine: "running", profile: defined(profile), repo: defined(repo) })));
+  const titles = (name: string) => classed(nodes, name).flatMap((n) => walk(n).filter((k) => k.tag === "h4").map(words));
+  expect(titles("dimensions")).toEqual(["Profiles"]);
+  expect(titles("line")).toEqual(["Backends", "Repositories"]);
+  expect(classed(nodes, "line").map((n) => words(defined(n.children.at(-1) as FakeNode)))).toEqual(["all 3 machines", "1 machine each"]);
 });
 
 test("a fleet of one reads in the singular", () => {
   const nodes = dashboard("", [{ machine: "running", profile: "shell" }]);
   expect(nodes.some((n) => words(n) === "Median age 3600s · 1 start")).toBe(true);
-  const labels = nodes.map((n) => n.attrs["aria-label"] ?? "");
-  expect(labels).toContain("grok, 1 machine, filter the fleet to grok");
-  expect(labels.some((l) => l.startsWith("1 current session created between"))).toBe(true);
+  expect(nodes.map((n) => n.attrs["aria-label"] ?? "")).toContain("grok, 1 machine, filter the fleet to grok");
+  expect(classed(nodes, "line").map((n) => words(defined(n.children.at(-1) as FakeNode)))).toEqual(["1 machine", "1 machine", "1 machine"]);
+});
+
+test("what needs attention comes first, and a calm fleet says so in one line", () => {
+  const first = (machines: string[]) => defined(dashboard("", machines.map((machine) => ({ machine, profile: "shell" })))[0]);
+  expect(words(first(["running", "running", "stopped"]))).toBe("Nothing needs attention2 running, 1 stopped");
+  const trouble = first(["running", "failed", "unknown"]);
+  expect(trouble.tag).toBe("details");
+  // The state is a word in the row, not only a color.
+  expect(walk(trouble).filter((n) => n.tag === "button").map(words)).toEqual([expect.stringMatching(/^failed: .*failed/), expect.stringMatching(/^unknown: .*unknown/)]);
+});
+
+const rates = (n: number, over: Partial<Context> = {}) => dashboard("", Array.from({ length: n }, () => ({ machine: "running", profile: "gauntlet" })), { tokRate: (id) => 100 - Number(id.slice(1)), sorters: { state: () => 0, rate: (a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)), oldest: () => 0 }, ...over });
+const totals: NonNullable<Context["fleet"]> = { machines: 2, tokPerS: 199, live: null, tokens: 0, thinking: 0, reviews: 3, inFlight: 1, ok: 3, failed: 0, timeouts: 0, skipped: 0, other: 0, truncated: false, byAgent: {} } as unknown as NonNullable<Context["fleet"]>;
+
+test("the rate chart names each of a few machines, and gives many one tab stop with arrow keys", () => {
+  const few = classed(rates(3), "rate");
+  expect(few.map((n) => n.attrs["aria-label"])).toEqual(["s0, 100 tok/s, grok", "s1, 99 tok/s, grok", "s2, 98 tok/s, grok"]);
+  expect(few.every((n) => n.tabIndex === undefined)).toBe(true);
+  const nodes = rates(12), many = classed(nodes, "rate");
+  expect(many.map((n) => n.tabIndex)).toEqual([0, ...Array<number>(11).fill(-1)]);
+  withRecordingDom(() => defined(defined(many[4]).on["focus"])({}));
+  expect(many.findIndex((n) => n.tabIndex === 0)).toBe(4);
+  expect(words(defined(classed(nodes, "readout")[0]))).toBe("s4 96 tok/s, grok, up 2026-12-12T00:00:00Z");
+  defined(defined(many[4]).on["blur"])({});
+  expect(words(defined(classed(nodes, "extremes")[0]))).toBe("Fastests0100Median94.5Slowests1189No rate0");
+});
+
+test("a missing rate is n/a, never zero, and one machine needs no chart", () => {
+  const nodes = rates(2, { tokRate: (id) => id === "s0" ? 0 : null });
+  expect(classed(nodes, "rate").map((n) => n.attrs["aria-label"])).toEqual(["s0, 0 tok/s, idle, grok", "s1, rate n/a, grok"]);
+  expect(classed(rates(1), "rate")).toEqual([]);
+  // Without any rate there is one line, not an empty chart.
+  const none = rates(2, { tokRate: () => null });
+  expect(classed(none, "rate")).toEqual([]);
+  expect(none.map(words)).toContain("Throughput n/aNo gauntlet rates yet from 2 machines");
+});
+
+test("the totals keep their place while the first answer is on its way", () => {
+  // It takes seconds with forty machines: what stood under the totals moved down when they came.
+  for (const n of [3, 12]) {
+    const outline = (nodes: FakeNode[]) => ["hero", "rates", "extremes", "tally", "agents"].map((name) => classed(nodes, name).length);
+    const waiting = rates(n, { tokRate: () => null, fleet: undefined });
+    expect(outline(waiting)).toEqual(outline(rates(n, { fleet: { ...totals, byAgent: { codex: { tokens: 1 } } } as unknown as typeof totals })));
+    expect(waiting.map(words)).toContain(`Reading the reviews of ${n} machines`);
+  }
+});
+
+test("an empty fleet shows the first steps, each with its control", () => {
+  const steps = withRecordingDom(() => walk(firstSteps() as unknown as FakeNode));
+  expect(steps.filter((n) => n.tag === "h3").map(words)).toEqual(["Check a checkout", "Launch a machine", "Watch it here"]);
+  expect(steps.filter((n) => n.tag === "button").map((n) => n.dataset["focusKey"])).toEqual(["first:open-doctor", "first:open-launch"]);
+  const html = readFileSync("web/index.html", "utf8");
+  for (const id of ["open-doctor", "open-launch"]) expect(html).toContain(`id="${id}"`);
+});
+
+test("a figure splits into number and unit, and text without a number stays whole", () => {
+  const parts = (text: string) => withRecordingDom(() => figure(text).map((p) => typeof p === "string" ? p : words(p as unknown as FakeNode)));
+  expect(parts("49%")).toEqual(["49", "%"]);
+  expect(parts("1.5 MiB/s")).toEqual(["1.5", " MiB/s"]);
+  expect(parts("3.9k tok/s")).toEqual(["3.9k", " tok/s"]);
+  expect(parts("-4.5 °C")).toEqual(["-4.5", " °C"]);
+  for (const whole of ["n/a", "42", ""]) expect(parts(whole)).toEqual([whole]);
+});
+
+test("a range names both ends, and one reading when they read the same", () => {
+  expect(spanOf("33%", "61%")).toBe("33% to 61%");
+  expect(spanOf("2.2 MiB/s", "2.2 MiB/s")).toBe("all 2.2 MiB/s");
+});
+
+test("a state bar holds one part for each state present, worst first, and names them all", () => {
+  const row = defined(breakdown(fleet, () => "all")[0]);
+  const bar = withRecordingDom(() => walk(stateBar(row, 12) as unknown as FakeNode));
+  const stack = defined(classed(bar, "stack")[0]);
+  expect(walk(stack).slice(1).map((n) => [n.className, n.style["flexGrow"]])).toEqual([["failed", "2"], ["caution", "1"], ["running", "2"], ["idle", "1"]]);
+  expect(stack.style["width"]).toBe("50%");
+  expect(stack.attrs["aria-label"]).toBe("failed 2, finished or unknown 1, running 2, stopped 1");
+});
+
+test("time axis marks stand on even local times inside the range, never more than asked for", () => {
+  const at = (iso: string) => Date.parse(iso);
+  const start = at("2026-12-12T08:52:00Z");
+  expect(timeTicks(start, at("2026-12-12T12:10:00Z"), 5).map((t) => new Date(t.at).toISOString().slice(11, 16))).toEqual(["09:00", "10:00", "11:00", "12:00"]);
+  for (const minutes of [1, 7, 59, 61, 600, 1441, 10_080, 400_000]) for (const most of [2, 4, 8]) {
+    const end = start + minutes * 60_000, ticks = timeTicks(start, end, most);
+    expect(ticks.length, `${minutes} ${most}`).toBeLessThanOrEqual(most);
+    expect(ticks.every((t) => t.at >= start && t.at <= end), `${minutes} ${most}`).toBe(true);
+    expect(new Set(ticks.map((t) => t.at)).size).toBe(ticks.length);
+  }
+  // A new day is named by its date.
+  expect(timeTicks(at("2026-12-12T18:00:00Z"), at("2026-12-13T06:00:00Z"), 4).filter((t) => t.day).map((t) => t.label)).toEqual(["Dec 13"]);
+  for (const [a, b] of [[start, start], [Number.NaN, start], [start, Infinity], [start, start - 1]] as const) expect(timeTicks(a, b, 4)).toEqual([]);
+});
+
+test("median takes the middle of sorted readings and has none without them", () => {
+  expect([median([]), median([3]), median([1, 2]), median([1, 2, 9])]).toEqual([null, 3, 1.5, 2]);
 });
 
 test("the lanes panel is rebuilt only when what it shows changes, not on every telemetry tick", () => {
@@ -268,8 +384,8 @@ test("a map view the browser brings back after a reload shows its panel without 
 test("every keyboard stop the dashboard rebuilds is an HTML element with a focus key", () => {
   // The page restores focus after a poll only to an HTML element, by its key: without both, focus fell to the body every 15 s.
   for (const view of ["", "k0s", "blender", "gauntlet"]) {
-    // A failed machine is listed under both "Needs attention" and "Oldest sessions".
-    const nodes = dashboard(view, ["running", "failed"].map((machine) => ({ machine, profile: view || "shell" })));
+    // A failed machine is listed under both "Needs attention" and "Sessions".
+    const nodes = dashboard(view, ["running", "failed"].map((machine) => ({ machine, profile: view || "shell" })), view === "gauntlet" ? { tokRate: (id) => id === "s0" ? 7 : null } : {});
     const stops = nodes.filter((n) => n.tabIndex === 0 || ["button", "select", "summary"].includes(n.tag));
     expect(stops.length).toBeGreaterThan(5);
     expect(stops.filter((n) => !n.dataset["focusKey"] || n.tag === "svg").map((n) => `${n.tag} ${n.attrs["aria-label"] ?? words(n)}`), view).toEqual([]);
@@ -280,7 +396,8 @@ test("every keyboard stop the dashboard rebuilds is an HTML element with a focus
 
 test("the session chart's keyboard cursor survives the rebuild a poll makes, and leaving it clears it", () => {
   const draw = () => {
-    const nodes = dashboard("", [{ machine: "running", profile: "shell" }]);
+    // Up to nine machines have a named line each; the cursor reads the chart of a larger fleet.
+    const nodes = dashboard("", Array.from({ length: 10 }, () => ({ machine: "running", profile: "shell" })));
     const chart = defined(nodes.find((n) => n.dataset["focusKey"] === "chart:starts"));
     const line = defined(walk(chart).find((n) => n.tag === "line" && "visibility" in n.attrs));
     return { fire: (type: string, key = "") => defined(chart.on[type])({ key, preventDefault() {} }), at: () => line.attrs["visibility"] === "visible" ? line.attrs["x1"] : null };
@@ -290,14 +407,14 @@ test("the session chart's keyboard cursor survives the rebuild a poll makes, and
   expect(first.at()).toBeNull();
   first.fire("keydown", "End");
   first.fire("keydown", "ArrowLeft");
-  expect(first.at()).toBe(String(584 * 39 / 40));
+  expect(first.at()).toBe(String(600 * 39 / 40));
   // A browser that blurs a removed element does so after the new chart exists.
   const second = draw();
   first.fire("blur");
   second.fire("focus");
-  expect(second.at()).toBe(first.at() ?? String(584 * 39 / 40));
+  expect(second.at()).toBe(first.at() ?? String(600 * 39 / 40));
   second.fire("keydown", "ArrowRight");
-  expect(second.at()).toBe("584");
+  expect(second.at()).toBe("600");
   second.fire("blur");
   const third = draw();
   third.fire("focus");
@@ -306,11 +423,11 @@ test("the session chart's keyboard cursor survives the rebuild a poll makes, and
 
 test("Home on the session chart counts the oldest machine", () => {
   // 26.656 s and the 64.608 s to the older one add up to a little more than its 91.264 s.
-  const created = [91_264, 26_656].map((ms) => new Date(Date.parse("2026-12-12T01:00:00Z") - ms).toISOString());
+  const created = [91_264, ...Array<number>(9).fill(26_656)].map((ms) => new Date(Date.parse("2026-12-12T01:00:00Z") - ms).toISOString());
   const nodes = dashboard("", created.map((at) => ({ machine: "running", profile: "shell", created: at })));
   const chart = defined(nodes.find((n) => n.dataset["focusKey"] === "chart:starts"));
   defined(chart.on["keydown"])({ key: "Home", preventDefault() {} });
-  expect(nodes.map((n) => n.textContent).filter((t) => t?.includes("already created"))).toEqual([expect.stringContaining("1 of 2 already created")]);
+  expect(nodes.map((n) => n.textContent).filter((t) => t?.includes("already created"))).toEqual([expect.stringContaining("1 of 10 already created")]);
 });
 
 test("scroll regions keep their position over a poll, and start at the top on another page", () => {
@@ -326,9 +443,9 @@ test("scroll regions keep their position over a poll, and start at the top on an
   try {
     for (const n of show("k0s")) { n.scrollTop = 90; n.scrollLeft = 40; }
     show("k0s");
-    expect(at()).toEqual([["readings", 90, 40], ["k0s-diagram", 90, 40], ["legend", 90, 40]]);
+    expect(at()).toEqual([["readings", 90, 40], ["k0s-diagram", 90, 40]]);
     show("bench");
-    expect(at()).toEqual([["readings", 0, 0], ["legend", 0, 0]]);
+    expect(at()).toEqual([["readings", 0, 0]]);
   } finally {
     page = [];
     frames = [];

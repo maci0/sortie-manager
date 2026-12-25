@@ -2,8 +2,7 @@ import { defined } from "../defined.ts";
 import { expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { LOGIN_PAGE, MARK } from "../src/loginpage.ts";
-import { draw } from "../web/history.ts";
-import { SERIES } from "../web/series.ts";
+import { draw, type Lane } from "../web/history.ts";
 import { AdditiveBlending, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, WebGPURenderer } from "three/webgpu";
 import { createGpuScope, createGpuTopology } from "../web/viz/gpu.ts";
 import { PotatoScope, PotatoTopology } from "../web/viz/potato.ts";
@@ -29,6 +28,8 @@ test("GPU topology plates are sized like potato plates, not half of them", () =>
   // The history chart plots through the same finite-sample guard as both scope renderers.
   const history = readFileSync("web/history.ts", "utf8");
   expect(history).toContain("point.value === null || !Number.isFinite(point.value)");
+  // The dot that rides on a lane, too, needs a value: the map behind it holds finite ones only.
+  expect(history).toContain("result.points.filter(({ value }) => value !== null && Number.isFinite(value))");
 });
 
 test("the history canvas caps its device-pixel scale like the viz canvases", () => {
@@ -44,30 +45,58 @@ test("the history canvas caps its device-pixel scale like the viz canvases", () 
   expect(history).toContain("if (!Number.isFinite(width) || width <= 0) return;");
 });
 
-test("the history plot has crisp gridlines from its top to its zero line, inside the canvas", () => {
-  const lines: number[][] = [];
-  const plates: unknown[] = [];
-  let from: number[] = [];
+/** Draws one lane, 600 by 64, and returns each fill and stroke with its color, opacity and points. */
+function drawn(lane: Partial<Lane>): { does: string; color: string; alpha: number; width: number; at: number[] }[] {
+  const calls: { does: string; color: string; alpha: number; width: number; at: number[] }[] = [];
+  let path: number[] = [];
   const ctx = {
-    fillStyle: "",
-    setTransform() {}, beginPath() {}, stroke() {},
-    fillRect(...box: number[]) { plates.push([this.fillStyle, ...box, lines.length]); },
-    moveTo(x: number, y: number) { from = [x, y]; },
-    lineTo(x: number, y: number) { lines.push([...from, x, y]); },
+    fillStyle: "", strokeStyle: "", globalAlpha: 1, lineWidth: 1,
+    setTransform() {}, beginPath() { path = []; }, moveTo(x: number, y: number) { path.push(x, y); }, lineTo(x: number, y: number) { path.push(x, y); },
+    arc(x: number, y: number) { path.push(x, y); },
+    stroke() { calls.push({ does: "line", color: this.strokeStyle, alpha: this.globalAlpha, width: this.lineWidth, at: path }); },
+    fill() { calls.push({ does: "shape", color: this.fillStyle, alpha: this.globalAlpha, width: 0, at: path }); },
+    fillRect(...box: number[]) { calls.push({ does: "box", color: this.fillStyle, alpha: this.globalAlpha, width: 0, at: box }); },
   };
-  const canvas = { clientWidth: 600, width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement;
+  const canvas = { clientWidth: 600, clientHeight: 64, width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement;
   const had = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { value: { devicePixelRatio: 1 }, configurable: true });
   try {
-    draw(canvas, { sessions: [], workloads: [], points: [], events: [], start: 0, step: 1, buckets: 1 }, [], 1);
+    draw(canvas, { points: [], buckets: 1, max: 100, ticks: [], marks: [], ...lane });
   } finally {
     if (had) Object.defineProperty(globalThis, "window", had);
     else Reflect.deleteProperty(globalThis, "window");
   }
-  // A half-pixel centre keeps each 1px line on one pixel row; 3.5 and 227.5 sit inside the 230px canvas.
-  expect(lines).toEqual([3.5, 59.5, 115.5, 171.5, 227.5].map((y) => [0, y, 600, y]));
+  return calls;
+}
+const at = (bucket: number, value: number | null, peak = value) => ({ bucket, value, peak });
+
+test("a history lane has crisp gridlines from its top to its zero line, and at each tick, inside the canvas", () => {
+  const calls = drawn({ ticks: [0.5] });
   // Under them an opaque plate: on paper, which drops the panel color, near-white traces were on white.
-  expect(plates).toEqual([[COLORS.night, 0, 0, 600, 230, 0]]);
+  expect(calls[0]).toEqual({ does: "box", color: COLORS.night, alpha: 1, width: 0, at: [0, 0, 600, 64] });
+  // A half-pixel centre keeps each 1px line on one pixel row; 13.5 and 63.5 sit inside the 64px canvas.
+  expect(calls.slice(1).map((c) => [c.color, c.width, ...c.at])).toEqual([[0, 63.5, 600, 63.5], [0, 38.5, 600, 38.5], [0, 13.5, 600, 13.5], [300.5, 13, 300.5, 63]].map((line) => [COLORS.grid, 1, ...line]));
+});
+
+test("a history lane draws the average as its line, the highest reading as its shade, and leaves gaps gray", () => {
+  const points = [at(0, 0), at(1, 50, 100), at(4, 20), at(6, 100), at(7, 100)];
+  const calls = drawn({ points, buckets: 11 }), by = (does: string, color: string) => calls.filter((c) => c.does === does && c.color === color).map((c) => ({ ...c, at: c.at.map((n) => Number(n.toFixed(3))) }));
+  const x = (bucket: number) => Number((1 + 598 * bucket / 10).toFixed(3));
+  // The line breaks where a bucket has no reading; a lone reading is a square.
+  expect(by("line", COLORS.trace).map((c) => c.at)).toEqual([[x(0), 63, x(1), 38], [x(6), 13, x(7), 13]]);
+  expect(by("box", COLORS.trace).map((c) => c.at)).toEqual([[x(4) - 2, 51, 4, 4]]);
+  expect(by("shape", COLORS.trace).map((c) => [c.alpha, ...c.at])[0]).toEqual([0.22, x(0), 63, x(0), 63, x(1), 13, x(1), 63]);
+  expect(by("box", COLORS.idle).map((c) => [c.at[0], Number(((c.at[0] ?? 0) + (c.at[2] ?? 0)).toFixed(3))])).toEqual([[x(1), x(4)], [x(4), x(6)], [x(7), x(10)]]);
+  // The newest bucket has only begun: without a reading it is no gap yet.
+  expect(drawn({ points: [at(0, 1), at(1, 1)], buckets: 3 }).filter((c) => c.color === COLORS.idle)).toEqual([]);
+  expect(drawn({ points: [at(0, null), at(1, Infinity), at(2, Number.NaN)], buckets: 3 }).filter((c) => c.color === COLORS.trace)).toEqual([]);
+});
+
+test("a history lane marks lost work with a red diamond and warnings with an amber ring", () => {
+  const marks = drawn({ marks: [{ at: 0.5, grave: false }, { at: 1, grave: true }] }).filter((c) => c.color === COLORS.red || c.color === COLORS.amber);
+  expect(marks.map((c) => [c.does, c.color, c.at.length])).toEqual([["line", COLORS.amber, 4], ["line", COLORS.amber, 2], ["line", COLORS.red, 4], ["shape", COLORS.red, 8]]);
+  // A mark at the newest moment stays whole inside the lane.
+  expect(Math.max(...(marks[3]?.at.filter((_, n) => n % 2 === 0) ?? []))).toBeLessThanOrEqual(600);
 });
 
 test("both topology paths draw unselected wires in the one rule colour, selected in route", () => {
@@ -247,7 +276,8 @@ test("rounded controls and lamps frame square chart marks in both renderers", ()
   expect(gpu).toContain("new PlaneGeometry(TRACE_WIDTH_PX, TRACE_WIDTH_PX)");
   expect(potato).not.toMatch(/lineJoin = "round"/);
   expect(insights).not.toContain('"stroke-linejoin": "round"');
-  expect(insights).toContain('"stroke-width": 9, "stroke-linecap": "square", "vector-effect": "non-scaling-stroke"');
+  // Bars of the dashboard, too, end square: where they end is the reading.
+  expect(readFileSync("web/insights.css", "utf8")).not.toMatch(/\.(?:rate-bar|track|stack|strip|scale)[^{]*\{[^}]*border-radius/);
 });
 
 test("scope series use the trace colours, never the state or selection colours", () => {
@@ -578,11 +608,12 @@ test("terminal WebGL context loss is logged, not a silent freeze", () => {
   expect(term).toContain("webgl.dispose()");
 });
 
-test("one palette carries every view: login, dashboard series and history quote the cockpit tokens, no second palette or gradient fill", () => {
+test("one palette carries every view: login, dashboard and history quote the cockpit tokens, no second palette or gradient fill", () => {
   const login = readFileSync("src/loginpage.ts", "utf8");
   const insights = readFileSync("web/insights.ts", "utf8");
   const history = readFileSync("web/history.ts", "utf8");
-  const series = readFileSync("web/series.ts", "utf8");
+  const instrument = readFileSync("web/instrument.ts", "utf8");
+  const views = readFileSync("web/profile-views.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
   // Login carries the app tokens verbatim (night plate, panel, hair rule, periwinkle route, selection), and no other color.
   for (const hex of [COLORS.night, COLORS.panel, COLORS.hair, COLORS.route, COLORS.selection, COLORS.text, COLORS.dim, COLORS.amber, COLORS.red]) {
@@ -595,17 +626,14 @@ test("one palette carries every view: login, dashboard series and history quote 
   expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf|#141e2c|#2c394b/i);
   expect(css).toContain("--route-hover: #bbc5ff;");
   expect(css).toContain("background: var(--route-hover)");
-  // Categorical series are derived from COLORS in one lazy-only module; no orphan hex palettes ship.
-  expect(series).toContain("COLORS.trace");
-  // Route periwinkle is reserved to the selected machine and the primary key: a categorical
-  // series (history session, profile-mix slice) painted with it would read as selected.
-  expect(series).not.toContain("COLORS.route");
-  expect(SERIES).not.toContain(COLORS.route);
-  expect(SERIES.slice(0, 3)).toEqual([COLORS.trace, COLORS.trace3, COLORS.trace2]);
-  expect(insights).not.toMatch(/#[0-9a-fA-F]{6}/);
-  expect(history).not.toMatch(/#[0-9a-fA-F]{6}/);
-  expect(insights).not.toContain("linearGradient");
-  expect(insights).not.toContain("starts-fill");
+  // No color stands for a machine, a profile or a session: names do. The sixth series was the red of a
+  // failed machine. Route periwinkle marks the selected machine and the primary key, so no reading takes it.
+  expect(history).not.toMatch(/COLORS\.(route|green|dim)\b/);
+  for (const source of [insights, history, instrument, views]) {
+    expect(source).not.toMatch(/#[0-9a-fA-F]{6}/);
+    expect(source).not.toMatch(/linearGradient|SERIES/);
+  }
+  expect(insights + instrument).not.toContain("--route");
   // B612 is the primary UI face; system-ui is only the pre-webfont fallback.
   expect(css).toContain('--ui: "B612", system-ui, sans-serif;');
 });
@@ -729,14 +757,10 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   // Both grow with the browser's text size, as the rem sizes of the DOM labels do.
   expect(potato).toContain("ctx.font = `${13 * L.text}px 'B612', system-ui, sans-serif`;");
   expect(potato.match(/ctx\.font = .\$\{\d+ \* L\.text\}px/g)).toHaveLength(2);
+  // The dashboard's charts keep their words in the page, where they follow the text size of the browser.
   const insights = readFileSync("web/insights.ts", "utf8");
-  expect(insights).toContain('label.style.fontSize = "var(--step--1)";');
-  expect(insights).not.toContain('"0.8125rem"');
-  // The ring uses 28/11 viewBox units. The k0s diagram uses 13/11 for names and details.
-  expect(insights).toContain('"font-size": 28');
-  expect(insights).toContain('"font-size": 11');
-  expect(insights).not.toContain('"font-size": 26');
-  expect(insights).not.toContain('"font-size": 10');
+  expect(insights).not.toMatch(/font-size|fontSize|svg\("text"/);
+  // The k0s diagram uses 13/11 for names and details.
   const pv = readFileSync("web/profile-views.ts", "utf8");
   expect(pv).toContain('"font-size": 11');
   expect(pv).toContain("size = 11");
@@ -1115,11 +1139,10 @@ test("page styles: later rules do not undo a state, and each special mode reache
   expect(readFileSync("web/profile-views.ts", "utf8")).toContain('el("div", { className: "kpis run-card" })');
   expect(insights.slice(insights.indexOf("@media (forced-colors: active)"))).toContain(".dashboard .run-card svg, ");
   // Sheets are adopted in the order in which their chunks load: a limit is lifted for paper in the sheet that sets it.
-  for (const list of [".legend", ".agent-tokens"]) {
-    expect(insights.slice(insights.indexOf("@media print")).split("}")[0]).toContain(list);
-    expect(branches.slice(branches.indexOf("@media print"))).not.toContain(list);
-  }
-  const coarse = insights.indexOf("@media (pointer: coarse) { .readings > :is(select, button) { min-height: 2.75rem; } }");
+  expect(insights).toMatch(/\.board \{[^}]*max-height/);
+  expect(insights.slice(insights.indexOf("@media print")).split("}")[0]).toContain('.dashboard [role="region"] { max-height: none !important;');
+  expect(branches.slice(branches.indexOf("@media print"))).not.toContain('[role="region"]');
+  const coarse = insights.search(/@media \(pointer: coarse\) \{[^@]*\.readings > :is\(select, button\) \{ min-height: 2\.75rem; \}/);
   expect(coarse).toBeGreaterThan(insights.indexOf(".readings > :is(select, button) {"));
   // A long name wraps inside the map, which clips what goes past its edge.
   expect(style.slice(style.indexOf(".topo-tip {")).split("}")[0]).toMatch(/max-width: 100%; overflow-wrap: anywhere;/);

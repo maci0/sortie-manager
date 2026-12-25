@@ -1,6 +1,5 @@
 import { isUp } from "../machinestate.ts";
 import { el } from "./dom.ts";
-import { disclosure as dashCard } from "./disclosure.ts";
 import type { Item } from "./types.ts";
 
 /**
@@ -103,8 +102,7 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
     toggle.setAttribute("aria-expanded", "true");
     if (!running.length) wall.ends.push(() => {});
   });
-  const bar = el("div", { className: "row wall-bar" }, toggle);
-  wall.card = dashCard("Desktops", bar, grid);
-  wall.card.classList.add("wide");
+  const bar = el("div", { className: "row wall-bar" }, el("h3", {}, "Desktops"), el("p", { className: "hint" }, `Live view-only screens of up to ${WALL_MAX} running machines`), toggle);
+  wall.card = el("section", { className: "card wide wall-card" }, bar, grid);
   return wall.card;
 }

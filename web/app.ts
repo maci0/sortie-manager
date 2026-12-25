@@ -4,7 +4,7 @@ import { isGone } from "../machinestate.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dd, dropPeriod, el, errMessage, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, dd, dropPeriod, el, errMessage, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER, nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -326,6 +326,8 @@ function ensureTelemetry(): Promise<void> {
 /** Last gauntlet journal answer per running gauntlet machine. */
 let runs: Record<string, Run | { error: string }> = {};
 let agentTraces: Record<string, AgentTelemetry> = {};
+/** Gauntlet totals of the whole fleet: undefined before the first answer, null when no machine gave any. Zeros would read as measured. */
+let fleetTotals: (FleetStats & { live: number | null }) | null | undefined;
 let topo: TopologyView | null = null;
 /** Machine the arrow keys stand on while the map has focus. */
 let topoFocus: string | null = null;
@@ -1035,12 +1037,12 @@ function insightsModule(): Promise<typeof import("./insights.ts")> {
 function renderDashboard() {
   const box = $("dashboard");
   const scoped = (view.value && view.value !== "gauntlet") || fleetQuery.trim() || stateFilter;
-  $("fleet-stats").hidden = Boolean(scoped) || selected !== null;
+  $("totals-note").hidden = Boolean(scoped) || selected !== null;
   if (!selected) $("machine-title").textContent = view.value ? `${view.value} overview` : NO_PICK_TITLE;
-  box.hidden = selected !== null || items.length === 0;
+  box.hidden = selected !== null || !fleetLoaded;
   if (box.hidden || !view.value) stopWorkload();
   if (box.hidden) return hideWall();
-  return guard(insightsModule().then(paintDashboard), "action-status", true);
+  return guard(insightsModule().then((m) => paintDashboard(m, scoped && fleetTotals ? null : fleetTotals)), "action-status", true);
 }
 
 function emptyDashboard(): HTMLElement {
@@ -1061,7 +1063,7 @@ function clearFilters() {
   $($("fleet-filter").closest("[hidden]") ? "machine-title" : "fleet-filter").focus();
 }
 
-async function paintDashboard({ overview }: typeof import("./insights.ts")) {
+async function paintDashboard({ firstSteps, overview }: typeof import("./insights.ts"), fleet: typeof fleetTotals) {
   const box = $("dashboard");
   if (box.hidden) return;
   // `stopSampling` is owned by `profile-views.ts`, already in this chunk's graph:
@@ -1090,18 +1092,19 @@ async function paintDashboard({ overview }: typeof import("./insights.ts")) {
   // wall that landed and then hides.
   box.replaceChildren(...(shown.length ? overview(shown, {
     view: view.value, now: serverClock.now(browserClocks.wall(), browserClocks.mono()), duration, since,
-    setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
+    setFilter, select, shortName, hubOf, runs, fleet, tokRate, tok, outcomes, linesChanged, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
     nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono()),
     monoMs: browserClocks.mono,
     timers: browserTimers,
-  }) : [emptyDashboard()]));
+  }) : [items.length ? emptyDashboard() : firstSteps()]));
 
   void wallCardDeps().then((wall) => {
     if (box.hidden) {
       hideWall();
       return;
     }
-    box.append(wall);
+    if (items.length) box.append(wall);
+    else hideWall();
     // Only now: the wall holds focusable controls too, and without it the page is shorter, so focusing sooner scrolled it.
     if (document.activeElement === document.body) refocus(dashFocus, box, $("machine-title"));
   });
@@ -1332,12 +1335,13 @@ function totalsNote(text: string, tone: "" | "bad" = "") {
 async function refreshGauntlet() {
   const ids = items.filter((i) => i.profile === "gauntlet" && i.machine === "running").map((i) => i.id);
   const gen = ++gauntletGen;
-  const box = $("totals");
   if (!ids.length) {
     totalsNote("");
-    box.hidden = true; // no gauntlet runs: nothing to total
+    const had = fleetTotals;
+    fleetTotals = null; // no gauntlet runs: nothing to total
     runs = {}; // a machine whose gauntlet stopped must not keep showing its last stats
     agentTraces = {};
+    if (had) renderFleet();
     renderRunCard();
     return;
   }
@@ -1347,6 +1351,10 @@ async function refreshGauntlet() {
   } catch (e) {
     if (gen !== gauntletGen) return;
     totalsNote(`Could not read gauntlet stats: ${errMessage(e)}. They retry every minute; if this persists, check the manager logs.`, "bad");
+    if (fleetTotals === undefined) {
+      fleetTotals = null;
+      renderFleet();
+    }
     return;
   }
   await released(browserTimers);
@@ -1355,31 +1363,9 @@ async function refreshGauntlet() {
   dropStoppedRuns();
   agentTraces = r.traces;
   const f = r.fleet;
-  box.hidden = !f.machines; // no machine answered: the note says so, and zeros would read as measured
-  $("totals-rate").textContent = tok(f.live ?? f.tokPerS);
+  fleetTotals = f.machines ? f : null; // no machine answered: the note says so
   const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
-  const note = failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`;
-  totalsNote(`${note}${f.truncated ? "; a long journal counts only its newest reviews" : ""}`, failedMachines.length ? "bad" : "");
-  $("totals-list").replaceChildren(
-    kpi(tok(f.tokens), "Tokens", `${f.tokens && Number.isFinite(f.thinking / f.tokens) ? Math.min(100, Math.round((f.thinking / f.tokens) * 100)) : 0}% thinking`, "M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12a8 3 0 1 0 16 0V6M4 12a8 3 0 1 0 16 0"),
-    kpi(String(f.reviews), "Reviews done", outcomes(f), "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6"),
-    kpi(String(f.inFlight), "In flight", "", "M21 3 3 10l7 4 4 7zM10 14 21 3"),
-    kpi(linesChanged(f), "Lines changed", "", "M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"),
-  );
-  // Name breaks a token tie, so equal-token agents render in one order whatever order the JSON keys arrived in.
-  const agents = Object.entries(f.byAgent).sort((a, b) => b[1].tokens - a[1].tokens || codepoint(a[0], b[0]));
-  const top = agents[0]?.[1].tokens || 1;
-  $("agent-tokens").replaceChildren(
-    ...agents.map(([name, a]) => {
-      const agentSpan = el("span", { className: "agent" }, name);
-      agentSpan.title = name;
-      const row = el("li", {}, agentSpan, share(a.tokens / top), el("span", { className: "num" }, tok(a.tokens)));
-      // The bar is decorative (aria-hidden in share()); the token count is the
-      // text alternative, named per agent so AT need not rely on layout (WCAG 1.1.1/1.4.1).
-      row.setAttribute("aria-label", `${name}: ${tok(a.tokens)} tokens`);
-      return row;
-    }),
-  );
+  totalsNote(failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : "", "bad");
   renderFleet();
   if (selected) renderRunCard();
 }
@@ -2592,7 +2578,6 @@ async function boot() {
     "map-title": "M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4M6 16v-4h12v4",
     "refresh-fleet": "M21 10a9 9 0 1 0-2 8M21 4v6h-6",
   })) $(id).prepend(icon(path));
-  defined(document.querySelector("#totals .kpi-name")).prepend(icon("M3 18a10 10 0 1 1 18 0M12 15l5-6M3 18h18"));
   $("jump-telemetry").onclick = () => {
     const title = $("telemetry-title");
     title.focus({ preventScroll: true });
@@ -2651,7 +2636,7 @@ async function boot() {
         button.onclick = async () => {
           button.disabled = true;
           try {
-            openHistory ??= (await import("./history.ts")).mountHistory(api, (id) => { const i = items.find((x) => x.id === id); return i ? nameAndId(i) : id; });
+            openHistory ??= (await import("./history.ts")).mountHistory(api, (id) => { const i = items.find((x) => x.id === id); return i ? shortName(i) : id; });
             openHistory(button);
           } catch (error) {
             activity.toast(`Could not open History: ${errMessage(error)}. Press History to try again.`, "failed");

@@ -5,7 +5,7 @@ Planned features use the named sortie or kernel sources without inferring missin
 ## Built
 
 - Fleet list with machine identity and session details: state chips, text filter, grouping (repo, backend, profile, state), sorting (age, name, state, tok/s), keyboard (`/`, arrows, Escape), and selection in the URL hash.
-- Start page (`web/dashboard.ts`): fleet summary cards in the detail panel when nothing is selected. The text filter also matches the branch and the gauntlet version.
+- Start page (`web/dashboard.ts`): fleet summary in the detail panel when nothing is selected: machines that need attention, throughput, fleet mix, session ages. An empty fleet shows the first steps instead. The text filter also matches the branch and the gauntlet version.
 - Bulk pull and release for ticked machines, four at a time (`BULK_PARALLEL`), each failure named. Only individual releases allow force.
 - Bulk update check and update of gauntlet and microagent on ticked gauntlet machines that are not stopped or failed (`POST /api/sessions/:id/components`, the terminal tab's remote command without a terminal), four at a time; a check counts a machine as behind when its output has a `New release:` line. Overlapping same-mode checks and updates of one machine (HTTP or terminal) coalesce to one run; a later deliberate call runs again. The update response keeps the last 20 lines, at most 4096 bytes.
 - Topology groups visible machines by workload, backend, repository or health. Connections draws routes from each backend or SSH host to machines with state lamps. When labeled rows no longer fit, each backend uses a dot grid with names on hover (`web/viz/model.ts` `layout`).
