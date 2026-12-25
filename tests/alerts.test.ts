@@ -15,18 +15,18 @@ test("an unchanged fleet reports nothing, and a state change within one lamp is 
   expect(diffFleet([m("a", "running"), m("b", "finished")], [m("a", "running"), m("b", "unknown")])).toEqual([]);
 });
 
-test("each lamp transition reports from and to", () => {
+test("each lamp transition reports from and to in the words of sortie ls", () => {
   const lamps = { running: "running", finished: "caution", failed: "failed", stopped: "idle" } as const;
   for (const [fromState, from] of Object.entries(lamps))
     for (const [toState, to] of Object.entries(lamps)) {
       const events = diffFleet([m("a", fromState)], [m("a", toState)]);
-      expect(events).toEqual(from === to ? [] : [{ kind: "changed", id: "a", name: "repo-a", from, to }]);
+      expect(events).toEqual(from === to ? [] : [{ kind: "changed", id: "a", name: "repo-a", from: fromState, to: toState }]);
     }
 });
 
-test("a machine that appears or disappears is reported with its lamp", () => {
-  expect(diffFleet([m("a", "running")], [m("a", "running"), m("b", "refused")])).toEqual([{ kind: "appeared", id: "b", name: "repo-b", to: "failed" }]);
-  expect(diffFleet([m("a", "running"), m("b", "stopped")], [m("a", "running")])).toEqual([{ kind: "disappeared", id: "b", name: "repo-b", from: "idle" }]);
+test("a machine that appears or disappears is reported with its state", () => {
+  expect(diffFleet([m("a", "running")], [m("a", "running"), m("b", "refused")])).toEqual([{ kind: "appeared", id: "b", name: "repo-b", to: "refused" }]);
+  expect(diffFleet([m("a", "running"), m("b", "stopped")], [m("a", "running")])).toEqual([{ kind: "disappeared", id: "b", name: "repo-b", from: "stopped" }]);
 });
 
 test("many changes at once are all reported", () => {
@@ -35,21 +35,22 @@ test("many changes at once are all reported", () => {
   expect(diffFleet(prev, cur)).toEqual([
     { kind: "changed", id: "a", name: "repo-a", from: "running", to: "failed" },
     { kind: "appeared", id: "d", name: "repo-d", to: "running" },
-    { kind: "disappeared", id: "c", name: "repo-c", from: "idle" },
+    { kind: "disappeared", id: "c", name: "repo-c", from: "stopped" },
   ]);
 });
 
-test("attention: into failed, and running to caution; not appearing failed or recovering", () => {
-  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "idle", to: "failed" })).toBe(true);
-  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "running", to: "caution" })).toBe(true);
-  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "idle", to: "caution" })).toBe(false);
+test("attention: into failed, and running to finished or unknown; not appearing failed or recovering", () => {
+  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "stopped", to: "failed" })).toBe(true);
+  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "running", to: "refused" })).toBe(true);
+  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "running", to: "finished" })).toBe(true);
+  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "stopped", to: "unknown" })).toBe(false);
   expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "failed", to: "running" })).toBe(false);
   expect(needsAttention({ kind: "appeared", id: "a", name: "a", to: "failed" })).toBe(false);
 });
 
 test("up to three attention events toast one each; a larger burst collapses into one count", () => {
   const few = diffFleet([m("a", "running"), m("b", "running")], [m("a", "failed"), m("b", "finished")]);
-  expect(toastLines(few).map((l) => l.text)).toEqual(["repo-a: running to failed", "repo-b: running to caution"]);
+  expect(toastLines(few).map((l) => l.text)).toEqual(["repo-a: running to failed", "repo-b: running to finished"]);
   const ids = ["a", "b", "c", "d", "e"];
   const burst = diffFleet(ids.map((id) => m(id, "running")), ids.map((id, n) => m(id, n ? "failed" : "finished")));
   expect(toastLines(burst).map((l) => l.text)).toEqual(["5 machines need attention, 4 failed"]);
@@ -59,7 +60,7 @@ test("toast severity follows the state the line names, not one amber for all", (
   const few = diffFleet([m("a", "running"), m("b", "running")], [m("a", "failed"), m("b", "finished")]);
   expect(toastLines(few)).toEqual([
     { text: "repo-a: running to failed", severity: "failed" },
-    { text: "repo-b: running to caution", severity: "caution" },
+    { text: "repo-b: running to finished", severity: "caution" },
   ]);
   const css = readFileSync("web/style.css", "utf8");
   expect(css).toContain(".toast.failed { border-color: var(--red); }");

@@ -508,7 +508,7 @@ test("no media-query declaration is undone by a later base rule with the same se
   };
   // `.core` only names a system color, which forced colors apply anyway.
   const allowed = new Set([".core border"]);
-  for (const file of ["style", "panels", "insights", "branches", "desktop"]) {
+  for (const file of ["style", "shell", "panels", "insights", "branches", "desktop"]) {
     const decls = parse(readFileSync(new URL(`../web/${file}.css`, import.meta.url), "utf8"));
     expect(decls.length, file).toBeGreaterThan(10);
     const undone = decls.flatMap((d, i) => d.media === "" || d.value.includes("!important") ? [] : decls.slice(i + 1)

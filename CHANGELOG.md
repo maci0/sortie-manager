@@ -136,6 +136,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] Sign-in is a full page in the colors of the cockpit. A line runs to the mark while it signs in, and stops at a red diamond for a refused link or an amber ring where a step is yours. Each case has a headline and says what to do next, with the command to copy where a restart helps.
 - [Changed] On a terminal, the sign-in link comes with a short note, and a wrong argument prints the error and where to find help instead of the whole help. Pipes get what they got before. `NO_COLOR` is respected. `--help` is regrouped and fits 80 columns.
 - [Internal] The README opens with a banner and a picture, and groups the features by task.
+- [Added] The header shows an alarm such as **1 failed** while a machine is failed. A press lists only those machines.
+- [Changed] The machine list shows half as many rows again on the same screen. What all rows share, such as the repository or the branch, stands once above them. With a mouse, the tick box takes the place of the lamp, and the bulk actions open below the list, so that a tick moves no row.
+- [Changed] Every state has a shape of its own as well as a color, the same on every surface: a disc for running, an open ring for finished or unknown, a diamond for failed, a bar for stopped. Nothing blinks.
+- [Changed] When the fleet cannot be read, the header says since when the page is not updated, and the cause stands above the list, where it can be read in full. A long cause pushed the header apart.
+- [Changed] The activity list and toasts use the words of the machine list (finished, unknown). They said "caution".
+- [Changed] On a phone, the open machine comes before the map.
+- [Fixed] Printed pages use dark colors on white for text, lamps and lines.
 
 ## [0.17.0] - 2026-12-24
 

@@ -9,6 +9,8 @@
   --track: #282e3e;
   --radius: 0.5rem;
   --hair: #7c879f;
+  /* Quiet control lines and scrollbars: 3:1 on every surface. */
+  --faint: #6b758b;
   --text: #f2f5ff;
   --dim: #a6b0c6;
   --cyan: #70ccff;
@@ -30,11 +32,13 @@
   --step-1: 1.125rem;
   --step-2: 1.75rem;
   --gap: 1rem;
-  --row: 4.375rem;
+  --row: 3.25rem;
+  /* The mark's edge rises 14 for every 11 across. */
+  --sweep: skewX(-38.157deg);
   color-scheme: dark;
 }
 
-* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--hair) transparent; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }
 ::-webkit-scrollbar { width: 0.5rem; height: 0.5rem; }
 ::-webkit-scrollbar-thumb { background: var(--rule); }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -55,9 +59,7 @@ body {
 
 h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -0.02em; }
 h2 { font-size: var(--step-1); }
-h3, .grid th, .card h3, .scope-name {
-  font-size: var(--step--2); font-weight: 400; letter-spacing: 0.045em; text-transform: uppercase; color: var(--dim);
-}
+h3, .grid th, .card h3, .scope-name { font-size: var(--step--1); font-weight: 400; letter-spacing: 0; color: var(--dim); }
 h3 { margin: 1.25rem 0 0.375rem; }
 .titled { display: flex; align-items: center; gap: 0.75rem; margin: 1.25rem 0 0.5rem; }
 .titled h3 { margin: 0; }
@@ -87,22 +89,22 @@ button {
   padding: 0.3125rem 0.75rem;
   font-size: var(--step--1);
   cursor: pointer;
-  transition: border-color 140ms, background-color 140ms, color 140ms;
+  transition: 140ms cubic-bezier(0.2, 0.8, 0.2, 1); transition-property: border-color, background-color, color;
 }
 button:hover:not(:disabled) { border-color: var(--route); }
-button.primary { color: var(--text); background: #5655d9; border-color: #7676f8; font-weight: 700; }
-button.primary:hover:not(:disabled) { background: #605fe2; border-color: var(--route-hover); }
+button.primary { color: var(--night); background: var(--route); border-color: var(--route); font-weight: 700; }
+button.primary:hover:not(:disabled) { background: var(--route-hover); border-color: var(--route-hover); }
 button.danger { border-color: var(--red); color: var(--red); background: transparent; }
 button.danger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--red); color: var(--night); }
-button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }
-button:disabled { color: var(--dim); border-color: var(--seam); background: var(--night); }
+:is(button, input, select, textarea):disabled { cursor: not-allowed; color: var(--dim); border-color: var(--seam); background-color: var(--night); }
+label:has(input:disabled:disabled) { color: var(--dim); cursor: not-allowed; }
 /* Bulk gates use aria-disabled so their describedby reason stays reachable (WCAG 2.1.1/3.3.1):
-   no fade, since a faded label falls below 4.5:1 (WCAG 1.4.3); the .bulk rule below carries the cue. */
+   no fade, since a faded label falls below 4.5:1 (WCAG 1.4.3); shell.css carries the cue. */
 button[aria-disabled="true"] { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 @media (forced-colors: active) {
   :focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
-  .lamp, .stack > span, .bar-meter > span, .progress > span, .core > span, .stack { forced-color-adjust: none; }
+  .stack > span, .bar-meter > span, .progress > span, .core > span, .stack { forced-color-adjust: none; }
   /* Pressed chip / current row must survive forced colors, not color alone. */
   .state-chips button[aria-pressed="true"], #lanes button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   /* Focus is an outline too: thicker here, or a focused one looks like any pressed one. */
@@ -113,12 +115,11 @@ button[aria-disabled="true"] { cursor: not-allowed; }
   .deck [role="separator"] > span { forced-color-adjust: none; color: CanvasText; }
   .stack, .progress, progress, .bar-meter, .core { border: 1px solid CanvasText; }
   svg.icon { stroke: CanvasText; }
-  button:is(#prune, #activity-toggle) { padding-inline: 0.375rem; }
 }
 /* Higher-contrast preference: hairlines step up to the text-secondary token so borders stay
    findable (WCAG 1.4.11/1.4.3). Meter tracks stay dark, or their fill would be the hard part to see. */
 @media (prefers-contrast: more) {
-  :root { --hair: #929db5; --grid: #929db5; --seam: var(--hair); }
+  :root { --hair: #929db5; --grid: #929db5; --faint: #929db5; --seam: var(--hair); }
   button { border-color: var(--rule); }
 }
 
@@ -128,8 +129,6 @@ input, select, textarea {
   border: 1px solid var(--hair);
   padding: 0.5rem 0.625rem;
 }
-.deck select { padding-block: 0.375rem; background-color: var(--panel-raised); border-color: var(--seam); }
-.deck select:hover { border-color: var(--hair); }
 input:focus, select:focus, textarea:focus { border-color: var(--route); }
 /* The amber :focus-visible ring stays: a border change alone is not clear focus (WCAG 2.4.7/1.4.11). */
 /* Required is text, not colour alone (WCAG 1.4.1/3.3.2): the * rides beside the label,
@@ -138,8 +137,15 @@ input:focus, select:focus, textarea:focus { border-color: var(--route); }
 .required-marker { color: var(--red); font-weight: 700; }
 [aria-invalid="true"] { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
 textarea { font-family: var(--mono); font-size: var(--step--1); resize: vertical; }
-/* Native arrows work under the page's self-only image policy. */
-select { cursor: pointer; }
+/* The one select arrow, drawn like the disclosure chevrons. */
+select {
+  cursor: pointer; appearance: none; text-overflow: ellipsis; padding-right: 1.75rem;
+  background: var(--night) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%23a6b0c6' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 0.625rem center / 0.625rem;
+}
+select[multiple] { background-image: none; padding-right: 0.625rem; }
+@media (forced-colors: active) { select { appearance: auto; background-image: none; } }
+.deck select { padding-block: 0.375rem; background-color: var(--panel-raised); border-color: var(--seam); }
+.deck select:hover { border-color: var(--hair); }
 input[type="search"]::-webkit-search-cancel-button {
   -webkit-appearance: none; appearance: none;
   width: 1.5rem; height: 1.5rem; margin-left: 0.25rem; cursor: pointer;
@@ -149,61 +155,74 @@ input[type="search"]::-webkit-search-cancel-button {
   transform: rotate(45deg);
 }
 input[type="search"]::-webkit-search-cancel-button:hover { --bar: conic-gradient(var(--text) 0 0); }
+/* A 1rem box in a 1.5rem target, pulled left so the drawn box meets the column edge. */
 input[type="checkbox"], input[type="radio"] {
-  width: 1.5rem; height: 1.5rem; margin: 0; flex: none; cursor: pointer; padding: 0;
-  appearance: none; -webkit-appearance: none;
-  background: var(--night); border: 1px solid var(--rule);
+  width: 1.5rem; height: 1.5rem; margin: 0 0 0 -0.25rem; flex: none; cursor: pointer; padding: 0;
+  appearance: none; -webkit-appearance: none; background: none; border: 0;
   display: inline-grid; place-items: center; vertical-align: middle;
 }
-input[type="checkbox"] { border-radius: 0.35rem; }
-/* The 14px box sits in a 24px target: pull the target left so the drawn box meets the column edge. */
-.fleet input[type="checkbox"] { background: transparent; border: none; margin-left: -0.25rem; }
-.fleet input[type="checkbox"]::before { border: 1px solid var(--hair); border-radius: 0.25rem; }
-.fleet input[type="checkbox"]:hover::before { border-color: var(--route); }
 input[type="checkbox"]::before, input[type="checkbox"]::after { content: ""; grid-area: 1 / 1; }
-input[type="checkbox"]::before { width: 0.875rem; height: 0.875rem; }
-input[type="checkbox"]:checked::before { background: var(--route); }
-input[type="checkbox"]:checked:hover::before { background: var(--route-hover); }
-input[type="checkbox"]:indeterminate::before { background: var(--amber); }
+input[type="checkbox"]::before { width: 1rem; height: 1rem; border: 1px solid var(--hair); border-radius: 0.25rem; }
+input[type="checkbox"]:hover:not(:disabled)::before { border-color: var(--route); }
+input[type="checkbox"]:is(:checked, :indeterminate)::before { background: var(--route); border-color: var(--route); }
+input[type="checkbox"]:is(:checked, :indeterminate):hover::before { background: var(--route-hover); }
 input[type="checkbox"]:checked::after {
-  width: 0.25rem; height: 0.5rem; transform: translateY(-1px) rotate(45deg);
+  width: 0.3125rem; height: 0.5625rem; transform: translateY(-1px) rotate(45deg);
   border: solid var(--night); border-width: 0 2px 2px 0;
 }
 input[type="checkbox"]:indeterminate::after { width: 0.5rem; border-top: 2px solid var(--night); }
-input[type="checkbox"]:hover:not(:disabled) { border-color: var(--route); }
-/* Forced colors: the appearance:none plate must not vanish; Highlight names checked. */
+input[type="checkbox"]:disabled:disabled::before { border-color: var(--faint); background: none; }
+input[type="checkbox"]:disabled::after { border-color: var(--dim); }
+/* Forced colors: the drawn box must not vanish; Highlight names checked. */
 @media (forced-colors: active) {
-  input[type="checkbox"] { border: 1px solid CanvasText; background: Canvas; forced-color-adjust: none; }
-  input[type="checkbox"]:checked::before, input[type="checkbox"]:checked:hover::before { background: Highlight; }
-  input[type="checkbox"]:checked::after { border-color: HighlightText; }
-  input[type="checkbox"]:indeterminate::before { background: Mark; }
-  input[type="checkbox"]:indeterminate::after { border-color: MarkText; }
+  input[type="checkbox"] { forced-color-adjust: none; }
+  input[type="checkbox"]::before { border-color: CanvasText; }
+  input[type="checkbox"]:is(:checked, :indeterminate, :hover)::before { border-color: Highlight; }
+  input[type="checkbox"]:is(:checked, :indeterminate)::before { background: Highlight; }
+  input[type="checkbox"]:is(:checked, :indeterminate)::after { border-color: HighlightText; }
+  input[type="checkbox"]:disabled:disabled::before, input[type="checkbox"]:disabled:disabled::after { border-color: GrayText; }
 }
 
 .bar {
-  display: flex; align-items: center; gap: 1rem; padding: 0 1.5rem;
-  min-height: 4.25rem; border-bottom: 1px solid var(--seam); background: var(--panel);
+  display: flex; align-items: center; gap: 1rem; padding-right: 1.5rem;
+  min-height: 4.25rem; border-bottom: 1px solid var(--seam);
 }
-.mark { font-size: var(--step-1); }
-.brand { position: relative; padding-left: 2.875rem; min-width: 11.5rem; }
-.mark svg { position: absolute; left: 0; top: 0.125rem; width: 2.375rem; height: 2.375rem; color: var(--route); }
-.mark a { color: inherit; text-decoration: none; text-transform: capitalize; }
+/* The brand stands on the machine list's column. The seam beside the list runs on through the header, turned at the sweep. */
+.brand {
+  align-self: stretch; flex: none; width: var(--side, clamp(20rem, 25vw, 25rem));
+  position: relative; isolation: isolate; display: grid; grid-template: auto auto / 1fr auto; align-content: center; column-gap: 0.5rem;
+  padding: 0.5rem 1.125rem 0.5rem 4.125rem;
+}
+.brand::before {
+  content: ""; position: absolute; z-index: -1; inset: 0 0 -1px -6rem;
+  background: var(--panel); border-right: 1px solid var(--seam); transform: var(--sweep); transform-origin: 100% 100%;
+}
+.mark { font-size: var(--step-1); line-height: 1.3; }
+.mark svg { position: absolute; left: 1.125rem; top: calc(50% - 1.1875rem); width: 2.375rem; height: 2.375rem; color: var(--route); }
+.mark a { color: inherit; padding-block: 1px; text-decoration: none; text-transform: capitalize; }
 .mark-name span { color: var(--dim); font-weight: 400; }
-.fleet-count { margin: 0; color: var(--dim); font-size: var(--step--2); overflow-wrap: anywhere; }
+.fleet-count { grid-area: 2 / 1; margin: 0; color: var(--dim); font-size: var(--step--2); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.fleet-count.bad { color: var(--red); }
+/* The one loud thing on the page: it is there only while a machine is failed. */
+#alarm { grid-area: 1 / 2 / span 2; align-self: center; background: var(--red); border-color: var(--red); color: var(--night); font-weight: 700; white-space: nowrap; }
+#alarm .lamp { color: inherit; margin-right: 0.5rem; }
+#alarm:is(:hover, [aria-pressed="true"]) { background: transparent; color: var(--red); }
 .icon {
   display: inline-block; width: 1.125rem; height: 1.125rem; margin-right: 0.5rem; vertical-align: -0.22em;
   stroke: currentColor; stroke-width: 1.75; fill: none; stroke-linecap: round; stroke-linejoin: round;
 }
 h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
-.bar-actions { align-self: stretch; display: flex; min-width: 0; margin-right: auto; overflow-x: auto; }
+.bar-actions { align-self: stretch; display: flex; min-width: 0; margin-right: auto; overflow-x: auto; padding-left: 1.75rem; }
 .bar-actions button {
-  flex: none; white-space: nowrap; padding-inline: 0.875rem; color: var(--dim); font-size: var(--step-0);
+  position: relative; isolation: isolate; flex: none; white-space: nowrap; padding-inline: 0.875rem; color: var(--dim); font-size: var(--step-0);
   border: 0; background: transparent; border-radius: 0;
 }
-.bar-actions button:hover { color: var(--text); background: var(--panel-raised); }
-.bar-actions button[aria-current] { box-shadow: inset 0 -2px var(--route); color: var(--route); }
+.bar-actions button:hover { color: var(--text); }
+.bar-actions button[aria-current] { color: var(--route); padding-inline: 1.75rem; }
+.bar-actions button[aria-current]::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--selection); transform: var(--sweep); }
 .bar-actions button:focus-visible { outline-offset: -3px; }
 #open-launch { min-height: 2.375rem; padding-inline: 1rem; white-space: nowrap; }
+#open-launch .icon { stroke-width: 2.25; }
 .deck {
   display: grid; min-width: 0; min-height: 0;
   grid-template-columns: var(--columns, clamp(20rem, 25vw, 25rem) minmax(0, 1fr));
@@ -216,19 +235,18 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 .fleet, .map, .machine { min-width: 0; min-height: 0; overflow: auto; }
 .fleet {
   grid-row: 1 / span 2; display: flex; flex-direction: column; gap: 0.75rem;
-  margin-top: calc(-1 * var(--gap)); padding-top: 1.125rem; background: var(--panel); border-right: 1px solid var(--seam);
+  margin-top: calc(-1 * var(--gap)); padding-top: 1rem; background: var(--panel); border-right: 1px solid var(--seam);
 }
-.fleet > :not(.fleet-list) { margin-inline: 1.125rem; }
+.fleet > :not(.fleet-list, .bulk) { margin-inline: 1.125rem; }
 .map { container-type: inline-size; position: relative; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--seam); border-radius: 0.875rem; }
 .map-head, .map-foot, .state-chips { display: flex; align-items: center; flex-wrap: wrap; }
 .state-chips .n { font-weight: 700; color: var(--text); }
 /* Scroll padding keeps keyboard focus out from under the sticky header: up to three rows of actions and a long name. */
 .machine { padding-bottom: 1rem; scroll-padding-top: min(16rem, 100% - 2.5rem); }
 .machine:has(#machine-body[hidden]) { scroll-padding-top: 3rem; }
-.fleet-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
-#visible-count { color: var(--route); font-size: var(--step--1); margin-left: 0.25rem; }
+.fleet-heading { display: flex; align-items: center; justify-content: space-between; gap: 0 0.5rem; flex-wrap: wrap; min-height: 1.8125rem; }
+#visible-count { color: var(--dim); font-weight: 400; font-variant-numeric: tabular-nums; margin-left: 0.25rem; }
 .fleet-filter { font-size: var(--step--1); }
-#fleet-view { width: auto; max-width: 48%; }
 .search { position: relative; }
 .search .icon, .search kbd { position: absolute; top: 50%; transform: translateY(-50%); color: var(--dim); pointer-events: none; }
 .search .icon { left: 0.75rem; }
@@ -237,76 +255,81 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 #fleet-filter:placeholder-shown { padding-right: 2.5rem; }
 #fleet-filter:not(:placeholder-shown) + kbd { display: none; }
 ::placeholder { color: var(--dim); }
-.fleet-tools { display: flex; gap: 0.625rem; }
-.fleet-tools label { min-width: 0; flex: 1; font-size: var(--step--2); color: var(--dim); }
-.fleet-tools select { margin-top: 0.25rem; font-size: var(--step--1); color: var(--text); }
-.bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; font-size: var(--step--1); color: var(--dim); }
-.bulk label { flex-basis: 100%; display: flex; align-items: center; gap: 0.5rem; margin-right: auto; }
-#fleet-scope:not([hidden]) {
-  display: flex; align-items: center; gap: 0.5rem; font-size: var(--step--1); color: var(--dim);
+.fleet-tools { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 0.25rem; margin-top: -0.25rem; }
+.fleet-tools select {
+  width: auto; field-sizing: content; min-width: 0; padding: 0.25rem 1.125rem 0.25rem 0; font-size: var(--step--1); color: var(--dim);
+  background-color: transparent; border-color: transparent; background-position: right 0.125rem center;
 }
+.fleet-tools select:hover { color: var(--text); border-color: transparent; }
+/* The head of the list: what every row below has in common. */
+.fleet-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-block: -0.375rem -0.5rem; font-size: var(--step--1); color: var(--dim); }
+.fleet-head label, .activity-foot label { display: flex; align-items: center; gap: 0.375rem; flex: none; cursor: pointer; }
+#fleet-common { font-size: var(--step--2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#fleet-scope:not([hidden]) { display: flex; align-items: baseline; justify-content: space-between; flex: 1; font-variant-numeric: tabular-nums; color: var(--dim); }
+.fleet-heading:has(#fleet-scope:not([hidden])) #visible-count { display: none; }
 #clear-filters { flex: none; color: var(--route); background: transparent; border-color: transparent; margin-right: -0.5625rem; }
 #clear-filters:hover { background: var(--selection); }
-.bulk button { flex: 1 1 40%; white-space: nowrap; padding: 0.25rem 0.5rem; min-height: 1.5rem; }
-#bulk-hint { margin-block: 0; font-size: var(--step--1); }
-.bulk:not(.has-selection) button, .bulk:not(.has-selection) + #bulk-hint,
+.bulk:not(.has-selection), #bulk-why:empty,
 #bulk-cancel:disabled, .fleet > .row:has(#bulk-progress[hidden] + #bulk-cancel:disabled + #bulk-retry[hidden]),
 .fleet > .status-line:empty, #action-status:empty, #totals-note:empty { display: none; }
 .status-line:empty { min-height: 0; margin: 0; }
-.bulk button:disabled, .bulk button[aria-disabled="true"] { background: transparent; color: var(--dim); border-color: var(--hair); }
-#bulk-status { margin-block: 0; }
+#bulk-status, #fleet-warnings { margin-block: 0; }
 
 .fleet-list { list-style: none; margin: 0; padding: 0 0 0.5rem; flex: 1; min-height: 8rem; overflow: auto; border-block: 1px solid var(--seam); }
 .fleet-list .row { display: flex; align-items: center; min-height: var(--row); gap: 0.25rem; flex-wrap: nowrap; border-bottom: 1px solid var(--seam); padding-inline: 1.125rem; }
+/* A failed row is found by its tone before a word is read. */
+.fleet-list .row:has(.lamp.failed) { background: color-mix(in srgb, var(--red) 12%, transparent); }
 .fleet-list .row:hover { background: var(--panel-raised); }
 .fleet-list .row:has([aria-current="true"]) { background: var(--selection); box-shadow: inset 0 0 0 1px var(--route); }
 .fleet-list .pick {
-  position: relative; flex: 1; min-width: 0; height: 100%; text-align: left;
+  position: relative; flex: 1; min-width: 0; text-align: left;
   display: grid; grid-template-columns: auto minmax(5rem, 1fr) auto auto;
-  grid-template-areas: "lamp repo rate rate" "lamp profile profile age"; gap: 0.25rem 0.5rem; align-content: center; align-items: center;
-  background: transparent; border: 0; padding: 0.625rem 0.375rem; margin-right: -0.375rem; font-size: var(--step--1);
+  grid-template-areas: "lamp repo rate rate" "lamp profile profile age"; gap: 0 0.625rem; align-content: center; align-items: baseline;
+  background: transparent; border: 0; padding: 0.375rem; margin-right: -0.375rem; font-size: var(--step--2); color: var(--dim);
 }
-.fleet-list .lamp { grid-area: lamp; margin: 0; }
-.fleet-list .repo { grid-area: repo; font-weight: 700; font-size: var(--step-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fleet-list .rate { grid-area: rate; font: var(--step--2) var(--num); overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.fleet-list .rate.live { color: var(--cyan); }
-.fleet-list .rate.failed { color: var(--red); }
-.fleet-list .rate.caution { color: var(--amber); }
-.fleet-list .profile { grid-area: profile; font-size: var(--step--2); white-space: nowrap; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
-.fleet-list .age { grid-area: age; font-size: var(--step--2); font-variant-numeric: tabular-nums; color: var(--dim); text-align: right; white-space: nowrap; }
-.fleet-list .group { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+.fleet-list .lamp { grid-area: lamp; align-self: center; margin: 0; }
+/* With a mouse the tick box takes the lamp's place on the row in use, and on all while one is ticked. */
+@media (hover: hover) and (pointer: fine) {
+  .fleet-list .row { position: relative; }
+  .fleet-list input { position: absolute; z-index: 1; opacity: 0; }
+  .fleet-list .pick { padding-left: 0.25rem; }
+  .fleet-list .lamp { margin-right: 0.25rem; }
+  .fleet:has(.has-selection) .fleet-list input, .fleet-list .row:hover input, .fleet-list input:focus-visible { opacity: 1; }
+  .fleet:has(.has-selection) .fleet-list .lamp, .fleet-list .row:is(:hover, :has(input:focus-visible)) .lamp { visibility: hidden; }
+}
+.fleet-list .repo { grid-area: repo; font-weight: 700; font-size: var(--step-0); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-list .repo:has(~ .profile:empty) { grid-row: 1 / 3; align-self: center; }
+.fleet-list .rate { grid-area: rate; overflow: hidden; text-overflow: ellipsis; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fleet-list .rate b { font-size: var(--step-0); color: var(--cyan); }
+.fleet-list .rate:is(.failed, .caution) { font-size: var(--step--1); color: var(--amber); }
+.fleet-list .rate.failed { font-weight: 700; color: var(--red); }
+.fleet-list .row:has(.lamp.idle) .repo { font-weight: 400; color: var(--dim); }
+.fleet-list .profile { grid-area: profile; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fleet-list .age { grid-area: age; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.fleet-list .group { position: sticky; top: 0; z-index: 1; }
 .group-head {
   width: 100%; display: flex; align-items: center; gap: 0.5rem; text-align: left;
-  min-height: 1.5rem;
-  background: transparent; border: 0; border-bottom: 1px solid var(--seam); border-radius: 0; padding: 0.4375rem 1.125rem;
-  font-size: var(--step--2); letter-spacing: 0.045em; text-transform: uppercase; color: var(--dim);
+  min-height: 1.5rem; background: var(--night); border: 0; border-bottom: 1px solid var(--seam); border-radius: 0; padding: 0.375rem 1.125rem;
 }
 .group-head .group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-head .count { font-family: var(--num); color: var(--dim); letter-spacing: 0; }
-.group-head .bad { color: var(--red); letter-spacing: 0; text-transform: none; margin-left: auto; }
+.group-head .count { color: var(--dim); font-variant-numeric: tabular-nums; }
+.group-head .bad { color: var(--red); margin-left: auto; white-space: nowrap; }
+.group-head .lamp { margin-right: 0.375rem; visibility: visible; }
 .fleet-empty { color: var(--dim); padding: 1rem 1.125rem; font-size: var(--step--1); }
+.fleet-empty button { display: block; margin: 0.75rem 0; }
+#fleet-warnings:not(.bad) { color: var(--amber); }
 
+/* One state language, shape before color: filled disc running, open ring finished or unknown, diamond failed, flat bar stopped. */
 .lamp {
-  display: inline-block; flex: none; width: 0.5rem; height: 0.5rem;
-  background: var(--dim); margin-right: 0.375rem; border-radius: 50%;
+  display: inline-block; flex: none; width: 0.5rem; height: 0.5rem; margin-right: 0.375rem;
+  background: currentColor; color: var(--dim); border-radius: 50%; forced-color-adjust: none;
 }
-.lamp.running { background: var(--green); }
-/* Slow blink: caution stays distinguishable without motion sensitivity (WCAG 2.3.3, 2.2.2).
-   Stopped entirely under prefers-reduced-motion, forced-colors, and potato mode. */
-.lamp.caution { background: var(--amber); }
-.lamp.failed { background: var(--red); }
-.lamp.idle { background: var(--idle); }
-@media (forced-colors: active) {
-  .lamp.running, .lamp.caution { background: Highlight; }
-  .lamp.failed { background: Mark; }
-}
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .lamp.caution { animation: blink 3.2s ease-in-out infinite; }
-}
-@keyframes blink { 50% { opacity: 0.35; } }
-.lamp.caution:hover { animation-play-state: paused; }
-/* The lamp itself is not focusable; keyboard focus on its row/card pauses the blink too (WCAG 2.2.2). */
-.fleet-list .row:focus-within .lamp.caution, .dash-row:focus-within .lamp.caution, .activity-list button:focus-within .lamp.caution { animation-play-state: paused; }
+.lamp.running { color: var(--green); }
+.lamp.caution { color: var(--amber); background: none; border: 2px solid; }
+.lamp.failed { color: var(--red); border-radius: 0; transform: rotate(45deg) scale(0.9); }
+.lamp.idle { color: var(--idle); border-radius: 0; clip-path: inset(0.15625rem 0); }
+/* The shape alone names the state here. */
+@media (forced-colors: active) { .lamp.lamp { color: CanvasText; } }
 
 .kpis { display: flex; flex-wrap: wrap; padding: 1rem; gap: 0.75rem; border-radius: 0.75rem; background: var(--panel); border: 1px solid var(--seam); }
 .kpis[hidden] { display: none; }
@@ -509,22 +532,45 @@ dialog label[hidden] { display: none; }
 .stack .idle { background: var(--idle); }
 
 /* Narrow screens stack the panels and let the page scroll. */
-@media (max-width: 77rem) {
+@media (max-width: 94rem) {
   .bar-actions button { padding-inline: 0.625rem; font-size: var(--step--1); }
-  .bar { padding-inline: 1rem; gap: 0.625rem; }
+  .bar { padding-right: 1rem; gap: 0.625rem; }
 }
-@media (max-width: 68rem) {
-  .bar-actions .icon { display: none; }
+@media (max-width: 88rem) and (pointer: fine) {
+  #alarm { grid-row: 1; min-height: 1.5rem; padding-block: 0; }
+  .fleet-count { grid-column: 1 / 3; }
+}
+/* With Nomad there are seven of them. */
+@media (min-width: 34rem) and (max-width: 82rem) { .bar-actions:has(#open-nomad:not([hidden])) .icon { display: none; } }
+@media (max-width: 77rem) { .bar-actions .icon, #open-launch span { display: none; } }
+@media (max-width: 67rem) {
+  .bar { gap: 0.375rem; padding-right: 0.75rem; }
+  .bar-actions { margin-left: -0.75rem; padding-left: 1.875rem; }
+  .bar-actions button { padding-inline: 0.375rem; }
+  .bar-actions button[aria-current] { padding-inline: 1.125rem; }
+  #open-launch { padding-inline: 0.75rem; }
 }
 @media (max-width: 60rem), (max-height: 42rem) {
   body { display: block; overflow: auto; }
   .deck { --gap: 0.75rem; padding: var(--gap); }
-  .bar { flex-wrap: wrap; padding-top: 0.875rem; }
-  .bar-actions { order: 1; width: 100%; }
-  .bar-actions button, #open-launch { min-height: 2.75rem; }
-  #open-launch { margin-left: auto; }
+  .bar {
+    display: grid; grid-template: "mark alarm tools launch" "count alarm tools launch" "nav nav nav nav" / auto 1fr auto auto; gap: 0 0.625rem;
+    position: relative; padding: 0.625rem 0.75rem 0; background: var(--panel);
+  }
+  .brand { display: contents; }
+  .brand::before { display: none; }
+  .mark, .fleet-count { padding-left: 2.5rem; }
+  .mark svg { left: 0.75rem; top: 0.875rem; width: 2rem; height: 2rem; }
+  .fleet-count { grid-area: count; }
+  #alarm { grid-area: alarm; justify-self: start; }
+  .bar [aria-label="Layout"] { grid-area: tools; align-self: center; }
+  #open-launch { grid-area: launch; align-self: center; }
+  .bar-actions { grid-area: nav; margin: 0.375rem -0.75rem 0; padding: 0 0.75rem; }
+  .bar-actions button, #open-launch, #alarm { min-height: 2.75rem; }
   .deck, .deck:has(#machine-body[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
-  .fleet-list { flex: auto; max-height: 60vh; }
+  .fleet-list { flex: auto; max-height: 60vh; display: grid; grid: auto-flow max-content / repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); }
+  .fleet-list > :not(.row) { grid-column: 1 / -1; }
+  .fleet-tools { justify-content: flex-start; gap: 1.25rem; }
   .fleet { grid-row: auto; margin: 0; border: 1px solid var(--seam); border-radius: 0.875rem; }
   .machine-head { position: static; }
   .titled { flex-wrap: wrap; }
@@ -535,7 +581,24 @@ dialog label[hidden] { display: none; }
   .grid td { white-space: normal; }
   .grid td:not(.num) { overflow-wrap: anywhere; }
   .readouts > section { overflow-x: visible; }
-  .actions button, .bulk button, .state-chips button, .toast { min-height: 2.75rem; }
+  .actions button, .state-chips button, .toast { min-height: 2.75rem; }
+}
+@media (max-width: 33rem) {
+  .bar { grid-template: "mark tools launch" "count tools launch" "alarm alarm alarm" "nav nav nav" / 1fr auto auto; column-gap: 0; }
+  #alarm { justify-self: stretch; margin-top: 0.5rem; }
+  #open-launch .icon { display: none; }
+  .bar-actions { flex-wrap: wrap; justify-content: space-between; }
+  .bar-actions button { flex: 1 0 auto; padding: 0.375rem 0.125rem; font-size: var(--step--2); }
+  .bar-actions .icon { display: block; margin: 0 auto 0.25rem; }
+  /* The map draws the listed machines once more: the open machine comes first. */
+  .map { order: 1; }
+  .fleet-tools { justify-content: space-between; gap: 0.25rem; }
+}
+@media (max-width: 23rem) {
+  .fleet-tools select { font-size: var(--step--2); }
+  .mark { font-size: var(--step-0); }
+  .mark, .fleet-count { padding: 0; }
+  .mark svg { display: none; }
 }
 @media (max-width: 30rem) {
   /* The editor split stacks like the deck does below 60rem. */
@@ -546,18 +609,13 @@ dialog label[hidden] { display: none; }
   .actions button { padding-inline: 0.25rem; overflow-wrap: anywhere; }
   .actions button.danger { grid-column: -2; }
   #jump-telemetry .icon { display: none; }
-  .bar { gap: 0.5rem; padding-inline: 0.75rem; }
-  #open-launch { padding-inline: 0.5rem; }
-  .brand { min-width: 0; padding-left: 2.125rem; }
-  .mark svg { width: 1.875rem; }
   dialog { padding: 0.875rem; }
   .grid :is(th, td) { padding-inline: 0.125rem; }
-  .fleet > :not(.fleet-list) { margin-inline: 0.75rem; }
+  .fleet > :not(.fleet-list, .bulk) { margin-inline: 0.75rem; }
   .fleet-list .row, .group-head { padding-inline: 0.75rem; }
 }
 
 /* Potato mode keeps the palette and layout and drops what costs frames. */
-.potato .lamp.caution { animation: none; }
 .potato button { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   /* `*` alone loses to the base button rule. */
@@ -570,25 +628,14 @@ dialog label[hidden] { display: none; }
 }
 
 /* Below the flex-filling fleet list, activity expands from one line to a short scroller. */
-#prune { min-height: 2rem; color: var(--dim); background: transparent; border-color: transparent; text-align: left; padding-inline: 0; }
-.activity { flex: none; border-top: 1px solid var(--seam); padding: 0.25rem 0 0.375rem; font-size: var(--step--1); }
-.activity-head { display: flex; align-items: center; gap: 0.5rem; }
-#activity-toggle {
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.5rem;
-  min-height: 1.5rem;
-  background: transparent; border-color: transparent; padding: 0.3125rem 0.375rem 0.3125rem 0; text-align: left;
-}
+.activity { flex: none; margin-top: -0.5rem; padding-bottom: 0.375rem; font-size: var(--step--1); }
+.fleet .activity button { background: transparent; border-color: transparent; }
+#activity-toggle { width: 100%; display: flex; align-items: baseline; gap: 0.75rem; padding: 0.375rem 0; text-align: left; }
 .activity-label { font-weight: 700; }
-.activity-newest { color: var(--dim); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.activity-newest > * + * { margin-left: 0.375rem; }
-.activity-unseen { color: var(--night); background: var(--amber); padding: 0 0.375rem; font-family: var(--num); white-space: nowrap; }
-.activity-notify { display: flex; align-items: center; gap: 0.25rem; color: var(--dim); white-space: nowrap; }
-.activity-list { list-style: none; margin: 0.25rem 0 0; padding: 0; max-height: 12rem; overflow: auto; border-top: 1px solid var(--seam); }
-.activity-list button { width: 100%; min-height: 1.5rem; display: flex; align-items: center; gap: 0.375rem; background: transparent; border-color: transparent; padding: 0.25rem 0.375rem; text-align: left; }
-.activity time { font-family: var(--num); color: var(--dim); }
-.activity .lamp { margin-right: 0; flex: none; }
-.activity-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.activity-what { color: var(--dim); white-space: nowrap; }
+.activity-newest { flex: 1; min-width: 0; color: var(--dim); }
+.activity-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 0.75rem; font-size: var(--step--2); color: var(--dim); }
+#prune { color: inherit; font-size: inherit; padding-inline: 0; }
+#prune:hover { color: var(--text); }
 
 .toasts {
   position: fixed; top: 4rem; right: 1rem; z-index: 10;
@@ -650,9 +697,10 @@ summary::-webkit-details-marker { display: none; }
    for the 24px AA floor in 2.5.8): the narrow-viewport rule above missed wide touch laptops.
    Last in the file: these selectors repeat base rules of equal specificity. */
 @media (pointer: coarse) {
-  button.mini, .grid .close, .commits .sha, .activity-list button, #activity-toggle, .bulk button, .actions button, .bar-actions button, #open-launch, .state-chips button, .toast { min-height: 2.75rem; }
+  select, #alarm, #fleet-filter, #prune, button.mini, .grid .close, .commits .sha, #activity-toggle, .actions button, .bar-actions button, #open-launch, .state-chips button, .toast { min-height: 2.75rem; }
   .grid .close, button.mini { min-width: 2.75rem; }
   summary { min-height: 2.75rem; }
+  .mark a { padding-block: 0.6875rem; }
   /* Fleet tick boxes are the bulk-action gate: 44px to tick, not just to open. */
   .fleet input[type="checkbox"] { width: 2.75rem; min-width: 2.75rem; height: 2.75rem; min-height: 2.75rem; }
   .fleet input[type="checkbox"] { margin-left: -0.75rem; }

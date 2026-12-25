@@ -2,14 +2,14 @@ import { defined } from "../defined.ts";
 /** Fleet change events: what moved between two `sortie ls` polls, the activity strip, toasts and notifications. */
 import { byId } from "./dom.ts";
 import { dateOf } from "./time.ts";
-import { lampOf, type Lamp } from "./viz/model.ts";
+import { lampOf } from "./viz/model.ts";
 import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 export type FleetEntry = { id: string; name: string; machine: string };
 type FleetEvent =
-  | { kind: "changed"; id: string; name: string; from: Lamp; to: Lamp }
-  | { kind: "appeared"; id: string; name: string; to: Lamp }
-  | { kind: "disappeared"; id: string; name: string; from: Lamp };
+  | { kind: "changed"; id: string; name: string; from: string; to: string }
+  | { kind: "appeared"; id: string; name: string; to: string }
+  | { kind: "disappeared"; id: string; name: string; from: string };
 
 const LOG_MAX = 200;
 // 20s: time to read and tab to dismiss; focus/hover pauses it (WCAG 2.2.1).
@@ -21,7 +21,7 @@ const TOASTS_MAX = 3;
 const NOTIFY_KEY = "sortie-manager.notify";
 const TITLE = "sortie manager";
 
-/** Changes from `prev` to `cur`. The first poll (`prev` null) emits nothing.
+/** Changes of lamp from `prev` to `cur`, in the words of `sortie ls`. The first poll (`prev` null) emits nothing.
  * Ids compare NFC-folded: one machine re-spelled NFD/NFC between polls is a change, not gone+appeared. */
 export function diffFleet(prev: FleetEntry[] | null, cur: FleetEntry[]): FleetEvent[] {
   if (!prev) return [];
@@ -30,17 +30,16 @@ export function diffFleet(prev: FleetEntry[] | null, cur: FleetEntry[]): FleetEv
   for (const m of cur) {
     const key = m.id.normalize("NFC");
     const was = before.get(key);
-    const to = lampOf(m.machine);
-    if (!was) events.push({ kind: "appeared", id: m.id, name: m.name, to });
-    else if (lampOf(was.machine) !== to) events.push({ kind: "changed", id: m.id, name: m.name, from: lampOf(was.machine), to });
+    if (!was) events.push({ kind: "appeared", id: m.id, name: m.name, to: m.machine });
+    else if (lampOf(was.machine) !== lampOf(m.machine)) events.push({ kind: "changed", id: m.id, name: m.name, from: was.machine, to: m.machine });
     before.delete(key);
   }
-  for (const m of before.values()) events.push({ kind: "disappeared", id: m.id, name: m.name, from: lampOf(m.machine) });
+  for (const m of before.values()) events.push({ kind: "disappeared", id: m.id, name: m.name, from: m.machine });
   return events;
 }
 
 /** A machine that went to failed, or stopped running without failing. */
-export const needsAttention = (e: FleetEvent): boolean => e.kind === "changed" && (e.to === "failed" || (e.from === "running" && e.to === "caution"));
+export const needsAttention = (e: FleetEvent): boolean => e.kind === "changed" && (lampOf(e.to) === "failed" || (lampOf(e.from) === "running" && lampOf(e.to) === "caution"));
 
 export function describe(e: FleetEvent): string {
   if (e.kind === "appeared") return `appeared, ${e.to}`;
@@ -51,8 +50,8 @@ export function describe(e: FleetEvent): string {
 /** Attention lines with the rail color the text names: a toast into failed is failure, into caution is caution. */
 export function toastLines(events: FleetEvent[]): { text: string; severity: "failed" | "caution" }[] {
   const hits = events.filter(needsAttention);
-  if (hits.length <= TOASTS_MAX) return hits.map((e) => ({ text: `${e.name}: ${describe(e)}`, severity: e.kind === "changed" && e.to === "failed" ? "failed" : "caution" }));
-  const failed = hits.filter((e) => e.kind === "changed" && e.to === "failed").length;
+  if (hits.length <= TOASTS_MAX) return hits.map((e) => ({ text: `${e.name}: ${describe(e)}`, severity: e.kind === "changed" && lampOf(e.to) === "failed" ? "failed" : "caution" }));
+  const failed = hits.filter((e) => e.kind === "changed" && lampOf(e.to) === "failed").length;
   return [{ text: `${hits.length} machines need attention, ${failed} failed`, severity: failed ? "failed" : "caution" }];
 }
 
@@ -263,17 +262,17 @@ export class Activity {
   }
 }
 
-/** Time, a lamp in the new state's color (plain when gone), name and change; all text via textContent. An unnameable clock reading (`at` null) shows no time instead of throwing on `toISOString()` mid-render. */
+/** The lamp of the new state (stopped when gone), name, change and time, which is clipped first; all text via textContent. An unnameable clock reading (`at` null) shows no time instead of throwing on `toISOString()` mid-render. */
 function entry({ at, event }: Logged): Node[] {
   const time = document.createElement("time");
   if (at !== null) {
     time.dateTime = at.toISOString();
-    // Zone abbreviation: on the fall-back night the same wall time occurs twice (EDT then
-    // EST), and the bare wall time would name two different instants identically.
-    time.textContent = at.toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+    time.textContent = at.toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    // The date and zone tell the repeated hour of a fall-back night apart; the order of the list does too.
+    time.title = at.toLocaleString(undefined, { timeZoneName: "short" });
   }
   const lamp = document.createElement("span");
-  lamp.className = event.kind === "disappeared" ? "lamp" : `lamp ${event.to}`;
+  lamp.className = `lamp ${event.kind === "disappeared" ? "idle" : lampOf(event.to)}`;
   lamp.setAttribute("aria-hidden", "true");
   const name = document.createElement("span");
   name.className = "activity-name";
@@ -282,5 +281,5 @@ function entry({ at, event }: Logged): Node[] {
   const what = document.createElement("span");
   what.className = "activity-what";
   what.textContent = describe(event);
-  return [time, lamp, name, what];
+  return [lamp, name, what, time];
 }

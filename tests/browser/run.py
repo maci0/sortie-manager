@@ -381,7 +381,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#visible-count")).to_have_text("1")
     expect(page.locator("#bulk-count")).to_have_text("0 of 1 visible selected, plus 1 hidden")
     page.locator('[data-lamp="running"]').click()
-    expect(page.locator("#filter-count")).to_have_text("1 of 6 machines · running")
+    expect(page.locator("#filter-count")).to_have_text("1 of 6 · running")
     page.locator("#fleet-filter").fill("no-such-repository")
     expect(page.locator("#lanes")).to_contain_text("Clear filters")
     page.locator("#clear-filters").click()
@@ -395,8 +395,10 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     sort.select_option("state")
     for width in (320, 390, 1024, 1440):
         page.set_viewport_size({"width": width, "height": 960})
+        # Labels, not scrollWidth: the plate of the current one leans over its button's edges.
         assert page.locator(".bar-actions button:visible").evaluate_all(
-            "buttons => buttons.every(b => b.scrollWidth <= b.clientWidth)"), width
+            "buttons => buttons.every(b => { const r = document.createRange(); r.selectNodeContents(b); const [t, o] = [r, b].map(x => x.getBoundingClientRect()); return t.left >= o.left && t.right <= o.right; })"), width
+        assert page.locator(".bar-actions").evaluate("nav => nav.scrollWidth <= nav.clientWidth"), width
         expect(page.locator("#totals")).to_be_visible()
         assert page.locator("#totals").evaluate("el => el.scrollWidth <= el.clientWidth")
         assert page.locator("#lanes").evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -1114,7 +1116,7 @@ def races(page: Page, base: str) -> None:
     entry.focus()
     fleet[0]["machine"] = "stopped"
     page.locator("#refresh-fleet").dispatch_event("click")
-    expect(page.locator("#activity-list button", has_text="running to idle")).to_be_visible()
+    expect(page.locator("#activity-list button", has_text="running to stopped")).to_be_visible()
     expect(entry).to_be_focused()
     page.keyboard.press("Enter")
     expect(title).to_contain_text("delta")
@@ -1235,19 +1237,36 @@ def races(page: Page, base: str) -> None:
     page.reload()
     expect(title).to_contain_text("bravo")
 
-    # A long fleet error leaves the Launch button its label, and a long name in a card breaks.
+    # A long fleet error leaves the header as it is: the cause is above the list, where it scrolls. A long name in a card breaks.
     digest = "sha256:" + "0123456789abcdef" * 8
     page.route("**/probe?*", lambda route: route.fulfill(json=dict(cards=[dict(kind="kv", title="Images", rows=[[digest, digest]])])))
     page.reload()
     expect(page.locator("#profile-cards dt")).to_have_text(digest)
-    count_line = page.locator("#fleet-count")
+    count_line, cause = page.locator("#fleet-count"), page.locator("#fleet-warnings")
+    long_error = "sortie ls: exit status 1: open /home/you/src/customer_checkout_service_integration_tests/.sortie/state.json: permission denied; " * 6
+    unread = lambda route: route.fulfill(status=502, json=dict(error=dict(kind="remote", message=long_error)))
+    page.route("**/api/sessions", unread)
+    page.locator("#refresh-fleet").click()
+    expect(cause).to_contain_text("permission denied")
     for width in (320, 768, 1000, 1366):
         page.set_viewport_size({"width": width, "height": 960})
-        count_line.evaluate("(el, text) => { el.textContent = text; }", "fleet unavailable: sortie ls: exit status 1: open "
-                            "/home/you/src/customer_checkout_service_integration_tests/.sortie/state.json: permission denied (retrying automatically)")
+        expect(count_line).to_contain_text("Not updated since")
+        assert page.locator(".brand .mark").evaluate("el => el.getBoundingClientRect().height < 40"), width
+        assert cause.evaluate("el => { el.focus(); el.scrollTop = 1e4; return el === document.activeElement && el.scrollTop > 0 && el.scrollWidth <= el.clientWidth; }"), width
         assert page.locator("#open-launch").evaluate("el => el.scrollWidth <= el.clientWidth"), width
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
         assert page.locator("#machine").evaluate("el => el.scrollWidth <= el.clientWidth"), width
+    page.unroute("**/api/sessions", unread)
+
+    # A list longer than its box on a phone: a row whose second line breaks grows, it never runs into the next one.
+    usual = len(fleet)
+    fleet += [dict(fleet[0], id=f"20261103-1000{n:02}", name=f"long{n}", backend="ssh", host="build-01.internal.example.net",
+                   repo="acme/customer-checkout-service") for n in range(30)]
+    page.set_viewport_size({"width": 320, "height": 700})
+    page.reload()
+    expect(pick).to_have_count(usual + 30)
+    assert pick.evaluate_all("els => els.every(e => e.offsetHeight <= e.parentElement.offsetHeight) && els.some(e => e.offsetHeight > 60)")
+    del fleet[usual:]
 
     # Paper does not scroll: every machine of a long list is on it.
     page.emulate_media(media="print")

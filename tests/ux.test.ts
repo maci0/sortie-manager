@@ -33,7 +33,8 @@ test("byte sizes name PiB past TiB and huge KiB counters never overflow through 
 test("a failed boot offers a retry instead of a dead end", () => {
   const boot = app.slice(app.indexOf("async function boot"), app.indexOf("syncModeRadios();", app.indexOf("async function boot")));
   expect(boot).toContain("location.reload()");
-  expect(boot).toContain("startup failed:");
+  expect(boot).toContain('fleetWarn(errMessage(e), true);\n      bootFailed = true;');
+  expect(boot).toContain('replaceChildren("Startup failed ", retry)');
 });
 
 test("boot fetches meta in parallel with the first fleet paint, not before it", () => {
@@ -46,12 +47,12 @@ test("boot fetches meta in parallel with the first fleet paint, not before it", 
   const firstRead = boot.indexOf("const fleetReady = refreshFleet();");
   expect(firstRead).toBeGreaterThan(-1);
   expect(firstRead).toBeLessThan(boot.indexOf("await metaReady"));
-  expect(app).toContain('${meta ? ` · v${meta.version}` : ""}`');
+  expect(app).toContain('${meta ? `\\u00a0· v${meta.version}` : ""}`');
 });
 
 test("the fleet count gains its version whichever of meta and the first fleet read lands last", () => {
-  // One writer. Before a fleet has loaded it leaves "reading the fleet" alone, and after a failed boot the startup-failed line.
-  expect(app).toContain('function showFleetCount() {\n  if (fleetLoaded) fleetNote(`${items.length} machine');
+  // One writer. Before a fleet has loaded it leaves "Reading the fleet" alone, and after a failed boot the startup-failed line.
+  expect(app).toContain('function showFleetCount() {\n  if (!fleetLoaded) return;');
   expect(app.split("showFleetCount();")).toHaveLength(3);
   // Meta first: the fleet read writes the line, after it marks the fleet loaded.
   const read = app.slice(app.indexOf("async function refreshFleet"), app.indexOf("let lastTicked"));
@@ -372,7 +373,9 @@ test("action failures name the action and the retry, never a bare error line", (
   expect(app).toContain("Could not open manager logs or job timeline:");
   expect(app).toContain("Could not open History:");
   expect(app).toContain("Could not complete the action:");
-  expect(app).toContain("(retrying automatically)");
+  // The header states the fact in a few words; the cause, of any length, goes above the list.
+  expect(app).toContain('fleetNote(signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${fleetRead}` : "Fleet unavailable", true);');
+  expect(app).toContain('fleetWarn(`${errMessage(e)}${signedOut || !fleetLoaded ? "" : ". Retrying automatically."}`, true);');
   expect(app).not.toContain('errMessage(e), "bad")');
   expect(app).not.toContain("toast(errMessage(error)");
 });
@@ -768,7 +771,7 @@ test("empty preset export and bare sign-in link name the next step, clipped labe
   const insights = readFileSync("web/insights.ts", "utf8");
   const alerts = readFileSync("web/alerts.ts", "utf8");
   expect(app).toContain("repoSpan.title = shortName(i)");
-  expect(app).toContain('profileSpan.title = profileSpan.textContent ?? ""');
+  expect(app).toContain('profileSpan.title = [i.repo, hubOf(i), i.branch, i.profile, i.id].filter(Boolean).join(" · ")');
   expect(app).toContain("groupName.title = name");
   expect(app).toContain("agentSpan.title = name");
   expect(insights).toContain("nameSpan.title = shortName(i)");
@@ -1192,7 +1195,8 @@ test("the line of a running pull or release stays while other machines are opene
 test("machines without a name on two repositories of the same name can be told apart", () => {
   const row = fnBody("function fleetRow(");
   expect(row).toContain("`${i.name || i.repo || i.id}, ${i.id}, ");
-  expect(row).toContain("i.branch, !i.name && i.repo].filter(Boolean)");
+  // The visible line keeps both owners: tests/rows.test.ts.
+  expect(row).toContain("rowLine(traits(i, hubOf(i)), common, shortName(i), groupOf(i)");
 });
 
 test("Clone says that the user of an SSH machine is missing", () => {

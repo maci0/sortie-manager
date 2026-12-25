@@ -646,12 +646,15 @@ test("the map's splitter announces the height shown and never moves against its 
   const map = document.querySelector(".map") as FakeElement;
   const set = new Map<string, string>();
   Object.assign(deck.style, { setProperty: (k: string, v: string) => { set.set(k, v); }, getPropertyValue: (k: string) => set.get(k) ?? "", removeProperty: (k: string) => { set.delete(k); } });
+  const bar = new Map<string, string>();
+  Object.assign(document.body.style, { setProperty: (k: string, v: string) => { bar.set(k, v); } });
   // 1280x900 with a terminal open and no machine picked: by default the map takes more than leaves 260 px below it.
   let room = 458.40625;
   let usual = "264.6";
   let reads = 0;
   deck.getBoundingClientRect = () => { reads++; return { left: 0, right: 0, width: 1280, height: room }; };
   map.getBoundingClientRect = () => ({ left: 0, right: 0, width: 960, height: Number.parseFloat(set.get("--rows") || usual) });
+  (document.querySelector(".fleet") as FakeElement).getBoundingClientRect = () => ({ left: 0, right: 0, width: Number.parseFloat(set.get("--columns") || "360"), height: room });
   mountPanes();
   const grip = deck.children.find((e) => e.getAttribute("aria-orientation") === "horizontal") as FakeElement;
   const at = () => ["aria-valuenow", "aria-valuemax", "aria-valuetext"].map((k) => grip.getAttribute(k));
@@ -685,4 +688,11 @@ test("the map's splitter announces the height shown and never moves against its 
   for (const w of Watcher.all) w.run();
   expect([...at().slice(0, 2), grip.getAttribute("aria-valuemin")]).toEqual(["136", "170", "136"]);
   expect(["ArrowUp", "ArrowDown", "End", "PageUp"].map(press)).toEqual(["136", "160", "170", "136"]);
+  // The brand in the header stands on the list's column: it follows its width, and shrinks to its text once the list is away.
+  expect(bar.get("--side")).toBe("");
+  const side = deck.children.find((e) => e.getAttribute("aria-orientation") === "vertical") as FakeElement;
+  (side as unknown as { onkeydown(e: object): void }).onkeydown({ key: "End", preventDefault() {} });
+  expect(bar.get("--side")).toBe("790px");
+  ([...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Hide Machines panel") as unknown as FakeElement).click();
+  expect(bar.get("--side")).toBe("auto");
 });

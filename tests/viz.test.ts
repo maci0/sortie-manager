@@ -201,7 +201,12 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
     ["--red", LAMP_COLOR.failed],
   ];
   for (const [name, hex] of pairs) expect(vars.get(name), name).toBe(hex.toLowerCase());
-  expect(css).toContain(`.lamp.idle { background: var(--idle); }`);
+  // Each state has its own shape, not only its own color: disc, open ring, diamond, flat bar.
+  expect(css).toContain(".lamp.running { color: var(--green); }");
+  expect(css).toContain(".lamp.caution { color: var(--amber); background: none; border: 2px solid; }");
+  expect(css).toContain(".lamp.failed { color: var(--red); border-radius: 0; transform: rotate(45deg) scale(0.9); }");
+  expect(css).toContain(".lamp.idle { color: var(--idle); border-radius: 0; clip-path: inset(0.15625rem 0); }");
+  expect(css).toContain("@media (forced-colors: active) { .lamp.lamp { color: CanvasText; } }");
   expect(css).toContain(`.stack .idle { background: var(--idle); }`);
   expect(css).not.toContain(`background: ${COLORS.idle};`);
   expect(css).not.toMatch(/#fff\b/);
@@ -224,8 +229,8 @@ test("rounded controls and lamps frame square chart marks in both renderers", ()
   expect(css).toContain("border-radius: var(--radius);");
   expect(css).toMatch(/\.lamp \{[^}]*border-radius: 50%/);
   expect(css).toContain("border: 1px solid var(--hair);");
-  expect(css).toContain(".mark { font-size: var(--step-1); }");
-  expect(css).toContain(".mark a { color: inherit; text-decoration: none; text-transform: capitalize; }");
+  expect(css).toContain(".mark { font-size: var(--step-1); line-height: 1.3; }");
+  expect(css).toContain(".mark a { color: inherit; padding-block: 1px; text-decoration: none; text-transform: capitalize; }");
   expect(css).not.toContain("font-size: 1.375rem;");
   expect(css).not.toContain("font-size: 1rem;");
   expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");
@@ -698,7 +703,7 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   // Checkboxes and radios take the shared palette everywhere, not UA accent chrome:
   // fleet ticks, dialog toggles and the render-mode radios read as one cockpit.
   expect(css).toContain("appearance: none; -webkit-appearance: none;");
-  expect(css).toContain('input[type="checkbox"]:checked::before { background: var(--route); }');
+  expect(css).toContain('input[type="checkbox"]:is(:checked, :indeterminate)::before { background: var(--route); border-color: var(--route); }');
   expect(css).not.toContain("accent-color");
   expect(css).not.toContain("@media (forced-colors: none)");
   expect(html).toContain('<span class="mark-name">sortie <span>manager</span></span>');
@@ -709,8 +714,11 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(readFileSync("web/profile-views.ts", "utf8")).not.toMatch(/\brx:/);
   expect(css).toContain(".js-progress-skin::-webkit-progress-value { background: var(--route); }");
   expect(html).toContain('id="bulk-progress" class="js-progress-skin"');
-  // The document blocks data: images. Native select arrows remain visible.
-  expect(css).not.toContain("data:image/");
+  // One drawn select arrow, the only image in the sheet: the page policy allows data: images. Forced colors keep the native one.
+  expect(css.match(/data:image\//g)).toHaveLength(1);
+  expect(css).toMatch(/\nselect \{\n {2}cursor: pointer; appearance: none;[^}]*url\("data:image\/svg\+xml,/);
+  expect(css).toContain("@media (forced-colors: active) { select { appearance: auto; background-image: none; } }");
+  expect(readFileSync("src/server.ts", "utf8")).toContain("img-src 'self' blob: data:;");
   expect(css).toContain('input[type="search"]::-webkit-search-cancel-button {');
   // The cross is painted, not clipped: a clip-path would cut the click target down to its strokes.
   expect(css.slice(css.indexOf("::-webkit-search-cancel-button {"), css.indexOf("::-webkit-search-cancel-button:hover"))).not.toContain("clip-path:");

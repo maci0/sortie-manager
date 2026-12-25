@@ -26,7 +26,8 @@
 <header class="bar">
   <div class="brand">
     <h1 class="mark"><a id="home" href="/"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="currentColor"><path d="M2 18 13 4h17L19 18h-7l7.857-10h-3L9 18zM7.429 20h10l-6.286 8h-10z"/></svg><span class="mark-name">sortie <span>manager</span></span></a></h1>
-    <p class="fleet-count" id="fleet-count" role="status">reading the fleet</p>
+    <p class="fleet-count" id="fleet-count" role="status">Reading the fleet</p>
+    <button type="button" id="alarm" aria-pressed="false" hidden></button>
   </div>
   <div class="bar-actions" role="group" aria-label="Fleet actions">
     <button type="button" id="overview" aria-current="page">Fleet</button>
@@ -43,40 +44,48 @@
 <main class="deck">
   <section class="fleet" aria-labelledby="fleet-title">
     <div class="fleet-heading"><h2 id="fleet-title">Machines <span id="visible-count"></span></h2>
-    <select id="fleet-view" class="fleet-filter" aria-label="Profile view"></select></div>
+      <div id="fleet-scope" hidden>
+        <span id="filter-count"></span>
+        <button type="button" class="mini" id="clear-filters">Clear filters</button>
+      </div>
+    </div>
     <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
     <span class="visually-hidden" id="fleet-filter-hint">Matching is case-insensitive over name, labels, repo, profile, backend, branch, gauntlet version, host and id. Press slash to jump here, Escape to clear. The clear button inside the search box only clears the text.</span>
     <div class="search"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" aria-keyshortcuts="/" placeholder="Search machines…"><kbd aria-hidden="true">/</kbd></div>
     <p class="visually-hidden" id="fleet-live" role="status"></p>
     <div class="fleet-tools">
-      <label>Group <select id="fleet-group">
-        <option value="none">None</option>
-        <option value="repo">Repo</option>
-        <option value="backend">Backend</option>
-        <option value="profile">Profile</option>
-        <option value="state">State</option>
-      </select></label>
-      <label>Sort <select id="fleet-sort">
-        <option value="state">Priority</option>
-        <option value="created">Newest</option>
-        <option value="oldest">Oldest</option>
-        <option value="name">Name</option>
-        <option value="rate">Top rate</option>
-      </select></label>
+      <select id="fleet-view" class="fleet-filter" aria-label="Profile view"><option value="">All profiles</option></select>
+      <select id="fleet-group" aria-label="Group">
+        <option value="none">No groups</option>
+        <option value="repo">By repo</option>
+        <option value="backend">By backend</option>
+        <option value="profile">By profile</option>
+        <option value="state">By state</option>
+      </select>
+      <select id="fleet-sort" aria-label="Sort">
+        <option value="state">Priority first</option>
+        <option value="created">Newest first</option>
+        <option value="oldest">Oldest first</option>
+        <option value="rate">Fastest first</option>
+        <option value="name">By name</option>
+      </select>
     </div>
-    <div id="fleet-scope" hidden>
-      <span id="filter-count"></span>
-      <button type="button" class="mini" id="clear-filters">Clear filters</button>
+    <p class="status-line" id="fleet-warnings" role="status" tabindex="0"></p>
+    <div class="fleet-head">
+      <label><input type="checkbox" id="check-all" aria-describedby="bulk-selection-hint">Select all</label>
+      <p class="visually-hidden" id="bulk-selection-hint">Tick machines first, then use the bulk actions below the list. Shift-click a tick box to tick the rows between it and the last ticked row.</p>
+      <span id="fleet-common"></span>
     </div>
+    <ul id="fleet" class="fleet-list" tabindex="0" aria-label="Machines list. Scrollable; tab to a machine row to select it."><li class="fleet-empty">Reading the fleet…</li></ul>
     <div class="bulk" id="bulk">
-      <label><input type="checkbox" id="check-all" aria-describedby="bulk-selection-hint"> <span id="bulk-count">Select all visible</span></label>
-      <p class="visually-hidden" id="bulk-selection-hint">Tick machines first, then use the bulk actions below. Shift-click a tick box to tick the rows between it and the last ticked row.</p>
+      <span id="bulk-count"></span>
       <button type="button" id="bulk-pull" aria-disabled="true" aria-describedby="bulk-hint">Pull work</button>
       <button type="button" id="bulk-check" aria-disabled="true" aria-describedby="bulk-hint">Check updates</button>
       <button type="button" id="bulk-update" aria-disabled="true" aria-describedby="bulk-hint">Update</button>
       <button type="button" id="bulk-release" class="danger" aria-disabled="true" aria-describedby="bulk-hint">Release</button>
+      <p class="visually-hidden" id="bulk-hint">Pull, Check and Update work on gauntlet machines (Check and Update not on stopped or failed ones); Release works on any ticked machine.</p>
+      <p id="bulk-why" aria-hidden="true"></p>
     </div>
-    <p class="hint" id="bulk-hint">Pull, Check and Update work on gauntlet machines (Check and Update not on stopped or failed ones); Release works on any ticked machine.</p>
     <div class="row">
       <progress id="bulk-progress" class="js-progress-skin" aria-label="Bulk action progress" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0 of 0" value="0" max="0" hidden></progress>
       <button type="button" id="bulk-cancel" disabled>Cancel queued targets</button>
@@ -84,20 +93,18 @@
     </div>
     <p class="status-line" id="bulk-status" role="status" tabindex="0"></p>
     <p class="status-line" id="fleet-action-status" role="status"></p>
-    <p class="status-line" id="fleet-warnings" role="status" tabindex="0"></p>
-    <ul id="fleet" class="fleet-list" tabindex="0" aria-label="Machines list. Scrollable; tab to a machine row to select it."></ul>
-    <button type="button" id="prune" aria-describedby="prune-hint">Prune old sessions</button>
-    <p class="visually-hidden" id="prune-hint">Forget archived or cancelled sessions.</p>
     <div class="activity">
-      <div class="activity-head">
-        <button type="button" id="activity-toggle" aria-expanded="false" aria-controls="activity-list">
-          <span class="activity-label">Activity</span>
-          <span class="activity-newest"></span>
-          <span class="activity-unseen" hidden></span>
-        </button>
-        <label class="activity-notify"><input type="checkbox" id="activity-notify"> Notify</label>
-      </div>
+      <button type="button" id="activity-toggle" aria-expanded="false" aria-controls="activity-list">
+        <span class="activity-label">Activity</span>
+        <span class="activity-newest"></span>
+        <span class="activity-unseen" hidden></span>
+      </button>
       <ol id="activity-list" class="activity-list" tabindex="0" aria-label="Fleet changes, newest first. Scrollable." hidden></ol>
+      <div class="activity-foot">
+        <label><input type="checkbox" id="activity-notify">Notify when a run ends</label>
+        <button type="button" id="prune" aria-describedby="prune-hint">Prune old sessions</button>
+        <p class="visually-hidden" id="prune-hint">Forget archived or cancelled sessions.</p>
+      </div>
     </div>
   </section>
 

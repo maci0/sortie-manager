@@ -329,8 +329,8 @@ test("fuzz: diffFleet names only real changes, NFC-folded ids count once, no eve
         const was = prevById.get(folded), now = curFirst.get(folded);
         expect(was && now, `${where} changed names both polls`).toBeTruthy();
         expect(lampOf(was?.machine ?? "") !== lampOf(now?.machine ?? ""), `${where} changed is a lamp change`).toBe(true);
-        expect(e.from, `${where} changed from`).toBe(lampOf(was?.machine ?? ""));
-        expect(e.to, `${where} changed to`).toBe(lampOf(now?.machine ?? ""));
+        expect(e.from, `${where} changed from`).toBe(was?.machine ?? "");
+        expect(e.to, `${where} changed to`).toBe(now?.machine ?? "");
       } else if (e.kind === "appeared") {
         // Appeared: in cur, and not unconsumed in prev at its turn — with
         // duplicate cur ids a later duplicate appears while the id is in prev.

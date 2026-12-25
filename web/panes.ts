@@ -1,7 +1,10 @@
 import { defined } from "../defined.ts";
-import { el, svg } from "./dom.ts";
+import { adoptStyles, el, svg } from "./dom.ts";
+import shell from "./shell.css" with { type: "text" };
 
-/** Grid splitters occupy the existing gaps without changing the panel order. */
+adoptStyles(shell);
+
+/** Grid splitters sit in the seams between the panels without changing the panel order. Their look is in `shell.css`. */
 export function mountPanes(): void {
   const deck = defined(document.querySelector<HTMLElement>(".deck"));
   const actions = defined(document.querySelector<HTMLElement>(".bar-actions"));
@@ -41,18 +44,7 @@ export function mountPanes(): void {
       // failure is diagnosable, not a resize that mysteriously never persists.
       console.warn(`sortie-manager: cannot load ${key}`, e);
     }
-    Object.assign(grip.style, {
-      position: "absolute", inset: side ? "0 0 0 auto" : "auto 0 0 0",
-      gridColumn: side ? "1 / 2" : "-2 / -1", gridRow: side ? "1 / -1" : "1 / 2",
-      justifySelf: side ? "end" : "stretch", alignSelf: side ? "stretch" : "end",
-      transform: side ? "translateX(calc(50% + var(--gap) / 2))" : "translateY(calc(50% + var(--gap) / 2))",
-      [axis]: "max(var(--gap), 1.5rem)", zIndex: "1", display: "grid", placeItems: "center",
-      cursor: side ? "col-resize" : "row-resize", touchAction: "none",
-    });
-    const mark = el("span");
-    Object.assign(mark.style, { width: side ? "4px" : "3rem", height: side ? "3rem" : "4px",
-      background: "currentColor" });
-    grip.append(mark);
+    grip.append(el("span"));
     deck.append(grip);
     const least = side ? 300 : 170;
     let min = least;
@@ -79,14 +71,15 @@ export function mountPanes(): void {
       toggle.setAttribute("aria-label", toggle.title);
       target.style.display = hidden ? "none" : "";
       const gripHidden = hidden || compact.matches;
-      grip.style.display = gripHidden ? "none" : "grid";
+      grip.style.display = gripHidden ? "none" : "";
       // A hidden grip leaves tab order and the AT tree with its panel (WCAG 2.4.3/4.1.2):
       // display:none alone still lists the separator in some virtual cursors until paint.
       grip.tabIndex = gripHidden ? -1 : 0;
       if (gripHidden) grip.setAttribute("aria-hidden", "true"); else grip.removeAttribute("aria-hidden");
       if (!side) fleet.style.gridRow = hidden && !compact.matches ? "1" : "";
-      deck.style.setProperty(template, hidden ? "minmax(0, 1fr)"
-        : size > 0 ? `${clamp(size)}px minmax(0, 1fr)` : "");
+      const set = size > 0 ? `${clamp(size)}px` : "";
+      deck.style.setProperty(template, hidden ? "minmax(0, 1fr)" : set && `${set} minmax(0, 1fr)`);
+      if (side) defined(actions.parentElement).style.setProperty("--side", hidden ? "auto" : set); // the brand keeps to the list's column
       grip.setAttribute("aria-valuemin", String(min));
       grip.setAttribute("aria-valuemax", String(max));
       const now = String(clamp(Math.round(target.getBoundingClientRect()[axis])));

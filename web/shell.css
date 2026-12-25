@@ -1,0 +1,63 @@
+/* Parts of the page's frame that show only once the panels are drawn: layout buttons, handles, the bulk bar and the open activity list. Loaded with panes.ts. */
+.bar [aria-label="Layout"] { display: flex; gap: 0.25rem; }
+#open-launch { flex: none; } /* a long error beside it pressed the button narrower than its label */
+.bar button[aria-expanded] { margin: 0; color: var(--dim); min-height: 2.125rem; background: transparent; border-color: transparent; }
+.bar button[aria-expanded]:hover { color: var(--text); background: var(--panel-raised); }
+/* A panel on the page is the normal case; the one put away is marked. */
+.bar button[aria-expanded="false"] { color: var(--route); border-color: var(--route); }
+.bar button[aria-expanded] .icon { margin: 0; }
+/* A handle is a thicker piece of the seam it moves; in use, the whole seam lights up. */
+.deck [role="separator"] { position: absolute; z-index: 1; color: var(--faint); touch-action: none; }
+.deck [role="separator"]:is(:hover, :focus-visible, :active) { color: var(--route); }
+.deck [role="separator"] > span, .deck [role="separator"]:is(:hover, :focus-visible, :active)::before { content: ""; position: absolute; background: currentColor; }
+.deck [aria-orientation="vertical"] { inset: 0 auto 0 100%; width: 1.5rem; margin-left: -4px; grid-area: 1 / 1 / -1 / 2; cursor: col-resize; }
+.deck [aria-orientation="vertical"]::before { inset: calc(-1 * var(--gap)) auto 0 3px; width: 1px; }
+.deck [aria-orientation="vertical"] > span { left: 2px; top: calc(50% - 1rem); width: 3px; height: 2rem; }
+.deck [aria-orientation="horizontal"] { inset: 100% 0 auto; height: 1.5rem; margin-top: -4px; grid-area: 1 / -2 / 2 / -1; cursor: row-resize; }
+.deck [aria-orientation="horizontal"]::before { inset: 3px 0.875rem auto; height: 1px; }
+.deck [aria-orientation="horizontal"] > span { top: 2px; left: calc(50% - 1rem); height: 3px; width: 2rem; }
+/* Below the list, so that a tick moves no row. */
+.bulk { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-block: -0.75rem -0.25rem; padding: 0.75rem 1.125rem; background: var(--panel-raised); border-bottom: 1px solid var(--seam); font-size: var(--step--1); }
+#bulk-count, #bulk-why { flex-basis: 100%; margin: 0; }
+#bulk-count strong { color: var(--amber); }
+#bulk-why { color: var(--dim); }
+.bulk button { flex: 1 1 40%; white-space: nowrap; padding: 0.25rem 0.5rem; background: transparent; border-color: var(--hair); }
+.bulk button.danger { border-color: var(--red); }
+.bulk button[aria-disabled="true"] { color: var(--dim); border-color: var(--seam); }
+
+/* The open list has the time at the end of each entry; the one line above it leaves the time out. */
+.activity-newest, .activity-list button { display: flex; align-items: center; gap: 0.5rem; overflow: hidden; white-space: nowrap; }
+.activity-unseen { color: var(--amber); font-weight: 700; white-space: nowrap; }
+.activity-list { list-style: none; margin: 0 -0.375rem 0.25rem; padding: 0; max-height: 12rem; overflow: auto; }
+.activity-list button { width: 100%; min-height: 1.75rem; padding: 0.25rem 0.375rem; text-align: left; }
+.activity-list button:hover:not(:disabled) { background: var(--panel-raised); }
+.activity time { color: var(--dim); font-size: var(--step--2); margin-left: auto; }
+.activity .lamp { margin-right: 0; }
+.activity-newest time { display: none; }
+.activity-name { flex: none; max-width: 50%; font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.activity-what { color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 60rem), (max-height: 42rem) {
+  .bar button[aria-expanded] { min-width: 2.75rem; }
+}
+@media (max-width: 60rem), (max-height: 42rem), (pointer: coarse) {
+  .bar button[aria-expanded], .bulk button { min-height: 2.75rem; }
+}
+@media (pointer: coarse) { .activity-list button { min-height: 2.75rem; } }
+@media (max-width: 33rem) { .bar [aria-label="Layout"] { gap: 0; } }
+@media (max-width: 30rem) { .bulk { padding-inline: 0.75rem; } }
+/* The system draws its own frame and arrow here. */
+@media (forced-colors: active) {
+  .fleet-tools select { padding-inline: 0; }
+  .fleet .activity button { border: 0; }
+}
+/* Ink on paper: the tokens turn dark, so every sheet that uses them prints legibly. */
+@media print {
+  :root {
+    color-scheme: light; --night: #ffffff; --panel: #ffffff; --panel-raised: #ffffff; --selection: #ffffff; --seam: #8b93a5; --track: #d5d9e3; --hair: #6b758b; --rule: #6b758b; --grid: #6b758b;
+    --text: #0b0e16; --dim: #454d60; --cyan: #00628f; --route: #3a45b5; --amber: #855500; --red: #b01f38; --green: #0a6b4e; --idle: #59627a;
+  }
+  .bar button:not(#alarm), .fleet-tools, .search, .fleet-head label, .bulk, .activity-foot { display: none; }
+  .bar #alarm { background: none; color: var(--red); }
+  .fleet-head { margin-block: 0 0.5rem; }
+}

@@ -16,6 +16,7 @@ import type { FleetStats } from "./gauntlet.ts";
 import { formatBytes, formatCount, formatKiB as kib, formatPct as pct } from "./bytes.ts";
 import { duration } from "../duration.ts";
 import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
+import { rowLine, sharedLine, sharedTraits, traits } from "./rows.ts";
 import { everyMs, REAL_BROWSER_TIMERS, released, withDeadline, type BrowserTimers } from "./timers.ts";
 import type { Card, Item, Run } from "./types.ts";
 import type { Custom, ProfileList } from "./profiles.ts";
@@ -739,15 +740,33 @@ let fleetShown = 0;
 let gauntletGen = 0;
 /** Set when boot's meta fetch fails: the startup-failed line owns #fleet-count, so fleet polls stop writing it. */
 let bootFailed = false;
+/** When the rows on the page were read. */
+let fleetRead = na;
 
 /** The line is read out: each poll writes it only when it changed. */
-function fleetNote(text: string) {
+function fleetNote(text: string, bad = false) {
   if (!bootFailed && $("fleet-count").textContent !== text) $("fleet-count").textContent = text;
+  $("fleet-count").classList.toggle("bad", bad);
 }
 
-/** Fleet size and version; meta and the first fleet read land in either order, so each calls it. */
+/** Why the fleet, or a part of it, is not in the list: above the rows, where a long text scrolls and is reached by key and touch. */
+function fleetWarn(text: string, bad = false) {
+  if (bootFailed) return; // the line holds why startup failed
+  if ($("fleet-warnings").textContent !== text) $("fleet-warnings").textContent = text;
+  $("fleet-warnings").classList.toggle("bad", bad);
+}
+
+/** Fleet health and version, and the alarm; meta and the first fleet read land in either order, so each calls it. */
 function showFleetCount() {
-  if (fleetLoaded) fleetNote(`${items.length} machine${items.length === 1 ? "" : "s"}${meta ? ` · v${meta.version}` : ""}`);
+  if (!fleetLoaded) return;
+  const count = (lamp: Lamp) => items.filter((i) => lampOf(i.machine) === lamp).length;
+  const [all, running, failed] = [items.length, count("running"), count("failed")];
+  const note = !all ? "No machines" : all > 1 && running === all ? `All ${all} running` : `${running} of ${all} running`;
+  fleetNote(`${note.replaceAll(" ", "\u00a0")}${meta ? `\u00a0· v${meta.version}` : ""}`); // a narrow header breaks before the version only
+  const alarm = $("alarm");
+  if (!failed && alarm === document.activeElement) $("machine-title").focus({ preventScroll: true });
+  alarm.hidden = !failed;
+  alarm.replaceChildren(el("span", { className: "lamp failed", "aria-hidden": "true" }), `${failed} failed`);
 }
 
 async function refreshFleet(withStats = false) {
@@ -767,8 +786,7 @@ async function refreshFleet(withStats = false) {
     items = fresh;
     dropStoppedRuns();
     // Such as a session file `sortie ls` cannot read: that machine has no row to say so.
-    const skipped = (body.warnings ?? []).join("; ");
-    if ($("fleet-warnings").textContent !== skipped) $("fleet-warnings").textContent = skipped;
+    fleetWarn((body.warnings ?? []).join("; "));
     // NFC-folded (see `queried`): one option per profile, not per spelling.
     const active = view.value.normalize("NFC");
     const profiles = new Set(items.map((i) => i.profile.normalize("NFC")));
@@ -777,7 +795,9 @@ async function refreshFleet(withStats = false) {
     view.value = active;
     fleetLoaded = true;
     fleetFailed = false;
-    $("sync-time").textContent = `Updated ${dateOf(serverClock.now(browserClocks.wall(), browserClocks.mono()))?.toLocaleTimeString() ?? na}`;
+    const now = dateOf(serverClock.now(browserClocks.wall(), browserClocks.mono()));
+    fleetRead = now?.toLocaleTimeString([], { timeStyle: "short" }) ?? na;
+    $("sync-time").textContent = `Updated ${now?.toLocaleTimeString() ?? na}`;
   } catch (e) {
     if (gen < fleetShown) return; // not `!== fleetGen`: while every read hangs, a newer one is always under way
     // A boot failure stops the polls that would retry, so the list must stop
@@ -786,7 +806,9 @@ async function refreshFleet(withStats = false) {
     fleetFailed = bootFailed || !fleetLoaded;
     $("sync-time").textContent = "Refresh failed";
     if (fleetFailed) renderFleet();
-    fleetNote(e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)} (retrying automatically)`);
+    const signedOut = e instanceof ApiError && e.kind === "auth";
+    fleetNote(signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${fleetRead}` : "Fleet unavailable", true);
+    fleetWarn(`${errMessage(e)}${signedOut || !fleetLoaded ? "" : ". Retrying automatically."}`, true); // an empty list says so itself
     return;
   }
   showFleetCount();
@@ -829,6 +851,17 @@ async function refreshFleet(withStats = false) {
 
 let lastTicked: string | null = null;
 
+/** The traits of every visible machine, and those rows that name and age do not tell apart, such as copies launched together. */
+let common: string[] = [];
+let twins = new Set<string>();
+const looks = (i: Item): string => `${shortName(i)} ${since(i.created)}`;
+function shareTraits(shown: Item[]) {
+  common = sharedTraits(shown.map((i) => traits(i, hubOf(i))));
+  const seen = new Set<string>();
+  twins = new Set(shown.map(looks).filter((l) => seen.has(l) || !seen.add(l)));
+  $("fleet-common").textContent = $("fleet-common").title = sharedLine(common);
+}
+
 function fleetRow(i: Item): HTMLLIElement {
   const lamp = lampOf(i.machine);
   const rate = tokRate(i.id);
@@ -862,13 +895,10 @@ function fleetRow(i: Item): HTMLLIElement {
   // element itself, like the resources row label (resources.ts).
   const repoSpan = el("span", { className: "repo" }, shortName(i));
   repoSpan.title = shortName(i);
-  const rateSpan = el("span", { className: `rate ${lamp}${lamp === "running" && rate !== null ? " live" : ""}` }, lamp !== "running" ? i.machine :
-      rate !== null ? `${tok(rate)} tok/s` : i.profile === "gauntlet" ? na : i.id);
+  const rateSpan = el("span", { className: `rate ${lamp}` }, ...(rate !== null && lamp === "running" ? [el("b", {}, tok(rate)), " tok/s"] : [lamp === "running" && i.profile === "gauntlet" ? na : i.machine]));
   if (lamp !== "running") rateSpan.title = i.machine;
-  else if (rate === null && i.profile !== "gauntlet") rateSpan.title = i.id;
-  const profileParts = [i.name && i.repo, i.profile, hubOf(i), i.branch, !i.name && i.repo].filter(Boolean).join(" · ");
-  const profileSpan = el("span", { className: "profile" }, profileParts);
-  profileSpan.title = profileSpan.textContent ?? "";
+  const profileSpan = el("span", { className: "profile" }, rowLine(traits(i, hubOf(i)), common, shortName(i), groupOf(i), twins.has(looks(i)) ? i.id : ""));
+  profileSpan.title = [i.repo, hubOf(i), i.branch, i.profile, i.id].filter(Boolean).join(" · ");
   b.append(state,
     el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }),
     repoSpan,
@@ -896,6 +926,8 @@ function renderFleet() {
     chip.setAttribute("aria-pressed", String(chip.dataset.lamp === stateFilter));
   }
   const shown = visibleItems();
+  shareTraits(shown);
+  $("alarm").setAttribute("aria-pressed", String(stateFilter === "failed"));
   $("visible-count").textContent = fleetLoaded ? String(shown.length) : "";
   const rows: HTMLElement[] = [];
   if (groupBy === "none") rows.push(...shown.map(fleetRow));
@@ -913,7 +945,7 @@ function renderFleet() {
       const failed = ms.filter((i) => lampOf(i.machine) === "failed").length;
       const groupName = el("span", { className: "group-name" }, name);
       groupName.title = name;
-      const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "visually-hidden" }, collapsed.has(name) ? "Collapsed: " : "Expanded: "), groupName, el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, `${failed} failed`)] : []));
+      const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "visually-hidden" }, collapsed.has(name) ? "Collapsed: " : "Expanded: "), groupName, el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, el("span", { className: "lamp failed", "aria-hidden": "true" }), `${failed} failed`)] : []));
       head.dataset.focusKey = `group:${name}`;
       head.setAttribute("aria-expanded", String(!collapsed.has(name)));
       head.addEventListener("click", () => {
@@ -934,7 +966,7 @@ function renderFleet() {
     emptyNote.append(" ", launchBtn);
   }
   $("fleet-scope").hidden = !(fleetQuery || view.value || stateFilter);
-  $("filter-count").textContent = `${shown.length} of ${items.length} machines${stateFilter ? ` · ${LAMP_NAME[stateFilter]}` : ""}`;
+  $("filter-count").textContent = `${shown.length} of ${items.length}${stateFilter ? ` · ${LAMP_NAME[stateFilter]}` : ""}`;
   $("fleet").replaceChildren(...(rows.length ? rows : [emptyNote]));
   refocus(listFocus, $("fleet"), $("machine-title"));
   syncBulk();
@@ -1113,7 +1145,7 @@ function syncBulk() {
   if (!checked.size && /^\w+ cancelled/.test($("bulk-status").textContent)) setStatus("bulk-status", "");
   const hiddenChecked = checked.size - visibleChecked;
   const selection = `${visibleChecked} of ${shown.length} visible selected${hiddenChecked ? `, plus ${hiddenChecked} hidden` : ""}`;
-  $("bulk-count").textContent = checked.size ? selection : "Select all visible";
+  $("bulk-count").replaceChildren(`${visibleChecked} of ${shown.length} visible selected`, ...(hiddenChecked ? [el("strong", {}, `, plus ${hiddenChecked} hidden`)] : []));
   // The wrapping label's text is the accessible name, so the count rides on it:
   // a screen reader landing on the box otherwise hears only "mixed" with no
   // number and no total (WCAG 4.1.2). `indeterminate` already voices "mixed".
@@ -1155,6 +1187,7 @@ function syncBulk() {
   // A shared reason (one bulk action running) is said once.
   const dynamic = [...new Set([wait, needsRunning, pullReason, releaseReason])].filter(Boolean).join(" ");
   $("bulk-hint").textContent = `Pull, Check and Update work on gauntlet machines (Check and Update not on stopped or failed ones); Release works on any ticked machine.${dynamic ? ` ${dynamic}` : ""}`;
+  $("bulk-why").textContent = dynamic;
 }
 
 const BULK_BTN: Record<BulkVerb, string> = { pull: "bulk-pull", release: "bulk-release", check: "bulk-check", update: "bulk-update" };
@@ -2545,7 +2578,6 @@ async function boot() {
   const pulse = "M2 12h5l3-9 4 18 3-9h5";
   const layers = "M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5";
   const shield = "M12 3 4 6v5q0 6 8 10 8-4 8-10V6z M8.5 11.5l2.5 2.5 5-5";
-  const bin = "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7";
   for (const [id, path] of Object.entries({
     overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     "open-resources": pulse,
@@ -2558,9 +2590,7 @@ async function boot() {
     "open-nomad": "M4 19V5l16 14V5",
     "launch-title": "M12 4v16M4 12h16",
     "map-title": "M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4M6 16v-4h12v4",
-    "fleet-title": "M3 4h18v12H3z M8 20h8M12 16v4",
     "refresh-fleet": "M21 10a9 9 0 1 0-2 8M21 4v6h-6",
-    prune: bin,
   })) $(id).prepend(icon(path));
   defined(document.querySelector("#totals .kpi-name")).prepend(icon("M3 18a10 10 0 1 1 18 0M12 15l5-6M3 18h18"));
   $("jump-telemetry").onclick = () => {
@@ -2632,13 +2662,15 @@ async function boot() {
       if (meta.nomadJobs?.length) setupNomad(meta.nomadJobs);
       return true;
     } catch (e) {
+      fleetWarn(errMessage(e), true);
       bootFailed = true;
       fleetFailed = true;
       renderFleet();
       // A failed boot never installs the poll timers, so this is a dead end unless the page says how onward: reload (the startup link's cookie, if still valid, signs straight back in).
       const retry = el("button", { type: "button", className: "mini" }, "Retry");
       retry.addEventListener("click", () => location.reload());
-      $("fleet-count").replaceChildren(`startup failed: ${errMessage(e)} `, retry);
+      $("fleet-count").replaceChildren("Startup failed ", retry);
+      $("fleet-count").classList.add("bad");
       return false;
     }
   })();
@@ -2672,6 +2704,10 @@ async function boot() {
       renderFleet();
     });
   }
+  $("alarm").onclick = () => {
+    stateFilter = stateFilter === "failed" ? null : "failed";
+    renderFleet();
+  };
   view.onchange = () => changeView(view.value);
   const group = $<HTMLSelectElement>("fleet-group");
   const sort = $<HTMLSelectElement>("fleet-sort");
@@ -2896,7 +2932,7 @@ async function boot() {
     } finally {
       pruneBtn.disabled = false;
       pruneBtn.removeAttribute("aria-busy");
-      pruneBtn.replaceChildren(icon(bin), "Prune old sessions");
+      pruneBtn.textContent = "Prune old sessions";
       void refreshFleet();
     }
   });

@@ -19,6 +19,7 @@ const alerts = readFileSync("web/alerts.ts", "utf8");
 const term = readFileSync("web/term.ts", "utf8");
 const desktop = readFileSync("web/desktop.ts", "utf8");
 const panes = readFileSync("web/panes.ts", "utf8");
+const shell = readFileSync("web/shell.css", "utf8");
 const doctor = readFileSync("web/doctor.ts", "utf8");
 const profiles = readFileSync("web/profiles.ts", "utf8");
 const profileViews = readFileSync("web/profile-views.ts", "utf8");
@@ -210,16 +211,15 @@ test("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)", () =
 
 test("targets, disabled legibility, reflow and forced-colors rules are present", () => {
   expect(css).toContain("min-height: 1.5rem; min-width: 1.5rem;");
-  expect(css).toContain("width: 1.5rem; height: 1.5rem; margin: 0; flex: none; cursor: pointer;");
-  expect(css).toContain('input[type="checkbox"]:checked::before { background: var(--route); }');
-  expect(css).toContain('input[type="checkbox"]:indeterminate::before { background: var(--amber); }');
-  expect(css).toContain('input[type="checkbox"]:checked::after { border-color: HighlightText; }');
-  expect(css).toContain('input[type="checkbox"]:indeterminate::after { border-color: MarkText; }');
+  expect(css).toContain("width: 1.5rem; height: 1.5rem; margin: 0 0 0 -0.25rem; flex: none; cursor: pointer;");
+  expect(css).toContain('input[type="checkbox"]:is(:checked, :indeterminate)::before { background: var(--route); border-color: var(--route); }');
+  expect(css).toContain('input[type="checkbox"]:indeterminate::after { width: 0.5rem; border-top: 2px solid var(--night); }'); // mixed is told by its dash
+  expect(css).toContain('input[type="checkbox"]:is(:checked, :indeterminate)::after { border-color: HighlightText; }');
   expect(css).not.toContain("accent-color");
   expect(panelsCss).toContain(".xterm-accessibility {");
   // Disabled text must stay >=4.5:1: 0.55 opacity blends --dim to 2.90:1 on --panel (WCAG 1.4.3).
   expect(css).not.toContain("opacity: 0.55");
-  expect(css).toContain("button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }");
+  expect(css).toContain(":is(button, input, select, textarea):disabled { cursor: not-allowed; color: var(--dim); border-color: var(--seam); background-color: var(--night); }");
   expect(panelsCss).toContain(".tab .close { border: 1px solid var(--rule);");
   expect(css).toContain(".grid .close { border: 1px solid var(--rule);");
   // Control borders must clear 3:1 on their surfaces (WCAG 1.4.11).
@@ -231,7 +231,8 @@ test("targets, disabled legibility, reflow and forced-colors rules are present",
 });
 
 test("a11y round 3: separator, slash guard, sort, meters, status, thumbnail, chart list", () => {
-  expect(panes).toContain("1.5rem");
+  expect(shell).toContain('.deck [aria-orientation="vertical"] { inset: 0 auto 0 100%; width: 1.5rem;');
+  expect(shell).toContain('.deck [aria-orientation="horizontal"] { inset: 100% 0 auto; height: 1.5rem;');
   expect(panes).toContain("aria-valuenow");
   expect(panes).toContain("e.ctrlKey || e.metaKey");
   expect(profileViews).not.toContain('"none")');
@@ -285,7 +286,7 @@ test("a11y round 5: GPU labels hidden, login viewport, no title-only state/rende
   expect(readFileSync("web/panes.ts", "utf8")).toContain('`${name} panel ${now} pixels ${side ? "wide" : "tall"}`');
 });
 
-test("a11y round 6: dialog focus return, sort glyph hidden, separator dimension, login focus, slow blink", () => {
+test("a11y round 6: dialog focus return, sort glyph hidden, separator dimension, login focus, steady lamps", () => {
   const dom = readFileSync("web/dom.ts", "utf8");
   // Every dialog opens through the guarded helpers, never a bare showModal after an await (WCAG 2.4.3).
   expect(dom).toContain("showDialogRestoringFocus");
@@ -302,8 +303,8 @@ test("a11y round 6: dialog focus return, sort glyph hidden, separator dimension,
   // Sign-in Retry/link focus is visible, including forced colors (WCAG 2.4.7).
   expect(LOGIN_PAGE).toContain("a:focus-visible, button:focus-visible");
   expect(LOGIN_PAGE).toContain("forced-colors: active");
-  // Caution blink is slow and stops under reduced motion (WCAG 2.3.3, 2.2.2).
-  expect(css).toContain("@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {\n  .lamp.caution { animation: blink 3.2s");
+  // A state is told by the lamp's shape: nothing blinks (WCAG 1.4.1, 2.2.2).
+  expect(css).not.toMatch(/\.lamp[^{]*\{[^}]*animation|@keyframes/);
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 });
 
@@ -469,13 +470,13 @@ test("a11y round 10: title help to describedby, select-all step, scroll rings, t
   expect(html).not.toContain('title="Open a terminal attached to the run"');
   expect(html).not.toContain('title="Stop the run, release the machine');
   expect(html).toContain('id="check-all" aria-describedby="bulk-selection-hint"');
-  expect(html).toContain("Tick machines first, then use the bulk actions below.");
+  expect(html).toContain("Tick machines first, then use the bulk actions below the list.");
   expect(html).toContain('aria-describedby="profile-name-hint"');
   expect(html).toContain('id="terminal-hint"');
   expect(html).toContain("Shift plus Tab in a terminal to leave it");
 });
 
-test("a11y round 12: remote lang, no hover-only help, blink pause, canvas hidden", () => {
+test("a11y round 12: remote lang, no hover-only help, canvas hidden", () => {
   // Remote/log text carries lang und + dir auto via the shared helper (WCAG 3.1.2, 1.3.2).
   expect(dom).toContain('e.setAttribute("lang", "und")');
   expect(dom).toContain('e.setAttribute("dir", "auto")');
@@ -493,18 +494,14 @@ test("a11y round 12: remote lang, no hover-only help, blink pause, canvas hidden
   expect(app).not.toContain("check.title =");
   expect(app).not.toContain("update.title =");
   expect(app).not.toContain("release.title =");
-  // Caution blink pauses on hover/focus (WCAG 2.2.2); potato canvases hidden from AT at creation (WCAG 1.1.1).
-  expect(css).toContain(".lamp.caution:hover { animation-play-state: paused; }");
+  // Potato canvases hidden from AT at creation (WCAG 1.1.1).
   expect(potato).toContain('c.setAttribute("aria-hidden", "true")');
 });
 
-test("a11y round 13: hidden grip leaves tab order, blink pauses on row focus, toast has no title", () => {
+test("a11y round 13: hidden grip leaves tab order, toast has no title", () => {
   // Hidden/compact separator: out of tab order and AT tree with its panel (WCAG 2.4.3/4.1.2).
   expect(panes).toContain("grip.tabIndex = gripHidden ? -1 : 0;");
   expect(panes).toContain('grip.setAttribute("aria-hidden", "true")');
-  // The lamp is not focusable itself; focus anywhere in its row/card pauses the blink (WCAG 2.2.2).
-  expect(css).toContain(".fleet-list .row:focus-within .lamp.caution");
-  expect(css).toContain(".dash-row:focus-within .lamp.caution");
   // Toast dismiss name rides aria-label only; a title tooltip duplicated it on hover (WCAG 4.1.2).
   expect(alerts).not.toContain('t.title = "Dismiss notification"');
   expect(alerts).toContain("Dismiss notification.");
@@ -539,6 +536,15 @@ test("a11y round 13: required marked in text, invalid marked on the field, progr
   expect(lanes).toContain("active.dataset.group === group) || focus?.hidden) focus = more;");
 });
 
+test("print turns every text and state token dark enough for white paper", () => {
+  const print = /@media print \{\s*:root \{([^}]*)\}/.exec(readFileSync("web/shell.css", "utf8"))?.[1] ?? "";
+  const lum = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * defined([0.2126, 0.7152, 0.0722][i]), 0);
+  for (const [names, least] of [[["text", "dim", "cyan", "route", "amber", "red", "green", "idle"], 4.5], [["seam", "hair", "rule", "grid"], 3]] as const) {
+    for (const name of names) expect(1.05 / (lum(new RegExp(`--${name}: (#[0-9a-f]{6});`).exec(print)?.[1] ?? "#ffffff") + 0.05), name).toBeGreaterThanOrEqual(least);
+  }
+});
+
 test("a11y round 14: hair/grid 3:1, forced-colors progress edge, GPU canvas hidden at mount, terminal named, dialog first control", () => {
   const lum = (hex: string) => {
     const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -553,7 +559,7 @@ test("a11y round 14: hair/grid 3:1, forced-colors progress edge, GPU canvas hidd
   for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) if (!vars.has(defined(m[1]))) vars.set(defined(m[1]), defined(m[2]).toLowerCase());
   // Meaningful hairlines and chart gridlines clear the 3:1 non-text floor on
   // every plate they sit on (WCAG 1.4.11); the old #2c3830/#2a332a read ~1.4:1.
-  for (const fg of ["--hair", "--grid"]) {
+  for (const fg of ["--hair", "--grid", "--faint"]) {
     for (const bg of ["--night", "--panel", "--panel-raised", "--selection"]) {
       expect(cr(defined(vars.get(fg)), defined(vars.get(bg))), `${fg} on ${bg}`).toBeGreaterThanOrEqual(3);
     }
