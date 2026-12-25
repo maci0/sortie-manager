@@ -3,11 +3,11 @@ import { expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { LOGIN_PAGE, MARK } from "../src/loginpage.ts";
 import { draw, type Lane } from "../web/history.ts";
-import { AdditiveBlending, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, WebGPURenderer } from "three/webgpu";
+import { type Camera, Color, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, Vector3, WebGPURenderer } from "three/webgpu";
 import { createGpuScope, createGpuTopology } from "../web/viz/gpu.ts";
 import { PotatoScope, PotatoTopology } from "../web/viz/potato.ts";
-import { advancePhase } from "../web/viz/flow.ts";
-import { canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart, type Graph, type Lamp, type Point, type TopologyView } from "../web/viz/model.ts";
+import { advancePhase, band, layout, picture, type Layout, type Point, type TopologyView } from "../web/viz/flow.ts";
+import { canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, type Chart, type Graph, type Lamp, type MachineNode, type ScopeView } from "../web/viz/model.ts";
 
 test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
   // A huge finite tangent squares to Infinity, which passes a bare > 0 check and
@@ -18,14 +18,7 @@ test("ribbon tangents reject non-finite squared lengths, not only zero ones", ()
   expect(gpu).toContain("lsq > 0 && Number.isFinite(lsq)");
 });
 
-test("GPU topology plates are sized like potato plates, not half of them", () => {
-  // disc() scales the shared PlaneGeometry(2, 2), which spans -1..1, so scale = radius puts
-  // the plate half-extent at `radius` — potato plate()'s half argument. A radius/2 scale
-  // halved every GPU machine/hub plate (dots read half the potato size on the same fleet).
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(gpu).toContain("m.scale.set(radius, radius, 1);");
-  expect(gpu).not.toContain("m.scale.set(radius / 2, radius / 2, 1);");
-  // The history chart plots through the same finite-sample guard as both scope renderers.
+test("the history plots finite readings only", () => {
   const history = readFileSync("web/history.ts", "utf8");
   expect(history).toContain("point.value === null || !Number.isFinite(point.value)");
   // The dot that rides on a lane, too, needs a value: the map behind it holds finite ones only.
@@ -34,6 +27,8 @@ test("GPU topology plates are sized like potato plates, not half of them", () =>
 
 test("the history canvas caps its device-pixel scale like the viz canvases", () => {
   const history = readFileSync("web/history.ts", "utf8");
+  // It plots through the same finite-sample guard as both scope renderers.
+  expect(history).toContain("point.value === null || !Number.isFinite(point.value)");
   // A bare fallback let Infinity through as a bitmap size and never capped 3x displays.
   expect(history).not.toContain("devicePixelRatio || 1");
   expect(history).not.toContain("devicePixelRatio");
@@ -99,17 +94,6 @@ test("a history lane marks lost work with a red diamond and warnings with an amb
   expect(Math.max(...(marks[3]?.at.filter((_, n) => n % 2 === 0) ?? []))).toBeLessThanOrEqual(600);
 });
 
-test("both topology paths draw unselected wires in the one rule colour, selected in route", () => {
-  // The model promises one picture across renderers; the GPU path painted unselected
-  // wires cyan while potato used the rule grey, so the same fleet read blue-green on
-  // Full and grey on Plain. One token owner (COLORS) feeds both paths.
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  expect(gpu).toContain("sel ? COLORS.route : COLORS.rule");
-  expect(potato).toContain("sel ? COLORS.route : COLORS.rule");
-  expect(gpu).not.toContain("sel ? COLORS.route : COLORS.cyan");
-});
-
 test("the history canvas repaints on a display-scale change, like the potato views", () => {
   const history = readFileSync("web/history.ts", "utf8");
   // Moving the window across displays fires no ResizeObserver: the bitmap kept the
@@ -120,20 +104,6 @@ test("the history canvas repaints on a display-scale change, like the potato vie
   const model = readFileSync("web/viz/model.ts", "utf8");
   expect(model).toContain("export function watchScale(");
   expect(model).toContain("export function canvasScale(");
-});
-
-test("the GPU scope draw and topology rebuild drop to potato on any failure, not only render()", () => {
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // Scope: geometry build and render share one try whose catch falls back (the old inner try left
-  // a geometry throw uncaught, presenting the stale cleared scene).
-  expect(gpu).toContain("const draw = (charts: Chart[], rows: HTMLElement[]) => {\n    try {");
-  expect(gpu).not.toContain("try {\n      r.render(scene, camera);\n    } catch (e) {\n      console.warn(\"sortie-manager: GPU scope frame failed, using Canvas 2D\", e);\n      fireLost(); // drop the failed frame to potato instead of leaving a stale scope picture\n    }");
-  // Topology: rebuild is only called outside the animation loop through rebuildSafe now.
-  expect(gpu).toContain("const rebuildSafe = () => {");
-  expect(gpu.match(/rebuildSafe\(\);/g)?.length).toBe(3); // render + onFocus + animation-loop ratio-change call sites
-  expect(gpu).toContain("new ResizeObserver(() => rebuildSafe())");
-  expect(gpu).not.toMatch(/const ro = new ResizeObserver\(\(\) => rebuild\(\)\)/);
-  expect(gpu).toContain("(o as Mesh).geometry?.dispose();");
 });
 
 test("the browser full-graphics leg asserts presented pixels, not only the backend name", () => {
@@ -150,14 +120,6 @@ test("the browser full-graphics leg asserts presented pixels, not only the backe
   expect(run).toContain("def presented_pixels(page: Page, host_name: str) -> tuple[int, int, list[tuple[int, int, int]]]:");
   expect(run).toContain("differing > 0.001 * len(full_pixels)");
   expect(run).toContain("Full-vs-Plain topology pixels differ in");
-  // A display-scale change alone fires no ResizeObserver: the GPU loop must re-read the
-  // ratio and rebuild, or the opened CSS box stretches the old drawing buffer indefinitely.
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(gpu).toContain("let appliedRatio: number | null = null;");
-  expect(gpu).toContain("appliedRatio = canvasScale();");
-  expect(gpu).not.toContain("function pixelRatio(");
-  expect(gpu).not.toContain("MAX_PIXEL_RATIO");
-  expect(gpu).toContain("if (appliedRatio !== null && ratio !== appliedRatio && graph) {");
   expect(run).toContain("len(lit) >= min_lit and distinct >= 8");
   expect(run).toContain("paused"); // resize check is documented to also hold while paused below
   expect(run).toContain("ch_lit");
@@ -190,7 +152,7 @@ test("advancePhase stays bounded over a long session and survives bad inputs wit
 test("the GPU pulse clock is a bounded CPU phase on the selected route only, not an unbounded shader time", () => {
   const src = readFileSync("web/viz/gpu.ts", "utf8");
   expect(src.match(/advancePhase\(/g)?.length).toBe(1); // only the selected route's phase is fed from it; unselected links carry no ambient pulse
-  expect(src).toContain('sel ? "route" : null');
+  expect(src).toContain("way.selected ? routeFlow : null");
   expect(src).not.toContain("idleFlow");
   expect(src).not.toMatch(/from "three\/tsl"[^;]*\btime\b/);
   expect(src).not.toMatch(/clock\.getElapsedTime|elapsedTime/); // a growing elapsed time reintroduces the float32 drift advancePhase exists to avoid
@@ -199,7 +161,7 @@ test("the GPU pulse clock is a bounded CPU phase on the selected route only, not
 test("smoothstep edges in gpu.ts are all increasing (low < high)", () => {
   const src = readFileSync("web/viz/gpu.ts", "utf8");
   const calls = [...src.matchAll(/smoothstep\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,/g)];
-  expect(calls.length).toBe(3); // pulse head/tail, trace edge; a fourth must be checked here too
+  expect(calls.length).toBe(2); // pulse head and tail; a third must be checked here too
   for (const m of calls) {
     expect(Number(m[1])).toBeLessThan(defined(Number(m[2])));
   }
@@ -263,16 +225,13 @@ test("rounded controls and lamps frame square chart marks in both renderers", ()
   expect(css).not.toContain("font-size: 1.375rem;");
   expect(css).not.toContain("font-size: 1rem;");
   expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");
-  // Chart marks stay square: no ctx.arc dot, no CircleGeometry disc, no round
+  // Chart marks stay square (the polygons both renderers paint are compared below): no round
   // join softens a trace corner in either renderer or the starts trend.
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   const potato = readFileSync("web/viz/potato.ts", "utf8");
   const insights = readFileSync("web/insights.ts", "utf8");
   expect(potato).not.toContain("ctx.arc(");
-  expect(potato).toContain("ctx.rect(x - half, y - half, half * 2, half * 2);");
   expect(gpu).not.toContain("CircleGeometry");
-  expect(gpu).toContain("new PlaneGeometry(2, 2)");
-  expect(gpu).toContain("new PlaneGeometry(TRACE_WIDTH_PX, TRACE_WIDTH_PX)");
   expect(potato).not.toMatch(/lineJoin = "round"/);
   expect(insights).not.toContain('"stroke-linejoin": "round"');
   // Bars of the dashboard, too, end square: where they end is the reading.
@@ -286,17 +245,6 @@ test("scope series use the trace colours, never the state or selection colours",
   expect(drawScope).not.toMatch(/COLORS\.(route|amber|red|green)/);
 });
 
-test("scope traces draw flat in both renderers: no halo pass, no glow copy", () => {
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  // Only the scope ribbon keeps the hard edge; the old exp(-14 d^2) link profile was a glow.
-  expect(gpu.match(/float\(1\)\.sub\(smoothstep\(0\.42, 0\.5, d\)\)/g)?.length).toBe(1);
-  expect(gpu).not.toContain("exp(d.mul(d)");
-  expect(gpu).not.toContain("soft halo");
-  expect(potato).toContain("ctx.lineWidth = 1.5;");
-  expect(potato).not.toContain("GPU glow");
-});
-
 test("chartScale rejects non-finite and non-positive maxima so a bad max cannot invert a trace", () => {
   expect(chartScale(100)).toBe(100);
   expect(chartScale(0)).toBe(0);
@@ -308,65 +256,17 @@ test("chartScale rejects non-finite and non-positive maxima so a bad max cannot 
   expect(telemetry).toContain("const DISK_FLOOR_BPS = 1024 * 1024;");
 });
 
-test("both scope paths guard zero-size hosts, bad maxima and non-finite samples", () => {
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  for (const src of [potato, gpu]) {
-    expect(src).toContain("chartScale");
-    expect(src).toMatch(/Number\.isFinite\(v\)/);
-  }
-  expect(potato).toContain("if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return;");
-  expect(gpu).toContain("if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return;");
-  // Both paths keep the grid and skip only the trace on a bad max, so a broken scale never blanks the chart box in one renderer only.
-  expect(potato).toContain("if (!scale) return;");
-  expect(gpu).toContain("if (!scale) return;");
-  // The GPU topology guards zero-size before clearing, so minimizing holds the last picture instead of blanking the scene.
-  const guard = gpu.indexOf("if (!graph || !size) {");
-  expect(guard).toBeGreaterThan(-1);
-  expect(guard).toBeLessThan(gpu.indexOf("clear();", gpu.indexOf("function rebuild()")));
-  expect(potato).toContain("if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;");
-});
-
-test("GPU canvas is opaque, discs and ribbons are double-sided, labels sweep the layer", () => {
+test("the GPU canvas is opaque and clears to the night plate", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("alpha: false");
   expect(gpu).toContain(`setClearColor(\`#\${COLORS.night.slice(1)}\`, 1)`);
-  expect(gpu).toContain("DoubleSide");
-  expect(gpu).toContain("replaceChildren()");
-});
-
-test("hit testing picks in CSS pixels, the unit layout() runs in, in both topology paths", () => {
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // Potato redraws on every render, so its layout points are CSS pixels under the dpr transform.
-  expect(potato).toContain("ctx.setTransform(dpr, 0, 0, dpr, 0, 0)");
-  // The GPU loop's pixel ratio is capped for fill rate, so scaling a click by the drawing-buffer
-  // ratio would aim it at the wrong machine on DPR > 2 displays; the click must stay in CSS pixels.
-  expect(gpu).toContain("pickMachine(L, e.clientX - b.left, e.clientY - b.top)");
-  expect(gpu).not.toContain("r.domElement.width / b.width");
-  // Potato must pick in CSS pixels too: scaling the click by canvas.width/rect.width (the dpr)
-  // pushed the point past its machine — on a DPR-2 display a centre click picked nothing.
-  expect(potato).toContain("pickMachine(this.layout, e.clientX - r.left, e.clientY - r.top)");
-  expect(potato).not.toContain("canvas.width / r.width");
-});
-
-test("both scope paths dot a lone finite run, not only a lone-sample series", () => {
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // GPU flushes a one-sample run to a plate wherever the gap falls.
-  expect(gpu).toContain("if (run.length === 1) {");
-  // Potato plates the same run: a fresh stream is null-padded to 30 samples, so a whole-array
-  // length check lost the first real sample's plate (and placed a sole plate at the right edge
-  // instead of its warped x).
-  expect(potato).toContain("plate(ctx, insidePlot(x0 + cw * defined(xs[j]), x0, x0 + cw)");
-  expect(potato).not.toContain("n === 1 ? s.values[0]");
 });
 
 test("GPU shader and backend errors drop to the potato fallback instead of presenting a broken frame", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("r.debug.onShaderError = () => fireLost();");
   expect(gpu).toContain("r.onError = (info) => {");
-  expect(gpu.match(/catch \(e\) \{\s*\n\s*console\.warn\("sortie-manager: GPU .*frame failed, using Canvas 2D", e\);\s*\n\s*fireLost\(\)/g)?.length).toBe(3); // loop + rebuildSafe + scope draw guard their frames and name the cause
+  expect(gpu.match(/catch \(e\) \{\s*\n\s*console\.warn\("sortie-manager: GPU .*frame failed, using Canvas 2D", e\);\s*\n\s*fireLost\(\)/g)?.length).toBe(3); // the loop, rebuildSafe and the scope's draw guard their frames and name the cause
   expect(gpu).toContain("if (disposed || lostFired) return;"); // the fallback still fires exactly once
 });
 
@@ -400,32 +300,6 @@ test("the WebGL capability probe frees its context instead of leaking one agains
   expect(app).toContain("loseContext()");
 });
 
-test("the potato views repaint on a device-pixel-ratio change, like the GPU loop polls", () => {
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  // A display-scale change at the same CSS size fires no ResizeObserver: without the watcher the
-  // bitmap kept the old scale until the next data redraw, while the GPU path rebuilds on the poll.
-  const model = readFileSync("web/viz/model.ts", "utf8");
-  expect(model).toContain("function watchScale(");
-  expect(model).toContain("(resolution:");
-  expect(potato).toContain('watchScale, type Chart');
-  expect(potato.match(/[=] watchScale\(/g)?.length).toBe(2); // one subscription per view
-  expect(potato).toContain("this.unwatchScale();"); // both views unsubscribe on dispose
-  expect(potato).not.toContain("export function watchScale(");
-  expect(potato).not.toContain("export function canvasScale(");
-});
-
-test("the GPU scope repaints on a device-pixel-ratio change, like its topology and potato peers", () => {
-  // The GPU scope has no animation loop polling canvasScale() like topology, and draw() runs only
-  // on render/resize: a display-scale change at the same CSS size left its drawing buffer at the
-  // old scale (stretched soft or clipped) until the next telemetry redraw, while both potato
-  // views and the history chart already watched. Every viz path now invalidates on the change.
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(gpu).toContain("watchScale, type Chart");
-  expect(gpu.match(/[=] watchScale\(/g)?.length).toBe(1); // the scope subscription; topology polls instead
-  expect(gpu).toContain("const unwatchScale = watchScale(() => last && draw(last.charts, last.rows));");
-  expect(gpu).toContain("step(unwatchScale);"); // disposed with the view (guarded step), not leaked per remount
-});
-
 test("the shared renderer dispose removes its canvas, so a half-built mount strands no blank canvas", () => {
   // The view disposes remove their own canvas, but the `partial`-slot disposer used when a factory
   // throws after r.init() disposed only the renderer: its cleared canvas stayed in the host under
@@ -434,30 +308,6 @@ test("the shared renderer dispose removes its canvas, so a half-built mount stra
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("try {\n      await r.dispose();\n    } finally {\n      r.domElement.remove();\n    }");
   expect(gpu.match(/r\.domElement\.remove\(\)/g)?.length).toBe(1);
-});
-
-test("the GPU scope trace rises from the bottom edge, matching potato", () => {
-  // Potato (canvas y-down) plots y = (y0 + ch) - ch * frac: zero on the bottom edge,
-  // max on the top. GPU scope is GL y-up over the same box (y0..y0+ch), so the trace
-  // must be y0 + ch * frac. A top-edge start (yBase + ...) put zero at the top and the
-  // max a full chart height above the box: GPU charts read inverted and clipped.
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(gpu).toContain("y0 + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
-  expect(gpu).not.toContain("yBase + ch *");
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  expect(potato).toContain("yBase - ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
-});
-
-test("the GPU scope lone-sample plate sits on its sample and draws at full brightness", () => {
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // Scope points keep potato's canvas y-down; the ribbon already lands right at p.y, so the plate must too:
-  // negating it would mirror the plate to the opposite edge of the chart.
-  expect(gpu).toContain("m.position.set(p.x, p.y, 0)");
-  expect(gpu).not.toContain("m.position.set(p.x, -p.y, 0)");
-  expect(gpu).toContain("traceMaterial(s.color, true)");
-  expect(gpu).toContain(`dot ? \`\${hex} dot\` : hex`);
-  // Old samples are as bright as new ones, as in potato: the opacity is the ribbon's edge alone.
-  expect(gpu).toMatch(/if \(dot\) m\.blending = NormalBlending;\n\s+else \{[^}]*m\.opacityNode = float\(1\)\.sub\(smoothstep\(0\.42, 0\.5, d\)\);/);
 });
 
 test("the GPU device-loss fallback fires once and goes silent after dispose", () => {
@@ -486,14 +336,12 @@ test("mountGraphics awaits view dispose before remounting on the same hosts", ()
 });
 
 test("layout reads a non-finite size as 1x1 so every placed point stays finite", () => {
-  const g = { machines: [{ id: "a", label: "a", detail: "", lamp: "idle" as const, backend: "b" }], selected: null, activity: null };
+  const groups = [{ name: "b", machines: [{ id: "a", label: "a", detail: "", lamp: "idle" as const, backend: "b", rate: 4 }] }];
   for (const [w, h] of [[Number.NaN, 100], [100, Number.NaN], [Number.POSITIVE_INFINITY, 100], [100, Number.NEGATIVE_INFINITY]] as const) {
-    const L = layout(g, w, h);
-    for (const p of [...L.backends.values(), ...L.machines.values()]) {
-      expect(Number.isFinite(p.x), `${w}x${h} x`).toBe(true);
-      expect(Number.isFinite(p.y), `${w}x${h} y`).toBe(true);
-    }
+    const L = layout(groups, w, h);
     expect(L.machines.size).toBe(1);
+    const { under, climbs, tops, over } = picture(L, { selected: "a" }, "a");
+    for (const v of [...L.stations, ...L.machines.values()].flatMap((p) => [p.x, p.y]).concat([...under, ...climbs, ...tops, ...over].flatMap((s) => s.p))) expect(Number.isFinite(v), `${w}x${h}`).toBe(true);
   }
 });
 
@@ -516,17 +364,11 @@ test("canvasScale caps the ratio and reads a non-finite ratio as 1", () => {
   }
 });
 
-test("GPU additive ribbons and discs are single-pass: no back+front double draw", () => {
+test("GPU meshes are single-pass: no back+front double draw", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(gpu.match(/forceSinglePass: true/g)?.length).toBe(3);
-});
-
-test("GPU scope grid does not write depth the additive traces test against", () => {
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // Grid lines and traces share z=0; a depth-writing grid punches trace gaps at crossings.
-  expect(gpu).toContain("depthWrite: false });");
-  expect(gpu).toContain("const gridMaterial = new LineBasicNodeMaterial({ color: new Color(COLORS.gridline), depthWrite: false });");
-  expect(gpu).toContain("lines.renderOrder = -1;");
+  // One factory makes the material of every mesh.
+  expect(gpu.match(/forceSinglePass: true/g)?.length).toBe(1);
+  expect(gpu.match(/new MeshBasicNodeMaterial\(/g)?.length).toBe(1);
   expect(gpu).toContain("GPU device/context lost, using Canvas 2D");
 });
 
@@ -535,16 +377,7 @@ test("both scope renderers draw one opaque gridline colour, the grid token premi
   const night = rgb(COLORS.night);
   const mixed = rgb(COLORS.grid).map((c, i) => Math.round(c * GRID_ALPHA + (night[i] ?? 0) * (1 - GRID_ALPHA)));
   expect(rgb(COLORS.gridline)).toEqual(mixed);
-  expect(readFileSync("web/viz/potato.ts", "utf8")).toContain("ctx.strokeStyle = COLORS.gridline;");
-  for (const f of ["web/viz/gpu.ts", "web/viz/potato.ts"]) expect(readFileSync(f, "utf8")).not.toContain("GRID_ALPHA");
-});
-
-test("GPU topology loop routes every failure to the potato fallback, not only render()", () => {
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  const start = gpu.indexOf("r.setAnimationLoop");
-  const loop = gpu.slice(start, gpu.indexOf("return {", start));
-  expect(loop.indexOf("try {")).toBeLessThan(loop.indexOf("if (now - lastFrame < FRAME_MS) return;"));
-  expect(loop).toContain("fireLost()");
+  for (const f of ["gpu", "potato", "trace", "flow"]) expect(readFileSync(`web/viz/${f}.ts`, "utf8"), f).not.toContain("GRID_ALPHA");
 });
 
 test("GPU route pulses hold their phase while paused instead of teleporting on resume", () => {
@@ -657,9 +490,7 @@ test("the periwinkle route accent matches the mark and the renderer palette", ()
   expect(COLORS.route).toBe("#9eabff");
   expect(html).toContain("%239eabff");
   expect(html).not.toContain("b8a6ff");
-  // The only gradient is the topology dot grid.
-  expect(readFileSync("web/branches.css", "utf8").match(/radial-gradient/g)).toHaveLength(1);
-  expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter|glass/i);
+  for (const sheet of [css, readFileSync("web/branches.css", "utf8")]) expect(sheet).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter|glass/i);
 });
 
 test("the cockpit identity is pinned, not emergent: type scale, rounded controls, one palette in every carrier", () => {
@@ -753,13 +584,10 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(css).toContain('input[type="search"]::-webkit-search-cancel-button {');
   // The cross is painted, not clipped: a clip-path would cut the click target down to its strokes.
   expect(css.slice(css.indexOf("::-webkit-search-cancel-button {"), css.indexOf("::-webkit-search-cancel-button:hover"))).not.toContain("clip-path:");
-  // Canvas and inline captions quote the same scale: potato machine labels sit on
-  // --step--1 (13px) and hubs on --step--2 (12px) in the text face like the GPU DOM labels, and dashboard captions name
-  // the token instead of its raw rem spelling.
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  // Both grow with the browser's text size, as the rem sizes of the DOM labels do.
-  expect(potato).toContain("ctx.font = `${13 * L.text}px 'B612', system-ui, sans-serif`;");
-  expect(potato.match(/ctx\.font = .\$\{\d+ \* L\.text\}px/g)).toHaveLength(2);
+  // No renderer draws letters: names and figures on the map and the charts are page text on the same scale,
+  // which grows with the browser's text size.
+  for (const f of ["gpu", "potato"]) expect(readFileSync(`web/viz/${f}.ts`, "utf8"), f).not.toMatch(/fillText|\.font\b|CSS2DRenderer/);
+  expect(readFileSync("web/branches.css", "utf8")).not.toMatch(/font-size:\s*[\d.]+(?:rem|px)/);
   // The dashboard's charts keep their words in the page, where they follow the text size of the browser.
   const insights = readFileSync("web/insights.ts", "utf8");
   expect(insights).not.toMatch(/font-size|fontSize|svg\("text"/);
@@ -768,7 +596,7 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(pv).toContain('"font-size": 11');
   expect(pv).toContain("size = 11");
   expect(pv).toContain("label(x, y - 3, name, color, 13)");
-  // Terminal face is --step--1 (13px) like the potato labels; xterm takes a number.
+  // Terminal face is --step--1 (13px); xterm takes a number.
   expect(term).toContain("fontSize: drawnSize(13)");
   expect(term).toContain("--step--1 (0.8125rem)");
 });
@@ -859,246 +687,548 @@ test("scope rows leave the shared canvas visible behind their labels", () => {
   expect(css).toMatch(/\.scope-row\s*\{[^}]*background: transparent;/);
 });
 
-test("topology labels share one gap, hub size and grey hub names in both renderers", () => {
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  for (const src of [gpu, potato]) {
-    expect(src).toContain("mp.x + LABEL_GAP_PX");
-    expect(src).toContain("b.x - LABEL_GAP_PX");
-    expect(src).not.toMatch(/\b(?:mp|b)\.x [+-] 16\b/);
-  }
-  const css = readFileSync("web/branches.css", "utf8");
-  expect(css).toMatch(/\.topo-label \{[^}]*padding: 0\.0625rem 0;/);
-  expect(css).toContain(".topo-label.hub { color: var(--dim); font-size: var(--step--2); }");
-  expect(potato).toContain("ctx.font = `${12 * L.text}px 'B612', system-ui, sans-serif`;");
-  expect(potato).not.toContain("fillStyle = COLORS.cyan");
-});
-
-test("topology links and hub squares read one set of widths in both renderers", () => {
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  for (const src of [gpu, potato]) {
-    expect(src).toContain("sel ? LINK_PX.route : LINK_PX.link");
-    expect(src).toContain("LINK_PX.dense");
-    expect(src).toContain("COLORS.ruleFaint");
-    expect(src).toContain("HUB_HALF_PX");
-    expect(src).toContain("HUB_STROKE_PX");
-  }
-  // Additive links brighten where they overlap at the hub; only the scope trace adds.
-  expect(gpu.match(/blending: AdditiveBlending/g)?.length).toBe(1);
-  const mixed = (at: number): number => Math.round(0.6 * Number.parseInt(COLORS.rule.slice(at, at + 2), 16) + 0.4 * Number.parseInt(COLORS.night.slice(at, at + 2), 16));
-  expect<string>(COLORS.ruleFaint).toBe(`#${[1, 3, 5].map((at) => mixed(at).toString(16).padStart(2, "0")).join("")}`);
-  expect(readFileSync("web/branches.css", "utf8")).toContain(".branches button::before { background: CanvasText; }");
-});
-
-test("a lone sample's plate stays inside the plot and sits on its sample away from the edges, in both renderers", async () => {
-  type Box = { x: number; y: number; half: number };
-  const W = 300;
-  const H = 200;
-  const rects: Box[] = [];
-  const fills: unknown[] = [];
-  const ctx = new Proxy({} as Record<string, unknown>, {
-    get: (t, k) => k === "rect" ? (x: number, y: number, w: number) => rects.push({ x: x + w / 2, y: y + w / 2, half: w / 2 }) : k === "fill" ? () => fills.push([t["fillStyle"], t["globalAlpha"]]) : t[String(k)] ?? (() => {}),
+/** One thing a canvas painted, in order: a filled polygon, a stroked line or the plate under both. */
+type Paint = { op: "fill" | "stroke" | "plate"; c: string; w: number; p: Point[] };
+/** A 2D context with only the calls the plain renderers may make: an arc, a gradient, a letter or a shadow throws. */
+function recorder(): { ctx: object; paints: Paint[] } {
+  const paints: Paint[] = [];
+  let p: Point[] = [];
+  const ctx = Object.seal({
+    fillStyle: "", strokeStyle: "", lineWidth: 1, lineJoin: "round", miterLimit: 10,
+    setTransform() {},
+    beginPath() { p = []; },
+    lineTo(x: number, y: number) { p.push({ x, y }); },
+    fill() { paints.push({ op: "fill", c: ctx.fillStyle, w: 0, p }); },
+    stroke() { expect([ctx.lineJoin, ctx.miterLimit]).toEqual(["miter", 4]); paints.push({ op: "stroke", c: ctx.strokeStyle, w: ctx.lineWidth, p }); },
+    fillRect(x: number, y: number, w: number, h: number) { paints.push({ op: "plate", c: ctx.fillStyle, w: 0, p: [{ x, y }, { x: x + w, y: y + h }] }); },
   });
-  const node = () => ({
-    style: { setProperty() {} }, setAttribute() {}, addEventListener() {}, removeEventListener() {}, remove() {}, append() {}, prepend() {},
-    clientWidth: W, clientHeight: H, width: 0, height: 0, getContext: () => ctx,
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: W, height: H }),
-  });
-  const stubs: Record<string, unknown> = {
-    document: { createElement: node, createElementNS: node },
-    window: { devicePixelRatio: 1, matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }) },
-    ResizeObserver: class { observe() {} disconnect() {} },
-  };
-  const saved = Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
-  for (const [k, value] of Object.entries(stubs)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
-  let scene: Object3D | null = null;
-  const drawn = (): Mesh[] => defined(scene).children.filter((o): o is Mesh => (o as Mesh).isMesh);
-  const spies = [
-    spyOn(WebGPURenderer.prototype, "init").mockImplementation(async function (this: WebGPURenderer) { return this; }),
-    spyOn(WebGPURenderer.prototype, "render").mockImplementation((s) => { scene = s; }),
-    spyOn(WebGPURenderer.prototype, "dispose").mockImplementation(async () => {}),
-  ];
-  try {
-    const host = node() as unknown as HTMLElement;
-    let lost = false;
-    const gpu = await createGpuScope(host, () => { lost = true; });
-    const potato = new PotatoScope(host);
-    const LEFT = 20;
-    const TOP = 30;
-    const HEAD = 24; // scopeHeaderInset with no header children
-    const plates = (width: number, height: number, at: number, value: number): Box[] => {
-      const row = {
-        getBoundingClientRect: () => ({ left: LEFT, top: TOP, width, height, bottom: TOP + height, right: LEFT + width }),
-        querySelectorAll: () => [], children: [], firstElementChild: null, lastElementChild: null,
-      } as unknown as HTMLElement;
-      const values: (number | null)[] = Array(30).fill(null);
-      values[at] = value;
-      const charts: Chart[] = [{ key: "cpu", max: 100, series: [{ label: "busy", color: COLORS.trace, values }] }];
-      rects.length = 0;
-      fills.length = 0;
-      potato.render(charts, [row]);
-      gpu.render(charts, [row]);
-      expect(lost).toBe(false);
-      const meshes = drawn();
-      expect(rects.length).toBe(1);
-      expect(meshes.length).toBe(1);
-      const m = defined(meshes[0]);
-      // Solid series colour over the whole square: no falloff, no fade, no additive brightening.
-      expect(fills).toEqual([[COLORS.trace, 1]]);
-      const paint = m.material as MeshBasicNodeMaterial;
-      expect(paint.opacityNode).toBeNull();
-      expect(paint.opacity).toBe(1);
-      expect(paint.blending).toBe(NormalBlending);
-      m.geometry.computeBoundingBox();
-      const box = defined(m.geometry.boundingBox);
-      expect(box.max.y).toBe(box.max.x);
-      return [defined(rects[0]), { x: m.position.x, y: H - m.position.y, half: box.max.x }];
-    };
-    const x0 = LEFT + 1;
-    const top = TOP + HEAD;
-    const cw = 198;
-    const ch = 58;
-    for (const [value, y] of [[0, top + ch - 4.5], [50, top + ch / 2], [100, top + 4.5]] as const) {
-      for (const p of plates(cw + 2, ch + HEAD + 2, 29, value)) {
-        expect(p.half).toBe(2.5);
-        expect(p.x).toBeCloseTo(x0 + cw - 4.5, 9);
-        expect(p.y).toBeCloseTo(y, 9);
-      }
-    }
-    for (const p of plates(cw + 2, ch + HEAD + 2, 15, 40)) {
-      expect(p.x).toBeCloseTo(x0 + cw * defined(warpRow(30)[15]), 9);
-      expect(p.y).toBeCloseTo(top + ch * 0.6, 9);
-    }
-    // Zero at the newest sample: the plate's outer corner stays inside the frame's bottom right curve,
-    // an 8px radius less its 1px border.
-    for (const p of plates(cw + 2, ch + HEAD + 2, 29, 0)) {
-      const curveX = LEFT + cw + 2 - 8;
-      const curveY = TOP + ch + HEAD + 2 - 8;
-      expect(Math.hypot(p.x + p.half - curveX, p.y + p.half - curveY)).toBeLessThan(7);
-    }
-    // A plot smaller than the plate and its clearance centres it.
-    for (const p of plates(8 + 2, 6 + HEAD + 2, 29, 0)) {
-      expect(p.x).toBeCloseTo(x0 + 4, 9);
-      expect(p.y).toBeCloseTo(top + 3, 9);
-    }
-    for (const p of plates(3 + 2, 2 + HEAD + 2, 29, 100)) {
-      expect(p.x).toBeCloseTo(x0 + 1.5, 9);
-      expect(p.y).toBeCloseTo(top + 1, 9);
-    }
-    // Ribbons keep the falloff and the additive blend.
-    gpu.render([{ key: "cpu", max: 100, series: [{ label: "busy", color: COLORS.trace, values: [10, 20] }] }], [{ getBoundingClientRect: () => ({ left: LEFT, top: TOP, width: cw + 2, height: ch + HEAD + 2 }), children: [] } as unknown as HTMLElement]);
-    const ribbon = defined(drawn()[0]).material as MeshBasicNodeMaterial;
-    expect(ribbon.opacityNode).not.toBeNull();
-    expect(ribbon.blending).toBe(AdditiveBlending);
-    potato.dispose();
-    await gpu.dispose();
-  } finally {
-    for (const s of spies) s.mockRestore();
-    for (const [k, d] of saved) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k);
-  }
-});
+  return { ctx, paints };
+}
 
-/** Runs `body` against a stubbed DOM whose every element is `node()`, then restores the globals. */
-async function withDom(ctx: unknown, body: (host: HTMLElement) => void | Promise<void>): Promise<void> {
+const W = 900;
+const H = 260;
+type Host = HTMLElement & { w: number; h: number; hover: boolean; fire: (type: string) => void };
+type Stage = {
+  host: Host;
+  paints: Paint[];
+  /** What the GPU views presented, and with which camera. */
+  frames: { scene: Object3D; camera: Camera }[];
+  /** The animation loop of the map, or null while it sleeps. */
+  loop: () => ((now: number) => void) | null;
+  ratio: (dpr: number) => void;
+  window: (type: string) => void;
+  /** How often the page was told that the GPU was lost. */
+  lost: () => void;
+  losses: () => number;
+};
+
+/** Runs `body` on a page of stubs, `W` by `H`, with three.js up to its draw call. */
+async function onStage(body: (s: Stage) => void | Promise<void>, over: Partial<{ render: () => void }> = {}): Promise<void> {
+  const { ctx, paints } = recorder();
+  const frames: Stage["frames"] = [];
+  let loop: ReturnType<Stage["loop"]> = null;
+  let losses = 0;
+  const listeners = new Map<string, Set<() => void>>();
+  const on = (type: string, f: () => void) => { if (!listeners.has(type)) listeners.set(type, new Set()); defined(listeners.get(type)).add(f); };
+  const off = (type: string, f: () => void) => { listeners.get(type)?.delete(f); };
+  const fire = (type: string) => { for (const f of [...listeners.get(type) ?? []]) f(); };
   class Element {}
-  const node = (): object => Object.assign(new Element(), {
-    style: { setProperty() {} }, setAttribute() {}, addEventListener() {}, removeEventListener() {}, remove() {}, append() {}, appendChild() {}, prepend() {}, replaceChildren() {},
-    parentNode: null, ownerDocument: { defaultView: { Element } }, clientWidth: 900, clientHeight: 170, width: 0, height: 0, getContext: () => ctx,
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 900, height: 170 }), matches: () => false, contains: () => false,
-  });
+  const node = (): object => {
+    const children: object[] = [];
+    const e = Object.assign(new Element(), {
+      w: W, h: H, hover: false, fire, children, width: 0, height: 0, textContent: "", className: "",
+      style: { setProperty() {} }, setAttribute() {}, addEventListener: on, removeEventListener: off, remove() {}, prepend() {},
+      append(...more: object[]) { children.push(...more); }, querySelector: () => null, contains: () => false,
+      parentNode: null, ownerDocument: { defaultView: { Element } }, getContext: () => ctx, matches: () => (e as unknown as Host).hover,
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: e.w, bottom: e.h, width: e.w, height: e.h }),
+    });
+    for (const [k, from] of [["clientWidth", "w"], ["clientHeight", "h"]] as const) Object.defineProperty(e, k, { get: () => e[from] });
+    return e;
+  };
+  const view = { devicePixelRatio: 1 };
   const stubs: Record<string, unknown> = {
     document: { createElement: node, createElementNS: node, activeElement: null },
-    window: { devicePixelRatio: 1 },
+    window: view,
+    matchMedia: (query: string) => ({ matches: query.includes("reduced-motion"), addEventListener: (_: string, f: () => void) => { on("ratio", f); }, removeEventListener: (_: string, f: () => void) => { off("ratio", f); } }),
+    addEventListener: on, removeEventListener: off,
+    requestAnimationFrame: (f: () => void) => { f(); return 0; },
     ResizeObserver: class { observe() {} disconnect() {} },
   };
   const saved = Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  const spies = [
+    spyOn(WebGPURenderer.prototype, "init").mockImplementation(async function (this: WebGPURenderer) { return this; }),
+    spyOn(WebGPURenderer.prototype, "render").mockImplementation((scene, camera) => { over.render?.(); frames.push({ scene, camera }); }),
+    spyOn(WebGPURenderer.prototype, "setAnimationLoop").mockImplementation(async (cb) => { loop = cb as ReturnType<Stage["loop"]>; }),
+    spyOn(WebGPURenderer.prototype, "dispose").mockImplementation(async () => {}),
+  ];
   for (const [k, value] of Object.entries(stubs)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
   try {
-    await body(node() as HTMLElement);
+    await body({
+      host: node() as Host, paints, frames, loop: () => loop, window: fire,
+      ratio(dpr) { view.devicePixelRatio = dpr; fire("ratio"); },
+      lost: () => { losses++; }, losses: () => losses,
+    });
   } finally {
+    for (const s of spies) s.mockRestore();
     for (const [k, d] of saved) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k);
   }
 }
 
-const LAMPS: Lamp[] = ["failed", "caution", "running", "idle"];
-/** 120 machines on one hub: too many for labelled rows, so `layout` packs them into rows of squares. */
-const packed = (selected: string | null): Graph => ({
-  machines: Array.from({ length: 120 }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: defined(LAMPS[i % 4]), backend: "grok" })), selected, activity: null,
-});
-
-test("the GPU map presents a rebuild at once and redraws on ticks only while a route pulses", async () => {
-  let frames = 0;
-  let lost = false;
-  let tick: (now: number) => void = () => {};
-  const spies = [
-    spyOn(WebGPURenderer.prototype, "init").mockImplementation(async function (this: WebGPURenderer) { return this; }),
-    spyOn(WebGPURenderer.prototype, "render").mockImplementation(() => { frames++; }),
-    spyOn(WebGPURenderer.prototype, "setAnimationLoop").mockImplementation(async (cb) => { if (cb) tick = cb as typeof tick; }),
-    spyOn(WebGPURenderer.prototype, "dispose").mockImplementation(async () => {}),
-  ];
-  try {
-    await withDom(null, async (host) => {
-      const topo = await createGpuTopology(host, () => { lost = true; });
-      let now = 0;
-      const ticks = () => { const before = frames; for (let i = 0; i < 5; i++) tick(now += 40); return frames - before; };
-      // Sizing the canvas clears it: each rebuild must present before it returns, not on a later tick.
-      topo.render(packed(null));
-      expect(frames).toBe(1);
-      expect(ticks()).toBe(0); // no route, so no motion to draw
-      topo.onFocus?.("m3");
-      expect(frames).toBe(2);
-      expect(ticks()).toBe(0);
-      topo.render(packed("m50"));
-      expect(frames).toBe(3);
-      expect(ticks()).toBe(5);
-      const before = frames;
-      for (let i = 1; i <= 60; i++) tick(now + Math.round(i * 10_000 / 60) / 10); // a second of a 60 Hz screen, 16.6 or 16.7 ms apart
-      now += 1000;
-      expect(frames - before).toBe(30);
-      topo.render(packed("not listed")); // selected, but filtered out of the map
-      expect(ticks()).toBe(0);
-      expect(lost).toBe(false);
-      await topo.dispose();
-    });
-  } finally {
-    for (const s of spies) s.mockRestore();
-  }
-});
-
-type Label = { textContent?: string; className?: string; dir?: string; style: Record<string, unknown> };
-/** Both maps on one stubbed host. `made` lists the elements created so far, `scene` is the GPU map's last frame. */
-async function withMaps(ctx: unknown, body: (gpu: TopologyView, plain: TopologyView, made: Label[], scene: () => Object3D, host: HTMLElement) => void | Promise<void>): Promise<void> {
-  const made: Label[] = [];
-  let scene: Object3D | null = null;
-  const spies = [
-    spyOn(WebGPURenderer.prototype, "init").mockImplementation(async function (this: WebGPURenderer) { return this; }),
-    spyOn(WebGPURenderer.prototype, "render").mockImplementation((s) => { scene = s; }),
-    spyOn(WebGPURenderer.prototype, "setAnimationLoop").mockImplementation(async () => {}),
-    spyOn(WebGPURenderer.prototype, "dispose").mockImplementation(async () => {}),
-  ];
-  try {
-    await withDom(ctx, async (host) => {
-      const create = document.createElement.bind(document);
-      Object.assign(document, { createElement: (tag: string) => { const e = create(tag); made.push(e as unknown as Label); return e; } });
-      let lost = false;
-      const gpu = await createGpuTopology(host, () => { lost = true; });
-      const plain = new PotatoTopology(host);
-      await body(gpu, plain, made, () => defined(scene), host);
-      expect(lost).toBe(false);
-      plain.dispose();
-      await gpu.dispose();
-    });
-  } finally {
-    for (const s of spies) s.mockRestore();
-  }
+const LAMPS: Lamp[] = ["running", "running", "caution", "failed", "idle"];
+/** A fleet on stations of these sizes: every state, rates from none and zero up, reviews in flight. */
+function fleet(sizes: number[], over: Partial<MachineNode> = {}): { g: Graph; at: (own?: boolean) => Layout } {
+  const groups = sizes.map((n, s) => ({ name: `s${s}`, machines: Array.from({ length: n }, (_, i): MachineNode => {
+    const k = s * 7 + i;
+    return { id: `m${s}-${i}`, label: "m", detail: "", lamp: defined(LAMPS[k % 5]), backend: "grok", rate: k % 5 > 1 ? null : (k * 37) % 211, flight: k % 3, ...over };
+  }) }));
+  return { g: { machines: groups.flatMap((s) => s.machines), selected: null, activity: null }, at: (own = false) => layout(groups, W, H, 1, own) };
 }
-/** 120 machines on `count` SSH hosts. */
-const onHosts = (count: number): Graph => ({ ...packed(null), machines: packed(null).machines.map((m, i) => ({ ...m, backend: `ssh host-${i % count}` })) });
+
+const meshes = (scene: Object3D): Mesh[] => (scene.children as Mesh[]).toSorted((a, b) => a.renderOrder - b.renderOrder);
+type Poly = { c: string; p: Point[]; area: number };
+/** The polygons of a mesh, each with the area its triangles cover. The third attribute may hold another color than the current one. */
+function polygons(m: Mesh, paint = "color"): Poly[] {
+  const pos = m.geometry.getAttribute("position");
+  const col = m.geometry.getAttribute(paint);
+  const idx = defined(m.geometry.index);
+  const all: Poly[] = [];
+  let end = -1;
+  for (let i = 0; i < idx.count; i += 3) {
+    const t = [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)];
+    if (Math.min(...t) > end) all.push({ c: `#${new Color().setRGB(col.getX(defined(t[0])), col.getY(defined(t[0])), col.getZ(defined(t[0]))).getHexString()}`, p: [], area: 0 });
+    const poly = defined(all.at(-1));
+    for (const v of t) if (v > end) { end = v; poly.p.push({ x: pos.getX(v), y: -pos.getY(v) }); }
+    const [a, b, c] = t.map((v) => ({ x: pos.getX(v), y: pos.getY(v) })) as [Point, Point, Point];
+    poly.area += Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2;
+  }
+  return all;
+}
+const areaOf = (p: Point[]): number => Math.abs(p.reduce((sum, a, i) => { const b = defined(p[(i + 1) % p.length]); return sum + a.x * b.y - b.x * a.y; }, 0)) / 2;
+const near = (a: Point, b: Point): boolean => Math.abs(a.x - b.x) < 2e-3 && Math.abs(a.y - b.y) < 2e-3;
+const mid = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+/** The same polygons in the same order and colors: every corner of one is a corner of the other, and they cover as much. */
+function alike(gpu: Poly[], plain: Paint[], where: string): void {
+  expect(gpu.map((s) => s.c), `${where}: colors in order`).toEqual(plain.map((s) => s.c));
+  const off = gpu.filter((s, i) => {
+    const other = defined(plain[i]).p;
+    return s.p.length !== other.length || !s.p.every((a) => other.some((b) => near(a, b))) || !other.every((a) => s.p.some((b) => near(a, b))) || Math.abs(s.area - areaOf(other)) > 0.05 + s.area * 1e-3;
+  });
+  expect(off, `${where}: shapes that differ`).toEqual([]);
+}
+/** Centre line and half width of a ribbon, corner by corner. */
+function centre(m: Mesh): { p: Point; half: number }[] {
+  const at = m.geometry.getAttribute("position");
+  return Array.from({ length: at.count / 2 }, (_, i) => {
+    const [a, b] = [{ x: at.getX(2 * i), y: -at.getY(2 * i) }, { x: at.getX(2 * i + 1), y: -at.getY(2 * i + 1) }];
+    return { p: mid(a, b), half: Math.hypot(a.x - b.x, a.y - b.y) / 2 };
+  });
+}
+
+test("both maps paint the same picture: shapes, colors and order, for every size of fleet and every pick", async () => {
+  await onStage(async ({ host, paints, frames, lost, losses }) => {
+    const gpu = await createGpuTopology(host, lost);
+    const plain = new PotatoTopology(host);
+    for (const [name, sizes, own, selected, traced] of [
+      ["one machine", [1], false, "m0-0", null],
+      ["small", [4, 2], false, "m1-1", "m0-1"],
+      ["small with nothing picked", [4, 2], false, null, null],
+      ["Connections", [4, 2, 1], true, "m2-0", "m0-3"],
+      ["forty", [24, 6, 5, 3, 2], false, "m0-20", "m2-1"],
+      ["two hundred", [120, 40, 20, 12, 8], false, "m0-118", "m4-7"],
+      ["a pick the filters hide", [4], false, "gone", null],
+      ["empty", [], false, null, null],
+    ] as const) {
+      const { g, at } = fleet([...sizes]);
+      const L = at(own);
+      g.selected = selected;
+      gpu.render(g, L);
+      plain.render(g, L);
+      gpu.onFocus(traced);
+      paints.length = 0;
+      plain.onFocus(null);
+      plain.onFocus("nothing by this name");
+      plain.onFocus(traced);
+      const last = paints.slice(paints.findLastIndex((p) => p.op === "plate"));
+      expect(last[0], name).toEqual({ op: "plate", c: COLORS.night, w: 0, p: [{ x: 0, y: 0 }, { x: W, y: H }] });
+      const drawn = last.slice(1);
+      const { traffic, routes, over } = picture(L, g, traced);
+      const reviews = traffic.reduce((n, t) => n + t.n, 0);
+      const marksFrom = drawn.length - over.length;
+      const routesFrom = marksFrom - routes.length;
+      const [, front, ...rest] = meshes(defined(frames.at(-1)).scene);
+      const marks = defined(rest.pop());
+      alike(polygons(defined(front)), drawn.slice(0, routesFrom - reviews), `${name}, map`);
+      alike(polygons(marks), drawn.slice(marksFrom), `${name}, marks`);
+      const lines = rest.filter((m) => m.renderOrder === 3);
+      expect(lines.length, `${name}, routes`).toBe(routes.length);
+      for (const [i, line] of lines.entries()) {
+        // The ribbon has one pixel more on each side, for its soft edge; the band is the line itself.
+        const flat = defined(drawn[routesFrom + i]);
+        const w = defined(routes[i]).w;
+        expect(flat.c).toBe(COLORS.route);
+        for (const [k, { p, half }] of centre(line).entries()) {
+          const [a, b] = [defined(flat.p[k]), defined(flat.p[flat.p.length - 1 - k])];
+          expect(near(p, mid(a, b)), `${name}, route ${i} corner ${k}`).toBe(true);
+          expect(half / (Math.hypot(a.x - b.x, a.y - b.y) / 2)).toBeCloseTo((w + 2) / w, 3);
+        }
+      }
+      // Reviews at rest: the shader's start, way and turn come to the plain map's slices.
+      const slices = drawn.slice(routesFrom - reviews, routesFrom);
+      const run = rest.find((m) => m.renderOrder === 2);
+      expect(run ? run.geometry.getAttribute("position").count / 4 : 0, `${name}, reviews`).toBe(reviews);
+      if (run) for (const [i, slice] of slices.entries()) for (let k = 0; k < 4; k++) {
+        const read = (attribute: string, axis: "getX" | "getY") => run.geometry.getAttribute(attribute)[axis](i * 4 + k);
+        const turn = read("turn", "getX");
+        expect(Number.isInteger(read("turn", "getY"))).toBe(true);
+        expect(near({ x: read("start", "getX") + read("way", "getX") * turn + read("position", "getX"), y: -(read("start", "getY") + read("way", "getY") * turn + read("position", "getY")) }, defined(slice.p[k])), `${name}, review ${i}`).toBe(true);
+      }
+    }
+    expect(losses()).toBe(0);
+    plain.dispose();
+    await gpu.dispose();
+  });
+});
+
+test("what the Full map adds is depth behind the picture, which stays pixel for pixel wherever the eye stands", async () => {
+  await onStage(async ({ host, frames, loop }) => {
+    const gpu = await createGpuTopology(host, () => { throw new Error("lost"); });
+    const { g, at } = fleet([6, 5]);
+    for (const selected of [null, "m0-0", "m1-4"]) {
+      gpu.render({ ...g, selected }, at());
+      for (let now = 1000; loop() && now < 7000; now += 50) loop()?.(now); // the eye has arrived
+      const { scene, camera } = defined(frames.at(-1));
+      camera.updateMatrixWorld();
+      for (const [x, y] of [[0, 0], [W, 0], [0, H], [W, H], [317.5, 88.25]] as const) {
+        const seen = new Vector3(x, -y, 0).project(camera);
+        expect([(seen.x + 1) / 2 * W, (1 - seen.y) / 2 * H]).toEqual([expect.closeTo(x, 3), expect.closeTo(y, 3)]);
+      }
+      const solid = defined(meshes(scene)[0]);
+      const z = solid.geometry.getAttribute("position");
+      const depths = Array.from({ length: z.count }, (_, i) => z.getZ(i));
+      expect(Math.max(...depths)).toBe(0);
+      expect(Math.min(...depths)).toBeGreaterThan(-H); // inside the camera's far plane
+      const paint = solid.material as MeshBasicNodeMaterial;
+      expect([paint.depthTest, paint.depthWrite, paint.transparent]).toEqual([true, true, false]);
+    }
+    await gpu.dispose();
+  });
+});
+
+test("the GPU map presents every change at once and asks for frames only while something moves", async () => {
+  await onStage(async ({ host, frames, loop, losses, lost }) => {
+    const topo = await createGpuTopology(host, lost);
+    let now = 1000;
+    /** Runs the loop for `ms` on a screen of `hz`: the frames drawn. */
+    const run = (ms: number, hz = 60): number => {
+      const before = frames.length;
+      const end = now + ms;
+      for (; now < end; now += 1000 / hz) loop()?.(now);
+      return frames.length - before;
+    };
+    const drawn = (f: () => void): number => { const before = frames.length; f(); return frames.length - before; };
+    const calm = fleet([4, 2], { flight: 0 });
+    // Sizing the canvas clears it: each rebuild must present before it returns, not on a later tick.
+    expect(drawn(() => { topo.render(calm.g, calm.at()); })).toBe(1);
+    expect(loop()).toBeNull(); // the first picture stands still
+    const L = calm.at();
+    expect(drawn(() => { topo.render(calm.g, L); })).toBe(1);
+    // A telemetry tick changes only the traffic of the open machine.
+    expect(drawn(() => { topo.render({ ...calm.g, activity: 0.7 }, L); })).toBe(0);
+    expect(drawn(() => { topo.onFocus("m0-1"); })).toBe(1);
+    expect(drawn(() => { topo.onFocus("m0-1"); })).toBe(0);
+    expect(loop()).toBeNull();
+    // A pick: every frame until its light has arrived, then 30 a second for the pulses of its route.
+    const picked = { ...calm.g, selected: "m0-2" };
+    expect(drawn(() => { topo.render(picked, calm.at()); })).toBe(1);
+    expect(run(400)).toBeGreaterThanOrEqual(23);
+    expect(run(1000)).toBeWithin(29, 32);
+    expect(run(1000, 144)).toBeWithin(27, 32);
+    // The pointer or the keyboard on the map holds them, and the loop goes to sleep.
+    host.hover = true;
+    expect(run(200)).toBe(0);
+    expect(loop()).toBeNull();
+    host.hover = false;
+    host.fire("pointerleave");
+    expect(run(1000)).toBeWithin(29, 32);
+    topo.render({ ...picked, selected: "not listed" }, calm.at()); // selected, but filtered out of the map
+    run(500);
+    expect(loop()).toBeNull();
+    // New figures: the climbs grow, the reviews run for a few seconds and rest.
+    const busy = fleet([4, 2], { flight: 2 });
+    topo.render(busy.g, busy.at());
+    expect(run(4700)).toBeGreaterThan(100);
+    expect(loop()).toBeNull();
+    expect(run(5000)).toBe(0);
+    expect(losses()).toBe(0);
+    await topo.dispose();
+  });
+});
+
+test("a mesh grows out of the last one: old heights and colors where the corners are the same machines'", async () => {
+  await onStage(async ({ host, frames }) => {
+    const topo = await createGpuTopology(host, () => { throw new Error("lost"); });
+    const front = (): Mesh => defined(meshes(defined(frames.at(-1)).scene)[1]);
+    const slow = fleet([4], { lamp: "running", rate: 50, flight: 0 });
+    const fast = fleet([4], { lamp: "running", rate: 100, flight: 0 });
+    const read = (m: Mesh, name: string) => Array.from(m.geometry.getAttribute(name).array);
+    topo.render(slow.g, slow.at());
+    const first = front();
+    expect(read(first, "from")).toEqual(read(first, "position"));
+    const was = [read(first, "position"), read(first, "color")];
+    topo.render({ ...fast.g, selected: "m0-1" }, fast.at());
+    expect([read(front(), "from"), read(front(), "was")]).toEqual(was);
+    expect(read(front(), "color")).not.toEqual(defined(was[1]));
+    // The light of a pick runs up a climb from its foot: the lower corners change color first.
+    expect(new Set(read(front(), "late"))).toEqual(new Set([0, 1]));
+    // Another size of map is a new picture, not a motion.
+    host.w = 700;
+    const { g } = fast;
+    topo.render(g, layout([{ name: "s0", machines: g.machines }], 700, H));
+    expect(read(front(), "from")).toEqual(read(front(), "position"));
+    await topo.dispose();
+  });
+});
+
+test("nothing moves on the Full map under reduced motion, and the picture is the same", async () => {
+  await onStage(async ({ host, frames, loop }) => {
+    // The preference is read once, when the module loads: a fresh copy of it reads the stub's.
+    const { createGpuTopology: create } = await import(`${"../web/viz/gpu.ts"}?reduced`) as typeof import("../web/viz/gpu.ts");
+    const topo = await create(host, () => { throw new Error("lost"); });
+    const { g, at } = fleet([4, 2], { flight: 2 });
+    const more = fleet([4, 2], { flight: 2, rate: 90 });
+    topo.render(g, at());
+    topo.render({ ...more.g, selected: "m0-1" }, more.at());
+    topo.onFocus("m1-1");
+    host.fire("pointerleave");
+    expect(loop()).toBeNull();
+    expect(frames).toHaveLength(3);
+    await topo.dispose();
+  });
+});
+
+test("a failed frame drops to the plain renderers once, whichever call it came from", async () => {
+  const bad = () => { throw new Error("no such shader"); };
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { g, at } = fleet([4], { flight: 2 });
+    let broken = false;
+    await onStage(async ({ host, loop, lost, losses }) => {
+      const views = async () => {
+        broken = false;
+        const topo = await createGpuTopology(host, lost);
+        topo.render(g, at());
+        return topo;
+      };
+      for (const [i, fail] of ([
+        (topo) => { topo.render(g, at()); },
+        (topo) => { topo.onFocus("m0-1"); },
+        (topo) => { broken = false; topo.render({ ...g, selected: "m0-1" }, at()); broken = true; loop()?.(1000); loop()?.(1100); },
+      ] satisfies ((topo: TopologyView) => void)[]).entries()) {
+        const topo = await views();
+        broken = true;
+        fail(topo);
+        expect(losses(), `topology ${i}`).toBe(i + 1);
+        topo.render(g, at()); // told once
+        expect(losses(), `topology ${i}`).toBe(i + 1);
+        await topo.dispose();
+      }
+      // The charts: a failed draw, and a failed build of what is drawn.
+      broken = false;
+      const before = losses();
+      for (const [i, row] of [scopeRow(), { ...scopeRow(), getBoundingClientRect: bad } as unknown as HTMLElement].entries()) {
+        broken = !i;
+        const scope = await createGpuScope(host, lost);
+        scope.render([busyChart([1, 2])], [row], 2);
+        expect(losses()).toBe(before + i + 1);
+        await scope.dispose();
+      }
+    }, { render: () => { if (broken) bad(); } });
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+/** A row of the telemetry panel, 202 by 86 at (20, 30), its header `head` high. */
+function scopeRow(head = 20, w = 202, h = 86): HTMLElement {
+  let axis: object | null = null;
+  return {
+    clientLeft: 1, clientTop: 1, children: [{ className: "scope-name", getBoundingClientRect: () => ({ bottom: 30 + head }) }],
+    getBoundingClientRect: () => ({ left: 20, top: 30, width: w, height: h, right: 20 + w, bottom: 30 + h }),
+    querySelector: () => axis, append: (e: object) => { axis = e; },
+  } as unknown as HTMLElement;
+}
+const busyChart = (...series: (number | null)[][]): Chart => ({ key: "cpu", max: 100, series: series.map((values, i) => ({ label: "", color: i ? COLORS.trace2 : COLORS.trace, values })) });
+
+test("both telemetry renderers paint the same charts: grid, ground, traces, gaps and samples", async () => {
+  await onStage(async ({ host, paints, frames, losses, lost }) => {
+    const gpu = await createGpuScope(host, lost);
+    const plain = new PotatoScope(host);
+    const gap = [null, null, 20, 20, 90, null, 45, null, 20, 60, 0, 100];
+    for (const [name, charts, traces] of [
+      ["two series with gaps", [busyChart(gap, gap.map((v) => (v === null ? 5 : 100 - v)))], 3],
+      ["several charts", [busyChart([1, 2]), busyChart([0, 0, 0]), busyChart([7])], 2],
+      ["a lone sample at the newest place", [busyChart([...Array<null>(29).fill(null), 40])], 0],
+      ["nothing yet", [busyChart([])], 0],
+      ["a full history", [busyChart(Array.from({ length: 150 }, (_, i) => 50 + 50 * Math.sin(i)))], 1],
+      ["a bad maximum", [{ ...busyChart([1, 2]), max: Number.NaN }], 0], // the grid stays, in both
+    ] as [string, Chart[], number][]) {
+      const rows = charts.map(() => scopeRow());
+      paints.length = 0;
+      plain.render(charts, rows, 2);
+      gpu.render(charts, rows, 2);
+      expect(defined(paints[0]), name).toEqual({ op: "plate", c: COLORS.night, w: 0, p: [{ x: 0, y: 0 }, { x: W, y: H }] });
+      const all = meshes(defined(frames.at(-1)).scene);
+      const lines = all.filter((m) => m.renderOrder === 1);
+      const strokes = paints.filter((p) => p.op === "stroke");
+      expect(lines.length, name).toBe(traces);
+      expect(strokes.length, name).toBe(traces);
+      for (const [i, line] of lines.entries()) {
+        const { p, w } = defined(strokes[i]);
+        expect(w).toBe(2);
+        expect(centre(line).every((at, k) => near(at.p, defined(p[k]))) && centre(line).length === p.length, `${name}, trace ${i}`).toBe(true);
+      }
+      // Both paint a chart's ground under its traces and its samples over them; the GPU batches them over all charts.
+      const fills = paints.filter((p) => p.op === "fill");
+      const plates = all.filter((m) => m.renderOrder === 2).flatMap((m) => polygons(m));
+      alike([...polygons(defined(all[0])), ...plates].toSorted(byPlace), fills.map((f) => ({ ...f, area: 0 })).toSorted(byPlace), name);
+      for (const m of all) expect((m.material as MeshBasicNodeMaterial).blending).toBe(NormalBlending); // no additive brightening, no halo
+    }
+    expect(losses()).toBe(0);
+    plain.dispose();
+    await gpu.dispose();
+  });
+});
+const byPlace = <T extends { c: string; p: Point[] }>(a: T, b: T): number => {
+  const key = ({ c, p }: T): (string | number)[] => [c, ...(["x", "y"] as const).flatMap((k) => [Math.min(...p.map((v) => v[k])), Math.max(...p.map((v) => v[k]))]).map((v) => Math.round(v * 100))];
+  const [x, y] = [key(a), key(b)];
+  const i = x.findIndex((v, k) => v !== y[k]);
+  return i < 0 ? 0 : defined(x[i]) < defined(y[i]) ? -1 : 1;
+};
+
+test("the GPU trace runs straight and at full width between samples, spikes included", async () => {
+  await onStage(async ({ host, frames }) => {
+    const gpu = await createGpuScope(host, () => { throw new Error("lost"); });
+    const values = [20, 20, 90, 20, 45, 20, 20, 60, 20];
+    gpu.render([busyChart(values)], [scopeRow(20, W)], 2);
+    const at = defined(meshes(defined(frames.at(-1)).scene).find((m) => m.renderOrder === 1)).geometry.getAttribute("position");
+    const edge = (i: number) => ({ x: at.getX(i), y: at.getY(i) });
+    for (let i = 0; i + 1 < values.length; i++) {
+      const [up, down, nextUp, nextDown] = [edge(2 * i), edge(2 * i + 1), edge(2 * i + 2), edge(2 * i + 3)];
+      const [from, to] = [mid(up, down), mid(nextUp, nextDown)];
+      const length = Math.hypot(to.x - from.x, to.y - from.y);
+      const off = (p: Point): number => ((p.x - from.x) * (to.y - from.y) - (p.y - from.y) * (to.x - from.x)) / length;
+      // The two triangles share the edge down..nextUp, and the line's centre crosses it halfway.
+      expect(off(mid(down, nextUp))).toBeCloseTo(0, 3);
+      for (const p of [up, down, nextUp, nextDown]) expect(Math.abs(off(p))).toBeCloseTo(2, 3); // 2px of trace, 1px each side for its edge
+    }
+    // Samples a pixel apart, from nothing to full and back: the corner ends 4 half widths past its reading, not at a needle's point.
+    gpu.render([busyChart(Array.from({ length: 150 }, (_, i) => 100 * (i % 2)))], [scopeRow()], 2);
+    const reach = centre(defined(meshes(defined(frames.at(-1)).scene).find((m) => m.renderOrder === 1))).map((c) => c.half);
+    expect(Math.max(...reach)).toBeCloseTo(8, 2); // the ribbon with its edge is twice as wide as the trace
+    await gpu.dispose();
+  });
+});
+
+test("the figures beside a chart name its scale and its span, and are no text for a screen reader", async () => {
+  await onStage(async ({ host }) => {
+    const plain = new PotatoScope(host);
+    const row = scopeRow();
+    const told: unknown[][] = [];
+    const read = () => {
+      const axis = row.querySelector(".scope-axis") as unknown as { className: string; children: { textContent: string; style: { left: string; top: string } }[] };
+      return axis.children.map((e) => [e.textContent, parseFloat(e.style.left), parseFloat(e.style.top)]);
+    };
+    const create = document.createElement.bind(document);
+    Object.assign(document, { createElement: (tag: string) => Object.assign(create(tag), { setAttribute: (...a: unknown[]) => told.push(a) }) });
+    plain.render([busyChart(Array(60).fill(3))], [row], 2);
+    expect(told).toEqual([["aria-hidden", "true"]]);
+    const at = read();
+    expect(at.map(([text]) => text)).toEqual(["100%", "50%", "0", "2 min ago", "now"]);
+    const [full, half, none, ago, now] = at.map(([, x, y]) => [Number(x), Number(y)]) as [number, number][] as [[number, number], [number, number], [number, number], [number, number], [number, number]];
+    // The maximum stands beside the top line, zero beside the bottom one, all right of the plot; the times under it.
+    expect(half[1] - full[1]).toBeCloseTo(none[1] - half[1], 9);
+    expect(new Set([full[0], half[0], none[0]]).size).toBe(1);
+    expect(now[0]).toBeLessThan(full[0]);
+    expect(ago[0]).toBeLessThan(now[0]);
+    expect(ago[1]).toBeGreaterThan(none[1]);
+    plain.render([{ ...busyChart(Array(150).fill(3)), key: "net", max: 2 ** 21 }], [row], 10);
+    expect(read().map(([text]) => text)).toEqual(["2 MiB/s", "1 MiB/s", "0", "24.8 min ago", "now"]);
+    plain.dispose();
+  });
+});
+
+test("every view keeps its last picture on a host without a size, and paints again at a new display scale", async () => {
+  await onStage(async ({ host, paints, frames, ratio, lost, losses }) => {
+    const scale = spyOn(WebGPURenderer.prototype, "setPixelRatio");
+    const { g, at } = fleet([4]);
+    const draw: [string, () => Promise<TopologyView | ScopeView> | TopologyView | ScopeView, (v: never) => void][] = [
+      ["plain map", () => new PotatoTopology(host), (v: TopologyView) => { v.render(g, at()); }],
+      ["plain charts", () => new PotatoScope(host), (v: ScopeView) => { v.render([busyChart([1, 2])], [scopeRow()], 2); }],
+      ["GPU map", () => createGpuTopology(host, lost), (v: TopologyView) => { v.render(g, at()); }],
+      ["GPU charts", () => createGpuScope(host, lost), (v: ScopeView) => { v.render([busyChart([1, 2])], [scopeRow()], 2); }],
+    ];
+    const presented = () => frames.length + paints.filter((p) => p.op === "plate").length;
+    try {
+      for (const [name, make, render] of draw) {
+        const view = await make();
+        render(view as never);
+        const before = presented();
+        for (const [w, h] of [[0, H], [W, 0], [Number.NaN, H]] as const) {
+          // The plain renderers measure their canvas, the GPU ones their host: the stub sizes both.
+          await sized(host, w, h, () => { render(view as never); });
+        }
+        if (name.startsWith("GPU")) expect(presented(), name).toBe(before);
+        // Moving the window to another display fires no resize: the bitmap kept the old scale, stretched or clipped.
+        const now = presented();
+        ratio(2);
+        expect(presented(), name).toBe(now + 1);
+        if (name.startsWith("GPU")) expect(scale.mock.lastCall, name).toEqual([2]);
+        ratio(1);
+        await view.dispose();
+        const gone = presented();
+        ratio(2);
+        expect(presented(), `${name}, disposed`).toBe(gone);
+        ratio(1);
+      }
+      expect(losses()).toBe(0);
+    } finally {
+      scale.mockRestore();
+    }
+  });
+});
+async function sized(host: Host, w: number, h: number, body: () => void): Promise<void> {
+  const had = [host.w, host.h] as const;
+  [host.w, host.h] = [w, h];
+  body();
+  [host.w, host.h] = had;
+}
+
+test("paper gets its own width: charts and map are drawn for it before the page is laid out, and again after", async () => {
+  await onStage(async ({ host, paints, frames, window }) => {
+    const gpu = await createGpuScope(host, () => { throw new Error("lost"); });
+    const plain = new PotatoScope(host);
+    for (const view of [gpu, plain]) view.render([busyChart([1, 2])], [scopeRow()], 2);
+    const style = host.style as unknown as Record<string, unknown>;
+    const count = () => [frames.length, paints.filter((p) => p.op === "plate").length];
+    const [a, b] = count() as [number, number];
+    // The browser sends no resize for a print, so the charts kept the width of the screen and lost their right end.
+    window("beforeprint");
+    expect([style["width"], style["flex"]]).toEqual(["42rem", "none"]);
+    expect(count()).toEqual([a + 1, b + 1]);
+    window("afterprint");
+    expect([style["width"], style["flex"]]).toEqual(["", ""]);
+    expect(count()).toEqual([a + 2, b + 2]);
+    plain.dispose();
+    await gpu.dispose();
+    window("beforeprint");
+    expect(count()).toEqual([a + 2, b + 2]);
+  });
+});
 
 test("every renderer keeps the cockpit palette around its canvas in forced colors", async () => {
   // A canvas keeps its own colors there. The plate behind it turned white under a light contrast theme, with near-white names on it.
-  await withMaps(null, async (_, __, ___, ____, host) => {
+  await onStage(async ({ host }) => {
     const set: string[] = [];
     Object.assign(host.style, { setProperty: (name: string, value: string) => set.push(`${name}: ${value}`) });
     for (const make of [() => new PotatoTopology(host), () => new PotatoScope(host), () => createGpuTopology(host, () => {}), () => createGpuScope(host, () => {})]) {
@@ -1110,24 +1240,37 @@ test("every renderer keeps the cockpit palette around its canvas in forced color
   });
 });
 
-test("the GPU map keeps a figure whole after a right-to-left name", async () => {
-  await withMaps(null, (gpu, _, made) => {
-    gpu.render({ machines: [{ id: "a", label: "\u05e9\u05dc\u05d5\u05dd", detail: "13 tok/s", lamp: "running", backend: "grok" }], selected: null, activity: null });
-    // Without a direction of its own the figure read "13 <name> tok/s".
-    expect(made.filter((e) => e.className === "detail").map((e) => [e.textContent, e.dir])).toEqual([["13 tok/s", "ltr"]]);
+test("the GPU map and charts free what a new frame replaces, once that frame is drawn", async () => {
+  await onStage(async ({ host, frames }) => {
+    const log: string[] = [];
+    const topo = await createGpuTopology(host, () => { throw new Error("lost"); });
+    const scope = await createGpuScope(host, () => { throw new Error("lost"); });
+    spyOn(WebGPURenderer.prototype, "render").mockImplementation((scene, camera) => { frames.push({ scene, camera }); log.push("drawn"); });
+    const { g, at } = fleet([4, 2], { flight: 1 });
+    const views: ((n: number) => void)[] = [
+      (n) => { topo.render({ ...g, selected: `m0-${n}` }, at()); },
+      (n) => { scope.render([busyChart([n, 5, null, n, 20])], [scopeRow()], 2); },
+    ];
+    for (const draw of views) {
+      draw(1);
+      const old = [...defined(frames.at(-1)).scene.children] as Mesh[];
+      expect(old.length).toBeGreaterThan(2);
+      log.length = 0;
+      for (const o of old) for (const part of [o, o.geometry]) (part as Object3D).addEventListener("dispose", () => { log.push("freed"); });
+      draw(2);
+      // three.js keeps a render object per mesh until the mesh or its material is disposed, and the
+      // materials live as long as the view. Freed before the frame, the shared shaders would go too.
+      expect(log).toEqual(["drawn", ...old.flatMap(() => ["freed", "freed"])]);
+    }
+    await topo.dispose();
+    await scope.dispose();
   });
 });
 
-test("the GPU map draws overlapping hub squares one over the other, like the plain map", async () => {
-  await withMaps(null, (gpu, _, __, scene) => {
-    gpu.render(onHosts(9)); // 9 hosts on a 170px map: closer together than a square is tall
-    const plates = scene().children.filter((o) => o.scale.x > 8 && o.scale.x < 10); // an outline and a fill per hub
-    const heights = plates.map((o) => o.position.z);
-    expect(heights).toHaveLength(18);
-    expect(new Set(heights).size).toBe(18); // one height for all of them merged the squares into one tall box
-    expect(heights).toEqual(heights.toSorted((a, b) => a - b));
-    expect(Math.max(...heights)).toBeLessThan(10); // in front of the camera's near plane
-  });
+test("the lines of the packed map keep 3:1 on the night plate", () => {
+  const mixed = (at: number): number => Math.round(0.6 * Number.parseInt(COLORS.rule.slice(at, at + 2), 16) + 0.4 * Number.parseInt(COLORS.night.slice(at, at + 2), 16));
+  expect<string>(COLORS.ruleFaint).toBe(`#${[1, 3, 5].map((at) => mixed(at).toString(16).padStart(2, "0")).join("")}`);
+  expect(band([{ x: 0, y: 5 }, { x: 9, y: 5 }], 2)).toEqual([0, 4, 0, 6, 9, 4, 9, 6]);
 });
 
 test("page styles: later rules do not undo a state, and each special mode reaches its target", () => {
@@ -1150,139 +1293,4 @@ test("page styles: later rules do not undo a state, and each special mode reache
   // A long name wraps inside the map, which clips what goes past its edge.
   expect(style.slice(style.indexOf(".topo-tip {")).split("}")[0]).toMatch(/max-width: 100%; overflow-wrap: anywhere;/);
   expect(readFileSync("DESIGN.md", "utf8")).toContain(`ruleFaint: "${COLORS.ruleFaint}"`);
-});
-
-test("both maps end a hub's caption inside its own stack", async () => {
-  const captions: [string, number][] = [];
-  const ctx = new Proxy({} as Record<string, unknown>, {
-    get: (t, k) => k === "measureText" ? () => ({ width: 0 }) : k === "fillText" ? (text: string, _x: number, _y: number, room: number) => captions.push([text, room]) : t[String(k)] ?? (() => {}),
-  });
-  await withMaps(ctx, (gpu, plain, made) => {
-    gpu.render(onHosts(45)); // three stacks on a 900px map
-    plain.render(onHosts(45));
-    const hubs = made.filter((e) => e.className === "topo-label hub").map((e) => [e.textContent, parseFloat(String(e.style["maxWidth"]))]);
-    expect(hubs).toHaveLength(45);
-    expect(hubs).toEqual(captions);
-    for (const [, room] of captions) expect(room).toBeLessThan(170);
-  });
-});
-
-test("the GPU trace runs straight and at full width between samples, spikes included", async () => {
-  await withMaps(null, async (_, __, ___, scene, host) => {
-    const gpu = await createGpuScope(host, () => { throw new Error("lost"); });
-    const values = [20, 20, 90, 20, 45, 20, 20, 60, 20];
-    const row = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 202, height: 86 }), children: [] } as unknown as HTMLElement;
-    gpu.render([{ key: "cpu", max: 100, series: [{ label: "busy", color: COLORS.trace, values }] }], [row]);
-    const at = defined(scene().children.find((o): o is Mesh => (o as Mesh).isMesh)).geometry.getAttribute("position");
-    const edge = (i: number) => ({ x: at.getX(i), y: at.getY(i) });
-    const mid = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-    for (let i = 0; i + 1 < values.length; i++) {
-      const [up, down, nextUp, nextDown] = [edge(2 * i), edge(2 * i + 1), edge(2 * i + 2), edge(2 * i + 3)];
-      const [from, to] = [mid(up, down), mid(nextUp, nextDown)];
-      const length = Math.hypot(to.x - from.x, to.y - from.y);
-      const off = (p: Point): number => ((p.x - from.x) * (to.y - from.y) - (p.y - from.y) * (to.x - from.x)) / length;
-      // The two triangles share the edge down..nextUp, and the line's centre crosses it halfway.
-      expect(off(mid(down, nextUp))).toBeCloseTo(0, 3);
-      for (const p of [up, down, nextUp, nextDown]) expect(Math.abs(off(p))).toBeCloseTo(2.5, 3);
-    }
-    await gpu.dispose();
-  });
-});
-
-test("the GPU map and charts free what a new frame replaces, once that frame is drawn", async () => {
-  await withMaps(null, async (gpu, _, __, ___, host) => {
-    const scope = await createGpuScope(host, () => { throw new Error("lost"); });
-    let scene = null as Object3D | null;
-    const log: string[] = [];
-    spyOn(WebGPURenderer.prototype, "render").mockImplementation((s) => { scene = s; log.push("drawn"); });
-    const row = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 202, height: 86 }), children: [] } as unknown as HTMLElement;
-    const views: ((n: number) => void)[] = [
-      (n) => gpu.render(packed(`m${n}`)),
-      (n) => scope.render([{ key: "cpu", max: 100, series: [{ label: "busy", color: COLORS.trace, values: [n, null, n, 20] }] }], [row]),
-    ];
-    for (const draw of views) {
-      draw(1);
-      const old = defined(scene).children.filter((o) => "geometry" in o);
-      log.length = 0;
-      for (const o of old) o.addEventListener("dispose", () => { log.push("freed"); });
-      draw(2);
-      // three.js keeps a render object per mesh until the mesh or its material is disposed, and the
-      // materials live as long as the view. Freed before the frame, the shared shaders would go too.
-      expect(log).toEqual(["drawn", ...old.map(() => "freed")]);
-    }
-    await scope.dispose();
-  });
-});
-
-test("the plain map draws a packed fleet's connectors and outlines under its state squares", async () => {
-  const drawn: string[] = [];
-  let shape = "";
-  const ctx = new Proxy({} as Record<string, unknown>, {
-    get: (t, k) => k === "rect" ? () => { shape = "plate"; } : k === "bezierCurveTo" ? () => { shape = "wire"; }
-      : k === "fill" || k === "stroke" ? () => { drawn.push(`${k} ${shape} ${t[`${k}Style`]}`); }
-      : k === "measureText" ? () => ({ width: 0 }) : t[String(k)] ?? (() => {}),
-  });
-  await withDom(ctx, (host) => {
-    const topo = new PotatoTopology(host);
-    topo.render(packed("m50"));
-    drawn.length = 0;
-    topo.onFocus("m50");
-    const squares = new Set(Object.values(LAMP_COLOR).map((c) => `fill plate ${c}`));
-    const first = drawn.findIndex((d) => squares.has(d));
-    expect(drawn.filter((d) => squares.has(d))).toHaveLength(120);
-    const under = [`stroke wire ${COLORS.route}`, `stroke plate ${COLORS.amber}`, `stroke plate ${COLORS.route}`].map((d) => drawn.lastIndexOf(d));
-    expect(under).toEqual(under.toSorted((a, b) => a - b)); // route, then keyboard outline, then selected outline
-    expect(under[0]).toBeGreaterThanOrEqual(0);
-    expect(under.at(-1)).toBeLessThan(first);
-    expect(drawn.lastIndexOf(`stroke wire ${COLORS.ruleFaint}`)).toBeLessThan(first);
-    topo.dispose();
-  });
-});
-
-test("the plain map and charts start on an opaque plate in the panel color", async () => {
-  // Print drops the panel color behind the canvas: near-white names and traces stood on white paper.
-  const drawn: unknown[][] = [];
-  const ctx = new Proxy({} as Record<string, unknown>, {
-    get: (t, k) => ["fillRect", "clearRect", "fill", "stroke", "fillText"].includes(String(k)) ? (...a: unknown[]) => { drawn.push([k, t["fillStyle"], ...a]); }
-      : k === "measureText" ? () => ({ width: 0 }) : t[String(k)] ?? (() => {}),
-  });
-  await withDom(ctx, (host) => {
-    const topo = new PotatoTopology(host);
-    const scope = new PotatoScope(host);
-    for (const draw of [() => topo.render(packed(null)), () => scope.render([], [])]) {
-      drawn.length = 0;
-      draw();
-      expect(drawn[0]).toEqual(["fillRect", COLORS.night, 0, 0, host.clientWidth, host.clientHeight]);
-      expect(drawn.some(([op]) => op === "clearRect")).toBe(false);
-    }
-    topo.dispose();
-    scope.dispose();
-  });
-});
-
-test("the plain map keeps the selected outline whole beside a machine picked out by keyboard", async () => {
-  const drawn: string[] = [];
-  let shape = "";
-  const ctx = new Proxy({} as Record<string, unknown>, {
-    get: (t, k) => k === "rect" ? () => { shape = "plate"; } : k === "bezierCurveTo" ? () => { shape = "wire"; }
-      : k === "stroke" ? () => { drawn.push(`${shape} ${t["strokeStyle"]}`); }
-      : k === "measureText" ? () => ({ width: 0 }) : t[String(k)] ?? (() => {}),
-  });
-  await withDom(ctx, (host) => {
-    const topo = new PotatoTopology(host);
-    // Packed neighbours' outlines overlap, in one row and from one hub's last row to the next hub's
-    // first. The keyboard outline is filled, so drawn second it would cut into the selected one.
-    const g = packed("m50");
-    const hubs = { ...g, machines: g.machines.map((m, i) => ({ ...m, backend: i > 50 ? "ssh" : "grok" })) };
-    for (const graph of [g, hubs]) {
-      topo.render(graph);
-      drawn.length = 0;
-      topo.onFocus("m51");
-      const focus = drawn.indexOf(`plate ${COLORS.amber}`);
-      expect(focus).toBeGreaterThanOrEqual(0);
-      expect(drawn.indexOf(`plate ${COLORS.route}`)).toBeGreaterThan(focus);
-      topo.onFocus(null);
-    }
-    topo.dispose();
-  });
 });

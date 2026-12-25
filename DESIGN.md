@@ -126,6 +126,17 @@ Containers are round (`radius` controls, `card` cards and toasts, `pane` the map
 
 Icons are 1.125rem outlines (1.25rem in headings) at a 1.75 stroke with round ends.
 
+## The map
+
+`web/viz/flow.ts` (`picture`) makes one picture that both renderers paint: a hexagon for the station of a group, an airway past its machines, a state mark for each, and a climb as high as its token rate.
+
+- **Angle:** climbs and the turns of an airway follow the sweep.
+- **Scale:** one for the whole map, the next of 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8 or 10 times a power of ten, with a line at the top and, where it fits, at half.
+- **Colors over `night`:** a climb is `cyan` at 46%, the fastest at 80%, the selected one `route` at 78%, one on the way of the keyboard `route` at 50%.
+- **Weight:** an airway is 2px plus up to 4px for the throughput it still carries, and less where text is short.
+- **Text:** three, two, one or no lines under a machine, at least 112, 84, 60 and 9px apart. No machine is left out or folded away. Names and figures are page text over the canvas and follow the text size.
+- **Depth:** Full puts the picture into perspective; its front plane matches Plain to the pixel. The two may differ in depth and motion, never in information or in what can be pressed.
+
 ## States
 
 Shape before color, at 0.5rem: a filled disc runs, an open ring is finished or unknown, a diamond failed, a flat bar is stopped. The same four appear in rows, bars, tabs, the queue, the map and the history's alert marks. A queued copy is a `hair` ring, a starting one a `route` ring. No lamp blinks.
@@ -142,20 +153,20 @@ A failed machine is said in the header (`#alarm`, filled red, filters the list o
 - **Launch form.** A checklist: each step has its mark, its question and its field. Parts seldom used are folded and name what they hold. The foot says in words what **Launch** will do.
 - **Terminal tabs.** Lamp, name and cross in one plate. The open tab is `night`, cut at the sweep, under a 2px `route` line.
 - **Toasts.** Lamp, subject in 700, what happened, **Open**, cross. The same line again replaces the old one. They wait while hovered or focused.
-- **Instruments.** A chart on `night` with its live values over it and its readings under it on `panel`. A gauge has a mark at each quarter. Cores are columns side by side, more than 32 are small ones. Cache is a paler part of the memory bar.
+- **Instruments.** A chart on `night` with its live values over it, its scale at the right, time under it, and its readings on `panel` below. Traces are 2px with square samples, 16% fill under the first, lines at each quarter. A chart spans 30, 60 or 150 samples with the newest at the right; a missing sample is a gap. A gauge has a mark at each quarter. Cores are columns side by side, more than 32 are small ones. Cache is a paler part of the memory bar.
 - **History.** One lane per session on one time axis and one scale. A playhead carries its time over the lanes and reads all of them at once. Shade is the highest reading, gray is no reading.
 
 ## Motion
 
-Color changes take 140ms, dialogs 180ms. A pulse runs along the selected machine's route in Full graphics. Nothing else moves by itself. Plain graphics and `prefers-reduced-motion` have none of it.
+Color changes take 140ms, dialogs 180ms, new readings on the map 240ms. The one slower moment is a selection: its route lights from the station to the top of the climb in 380ms. In Full graphics slices rise while reviews are in flight, one climb in 4.5s, and a pulse runs on the selected route; drawing stops when nothing moves or the page is hidden. Plain graphics and `prefers-reduced-motion` have none of it.
 
 ## Full and Plain
 
-`web/viz/gpu.ts` (three.js) and `web/viz/potato.ts` (Canvas 2D) draw from the same views in `web/viz/model.ts`. Every change lands in both, and Plain shows everything Full shows.
+`web/viz/gpu.ts` (three.js) and `web/viz/potato.ts` (Canvas 2D) paint the same shapes, from `web/viz/flow.ts` for the map and `web/viz/trace.ts` for the charts. Every change lands in both, and Plain shows everything Full shows.
 
 ## Print
 
-`web/shell.css` turns the tokens to dark ink on white. Controls, dividers and filters go; charts turn over in lightness and keep their hue.
+`web/shell.css` turns the tokens to dark ink on white. Controls, dividers and filters go; the map and the charts turn over in lightness and keep their hue.
 
 ## Stylesheets
 

@@ -138,12 +138,17 @@
 :where(#machine-body) .instrument[hidden] { display: none; }
 /* Square corners: the canvas behind the row is not clipped by it, and no mark may show outside. */
 :where(#machine-body) .scope-row {
-  position: relative; min-height: 9rem;
+  position: relative; min-height: 9.5rem;
   background: transparent;
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; align-content: flex-start; gap: 0 1rem;
-  padding: 0.5rem 1rem 6.25rem;
+  padding: 0.5rem 1rem 6rem; /* the plot keeps its room under values that wrap */
 }
 #machine-body .scope-name { flex: none; font-size: var(--step-0); font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text); }
+/* Words of the axes: the scale at the right, the time under the plot. */
+:where(#machine-body) .scope-axis { position: absolute; inset: 0; pointer-events: none; font-size: var(--step--2); line-height: 1; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:where(#machine-body) .scope-axis span { position: absolute; }
+:where(#machine-body) .scope-axis span:nth-child(-n + 3) { translate: 0 -50%; }
+:where(#machine-body) .scope-axis span:last-child { translate: -100% 0; }
 :where(#machine-body) .scope-value { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 1rem; font: var(--step--1)/1.5 var(--num); font-variant-numeric: tabular-nums; color: var(--dim); overflow-wrap: anywhere; }
 :where(#machine-body) .scope-value b { font-size: var(--step-1); letter-spacing: -0.02em; }
 :where(#machine-body) .scope-value .line-1:not(.missing) b { color: var(--cyan); }
@@ -228,7 +233,6 @@
 
 /* Events in one line each: mark, time, words. The job timeline and the manager logs. */
 #job-timeline, #log-search { font-size: var(--step--1); }
-#log-search { padding-top: 0.25rem; }
 :is(#job-timeline, #log-search) > summary { color: var(--dim); font-size: var(--step-0); width: fit-content; }
 .records { list-style: none; margin: 0.5rem 0; padding: 0; }
 .records:empty { display: none; }
@@ -343,6 +347,8 @@
   :where(#machine-body) .cell pre, :where(#machine-body) .commits { max-height: none; overflow: visible; }
   :where(#machine-body) .core .level, :where(#machine-body) .shares, :where(#machine-body) .swatch, :where(#machine-body) .gauge { print-color-adjust: exact; }
   /* Drawn for the night ground. On paper the charts turn over in lightness, not in hue, and the pale shares turn darker. */
+  :where(#machine-body) .section-head { break-after: avoid; }
+  :where(#machine-body) .scope { max-width: 100%; break-inside: avoid; print-color-adjust: exact; }
   :where(#machine-body) .scope > canvas { filter: invert(1) hue-rotate(180deg); }
   :where(#machine-body) .shares, :where(#machine-body) .swatch { filter: brightness(0.62); }
 }

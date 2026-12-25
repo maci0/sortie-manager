@@ -1,0 +1,136 @@
+/** Geometry of the telemetry charts, for both renderers. Time runs evenly from left to right; the newest sample stands at the scale. */
+import { defined } from "../../defined.ts";
+import { formatBytes } from "../bytes.ts";
+import { mix, textScale, type Point, type Shape } from "./flow.ts";
+import { chartScale, COLORS, HISTORY, scopeHeaderInset, type Chart } from "./model.ts";
+
+/** Samples across a chart: the least of these that holds all there are, so the first minute fills the plot. */
+const SPANS = [30, 60, HISTORY];
+export const spanOf = (n: number): number => SPANS.find((s) => s >= n) ?? n;
+/** Seconds between time lines, at most five of them on a chart. */
+const TICKS_S = [5, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+const PAD_PX = 8;
+const TIME_PX = 18;
+/** Width of a figure beside the plot: so much for each letter and so much over. */
+const CHAR_PX = 6.4;
+const WIDE_PX = 8;
+/** Width of every trace. */
+export const TRACE_PX = 2;
+/** Longest corner of a trace, in half widths: a sharper spike must not point past its reading. */
+export const MITER_LIMIT = 4;
+/** Half the side of a sample with no neighbour, and of the newest one. */
+const SAMPLE_PX = 2.5;
+const NEWEST_PX = 4;
+
+/** The plot of one chart in canvas pixels: inside its row, under the header, left of the scale. */
+export type Plot = { x: number; y: number; w: number; h: number };
+
+/** Reading at `share` of a chart's height, in its own unit. */
+const figure = (chart: Chart, share: number): string => (!share ? "0" : chart.key === "net" || chart.key === "disk" ? formatBytes(chart.max * share, "/s").replace(".0 ", " ") : `${chart.max * share}%`);
+const FIGURES = [1, 0.5, 0];
+
+function plotOf(chart: Chart, row: HTMLElement, base: DOMRect): Plot | null {
+  const r = row.getBoundingClientRect();
+  const text = textScale();
+  const head = scopeHeaderInset(row, r.top);
+  const plot = {
+    x: r.left - base.left + PAD_PX, y: r.top - base.top + head,
+    w: r.width - 3 * PAD_PX - (Math.max(...FIGURES.map((f) => figure(chart, f).length)) * CHAR_PX + WIDE_PX) * text, h: r.height - head - TIME_PX * text,
+  };
+  // A hidden or collapsed row has no plot; `NaN <= 0` is false, so the range alone would let one through.
+  return Object.values(plot).every(Number.isFinite) && plot.w > 0 && plot.h > 0 ? plot : null;
+}
+
+const spell = (s: number): string => (s < 60 ? `${s} s` : s < 3600 ? `${Number((s / 60).toFixed(1))} min` : `${Number((s / 3600).toFixed(1))} h`);
+
+/** Writes the figures of the scale and of the time beside the plot. The current values are text of their own: these are hidden from screen readers. */
+function label(chart: Chart, row: HTMLElement, plot: Plot, base: DOMRect, stepS: number): void {
+  let axis = row.querySelector<HTMLElement>(".scope-axis");
+  if (!axis) {
+    axis = document.createElement("div");
+    axis.className = "scope-axis";
+    axis.setAttribute("aria-hidden", "true");
+    axis.append(...[...FIGURES, "ago", "now"].map(() => document.createElement("span")));
+    row.append(axis);
+  }
+  const r = row.getBoundingClientRect();
+  const x = plot.x + base.left - r.left - row.clientLeft;
+  const y = plot.y + base.top - r.top - row.clientTop;
+  const span = (spanOf(Math.max(0, ...chart.series.map((s) => s.values.length))) - 1) * stepS;
+  const texts = [...FIGURES.map((f) => figure(chart, f)), `${spell(Math.round(span / 5) * 5 || span)} ago`, "now"];
+  [...axis.children].forEach((e, i) => {
+    const at = FIGURES[i];
+    const style = (e as HTMLElement).style;
+    if (e.textContent !== texts[i]) e.textContent = defined(texts[i]);
+    style.left = `${at === undefined && i === FIGURES.length ? x : x + plot.w + (at === undefined ? 0 : PAD_PX)}px`;
+    style.top = `${at === undefined ? y + plot.h + 3 : y + plot.h * (1 - at)}px`;
+  });
+}
+
+const bar = (c: string, x0: number, y0: number, x1: number, y1: number): Shape => ({ c, p: [x0, y0, x1, y0, x1, y1, x0, y1] });
+const square = (c: string, at: Point, half: number): Shape => bar(c, at.x - half, at.y - half, at.x + half, at.y + half);
+
+/** Runs of samples with nothing missing between them, in canvas pixels; the newest last. */
+export function runs(values: readonly (number | null)[], max: number, plot: Plot): Point[][] {
+  const scale = chartScale(max);
+  if (!scale) return []; // a bad maximum would turn the trace over
+  const last = spanOf(values.length) - 1;
+  const all: Point[][] = [];
+  let run: Point[] | null = null;
+  values.forEach((v, j) => {
+    if (v === null || !Number.isFinite(v)) { run = null; return; } // a gap stays a gap
+    if (!run) all.push(run = []);
+    // The share first: a height times a value past about 1e307 is Infinity.
+    run.push({ x: plot.x + plot.w * (last > 0 ? 1 - (values.length - 1 - j) / last : 1), y: plot.y + plot.h * (1 - Math.min(Math.max(v, 0), scale) / scale) });
+  });
+  return all;
+}
+
+export type Trace = {
+  /** Painted in the order of these fields: the filled ground of the first series, the grid, the traces, single samples and the newest one. */
+  fills: Shape[];
+  lines: { c: string; points: Point[] }[];
+  marks: Shape[];
+};
+
+/** What both renderers draw for `chart` in `plot`, with `stepS` seconds from sample to sample. */
+export function trace(chart: Chart, plot: Plot, stepS: number): Trace {
+  const { x, y, w, h } = plot;
+  const fills: Shape[] = [];
+  const lines: Trace["lines"] = [];
+  const marks: Shape[] = [];
+  // The first series is the one read out in large: it goes over the second.
+  [...chart.series.entries()].reverse().forEach(([i, s]) => {
+    const all = runs(s.values, chart.max, plot);
+    for (const run of all) {
+      if (run.length === 1) marks.push(square(s.color, defined(run[0]), SAMPLE_PX));
+      else lines.push({ c: s.color, points: run });
+      if (!i && run.length > 1) fills.push({ c: mix(s.color, 0.16), strip: true, p: run.flatMap((p) => [p.x, p.y, p.x, y + h]) });
+    }
+    const newest = s.values.at(-1);
+    const at = all.at(-1)?.at(-1);
+    if (at && newest !== null && newest !== undefined && Number.isFinite(newest)) marks.push(square(COLORS.night, at, NEWEST_PX + 1.5), square(s.color, at, NEWEST_PX));
+  });
+  for (const share of [1, 0.75, 0.5, 0.25]) fills.push(bar(COLORS.gridline, x, Math.round(y + h * (1 - share)), x + w, Math.round(y + h * (1 - share)) + 1));
+  const spanS = (spanOf(Math.max(0, ...chart.series.map((s) => s.values.length))) - 1) * stepS;
+  const every = TICKS_S.find((s) => spanS / s <= 5.5) ?? spanS / 5;
+  if (spanS > 0) for (let s = every; s < spanS; s += every) {
+    const at = Math.round(x + w * (1 - s / spanS));
+    fills.push(bar(COLORS.gridline, at, y, at + 1, y + h));
+  }
+  fills.push(bar(COLORS.ruleFaint, x, Math.round(y + h), x + w, Math.round(y + h) + 1));
+  return { fills, lines, marks };
+}
+
+/** The drawn charts among `charts`, each in its row, with the figures written beside them. `base` is the canvas. */
+export function traces(charts: Chart[], rows: HTMLElement[], base: DOMRect, stepS: number): Trace[] {
+  // Every row is measured before the first figure is written: a write in between would lay the page out again for each.
+  const plots = charts.map((chart, i) => (rows[i] ? plotOf(chart, rows[i], base) : null));
+  return charts.flatMap((chart, i) => {
+    const plot = plots[i];
+    const row = rows[i];
+    if (!plot || !row) return [];
+    label(chart, row, plot, base, stepS);
+    return [trace(chart, plot, stepS)];
+  });
+}

@@ -657,8 +657,6 @@ The sidebar clears text, profile and state filters locally. Bulk actions still i
 
 Refresh fleet repeats the authenticated session list read and, on success, the existing Gauntlet refresh. The timestamp marks the session list update. Fleet and Telemetry navigate within the page. Topology rate comparisons and resource meters use readings already in the browser.
 
-Expanding a topology group reveals machines already in the visible fleet. It does not change the filter, bulk selection or sampling scope.
-
 Folding a workload table cancels browser sampling for that table and prevents new scans while folded. Sorting an unchanged group reorders existing readings locally.
 
 Workload mini charts retain up to 24 numerical averages per displayed metric in memory. Sorting and drawing use existing samples without additional requests or browser storage.

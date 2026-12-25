@@ -10,7 +10,8 @@ import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
 import type { Info, MachinePage, Status } from "./machine.ts";
 import type { Metrics, TelemetryHistory, TelemetryView } from "./telemetry.ts";
-import { lampOf, layout, pickMachine, stepMachine, type Graph, type Lamp, type ScopeView, type TopologyView } from "./viz/model.ts";
+import { lampOf, type Graph, type Lamp, type ScopeView } from "./viz/model.ts";
+import type { TopologyView } from "./viz/flow.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
 import { formatCount } from "./bytes.ts";
@@ -31,7 +32,6 @@ const SORT_KEY = "sortie-manager.sort";
 /** Releases or pulls running at once from a bulk action: each is a sortie process on this computer. */
 const BULK_PARALLEL = 4;
 const BULK_FAILURES_SHOWN = 3;
-const TIP_OFFSET_PX = 14;
 const NO_PICK_TITLE = "Fleet summary";
 const PICK_HINT = "Select a machine for details.";
 
@@ -275,8 +275,6 @@ let agentTraces: Record<string, AgentTelemetry> = {};
 /** Gauntlet totals of the whole fleet: undefined before the first answer, null when no machine gave any. Zeros would read as measured. */
 let fleetTotals: (FleetStats & { live: number | null }) | null | undefined;
 let topo: TopologyView | null = null;
-/** Machine the arrow keys stand on while the map has focus. */
-let topoFocus: string | null = null;
 let scope: ScopeView | null = null;
 let mode = storeGet(MODE_KEY) === "potato" ? "potato" : "auto";
 /** The choice holds for this page even where storage is full or blocked. */
@@ -295,14 +293,12 @@ function hideCanvases(host: HTMLElement) {
   }
 }
 
-/** Publish the mounted views (`topo`/`scope`): wire picking, hide the bitmaps from AT, name the renderer, paint. */
+/** Publish the mounted views (`topo`/`scope`): hide the bitmaps from AT, name the renderer, paint. */
 function publishViews(topoHost: HTMLElement, scopeHost: HTMLElement) {
-  topo?.onPick((id) => select(id));
   hideCanvases(topoHost);
   hideCanvases(scopeHost);
   $("renderer").textContent = topo?.renderer ?? "";
   drawTopology();
-  topo?.onFocus?.(topoFocus); // a machine picked out by keyboard keeps its outline when Full replaces Plain
   drawScope();
 }
 
@@ -449,21 +445,7 @@ function syncModeRadios() {
 }
 
 let lastGraph: Graph | null = null;
-/**
- * Memo for layout(lastGraph, w, h): layout is a pure function of the graph object and the
- * host size, and hover/keyboard stepping recomputed it on every mousemove while the graph
- * and size stood still. Keyed by graph identity plus size, so a new draw (new graph object)
- * or a resize can never return a stale layout; the cached value is the exact layout result.
- */
-let lastLayout: { graph: Graph; w: number; h: number; layout: ReturnType<typeof layout> } | null = null;
-function layoutOf(g: Graph, w: number, h: number): ReturnType<typeof layout> {
-  if (lastLayout && lastLayout.graph === g && lastLayout.w === w && lastLayout.h === h) return lastLayout.layout;
-  const computed = layout(g, w, h);
-  lastLayout = { graph: g, w, h, layout: computed };
-  return computed;
-}
-
-/** The lanes chunk (grouped panels beside the topology), imported once and reused by every draw. */
+/** The lanes chunk (places the machines on the map and holds their buttons), imported once and reused by every draw. */
 let lanesPromise: Promise<typeof import("./lanes.ts")["lanes"]> | null = null;
 
 function drawTopology() {
@@ -477,16 +459,14 @@ function drawTopology() {
         detail: rate === null ? i.profile : `${tok(rate)} tok/s`,
         lamp: lampOf(i.machine),
         backend: hubOf(i), // one hub per SSH host
+        age: since(i.created),
+        flight: inFlight(i.id),
       };
     }),
     selected,
     activity: selected ? (telemetry?.networkActivity() ?? null) : null,
   };
   lastGraph = g;
-  // Hand the renderer the layout for this graph at the topology host size it measures, so
-  // layout and its grouping pass run once per draw instead of once per side. The renderer
-  // re-measures the same host element, so the size is the one it would compute with.
-  const host = $("topology");
   // Cache the lanes import: drawTopology runs on every fleet poll, pick and
   // sample, and a fresh import() each time re-walks the module graph (and, on
   // failure, re-promises) for a chunk that is already loaded. A rejected load
@@ -495,63 +475,20 @@ function drawTopology() {
     ({ lanes }) => lanes,
     (e: unknown) => {
       lanesPromise = null;
+      // Without their sheet the panel's controls look bare, but they work.
+      for (const part of $("topology").parentElement?.children ?? []) (part as HTMLElement).style.visibility = "visible";
       throw e;
     },
   );
   void guard(lanesPromise.then((lanes) => {
-    if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology, items.length ? "" : emptyFleetText());
+    if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology, items.length ? "" : fleetLoaded ? "Machines you launch appear here." : emptyFleetText(), () => topo);
   }), "action-status", true);
-  topo?.render(g, layoutOf(g, host.clientWidth, host.clientHeight));
-}
-
-function topologyName(i: Item) {
-  const rate = tokRate(i.id);
-  return [shortName(i), i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" · ");
-}
-
-/** The map as it is drawn: sized inside the border, which `getBoundingClientRect` counts too. One pixel more can move every dot. */
-function drawnLayout(): ReturnType<typeof layoutOf> | null {
-  const host = $("topology");
-  return lastGraph && layoutOf(lastGraph, host.clientWidth, host.clientHeight);
-}
-
-/** Pending hover frame id, or null when idle (see hoverTopology). */
-let hoverFrame: number | null = null;
-/** Latest pointer position awaiting that frame. */
-let hoverPos = { clientX: 0, clientY: 0 };
-
-/** Names the machine under the pointer: the packed grid draws no labels. */
-function hoverTopology(e: MouseEvent) {
-  // `mousemove` fires faster than the frame rate; coalesce to one layout-thrashing pick
-  // per animation frame (read bounds, then write the tip) instead of one per event.
-  // The latest coordinates win, so the tip still tracks the pointer at display rate.
-  hoverPos = { clientX: e.clientX, clientY: e.clientY };
-  if (hoverFrame !== null) return;
-  hoverFrame = requestAnimationFrame(() => {
-    hoverFrame = null;
-    const { clientX, clientY } = hoverPos;
-    const host = $("topology");
-    const tip = $("topo-tip");
-    const r = host.getBoundingClientRect();
-    const placed = drawnLayout();
-    const id = placed && pickMachine(placed, clientX - r.left, clientY - r.top - host.clientTop);
-    const i = id ? items.find((x) => x.id === id) : undefined;
-    host.style.cursor = i ? "pointer" : "";
-    tip.hidden = !i;
-    if (!i) return;
-    tip.textContent = topologyName(i);
-    const box = defined(tip.parentElement).getBoundingClientRect();
-    tip.style.left = `${Math.max(0, Math.min(clientX - box.left + TIP_OFFSET_PX, box.width - tip.offsetWidth - TIP_OFFSET_PX))}px`;
-    // Above the pointer where a long name would run out of the map below it.
-    const below = clientY - box.top + TIP_OFFSET_PX;
-    tip.style.top = `${below + tip.offsetHeight <= box.height ? below : Math.max(0, clientY - box.top - TIP_OFFSET_PX - tip.offsetHeight)}px`;
-  });
 }
 
 function drawScope() {
   if (!telemetry) return;
   const charts = telemetry.charts();
-  scope?.render(charts, charts.map((c: { key: string }) => defined(document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`))));
+  scope?.render(charts, charts.map((c: { key: string }) => defined(document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`))), meta?.intervalS ?? 2);
 }
 
 const GROUPINGS = ["none", "repo", "backend", "profile", "state"] as const;
@@ -865,7 +802,9 @@ function renderFleet() {
   const lampCounts = new Map<string, number>();
   for (const i of all) lampCounts.set(lampOf(i.machine), (lampCounts.get(lampOf(i.machine)) ?? 0) + 1);
   for (const chip of $("state-chips").querySelectorAll<HTMLButtonElement>("button")) {
-    defined(chip.querySelector(".n")).textContent = String(lampCounts.get(chip.dataset.lamp ?? "") ?? 0);
+    const n = lampCounts.get(chip.dataset.lamp ?? "") ?? 0;
+    defined(chip.querySelector(".n")).textContent = fleetLoaded ? String(n) : "n/a";
+    chip.classList.toggle("none", !n);
     chip.setAttribute("aria-pressed", String(chip.dataset.lamp === stateFilter));
   }
   const shown = visibleItems();
@@ -1255,6 +1194,11 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
 function tokRate(id: string): number | null {
   const r = runs[id];
   return r && !("error" in r) ? (r.live ?? r.tokPerS) : null;
+}
+
+function inFlight(id: string): number {
+  const r = runs[id];
+  return r && !("error" in r) ? r.inFlight : 0;
 }
 
 /** A machine that stopped has no rate, whatever its last journal said. */
@@ -2115,61 +2059,6 @@ async function boot() {
   });
   $("bulk-retry").addEventListener("click", () => {
     if (bulkRetry) void bulk(bulkRetry.verb, bulkRetry.targets);
-  });
-  // Keyboard on the map: arrows step through machines (layout order), Enter selects the focused one.
-  // Focus rests on the host; stepMachine walks the layout, and the tip names the machine. The detail
-  // pane is also reached with the "/" filter arrows or the fleet list; every machine stays there.
-  const topoHost = $("topology");
-  topoHost.dataset.focusKey = "map";
-  const topoName = (id: string | null) => {
-    const i = id ? items.find((x) => x.id === id) : undefined;
-    const tip = $("topo-tip");
-    tip.hidden = !i;
-    if (!i) { $("topo-live").textContent = ""; return; }
-    const name = topologyName(i);
-    tip.textContent = name;
-    // The tip is visual hover text; the live region carries the same focused machine to a screen reader (WCAG 4.1.3).
-    // Position in the map rides with it ("3 of 12, …"): arrows change the machine with no
-    // other cue, so a screen-reader user could not tell a wrap from the end of the map.
-    const placed = [...drawnLayout()?.machines.keys() ?? []];
-    const at = placed.indexOf(i.id) + 1;
-    $("topo-live").textContent = placed.length && at ? `${at} of ${placed.length}, ${name}` : name;
-    const box = topoHost.getBoundingClientRect();
-    tip.style.left = `${Math.max(0, Math.min(box.width / 2 - tip.offsetWidth / 2, box.width - tip.offsetWidth))}px`;
-    tip.style.top = `${topoHost.offsetTop + 8}px`; // over the map, not over its heading
-  };
-  const topoStep = (steps: number) => {
-    const placed = drawnLayout();
-    const id = placed && stepMachine(placed, topoFocus, steps);
-    if (!id) return;
-    topoFocus = id;
-    topo?.onFocus?.(id);
-    topoName(id);
-  };
-  topoHost.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); topoStep(1); }
-    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); topoStep(-1); }
-    else if ((e.key === "Enter" || e.key === " ") && topoFocus) { e.preventDefault(); select(topoFocus, true); }
-    else if ((e.key === "Home" || e.key === "End") && lastGraph) {
-      e.preventDefault();
-      const id = [...drawnLayout()?.machines.keys() ?? []].at(e.key === "Home" ? 0 : -1);
-      if (id) { topoFocus = id; topo?.onFocus?.(id); topoName(id); }
-    } else if (e.key === "Escape" && topoFocus) {
-      e.preventDefault();
-      topoFocus = null;
-      topo?.onFocus?.(null);
-      $("topo-tip").hidden = true;
-      $("topo-live").textContent = "";
-    }
-  });
-  topoHost.addEventListener("focusout", () => { topoFocus = null; topo?.onFocus?.(null); $("topo-tip").hidden = true; $("topo-live").textContent = ""; });
-  topoHost.addEventListener("focus", () => { if (topoFocus) topo?.onFocus?.(topoFocus); });
-  $("topology").addEventListener("mousemove", hoverTopology);
-  $("topology").addEventListener("mouseleave", () => {
-    // A frame still pending from the last move would show the tip again after the pointer left.
-    if (hoverFrame !== null) cancelAnimationFrame(hoverFrame);
-    hoverFrame = null;
-    $("topo-tip").hidden = true;
   });
   // "/" jumps to the filter, Escape clears it, and the arrow keys walk the list from there.
   // A held Enter would press what the first press opened: the launch form, a question.

@@ -1,185 +1,76 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { groupByBackend, layout, pickMachine, type Graph } from "../web/viz/model.ts";
+import { ceiling, layout, picture, pickMachine, SWEEP, type Group } from "../web/viz/flow.ts";
+import type { Graph, MachineNode } from "../web/viz/model.ts";
 
-/** Pre-cut labelled layout: flat order, per-group ys array and reduce mean. Kept as reference. */
-function refLabelled(g: Graph, w: number, h: number) {
-  const names = [...new Set(g.machines.map((m) => m.backend))].sort();
-  const byBackend = groupByBackend(g.machines);
-  const groups = names.map((n) => byBackend.get(n) ?? []);
-  const count = g.machines.length;
-  const x0 = 70;
-  const machines = new Map<string, { x: number; y: number }>();
-  const backends = new Map<string, { x: number; y: number }>();
-  const room = h - 2 * 24;
-  const row = Math.min(64, room / Math.max(count, 1));
-  const top = h / 2 - (row * (count - 1)) / 2;
-  const x1 = Math.max(x0 + 120, w - 280);
-  const ordered = groups.flat();
-  for (let k = 0; k < ordered.length; k++) {
-    const m = defined(ordered[k]);
-    machines.set(m.id, { x: x1, y: top + k * row });
-  }
-  groups.forEach((ms, n) => {
-    const ys = ms.map((m) => machines.get(m.id)?.y ?? h / 2);
-    backends.set(names[n] ?? "", { x: x0 + (x1 - x0) * 0.42, y: ys.reduce((a, b) => a + b, 0) / ys.length });
-  });
-  return { machines, backends };
-}
+const fleet = (sizes: number[]): Group[] => sizes.map((n, s) => ({
+  name: `s${s}`, machines: Array.from({ length: n }, (_, i): MachineNode => ({ id: `m${s}-${i}`, label: "", detail: "", lamp: "running", backend: "b", rate: (i * 37) % 101 })),
+}));
 
-const fleet = (n: number, backend: (i: number) => string): Graph => ({
-  machines: Array.from({ length: n }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: "running" as const, backend: backend(i) })),
-  selected: null,
-  activity: null,
-});
-
-test("labelled layout stays bit-exact against the flat+reduce form", () => {
-  const cases: [Graph, number, number][] = [
-    [fleet(0, () => "grok"), 900, 400],
-    [fleet(1, () => "ssh"), 900, 400],
-    [fleet(6, (i) => (i % 3 ? "grok" : "ssh host")), 900, 400],
-    [fleet(20, (i) => `b${i % 5}`), 1200, 800],
-    [fleet(12, (i) => (i % 2 ? "agy" : "provider")), 640, 480],
-  ];
-  for (const [g, w, h] of cases) {
-    const L = layout(g, w, h);
-    expect(L.cell).toBeNull();
-    const ref = refLabelled(g, w, h);
-    expect([...L.machines]).toEqual([...ref.machines]);
-    expect([...L.backends]).toEqual([...ref.backends]);
-  }
-});
-
-test("pickMachine grid test stays exact against the per-machine half-cell form", () => {
-  const g = fleet(200, (i) => (i % 3 ? "grok" : "ssh host"));
-  const L = layout(g, 900, 400);
-  expect(L.cell).not.toBeNull();
-  for (let t = 0; t < 500; t++) {
-    const x = (t * 37) % 900;
-    const y = (t * 91) % 400;
-    let ref: string | null = null;
-    for (const [id, p] of L.machines) {
-      if (Math.abs(x - p.x) <= defined(L.cell) / 2 && Math.abs(y - p.y) <= defined(L.cell) / 2) {
-        ref = id;
-        break;
+test("pickMachine stays exact against the per-machine leaning cell", () => {
+  for (const sizes of [[4, 2], [24, 6, 5], [150, 50]]) {
+    const L = layout(fleet(sizes), 900, 400);
+    for (let t = 0; t < 2000; t++) {
+      const x = (t * 37.3) % 900;
+      const y = (t * 91.7) % 400;
+      let ref: string | null = null;
+      for (const [id, p] of L.machines) {
+        const up = p.y - y;
+        const left = p.left + Math.max(0, up) / SWEEP;
+        if (up <= L.climb && up > -L.block && x >= left && x < left + L.pitch) { ref = id; break; }
       }
+      const got = pickMachine(L, x, y);
+      if (got !== ref) expect(got, `${x},${y}`).toBe(ref);
+      expect(got === null || L.machines.has(got)).toBe(true);
     }
-    expect(pickMachine(L, x, y)).toBe(ref);
   }
 });
 
-/** Pre-cut dense layout: block/height closures re-run per probe cell, names carries the
- *  loop index. Kept as reference for the hoisted form; arithmetic verbatim, only loop shape differs. */
-function refGridded(g: Graph, w: number, h: number) {
-  const names = [...new Set(g.machines.map((m) => m.backend))].sort();
-  const byBackend = groupByBackend(g.machines);
-  const groups = names.map((n) => byBackend.get(n) ?? []);
-  const machines = new Map<string, { x: number; y: number }>();
-  const backends = new Map<string, { x: number; y: number }>();
-  const room = h - 2 * 24;
-  const gx = Math.min(470, Math.max(70, Math.round(w * 0.53)));
-  const gw = Math.max(6, w - 20 - gx);
-  const gaps = (groups.length - 1) * 8;
-  const minBlock = Math.min(22, (room - gaps) / groups.length);
-  let cell = 34;
-  let cols = 1;
-  const block = (ms: { length: number }) => Math.max(minBlock, Math.ceil(ms.length / cols) * cell);
-  const height = () => groups.reduce((sum, ms) => sum + block(ms), gaps);
-  for (; ; cell--) {
-    cols = Math.max(1, Math.floor(gw / cell));
-    if (cell <= 6 || height() <= room + 0.5) break;
-  }
-  let y = Math.max(24, h / 2 - height() / 2);
-  groups.forEach((ms, n) => {
-    const top = y + (block(ms) - Math.ceil(ms.length / cols) * cell) / 2;
-    ms.forEach((m, k) => { machines.set(m.id, { x: gx + (k % cols) * cell + cell / 2, y: top + Math.floor(k / cols) * cell + cell / 2 }); });
-    backends.set(names[n] ?? "", { x: gx - 22, y: y + block(ms) / 2 });
-    y += block(ms) + 8;
-  });
-  return { machines, backends, cell };
-}
-
-test("dense grid layout stays bit-exact against the closure form", () => {
-  const cases: [Graph, number, number][] = [
-    [fleet(200, (i) => (i % 3 ? "grok" : "ssh host")), 900, 400],
-    [fleet(100, (i) => `b${i % 7}`), 640, 300],
-    [fleet(50, (i) => (i % 2 ? "agy" : "provider")), 500, 240],
-    [fleet(12, (i) => `h${i % 4}`), 900, 120],
-  ];
-  for (const [g, w, h] of cases) {
-    const L = layout(g, w, h);
-    expect(L.cell).not.toBeNull();
-    const ref = refGridded(g, w, h);
-    expect(L.cell).toBe(ref.cell);
-    expect([...L.machines]).toEqual([...ref.machines]);
-    expect([...L.backends]).toEqual([...ref.backends]);
-  }
+test("the traffic an airway carries is exact against summing what lies ahead of each machine", () => {
+  // `picture` runs the sum down machine by machine; the reference adds up the rest of the row each time.
+  const groups = fleet([24, 6, 5]);
+  const L = layout(groups, 900, 300);
+  const sum = (ms: MachineNode[]) => ms.reduce((a, m) => a + (m.rate ?? 0), 0);
+  const most = Math.max(...groups.map((g) => sum(g.machines)));
+  const want = L.stations.flatMap((s) => s.rows.flatMap((row) => row.machines.map((_, i) => (L.lines > 1 ? 2 : 1) + Math.round((L.lines > 1 ? 4 : 3) * (sum(row.machines.slice(i)) / most)))));
+  const at = new Map([...L.machines].map(([id, p]) => [`${Math.round(p.y)} ${p.x}`, id]));
+  const airways = picture(L, { selected: null }, null).under.filter((s) => !s.strip && at.has(`${Math.round(defined(s.p[1]) + Math.floor((defined(s.p[5]) - defined(s.p[1])) / 2))} ${s.p[2]}`));
+  expect(airways.map((s) => defined(s.p[5]) - defined(s.p[1]))).toEqual(want);
+  expect(ceiling(L)).toBe(100);
 });
 
 test("layout carries the groups it placed, so a draw groups the fleet once", () => {
-  // Both renderers reuse the caller’s layout and its sorted groups. Previously `layout` and
-  // each renderer grouped the fleet separately to iterate members.
-  for (const [g, w, h] of [
-    [fleet(6, (i) => (i % 3 ? "grok" : "ssh host")), 900, 400],
-    [fleet(200, (i) => (i % 3 ? "grok" : "ssh host")), 900, 400],
-    [fleet(0, () => "grok"), 900, 400],
-  ] as [Graph, number, number][]) {
-    const L = layout(g, w, h);
-    const names = [...new Set(g.machines.map((m) => m.backend.normalize("NFC")))].sort();
-    expect([...L.groups.keys()]).toEqual(names);
-    expect([...L.backends.keys()]).toEqual(names);
-    for (const [name, ms] of L.groups) {
-      expect(ms.map((m) => m.id)).toEqual(g.machines.filter((m) => m.backend.normalize("NFC") === name).map((m) => m.id));
-      expect(ms.every((m) => L.machines.has(m.id))).toBe(true);
-    }
+  // Grouping belongs to `lanes.ts`; both renderers paint the layout they are given.
+  const groups = fleet([4, 2]);
+  const L = layout(groups, 900, 400);
+  expect(L.stations.map((s) => s.machines)).toEqual(groups.map((g) => g.machines));
+  for (const [i, s] of L.stations.entries()) expect(s.machines).toBe(defined(groups[i]).machines);
+  const g: Pick<Graph, "selected"> = { selected: null };
+  expect(picture(L, g, null)).toEqual(picture(L, g, null));
+  for (const f of ["gpu", "potato"]) {
+    const src = readFileSync(`web/viz/${f}.ts`, "utf8");
+    expect(src, f).toContain("picture(");
+    expect(src, f).toContain("traces(charts, rows, ");
+    expect(src, f).not.toMatch(/\blayout\(|groupBy|LAMP_COLOR/);
   }
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  const app = readFileSync("web/app.ts", "utf8");
-  expect(potato).not.toContain("groupByBackend");
-  expect(gpu).not.toContain("groupByBackend");
-  expect(potato).toContain("L.groups.get(name)");
-  expect(gpu).toContain("L.groups.get(bname)");
-  expect(potato).toContain("passed ?? layout(g, w, h)");
-  expect(gpu).toContain("pendingLayout ?? layout(g, w, h)");
-  expect(app).toContain("layoutOf(g, host.clientWidth, host.clientHeight)");
 });
 
 test("ribbon and scope hot loops keep their exact forms (source pins)", () => {
-  // ribbon() builds three.js geometries needing a WebGPU host, so no unit can call it
-  // headless; pin the source shape instead: one scratch Vector2 per ribbon, reused
-  // via set/copy, and the previous tangent copied (not aliased) into it.
+  // The ribbon's corners are compared with the plain band in viz.test.ts; pin what costs time:
+  // one scratch Vector2 per ribbon, reused via set/copy, and the previous tangent copied (not aliased) into it.
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).not.toContain("new Vector2(b.x - a.x, b.y - a.y)");
   expect(gpu).toContain("const t = new Vector2();");
   expect(gpu).toContain("t.set(b.x - a.x, b.y - a.y);");
   expect(gpu).toContain("prevT.copy(t.normalize())");
   expect(gpu).toContain("t.copy(prevT)");
-  // Per-sample scope y bases are hoisted per series in both renderers; the division
-  // itself stays verbatim (a reciprocal multiply is not bit-exact).
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  expect(potato).toContain("const yBase = y0 + ch;");
-  expect(gpu).not.toContain("const yBase = y0 + ch;");
-  // Share first (`ch * (clamped / max)`): the old `ch * clamped / max` overflowed to Infinity
-  // for a chart max past ~1e307, putting the trace point off-canvas despite a finite sample.
-  expect(potato).toContain("yBase - ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
-  // GPU y grows upward from the bottom edge y0 (the grid's base), so a value rises with it;
-  // a `yBase +` form put zero at the top and max above the chart, inverting potato's trace.
-  expect(gpu).toContain("y0 + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
-  expect(gpu).not.toContain("yBase + ch *");
-  expect(potato).not.toContain("invChartMax");
-  expect(gpu).not.toContain("invChartMax");
-  // Square plates replaced the five ctx.arc dots: the rect half-extent form stays exact,
-  // and no arc end angle (TAU) survives in the hot path.
-  expect(potato).toContain("ctx.rect(x - half, y - half, half * 2, half * 2);");
-  expect(potato.match(/plate\(ctx,/g)?.length).toBe(5);
-  expect(potato).not.toContain("TAU");
-  // wire() samples link() points with a plain loop: same `-p.y` and `i / LINK_STEPS`
-  // values ribbon() received from the map form, no per-point closure call.
-  expect(gpu).not.toContain(".map((p, i) => ({ x: p.x, y: -p.y, u: i / LINK_STEPS }))");
-  expect(gpu).toContain("pts[i] = { x: p.x, y: -p.y, u: i / LINK_STEPS };");
-  // rebuild() presents its own frame, so the loop draws only while a route's pulses move:
-  // never in a reduced-motion-still or hover/focus-paused picture, nor in one without a route.
-  expect(gpu).toContain("if (paused || !routeDrawn) return;");
+  // Share first (`h * (1 - v / max)`): a height times a sample overflowed to Infinity past ~1e307, and the point left the canvas.
+  const trace = readFileSync("web/viz/trace.ts", "utf8");
+  expect(trace).toContain("plot.y + plot.h * (1 - Math.min(Math.max(v, 0), scale) / scale)");
+  // All rows are measured before the first figure is written, or each would lay the page out again.
+  expect(trace.indexOf("plotOf(chart, rows[i], base)")).toBeLessThan(trace.indexOf("label(chart, row, plot, base, stepS);"));
+  // A settled map asks for no frames: never in a reduced-motion or hover-paused picture, nor in one without a route.
+  expect(gpu).toContain("if (!(climbing || flowing || sinceData < GROW_MS || sincePick < PICK_MS)) sleep();");
+  expect(gpu).toContain("if (awake || reducedMotion() ||");
 });

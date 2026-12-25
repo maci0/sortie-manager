@@ -1,36 +1,32 @@
 /**
- * Seeded fuzzing for the shared topology/scope model (`web/viz/model.ts`,
- * the one model both renderers draw) and the fleet-diff/alert model
- * (`web/alerts.ts`): placement (`layout`/`pickMachine`/`stepMachine`),
- * backend grouping (`groupByBackend`), link curves (`link`), the warp
- * cache (`warpRow`/`warpX`), axis scaling (`autoscale`/`chartScale`/
- * `dotRadius`), phase advance (`advancePhase`), hub captions
- * (`hubCaption`/`routeCaption` — backend names are remote text), lamp
- * mapping (`lampOf` — machine states are remote text), and fleet change
- * events (`diffFleet`/`troubles`/`needsAttention`/`describe`). Inputs are
- * the shapes every render consumes — `MachineNode`s built from a fleet
- * poll (`web/app.ts`), chart `Series` from `TelemetryHistory.charts()`,
- * `FleetEntry`s from successive polls — mutated with hostile numbers
- * (non-finite, negative, past the double limit), hostile strings (empty,
- * astral, combining, prototype-shaped, huge), hostile sizes (0, negative,
- * huge, non-finite), and duplicate ids (last write wins, by design).
- * Invariants restate the documented geometry independently: finite scenes
- * at finite sizes place finite plates inside the canvas, picks and steps
- * only ever name placed ids, links stay finite, a series maximum is
- * finite-positive, captions never name a phantom reading or an inherited
- * prototype member, and fleet events only name real changes. Set
- * FUZZ_SEED / FUZZ_ITERS to replay.
+ * Seeded fuzzing for the geometry both renderers draw (`web/viz/flow.ts`,
+ * `web/viz/trace.ts`, `web/viz/model.ts`) and the fleet-diff/alert model
+ * (`web/alerts.ts`): placement (`layout`/`pickMachine`/`stepMachine`/`stepRow`),
+ * the scale of the map (`ceiling`), its picture (`picture`), chart traces
+ * (`runs`/`trace`), axis scaling (`autoscale`/`chartScale`), phase advance
+ * (`advancePhase`), route names (`linkOf` in `web/lanes.ts`: backend names are
+ * remote text), lamp mapping (`lampOf`: machine states are remote text), and
+ * fleet change events (`diffFleet`/`troubles`/`needsAttention`/`describe`).
+ * Inputs are the values every render consumes (`MachineNode`s built from a fleet
+ * poll, chart `Series` from `TelemetryHistory.charts()`, `FleetEntry`s from
+ * successive polls), mutated with hostile numbers (non-finite, negative, past
+ * the double limit), hostile strings (empty, astral, combining,
+ * prototype-shaped, huge), hostile sizes (0, negative, huge, non-finite), and
+ * duplicate ids (last write wins, by design). Invariants restate the
+ * documented geometry independently: finite scenes at finite sizes place
+ * finite marks inside the canvas, picks and steps only ever name placed ids,
+ * every polygon is finite and inside the map, a chart point lies in its plot
+ * and a missing sample draws nothing, a series maximum is finite-positive,
+ * route names never name an inherited prototype member, and fleet events only
+ * name real changes. Set FUZZ_SEED / FUZZ_ITERS to replay.
  */
 import { expect, test } from "bun:test";
-import { advancePhase, link } from "../web/viz/flow.ts";
-import {
-  autoscale, chartScale, dotRadius, groupByBackend, hubCaption,
-  lampOf, layout, pickMachine, routeCaption, stepMachine, warpRow, warpX,
-  type MachineNode, type Series,
-} from "../web/viz/model.ts";
+import { linkOf } from "../web/lanes.ts";
+import { advancePhase, ceiling, layout, picture, pickMachine, stepMachine, stepRow, type Group, type Shape } from "../web/viz/flow.ts";
+import { autoscale, chartScale, HISTORY, lampOf, type MachineNode, type Series } from "../web/viz/model.ts";
+import { runs, spanOf, trace } from "../web/viz/trace.ts";
 import { describe, diffFleet, needsAttention, troubles, type FleetEntry } from "../web/alerts.ts";
 import { fuzzEnv, fuzzIters, pick as fuzzPick, rng } from "./fixtures/fuzz-harness.ts";
-import { codepoint } from "../codepoint.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(500);
@@ -52,8 +48,13 @@ function fuzzNode(rand: () => number, id: string): MachineNode {
     detail: fuzzPick(rand, TEXTPOOL),
     lamp: fuzzPick(rand, ["running", "caution", "failed", "idle"] as const),
     backend: fuzzPick(rand, [...TEXTPOOL, "ssh", "cloud", "grok", "agy", "provider", "ssh extra"] as const),
+    rate: rand() < 0.3 ? null : rand() < 0.5 ? rand() * 1000 : fuzzNum(rand),
+    flight: rand() < 0.5 ? null : fuzzNum(rand),
   };
 }
+const byBackend = (items: MachineNode[]): Group[] =>
+  [...Map.groupBy(items, (m) => m.backend)].map(([name, machines]) => ({ name, machines, chars: name.length, caption: 14 }));
+const finiteShapes = (shapes: Shape[]): boolean => shapes.every((s) => s.p.length >= 6 && s.p.length % 2 === 0 && s.p.every(Number.isFinite));
 function fuzzScene(rand: () => number): MachineNode[] {
   const n = Math.floor(rand() * 8);
   const items: MachineNode[] = [];
@@ -62,16 +63,19 @@ function fuzzScene(rand: () => number): MachineNode[] {
 }
 const finitePt = (p: { x: number; y: number }): boolean => Number.isFinite(p.x) && Number.isFinite(p.y);
 
-test("fuzz: layout of a finite scene at a finite size places finite plates, picks/steps only name placed ids", () => {
+test("fuzz: layout of a finite scene at a finite size places finite marks, picks/steps only name placed ids", () => {
   const rand = rng(SEED ^ 0x1a07);
   for (let i = 0; i < ITERS; i++) {
     const items = fuzzScene(rand);
     const w = 1 + Math.floor(rand() * 2000);
     const h = 1 + Math.floor(rand() * 1200);
-    const where = `iter ${i} seed ${SEED} w ${w} h ${h} items ${JSON.stringify(items).slice(0, 300)}`;
+    const text = fuzzPick(rand, [1, 1, 1.25, 2]);
+    const own = rand() < 0.5;
+    const where = `iter ${i} seed ${SEED} w ${w} h ${h} text ${text} own ${own} items ${JSON.stringify(items).slice(0, 300)}`;
+    const groups = byBackend(items);
     let L: ReturnType<typeof layout>;
     try {
-      L = layout({ machines: items, selected: null, activity: null }, w, h);
+      L = layout(groups, w, h, text, own);
     } catch (e) {
       throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
@@ -79,22 +83,19 @@ test("fuzz: layout of a finite scene at a finite size places finite plates, pick
     expect(L.machines.size, `${where} every unique id placed`).toBe(uniqueIds.size);
     for (const [id, pt] of L.machines) {
       expect(uniqueIds.has(id), `${where} placed id ${JSON.stringify(id)}`).toBe(true);
-      expect(finitePt(pt), `${where} finite plate ${JSON.stringify(id)} ${JSON.stringify(pt)}`).toBe(true);
+      expect(finitePt(pt), `${where} finite mark ${JSON.stringify(id)} ${JSON.stringify(pt)}`).toBe(true);
+      expect(pt.x > 0 && pt.x < w && pt.y > 0 && pt.y < h, `${where} inside ${JSON.stringify(id)} ${JSON.stringify(pt)}`).toBe(true);
     }
-    for (const pt of L.backends.values()) expect(finitePt(pt), `${where} finite backend`).toBe(true);
-    // Groups ride home on the layout: same buckets groupByBackend builds, in
-    // codepoint-sorted key order, holding the graph's own nodes.
-    const expected = groupByBackend(items);
-    expect([...L.groups.keys()], `${where} group keys sorted`).toEqual([...expected.keys()].sort(codepoint));
-    for (const [key, bucket] of L.groups) {
-      expect(key, `${where} key NFC`).toBe(key.normalize("NFC"));
-      expect(bucket.length, `${where} bucket ${JSON.stringify(key)}`).toBe(expected.get(key)?.length ?? -1);
-      for (const node of bucket) expect(node.backend.normalize("NFC"), `${where} node in key group`).toBe(key);
+    // The stations are the groups it was given, in order, holding the graph's own nodes.
+    expect(L.stations.map((s) => s.name), `${where} stations`).toEqual(groups.map((g) => g.name));
+    for (const [k, s] of L.stations.entries()) {
+      expect(finitePt(s), `${where} finite station`).toBe(true);
+      expect(s.machines, `${where} members`).toBe(groups[k]?.machines as MachineNode[]);
+      expect(s.rows.flatMap((r) => r.machines), `${where} every member on a row`).toEqual(s.machines);
     }
-    // dotRadius: finite positive in both branches.
-    const dr = dotRadius(L);
-    expect(Number.isFinite(dr) && dr > 0, `${where} dotRadius ${String(dr)} cell ${String(L.cell)}`).toBe(true);
-    // Picks only name placed ids; a plate center hits itself.
+    for (const v of [L.pitch, L.climb, L.block, L.mark, L.fin, L.hub]) expect(Number.isFinite(v) && v > 0, `${where} sizes ${JSON.stringify({ ...L, stations: 0, machines: 0 })}`).toBe(true);
+    expect(Number.isFinite(L.reach) && L.reach >= 0 && L.reach <= L.climb, `${where} reach ${L.reach}`).toBe(true);
+    // Picks only name placed ids; the centre of a mark hits its own machine.
     for (const qx of [0, w / 2, w, fuzzNum(rand), NaN, Infinity]) {
       for (const qy of [0, h / 2, fuzzNum(rand), NaN]) {
         const hit = pickMachine(L, qx, qy);
@@ -111,6 +112,10 @@ test("fuzz: layout of a finite scene at a finite size places finite plates, pick
         const next = stepMachine(L, anchor as string | null, dir);
         expect(next === null || L.machines.has(next), `${where} step ${JSON.stringify(anchor)} dir ${String(dir)}`).toBe(true);
       }
+      for (const dir of [1, -1] as const) {
+        const next = stepRow(L, anchor as string | null, dir);
+        expect(next === null ? !ids.length : L.machines.has(next), `${where} row step ${JSON.stringify(anchor)} dir ${dir}`).toBe(true);
+      }
     }
     if (ids.length > 1) {
       let cur: string | null = ids[0] ?? null;
@@ -125,12 +130,11 @@ test("fuzz: layout of a finite scene at a finite size places finite plates, pick
       for (let k = 0; k < ids.length; k++) back = stepMachine(L, back, -1);
       expect(back, `${where} -1 cycle returns`).toBe(ids[0] ?? null);
     }
-    // Hostile sizes must not throw (geometry may leave the canvas; the draw
-    // guards on measured sizes, and a throw here would take the frame down).
+    // Hostile sizes must not throw (a throw here would take the frame down).
     const hw = fuzzNum(rand), hh = fuzzNum(rand);
     let hostile: ReturnType<typeof layout>;
     try {
-      hostile = layout({ machines: items, selected: null, activity: null }, hw, hh);
+      hostile = layout(groups, hw, hh, text, own);
     } catch (e) {
       throw new Error(`${where} hostile ${String(hw)}x${String(hh)} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
@@ -139,68 +143,63 @@ test("fuzz: layout of a finite scene at a finite size places finite plates, pick
   }
 });
 
-test("fuzz: link curves clamp steps, stay finite for finite endpoints, and hit both ends", () => {
+test("fuzz: the picture of any fleet is finite polygons, its scale holds every rate, and its climbs stay on the map", () => {
   const rand = rng(SEED ^ 0x11c);
   for (let i = 0; i < ITERS; i++) {
-    const a = { x: fuzzNum(rand), y: fuzzNum(rand) };
-    const b = { x: fuzzNum(rand), y: fuzzNum(rand) };
-    const steps = fuzzPick(rand, [0, 1, 2, 3, 4, -1, -100, 2.7, 0.5, NaN, Infinity, -Infinity, 5, 8] as const);
-    const where = `iter ${i} seed ${SEED} a ${JSON.stringify(a)} b ${JSON.stringify(b)} steps ${String(steps)}`;
-    let pts: { x: number; y: number }[];
+    const items = fuzzScene(rand);
+    const w = 20 + Math.floor(rand() * 2000), h = 20 + Math.floor(rand() * 1200);
+    const L = layout(byBackend(items), w, h, 1, rand() < 0.5);
+    const selected = rand() < 0.3 ? null : fuzzPick(rand, [...TEXTPOOL, ...items.map((m) => m.id)]);
+    const traced = rand() < 0.5 ? null : fuzzPick(rand, [...TEXTPOOL, ...items.map((m) => m.id)]);
+    const where = `iter ${i} seed ${SEED} ${w}x${h} selected ${JSON.stringify(selected)} traced ${JSON.stringify(traced)} items ${JSON.stringify(items).slice(0, 400)}`;
+    let p: ReturnType<typeof picture>;
     try {
-      pts = link(a, b, steps);
+      p = picture(L, { selected }, traced);
     } catch (e) {
       throw new Error(`${where} threw: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
     }
-    const wantN = Number.isFinite(steps) ? Math.min(1_000_000, Math.max(1, Math.floor(steps))) : 1;
-    expect(pts.length, `${where} clamped count`).toBe(wantN + 1);
-    const finiteEnds = Number.isFinite(a.x) && Number.isFinite(a.y) && Number.isFinite(b.x) && Number.isFinite(b.y);
-    // Endpoints are exact only for finite ends: a non-finite coordinate enters
-    // every sample through its `0 * coord` terms, by design of the sampling.
-    if (finiteEnds) {
-      expect(pts[0], `${where} starts at a`).toEqual(a);
-      expect(pts[pts.length - 1], `${where} ends at b`).toEqual(b);
-    }
-    if (finiteEnds) {
-      for (const p of pts) expect(Number.isFinite(p.x) && Number.isFinite(p.y), `${where} finite sample ${JSON.stringify(p)}`).toBe(true);
-    }
-  }
-  // The overflow defect, pinned: MAX to MAX stays finite at the limit (interior
-  // samples round a few ulps below, never to Infinity).
-  const flat = link({ x: Number.MAX_VALUE, y: Number.MAX_VALUE }, { x: Number.MAX_VALUE, y: Number.MAX_VALUE }, 3);
-  for (const p of flat) {
-    expect(Number.isFinite(p.x), "MAX link finite").toBe(true);
-    expect(p.x, "MAX link at the limit").toBeGreaterThan(Number.MAX_VALUE * 0.999999);
+    expect(finiteShapes([...p.under, ...p.climbs, ...p.tops, ...p.over]), `${where} finite`).toBe(true);
+    // Independent restatement: a rate counts when it is finite and not negative.
+    const rates = items.flatMap((m) => (typeof m.rate === "number" && Number.isFinite(m.rate) && m.rate >= 0 ? [m.rate] : []));
+    const top = Math.max(0, ...rates);
+    const full = ceiling(L);
+    expect(top > 0 ? Number.isFinite(full) && full >= top && full <= top * 2.5 + Number.MIN_VALUE * 4 : full === 0, `${where} scale ${full} for ${top}`).toBe(true);
+    expect(p.tops.length, `${where} a reading each`).toBe(rates.length);
+    expect(p.climbs.length <= rates.length, `${where} no climb without a rate`).toBe(true);
+    const xs = [...p.climbs, ...p.tops].flatMap((s) => s.p.filter((_, k) => k % 2 === 0));
+    const ys = [...p.climbs, ...p.tops].flatMap((s) => s.p.filter((_, k) => k % 2 === 1));
+    if (xs.length) expect(Math.max(...xs) <= w + 0.5 && Math.min(...ys) >= -0.5 && Math.max(...ys) <= h + 3, `${where} climbs inside`).toBe(true);
+    for (const t of p.traffic) expect(Number.isSafeInteger(t.n) && t.n > 0 && t.n <= L.reach && t.share >= 0 && t.share <= 1, `${where} traffic ${JSON.stringify(t)}`).toBe(true);
+    for (const r of p.routes) expect(r.points.every(finitePt) && Number.isFinite(r.w), `${where} route`).toBe(true);
+    // The same id twice in a poll gives two nodes at one place: a route each.
+    expect(p.routes.filter((r) => r.selected).length, `${where} selected route`).toBe(items.filter((m) => m.id === selected).length);
   }
 });
 
-test("fuzz: warpRow/warpX name monotone unit rows, cache small lengths, never share a large row", () => {
+test("fuzz: a trace stays in its plot, keeps gaps, and spaces samples evenly up to the right edge", () => {
   const rand = rng(SEED ^ 0xa127);
   for (let i = 0; i < ITERS; i++) {
-    const n = fuzzPick(rand, [-100, -1, 0, 1, 2, 3, 12, 30, 79, 80, 149, 150, 151, 200, 1000, 1.5, NaN, Infinity] as const);
-    const where = `iter ${i} seed ${SEED} n ${String(n)}`;
-    const row = warpRow(n);
-    const valid = Number.isInteger(n) && n >= 0;
-    expect(row.length, `${where} length`).toBe(valid ? n : 0);
-    for (let j = 0; j < row.length; j++) {
-      const v = row[j] as number;
-      expect(Number.isFinite(v) && v >= 0 && v <= 1, `${where} warp[${j}] in unit ${String(v)}`).toBe(true);
-      if (j > 0) expect(v >= (row[j - 1] as number), `${where} monotone ${j}`).toBe(true);
-      expect(v, `${where} row restates warpX ${j}`).toBe(warpX(j, n));
+    const plot = { x: rand() * 100, y: rand() * 100, w: 1 + rand() * 900, h: 1 + rand() * 200 };
+    const n = fuzzPick(rand, [0, 1, 2, 3, 12, 30, 31, 60, 149, HISTORY, HISTORY + 1, 400] as const);
+    const values = Array.from({ length: n }, (): number | null => (rand() < 0.2 ? null : rand() < 0.5 ? rand() * 100 : fuzzNum(rand)));
+    const max = rand() < 0.7 ? 100 : fuzzNum(rand);
+    const where = `iter ${i} seed ${SEED} n ${n} max ${String(max)} plot ${JSON.stringify(plot)} values ${JSON.stringify(values).slice(0, 200)}`;
+    const all = runs(values, max, plot);
+    const drawable = chartScale(max) > 0;
+    const present = values.map((v) => v !== null && Number.isFinite(v));
+    expect(all.reduce((sum, r) => sum + r.length, 0), `${where} one point per sample`).toBe(drawable ? present.filter(Boolean).length : 0);
+    expect(all.length, `${where} one run between gaps`).toBe(drawable ? present.filter((v, j) => v && !present[j - 1]).length : 0);
+    const step = plot.w / Math.max(1, spanOf(n) - 1);
+    for (const run of all) for (const [k, p] of run.entries()) {
+      expect(p.x >= plot.x - 1e-6 && p.x <= plot.x + plot.w + 1e-6 && p.y >= plot.y - 1e-6 && p.y <= plot.y + plot.h + 1e-6, `${where} inside ${JSON.stringify(p)}`).toBe(true);
+      if (k) expect(p.x - (run[k - 1]?.x ?? NaN), `${where} even`).toBeCloseTo(step, 6);
     }
-    if (valid && n <= 150) {
-      expect(warpRow(n), `${where} cached identity`).toBe(row);
-      expect(Object.isFrozen(row), `${where} cached frozen`).toBe(true);
-    }
-    if (valid && n > 150) {
-      const again = warpRow(n);
-      expect(again, `${where} large row equal`).toEqual(row);
-      expect(again === row, `${where} large row not cached`).toBe(false);
-    }
-    // warpX directly: always a unit value for a unit index, 1 for a lone sample.
-    const j = fuzzNum(rand);
-    const x = warpX(j, n);
-    expect(Number.isFinite(x) && x >= 0 && x <= 1, `${where} warpX(${String(j)}, ${String(n)}) = ${String(x)}`).toBe(true);
+    if (drawable && present.at(-1)) expect(all.at(-1)?.at(-1)?.x, `${where} newest at the scale`).toBeCloseTo(plot.x + plot.w, 6);
+    const stepS = fuzzPick(rand, [0.5, 1, 2, 10, 3600, 0, 1e9]);
+    const drawn = trace({ key: "cpu", max, series: [{ label: "", color: "#112233", values }, { label: "", color: "#445566", values: values.toReversed() }] }, plot, stepS);
+    expect(finiteShapes([...drawn.fills, ...drawn.marks]), `${where} finite every ${stepS}s`).toBe(true);
+    expect(drawn.fills.length, `${where} a bounded grid`).toBeLessThanOrEqual(all.length + 5 + 5);
+    expect(drawn.lines.every((l) => l.points.length > 1), `${where} a line has two ends`).toBe(true);
   }
 });
 
@@ -220,10 +219,13 @@ test("fuzz: autoscale/chartScale name finite positives, phase stays in the unit"
     const where = `iter ${i} seed ${SEED} floor ${String(floor)} series ${JSON.stringify(series).slice(0, 300)}`;
     const max = autoscale(series, floor);
     expect(Number.isFinite(max) && max > 0, `${where} autoscale ${String(max)}`).toBe(true);
-    // Independent restatement: the floored peak of the finite positive values.
+    // Independent restatement: the first power of two at or above the floored peak of the finite positive values.
     let peak = Number.isFinite(floor) && floor > 0 ? floor : 0;
     for (const s of series) for (const v of s.values) if (v !== null && Number.isFinite(v) && v > peak) peak = v;
-    expect(max, `${where} autoscale restated`).toBe(peak > 0 ? peak : 1);
+    let round = 1;
+    while (round < peak) round *= 2;
+    while (peak > 0 && Number.isFinite(round) && round / 2 >= peak) round /= 2;
+    expect(max, `${where} autoscale restated`).toBe(peak > 0 ? (Number.isFinite(round) ? round : peak) : 1);
     // chartScale: finite positive passes through, everything else 0.
     const csIn = fuzzNum(rand);
     expect(chartScale(csIn), `${where} chartScale ${String(csIn)}`).toBe(Number.isFinite(csIn) && csIn > 0 ? csIn : 0);
@@ -236,42 +238,22 @@ test("fuzz: autoscale/chartScale name finite positives, phase stays in the unit"
   }
 });
 
-test("fuzz: hub/route captions never name prototype members, lampOf never reads calm for strangers", () => {
+test("fuzz: route names never name prototype members, lampOf never reads calm for strangers", () => {
   const rand = rng(SEED ^ 0xca91);
   const LINK_OF_KNOWN: Record<string, string> = { grok: "tailcat relay", agy: "tailcat relay", ssh: "SSH", provider: "SSH" };
   for (let i = 0; i < ITERS; i++) {
     const backend = fuzzPick(rand, [...TEXTPOOL, "ssh", "grok", "agy", "provider", "ssh extra", "constructor x"] as const);
-    const count = fuzzPick(rand, [0, 1, 3, -1, 1.5, NaN, Infinity, 1e308] as const);
-    const where = `iter ${i} seed ${SEED} backend ${JSON.stringify(backend)} count ${String(count)}`;
-    const cap = hubCaption(backend, count);
+    const where = `iter ${i} seed ${SEED} backend ${JSON.stringify(backend)}`;
     const head = backend.split(" ")[0] ?? backend;
-    const want = `${Object.hasOwn(LINK_OF_KNOWN, head) ? LINK_OF_KNOWN[head] : "link"} · ${count}`;
-    expect(cap, where).toBe(want);
-    expect(cap.includes("function"), `${where} no stringified function`).toBe(false);
-    expect(cap.includes("[object"), `${where} no object string`).toBe(false);
-    expect(cap.includes("native code"), `${where} no native source`).toBe(false);
-    // routeCaption: compact form when the full caption cannot fit the width.
-    const nodes = fuzzScene(rand).slice(0, 4);
-    const width = fuzzNum(rand);
-    const running = nodes.filter((m) => m.lamp === "running").length;
-    const route = routeCaption(backend, nodes, width);
-    expect(route.includes("undefined"), `${where} route no undefined`).toBe(false);
-    if (!backend.includes("NaN")) expect(route.includes("NaN"), `${where} route no NaN: ${route}`).toBe(false);
-    expect(route.includes("native code"), `${where} route no native source`).toBe(false);
-    // With a huge width the full caption names the running count; with a
-    // non-positive/NaN width the compact count form always fits the check.
-    if (width === Infinity) expect(route.endsWith("running"), `${where} wide route full`).toBe(true);
-    if (!(width > 0)) expect(route.startsWith(`${running}/${nodes.length}`), `${where} narrow route compact`).toBe(true);
+    expect(linkOf(backend), where).toBe(Object.hasOwn(LINK_OF_KNOWN, head) ? LINK_OF_KNOWN[head] as string : "link");
     // lampOf: known states map exactly; anything else is caution, never idle.
     const expected: Record<string, string> = { running: "running", finished: "caution", unknown: "caution", failed: "failed", refused: "failed", stopped: "idle" };
     for (const [state, lamp] of Object.entries(expected)) expect(lampOf(state), `${where} lamp ${state}`).toBe(lamp as never);
     const stranger = fuzzPick(rand, TEXTPOOL);
     if (!(stranger in expected)) expect(lampOf(stranger), `${where} stranger ${JSON.stringify(stranger)}`).toBe("caution");
   }
-  // The prototype defect, pinned: backend `constructor` reads as plain link.
-  expect(hubCaption("constructor", 1)).toBe("link · 1");
-  expect(hubCaption("__proto__", 2)).toBe("link · 2");
-  expect(hubCaption("toString", 5)).toBe("link · 5");
+  // The prototype defect, pinned: backend `constructor` reads as a plain link.
+  for (const name of ["constructor", "__proto__", "toString"]) expect(linkOf(name)).toBe("link");
 });
 
 function fuzzEntry(rand: () => number, id: string): FleetEntry {

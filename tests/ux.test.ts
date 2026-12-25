@@ -443,7 +443,7 @@ test("empty results, a busy single-machine action, and the Nomad submit name the
   const lanes = readFileSync("web/lanes.ts", "utf8");
   expect(ops).toContain("No matching log entries. Adjust the filters and search again.");
   expect(ops).toContain("matching log entries. Narrow the search for older ones.");
-  expect(lanes).toContain('emptyFleet || "Clear filters to see the full topology."');
+  expect(lanes).toContain('emptyFleet || "No machine matches. Clear the filters to see the fleet."');
   expect(app).toContain('"Could not read the fleet. Retrying automatically…"');
   expect(prov).toContain("Press Retry loading jobs to try again.");
   expect(prov).not.toContain("Reopen this dialog to try again.");
@@ -1074,9 +1074,10 @@ test("the text filter finds a machine without a repository under the name its gr
   expect(readFileSync("web/insights.ts", "utf8")).toContain('i.repo ?? "no repo"');
 });
 
-test("a map that takes over from the interim one draws the keyboard outline", () => {
-  const publish = fnBody("function publishViews(");
-  expect(publish.indexOf("topo?.onFocus?.(topoFocus);")).toBeGreaterThan(publish.indexOf("drawTopology();"));
+test("a map that takes over from the interim one lights the route the keyboard stands on", () => {
+  expect(fnBody("function publishViews(")).toContain("drawTopology();");
+  // Run in tests/map.test.ts; the order is what a fresh view needs: its picture, then the light on it.
+  expect(fnIn(readFileSync("web/lanes.ts", "utf8"), "function show(")).toMatch(/view\?\.render\(graph, L\);\s+view\?\.onFocus\(traced\);/);
 });
 
 test("a probe keeps the reader's place in the profile cards and leaves focus that moved on alone", () => {

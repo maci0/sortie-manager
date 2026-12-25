@@ -35,7 +35,7 @@ Open the printed link. The token changes each start and is a bearer credential f
 
 ### See the fleet
 
-- **Start page.** With no selection, the detail panel lists machines needing attention, the fastest gauntlet machines and the longest-running machines. Counts by backend, profile, repo and gauntlet version include bars split by state. Select a count to filter the fleet or a machine to open it.
+- **Start page.** With no selection, the page shows machines needing attention, the rate of every gauntlet machine beside the total, how the fleet divides by profile, backend, repository, label and gauntlet version, and each session as a line from its start to now. Select a group to filter the fleet or a machine to open it.
 
 ![Fleet summary under the map](docs/summary.png)
 
@@ -43,7 +43,7 @@ Open the printed link. The token changes each start and is a bearer credential f
 
 - **Fleet.** Each `sortie ls` row shows a state lamp, session name or repo, tok/s (machine state unless running), profile and age. Filter by state with count chips or search by name, label, repo, profile, backend, branch, gauntlet version, host or ID. Group by repo, backend, profile or state. Sort by age, name, state or tok/s. Press `/` to search and arrows to navigate. Select machines to pull work, check or apply updates, or release up to four at a time. The progress bar tracks completion. Cancel queued work or retry failed targets. [Fleet operations](docs/operations.md)
 - **Fleet activity.** The Activity strip below the fleet list records lamp changes, arrivals and departures between `sortie ls` polls. It keeps the latest 200 events in memory, newest first. Expand the single line or click an entry to select its machine. A machine that fails, or goes from running to caution (finished or unknown), also raises a toast, and a browser notification once you tick Notify. The tab title counts failed machines.
-- **Topology.** Automatic groups a mixed fleet by workload and a single workload by backend. Choose Workloads, Backends, Repositories or Health to pin a grouping. Small groups branch into individual machine buttons when space allows. In compact rows, each bar shows the group’s share of visible machines, split by state. Expand a large group with its count button. Select a machine to inspect it. Connections shows the routes from each backend or SSH host. Machines occupy labeled rows while they fit, then state-colored dot grids per backend with names on hover. In full graphics, pulses on the selected route move at its measured network rate.
+- **Topology.** Each group of machines is a station with an airway that runs past its machines, and each machine climbs from it as high as its tok/s, on one scale for the whole map. The mark on the airway tells the state by shape and color, slices on a climb are reviews in flight, and the airway is as heavy as the throughput it still carries. Automatic groups a mixed fleet by workload and a single workload by backend; choose Workloads, Backends, Repositories, Health or Connections to pin a view. Every machine is drawn at any fleet size, with less text as they grow in number. Select one to open it; the arrow keys walk the map. In Full graphics, pulses on the selected route move at its measured network rate.
 
 ![200 machines grouped by repository, failures first](docs/fleet.png)
 
@@ -102,7 +102,7 @@ A refused login logs a `login refused` warn with only that id and the reason (`t
 
 ## Graphics
 
-**Full** draws the connection map and charts with three.js on WebGPU, falling back to WebGL2, using TSL shaders for flat link lines, a pulse on the selected route only, and flat traces; terminals use xterm's WebGL renderer. **Plain** (the `potato` renderer, `web/viz/potato.ts`) skips three.js, animation and the GPU: Canvas 2D drawn once per sample, xterm's DOM renderer, same palette and layout. Full falls back to Plain if both GPU APIs fail to start or the GPU device is lost.
+**Full** draws the map with real depth and the charts with three.js on WebGPU, falling back to WebGL2. Slices rise with the reviews in flight and a pulse runs on the selected route; terminals use xterm's WebGL renderer. **Plain** (the `potato` renderer, `web/viz/potato.ts`) skips three.js, animation and the GPU: Canvas 2D drawn once per sample, xterm's DOM renderer, same shapes, palette and information. Full falls back to Plain if both GPU APIs fail to start or the GPU device is lost.
 
 ![The same machine in Plain graphics](docs/potato.png)
 

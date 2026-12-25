@@ -5,45 +5,28 @@ import { defined } from "../../defined.ts";
  * the potato renderers.
  */
 import {
-  AdditiveBlending,
   BufferGeometry,
   Color,
   DoubleSide,
   Float32BufferAttribute,
-  LineBasicNodeMaterial,
-  LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
   NoToneMapping,
-  NormalBlending,
   OrthographicCamera,
-  PlaneGeometry,
+  PerspectiveCamera,
   SRGBColorSpace,
   Scene,
   Vector2,
   WebGPURenderer,
-  type Material,
   type Object3D,
 } from "three/webgpu";
-import { abs, color, float, fract, pow, smoothstep, uniform, uv } from "three/tsl";
-import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { advancePhase, link } from "./flow.ts";
-import { COLORS, HUB_HALF_PX, HUB_STROKE_PX, LABEL_GAP_PX, LAMP_COLOR, LINK_PX, canvasScale, chartScale, dotRadius, routeCaption, layout, pickMachine, scopeHeaderInset, warpRow, watchScale, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { abs, attribute, color, float, fract, min, mix as blend, positionLocal, pow, smoothstep, uniform, uv, vec3 } from "three/tsl";
+import { advancePhase, mix, onPaper, packet, picture, type Layout, type Point, type Shape, type TopologyView } from "./flow.ts";
+import { COLORS, canvasScale, watchScale, type Graph, type ScopeView } from "./model.ts";
+import { MITER_LIMIT, TRACE_PX, traces } from "./trace.ts";
 
-// The trace's hard edge falls at 46% of the ribbon, so 5 draws a line about 2px wide.
-const TRACE_WIDTH_PX = 5;
-/** Longest corner of a ribbon, in half widths; a sharper spike narrows instead of growing a tip. */
-const MITER_LIMIT = 4;
-/** Gap between a lone-sample plate and the plot edges, so the frame's rounded corner does not cut the plate. */
-const SAMPLE_CLEAR_PX = 2;
-/** Centre of a lone-sample plate, moved only as far as keeps it SAMPLE_CLEAR_PX inside lo..hi; a span too small for it centres it. */
-function insidePlot(centre: number, lo: number, hi: number): number {
-  const inset = Math.min(TRACE_WIDTH_PX / 2 + SAMPLE_CLEAR_PX, (hi - lo) / 2);
-  return Math.min(Math.max(centre, lo + inset), hi - inset);
-}
 /** Ribbon room beyond the stroke on each side, for the antialiased edge. */
 const LINK_MARGIN_PX = 1;
-const LINK_STEPS = 48;
 /** Traffic pulses visible on the selected link at a time. */
 const PULSES_PER_LINK = 3;
 /** Selected-route pulse speed baseline and full-traffic span, in link lengths per second. */
@@ -54,6 +37,16 @@ const BUSY_FLOW = 1.2;
  * One millisecond short of that: two frames of a 60 Hz screen are stamped 33.3 ms apart, and a longer wait skips to the third.
  */
 const FRAME_MS = 1000 / 30 - 1;
+/** What a change moves: a rate climbs to its new height, a picked machine's route lights up and the eye glides to it. */
+const GROW_MS = 240;
+const PICK_MS = 380;
+const ROUTE_SHARE = 0.6;
+/** Reviews climb for this long after new figures, then rest: motion says what changed, and WCAG 2.2.2 needs no stop button below 5 s. */
+const FLOW_MS = 4500;
+/** After a hidden tab or a long task the picture goes on from where it was. */
+const MAX_STEP_MS = 100;
+/** `cubic-bezier(0.2, 0.8, 0.2, 1)` closely enough, for `t` in 0..1. */
+const ease = (t: number): number => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
 /**
  * Return CSS pixels or null to retain the last picture for zero (@4) or non-finite sizes
  * (@3). Live clientWidth/clientHeight are finite, but guard projected floats before setSize,
@@ -86,7 +79,7 @@ type Flow = ReturnType<typeof flowUniform>;
 
 async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null } | null = null): Promise<{ r: WebGPURenderer; name: string; dispose: () => Promise<void>; fireLost: () => void }> {
   // Alpha stays off: the hosts are opaque panels, and an alpha:true canvas composites premultiplied by
-  // default, which would double-blend an AdditiveBlending frame whose alpha channel is never written.
+  // default, which would blend the soft edges of the lines a second time.
   const r = new WebGPURenderer({ antialias: true, alpha: false });
   await r.init();
   // Stored bytes end to end: sRGB hex decodes to linear working space in Color, the canvas encodes back.
@@ -165,20 +158,16 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
 }
 
 /**
- * A link as one flat line `widthPx` wide like the potato stroke; only the selected route
- * carries `flow`, whose bright pulses travel source (uv.x 0) to target (uv.x 1) so the
- * route shows its traffic. No exponential profile: a gaussian falloff is a glow.
- * `scale` is the drawing-buffer ratio: the edge ramps over one device pixel.
+ * The lit route as one flat line `widthPx` wide. `lit` 0..1 is how far it has come from its station; on the
+ * selected one, `flow` carries bright pulses from source (uv.x 0) to target (uv.x 1), so the route shows its
+ * traffic. No exponential profile: a gaussian falloff is a glow. `scale` is the drawing-buffer ratio: the edge ramps over one device pixel.
  */
-function linkMaterial(hex: string, widthPx: number, scale: Flow, flow: Flow | null): MeshBasicNodeMaterial {
-  // DoubleSide: the y-flip camera mirrors these ribbons, and one-sided culling would eat them on a backend that flips winding.
-  // forceSinglePass: three.js splits transparent DoubleSide materials into back+front passes; for a flat
-  // ribbon that draws the same fragment twice (bolder edges, double-bright traces), so keep one pass.
-  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: DoubleSide, forceSinglePass: true });
+function linkMaterial(hex: string, widthPx: number, scale: Flow, lit: Flow | null, flow: Flow | null): MeshBasicNodeMaterial {
+  const m = flat(false);
   const fromCentre = abs(uv().y.sub(0.5)).mul(widthPx + 2 * LINK_MARGIN_PX);
   const coverage = float(widthPx / 2).sub(fromCentre).mul(scale).add(0.5).clamp(0, 1);
   // Blending runs in linear light, the canvas blends sRGB bytes: the power keeps the edge pixels as dark as there.
-  m.opacityNode = pow(coverage, float(2.2));
+  m.opacityNode = pow(lit ? coverage.mul(lit.mul(1.02 / ROUTE_SHARE).sub(uv().x).mul(80).clamp(0, 1)) : coverage, float(2.2));
   m.colorNode = color(hex);
   if (!flow) return m;
   // `flow` carries the CPU-accumulated pulse phase (cycles), wrapped in JS so its float32 step stays bounded for long sessions.
@@ -188,6 +177,103 @@ function linkMaterial(hex: string, widthPx: number, scale: Flow, flow: Flow | nu
   m.colorNode = color(hex).mul(float(1).add(pulse.mul(1.4)));
   return m;
 }
+
+/**
+ * Material of the map's meshes. DoubleSide: the y-flip mirrors the shapes, and one-sided culling would eat them on a
+ * backend that flips winding. forceSinglePass: three.js splits transparent DoubleSide materials into back+front
+ * passes, which draws each fragment twice. Without `deep`, meshes go over one another in `renderOrder` alone.
+ */
+function flat(deep: boolean): MeshBasicNodeMaterial {
+  return new MeshBasicNodeMaterial({ transparent: !deep, depthTest: deep, depthWrite: deep, side: DoubleSide, forceSinglePass: true });
+}
+
+/** Triangles in one mesh, each corner with its color: a fleet of any size is a handful of draw calls. */
+class Sheet {
+  private readonly pos: number[] = [];
+  private readonly col: number[] = [];
+  private readonly late: number[] = [];
+  private readonly idx: number[] = [];
+  private static readonly paint = new Map<string, Color>();
+
+  /** A convex polygon of (x, y down, z) corners, or a band of left and right corners in turn. `late` 0..1 is each corner's place in line when colors change. */
+  add(hex: string, corners: [number, number, number][], strip = false, late: number[] = []): void {
+    let c = Sheet.paint.get(hex);
+    if (!c) Sheet.paint.set(hex, c = new Color(hex));
+    const at = this.pos.length / 3;
+    corners.forEach(([x, y, z], i) => {
+      this.pos.push(x, -y, z);
+      this.col.push(c.r, c.g, c.b);
+      this.late.push(late[i] ?? 0);
+    });
+    for (let i = 2; i < corners.length; i++) this.idx.push(strip ? at + i - 2 : at, at + i - 1, at + i);
+  }
+
+  shape(s: Shape, late?: number[]): void {
+    this.add(s.c, points(s).map((p) => [p.x, p.y, 0]), s.strip, late);
+  }
+
+  /** `from` holds the corners and colors as last drawn, when they are the same corners: the mesh grows out of them. */
+  mesh(from: Mesh | null, material: MeshBasicNodeMaterial, order: number): Mesh {
+    const g = new BufferGeometry();
+    g.setAttribute("position", new Float32BufferAttribute(this.pos, 3));
+    const last = (name: string, now: number[]) => {
+      const old = from?.geometry.getAttribute(name);
+      return old && old.count === now.length / 3 ? old.clone() : new Float32BufferAttribute(now, 3);
+    };
+    g.setAttribute("from", last("position", this.pos));
+    g.setAttribute("color", new Float32BufferAttribute(this.col, 3));
+    g.setAttribute("was", last("color", this.col));
+    g.setAttribute("late", new Float32BufferAttribute(this.late, 1));
+    g.setIndex(this.idx);
+    const m = new Mesh(g, material);
+    m.renderOrder = order;
+    m.frustumCulled = false; // its corners move in the shader
+    return m;
+  }
+}
+
+const points = (s: Shape): Point[] => Array.from({ length: s.p.length / 2 }, (_, i) => ({ x: defined(s.p[i * 2]), y: defined(s.p[i * 2 + 1]) }));
+
+/** Light from the upper left: how bright the side of a solid is that faces (`nx`, `ny`), y down. */
+const lightOn = (nx: number, ny: number): number => 0.22 + 0.5 * Math.max(0, -0.45 * nx - 0.89 * ny);
+
+/** The sides of `s`, from the front plane back to its depth. */
+function sides(sheet: Sheet, s: Shape): void {
+  if (!s.d) return;
+  const p = points(s);
+  const turn = p.reduce((sum, a, i) => { const b = defined(p[(i + 1) % p.length]); return sum + a.x * b.y - b.x * a.y; }, 0) < 0 ? -1 : 1;
+  p.forEach((a, i) => {
+    const b = defined(p[(i + 1) % p.length]);
+    const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    sheet.add(mix(s.c, lightOn((turn * (b.y - a.y)) / l, (-turn * (b.x - a.x)) / l)), [[a.x, a.y, 0], [b.x, b.y, 0], [b.x, b.y, -defined(s.d)], [a.x, a.y, -defined(s.d)]]);
+  });
+}
+
+const GROUND = mix(COLORS.raised, 0.55);
+
+/** The chart every airway runs along, lying down behind it, with the climbs' shadows. */
+function ground(sheet: Sheet, L: Layout, climbs: Shape[]): void {
+  const deep = groundDepth(L);
+  for (const s of L.stations) for (const row of s.rows) {
+    const from = defined(L.machines.get(defined(row.machines[0]).id)).left - L.mark;
+    const to = row.end + L.pitch - L.mark * 2;
+    sheet.add(GROUND, [[from, row.y, 0], [to, row.y, 0], [to, row.y, -deep], [from, row.y, -deep]]);
+    const rule = (x0: number, z0: number, x1: number, z1: number) => sheet.add(COLORS.gridline, [[x0, row.y - 0.4, z0], [x1, row.y - 0.4, z0], [x1, row.y - 0.4, z1], [x0, row.y - 0.4, z1]]);
+    for (const at of [0.5, 1]) rule(from, -deep * at, to, -deep * at - 1.5);
+    if (L.lines) for (const m of row.machines) {
+      const x = defined(L.machines.get(m.id)).left;
+      rule(x, 0, x + 1, -deep);
+    }
+  }
+  for (const c of climbs) {
+    const [a, b, , up] = points(c);
+    if (!a || !b || !up || !c.d) continue;
+    const far = Math.min(deep, c.d + (a.y - up.y) * 0.5);
+    const lean = (far - c.d) * 0.6;
+    sheet.add(COLORS.night, [[a.x, a.y - 0.8, -c.d], [b.x, b.y - 0.8, -c.d], [b.x + lean, b.y - 0.8, -far], [a.x + lean, a.y - 0.8, -far]]);
+  }
+}
+const groundDepth = (L: Layout): number => Math.min(L.climb, 130);
 
 /**
  * Build one GPU view, disposing a half-built renderer on failure: a throw after
@@ -211,10 +297,10 @@ async function makeGpuView<V>(kind: "topology" | "scope", make: (partial: { disp
  * material is disposed, and the materials live as long as the view. Call it after the next frame: freed
  * before it, the last user of a shader takes the shader along.
  */
-function free(old: Object3D[], shared?: BufferGeometry): void {
+function free(old: Object3D[]): void {
   for (const o of old) {
     o.dispose();
-    if ((o as Mesh).geometry !== shared) (o as Mesh).geometry?.dispose();
+    (o as Mesh).geometry?.dispose();
   }
 }
 
@@ -228,167 +314,160 @@ export function createGpuScope(host: HTMLElement, onLost: () => void): Promise<S
 
 async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null }): Promise<TopologyView> {
   const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
-  const labels = new CSS2DRenderer();
-  for (const [k, v] of Object.entries({ position: "absolute", inset: "0", "pointer-events": "none" })) labels.domElement.style.setProperty(k, v);
-  // Visual-only text layer (WCAG 1.1.1/4.1.2): the focusable host already names the
-  // map and announces the focused machine via #topo-live, so these labels must not
-  // join the reading order in DOM order or repeat the live text.
-  labels.domElement.setAttribute("aria-hidden", "true");
-  host.append(labels.domElement);
-
-  // Pixel space, y up: world (x, -y) is pixel (x, y).
   const scene = new Scene();
-  const camera = new OrthographicCamera(0, 1, 0, -1, -10, 10);
+  // Looks through the host as through a window: the plane z = 0 fills it pixel for pixel, (x, -y) at pixel (x, y),
+  // wherever the eye is. What lies behind that plane has real depth and turns with the eye; the readings do not move.
+  const camera = new PerspectiveCamera();
+  let eyeX = 0;
+  let size = { w: 1, h: 1 };
+  camera.updateProjectionMatrix = () => {
+    const { w, h } = size;
+    const far = Math.max(w, h * 2.4);
+    const eyeY = -0.62 * h; // above the map, so each airway's ground is seen from above
+    camera.near = far / 8;
+    camera.far = far + 400;
+    camera.position.set(eyeX, -eyeY, far);
+    const k = camera.near / far;
+    camera.projectionMatrix.makePerspective(-eyeX * k, (w - eyeX) * k, eyeY * k, (eyeY - h) * k, camera.near, camera.far, camera.coordinateSystem, camera.reversedDepth);
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  };
+  const grown = flowUniform(1);
+  const lit = flowUniform(1);
   const routeFlow = flowUniform(0);
+  const climbFlow = flowUniform(0);
   const linkScale = flowUniform(1);
-  let graph: Graph | null = null;
-  // Layout handed in by the caller for `graph` at the host size its draw measured; consumed by
-  // the next rebuild (a resize rebuild computes its own). Null between draws.
-  let pendingLayout: Layout | null = null;
-  let L: Layout | null = null;
-  let pick: ((id: string) => void) | null = null;
-  let focused: string | null = null;
-  // Set by rebuild(): the scene holds the selected route, whose pulses are the only motion in the map.
-  let routeDrawn = false;
-  // The drawing-buffer ratio setPixelRatio last applied (rebuild sets it; null before the first
-  // rebuild). A display-scale change alone (window moved across displays, browser zoom at the
-  // same CSS size) fires no ResizeObserver, so the loop re-reads the ratio each tick and rebuilds
-  // when it moved — otherwise the opened CSS box keeps stretching the old bitmap indefinitely,
-  // and the render() dedup above would skip even the poll-driven rebuild that could repair it.
-  let appliedRatio: number | null = null;
-
-  // Share materials by color to reuse compiled shaders across nodes and rebuilds.
-  const shared = new Map<string, Material>();
-  const once = <M extends Material>(key: string, make: () => M): M => {
-    let m = shared.get(key) as M | undefined;
-    if (!m) {
-      m = make();
-      shared.set(key, m);
-    }
+  const materials = new Map<string, MeshBasicNodeMaterial>();
+  const once = (key: string, make: () => MeshBasicNodeMaterial): MeshBasicNodeMaterial => {
+    let m = materials.get(key);
+    if (!m) materials.set(key, m = make());
     return m;
   };
-  // Square plates, not discs: every CSS corner in the cockpit is square (tests/viz.test.ts),
-  // so a machine dot is a plate too. PlaneGeometry(2, 2) spans uv 0..1 with (0.5, 0.5) at
-  // the centre.
-  const discGeometry = new PlaneGeometry(2, 2);
-  const at = (p: Point, z = 0): [number, number, number] => [p.x, -p.y, z];
-  const label = (text: string, cls: string, p: Point, cx: number, cy: number, detail = "", maxWidthPx?: number) => {
-    const el = document.createElement("div");
-    el.className = `topo-label ${cls}`;
-    el.textContent = text;
-    if (maxWidthPx !== undefined) {
-      el.style.maxWidth = `${Math.max(1, maxWidthPx)}px`;
-      el.style.overflow = "hidden";
-      el.style.textOverflow = "ellipsis";
-    }
-    // `dir` isolates it: after a right-to-left name, "13 tok/s" had its number moved in front of the name.
-    if (detail) el.append(" ", Object.assign(document.createElement("span"), { className: "detail", textContent: detail, dir: "ltr" }));
-    const o = new CSS2DObject(el);
-    o.center.set(cx, cy);
-    o.position.set(p.x, -p.y, 1);
-    scene.add(o);
-  };
-  const disc = (p: Point, radius: number, hex: string, z: number) => {
-    // DoubleSide: the y-flip camera mirrors these plates, and one-sided culling would eat them on a backend that flips winding.
-    const m = new Mesh(discGeometry, once(`disc ${hex}`, () => new MeshBasicNodeMaterial({ color: new Color(hex), side: DoubleSide, forceSinglePass: true })));
-    // PlaneGeometry spans -1..1, so scale by `radius` makes this call's `radius` the plate
-    // half-extent — the same meaning potato's plate() gives its half argument, so both
-    // renderers draw the same picture (a /2 here halved every GPU plate).
-    m.scale.set(radius, radius, 1);
-    m.position.set(...at(p, z));
-    scene.add(m);
-  };
-  const wire = (a: Point, b: Point, hex: string, widthPx: number, flow: "route" | null) => {
-    const mat = once(`link ${hex} ${widthPx} ${flow}`, () => linkMaterial(hex, widthPx, linkScale, flow === "route" ? routeFlow : null));
-    // Plain index loop, not map+closure: `u` is the same quotient i / LINK_STEPS and
-    // `-p.y` negates the same value, so ribbon() receives bit-identical points.
-    const sampled = link(a, b, LINK_STEPS);
-    const pts: TracePoint[] = new Array(sampled.length);
-    for (let i = 0; i < sampled.length; i++) {
-      const p = defined(sampled[i]);
-      pts[i] = { x: p.x, y: -p.y, u: i / LINK_STEPS };
-    }
-    scene.add(new Mesh(ribbon(pts, widthPx + 2 * LINK_MARGIN_PX), mat));
-  };
+  const painted = (deep: boolean) => once(deep ? "solid" : "front", () => {
+    const m = flat(deep);
+    m.positionNode = blend(attribute<"vec3">("from", "vec3"), positionLocal, grown);
+    // The light of a pick reaches the machine's mark at ROUTE_SHARE of its time and runs up the climb in the rest.
+    const reached = lit.sub(attribute<"float">("late", "float").mul(1 - ROUTE_SHARE - 0.15).add(ROUTE_SHARE)).div(0.15).clamp(0, 1);
+    m.colorNode = blend(attribute<"vec3">("was", "vec3"), attribute<"vec3">("color", "vec3"), reached);
+    return m;
+  });
+  const moving = () => once("traffic", () => {
+    const m = flat(false);
+    // `way` is a review's run up its climb, `turn` where it starts and the whole number of runs it makes per cycle: whole, so the wrap of the phase shows no jump.
+    const way = attribute<"vec2">("way", "vec2");
+    const turn = attribute<"vec2">("turn", "vec2");
+    const at = fract(turn.x.add(climbFlow.mul(turn.y)));
+    const size = min(at, float(1).sub(at)).mul(8).clamp(0, 1); // grows out of the airway and into the top edge
+    const start = attribute<"vec2">("start", "vec2");
+    m.positionNode = vec3(start.add(way.mul(at)), 0).add(positionLocal.mul(size));
+    m.colorNode = color(COLORS.trace3);
+    return m;
+  });
 
-  /** Empties the scene; the caller passes what was in it to `free`. */
-  function clear(): Object3D[] {
-    const old = [...scene.children];
-    for (const o of old) if (o instanceof CSS2DObject) o.element.remove();
-    scene.clear();
-    // CSS2DObject removal may not have detached stray label elements; sweep the label layer.
-    labels.domElement.replaceChildren();
-    return old;
-  }
+  let graph: Graph | null = null;
+  let L: Layout | null = null;
+  let traced: string | null = null;
+  // As last drawn; undefined before the first picture, which stands still.
+  let picked: string | null | undefined;
+  let places = "";
+  let figures = "";
+  let solid: Mesh | null = null;
+  let front: Mesh | null = null;
+  // What is in the scene that can move: the selected route's pulses, and reviews on their climbs.
+  let routeDrawn = false;
+  let trafficDrawn = false;
+  let eyeFrom = 0;
+  let eyeTo = 0;
+  let sinceData = Infinity;
+  let sincePick = Infinity;
+  let lastFrame = 0;
+  let awake = false;
+  let routePhase = 0;
+  // Reviews run from where they stand to a whole number of rounds, which is where the plain map draws them.
+  let climbFrom = 0;
+  const settle = () => {
+    grown.value = ease(sinceData / GROW_MS);
+    lit.value = ease(sincePick / PICK_MS);
+    eyeX = eyeFrom + (eyeTo - eyeFrom) * ease(sincePick / PICK_MS);
+    const t = Math.min(1, sinceData / FLOW_MS);
+    climbFlow.value = climbFrom + (Math.ceil(climbFrom) + 1 - climbFrom) * t * t * (3 - 2 * t);
+    camera.updateProjectionMatrix();
+  };
 
   function rebuild() {
-    const size = hostSize(host);
-    // Guard before clear(): a zero-size resize holds the last picture (scene, labels and targets)
-    // instead of blanking it; the ResizeObserver rebuilds at the next non-zero size. A handed-in
-    // layout was measured at a size this guard just refused, so it is dropped with the rebuild:
-    // the next non-zero rebuild computes its own instead of drawing the stale size's points.
-    if (!graph || !size) {
-      pendingLayout = null;
-      return;
-    }
-    const { w, h } = size;
-    const old = clear();
-    appliedRatio = canvasScale();
-    r.setPixelRatio(appliedRatio);
-    linkScale.value = appliedRatio;
-    r.setSize(w, h, false);
-    labels.setSize(w, h);
-    camera.right = w;
-    camera.bottom = -h;
-    camera.updateProjectionMatrix();
+    const now = hostSize(host);
+    // A zero-size host keeps the last picture: `lanes.ts` places the map again at the next real size.
+    if (!graph || !L || !now) return;
     const g = graph;
-    // A caller-passed layout is `layout(g, w, h)` at this size, so it draws identically and
-    // carries the groups it placed; without one, computing it here does the same single pass.
-    L = pendingLayout ?? layout(g, w, h);
-    pendingLayout = null;
-    const dense = L.cell !== null;
-    const dot = dotRadius(L);
+    size = now;
+    const ratio = canvasScale();
+    r.setPixelRatio(ratio);
+    linkScale.value = ratio;
+    r.setSize(now.w, now.h, false);
+    const old = [...scene.children];
+    scene.clear();
+    const { under, climbs, tops, traffic, routes, over } = picture(L, g, traced);
+    const place = `${now.w} ${now.h} ${L.lines} ${[...L.machines].map(([id, at]) => `${id} ${at.x} ${at.y}`).join()}`;
+    const same = place === places;
+    places = place;
+
+    const depths = new Sheet();
+    ground(depths, L, climbs);
+    for (const s of [...climbs, ...tops, ...over]) sides(depths, s);
+    const faces = new Sheet();
+    for (const s of under) faces.shape(s);
+    for (const s of climbs) faces.shape(s, [0, 0, 1, 1]);
+    for (const s of tops) faces.shape(s, [1, 1, 1, 1]);
+    const marks = new Sheet();
+    for (const s of over) marks.shape(s);
+    solid = depths.mesh(same ? solid : null, painted(true), 0);
+    front = faces.mesh(same ? front : null, painted(false), 1);
+    scene.add(solid, front);
+    trafficDrawn = traffic.length > 0;
+    if (trafficDrawn) scene.add(reviews(traffic, moving()));
     routeDrawn = false;
-    let hubZ = 1;
-    const hubStep = 0.5 / L.backends.size;
-    for (const [bname, b] of L.backends) {
-      const ms = L.groups.get(bname) ?? [];
-      // In packed grids only the first dot in each row needs a connector.
-      const firstX = ms.length ? L.machines.get(defined(ms[0]).id)?.x : undefined;
-      for (const m of ms) {
-        const mp = L.machines.get(m.id) ?? b;
-        const sel = m.id === g.selected;
-        const hex = LAMP_COLOR[m.lamp];
-        if (sel) routeDrawn = true;
-        if (!dense || sel) wire(b, mp, sel ? COLORS.route : COLORS.rule, sel ? LINK_PX.route : LINK_PX.link, sel ? "route" : null);
-        else if (mp.x === firstX) wire(b, mp, COLORS.ruleFaint, LINK_PX.dense, null);
-        if (m.id === focused) {
-          disc(mp, dot * 2.2 + 4, COLORS.amber, 0.7);
-          disc(mp, dot * 2.2 + 1.5, COLORS.night, 0.75);
-        }
-        if (sel) {
-          disc(mp, dot * 2.2, COLORS.route, 0.8);
-          disc(mp, Math.max(dot * 1.4, dot * 2.2 - 1.5), COLORS.night, 0.9);
-        }
-        disc(mp, sel ? dot * 1.3 : dot, hex, 1);
-        if (!dense) label(m.label, sel ? "selected" : "", { x: mp.x + LABEL_GAP_PX, y: mp.y }, 0, 0.5, m.detail, w - (mp.x + LABEL_GAP_PX) - 8);
-      }
-      // Packed hubs overlap: each one goes on top of the one before it, as in the plain map.
-      disc(b, HUB_HALF_PX + HUB_STROKE_PX / 2, COLORS.cyan, hubZ += hubStep);
-      disc(b, HUB_HALF_PX - HUB_STROKE_PX / 2, COLORS.night, hubZ += hubStep);
-      const room = b.x % L.stack;
-      label(routeCaption(bname, ms, (room - 40) / L.text), "hub", { x: b.x - LABEL_GAP_PX, y: b.y }, 1, 0.5, "", room - LABEL_GAP_PX - 12);
+    for (const way of routes) {
+      if (way.selected) routeDrawn = true;
+      let u = 0;
+      const length = way.points.reduce((sum, p, i) => sum + (i ? Math.hypot(p.x - defined(way.points[i - 1]).x, p.y - defined(way.points[i - 1]).y) : 0), 0) || 1;
+      const pts = way.points.map((p, i): TracePoint => {
+        if (i) u += Math.hypot(p.x - defined(way.points[i - 1]).x, p.y - defined(way.points[i - 1]).y) / length;
+        return { x: p.x, y: -p.y, u };
+      });
+      const line = new Mesh(ribbon(pts, way.w + 2 * LINK_MARGIN_PX), once(`route ${way.w} ${way.selected}`, () => linkMaterial(COLORS.route, way.w, linkScale, way.selected ? lit : null, way.selected ? routeFlow : null)));
+      line.renderOrder = 3;
+      scene.add(line);
     }
-    labels.render(scene, camera); // Lay out labels only on rebuild, when they move.
-    // Present here, not on the loop's next tick: setSize cleared the canvas, and the throttled tick can be
-    // one or two painted frames away, which showed the map blank on every rebuild.
+    scene.add(marks.mesh(null, painted(false), 4));
+
+    // New figures and a new pick each start their motion; a new size, a new fleet or a pointer start none.
+    const at = g.selected === null ? undefined : L.machines.get(g.selected);
+    const eye = now.w / 2 + ((at?.x ?? now.w / 2) - now.w / 2) * 0.8;
+    const still = reducedMotion();
+    const read = g.machines.map((m) => `${m.rate} ${m.flight}`).join();
+    if (still) sinceData = Infinity;
+    else if (read !== figures) {
+      climbFrom = climbFlow.value % 1;
+      sinceData = same ? 0 : GROW_MS;
+    }
+    figures = read;
+    if (still || picked === undefined) sincePick = Infinity;
+    else if (g.selected !== picked) {
+      eyeFrom = eyeX;
+      sincePick = 0;
+    }
+    if (sincePick >= PICK_MS) eyeFrom = eye;
+    eyeTo = eye;
+    picked = g.selected;
+    settle();
+    // Present here, not on the loop's next tick: setSize cleared the canvas, and the next tick can be a
+    // painted frame away, which showed the map blank on every rebuild.
     r.render(scene, camera);
-    free(old, discGeometry);
+    free(old);
+    wake();
   }
 
-  // A rebuild failure (geometry or label layout) must drop to potato like a frame failure: the
-  // ResizeObserver, render and onFocus paths call rebuild outside the animation loop's try, so an
-  // uncaught throw there left the stale picture presented forever with no fallback.
+  // A rebuild failure must drop to potato like a frame failure: render() and onFocus() call rebuild outside
+  // the animation loop's try, so an uncaught throw there left the stale picture presented forever with no fallback.
   const rebuildSafe = () => {
     try {
       rebuild();
@@ -397,101 +476,113 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       fireLost();
     }
   };
-  const ro = new ResizeObserver(() => rebuildSafe());
-  ro.observe(host);
-  r.domElement.addEventListener("click", (e) => {
-    // Layout points are CSS pixels (layout() runs on clientWidth/Height): pick in the same unit the
-    // hover/keyboard paths use. Scaling by the capped drawing-buffer ratio would miss on DPR > 2 displays.
-    const b = r.domElement.getBoundingClientRect();
-    const id = L && pickMachine(L, e.clientX - b.left, e.clientY - b.top);
-    if (id) pick?.(id);
-  });
-  // Snapshot copies of the last drawn machines, compared field-wise in render(): a
-  // JSON.stringify over the whole fleet per poll paid a full serialisation (and a
-  // large throwaway string) to answer "did anything change". Copies, not the
-  // caller's array: an in-place mutation between draws must read as a change,
-  // exactly as re-serialising current values did. `rate` is not compared: `detail` spells it.
-  let drawnMachines: Graph["machines"] | null = null;
-  let drawnSelected: string | null = null;
-  let lastFrame = 0;
-  let routePhase = 0;
-  r.setAnimationLoop((now: number) => {
+
+  const tick = (now: number) => {
     try {
-      const ratio = canvasScale();
-      if (appliedRatio !== null && ratio !== appliedRatio && graph) {
-        appliedRatio = ratio;
-        rebuildSafe();
-      }
-      if (now - lastFrame < FRAME_MS) return;
-      const dt = lastFrame === 0 ? 0 : now - lastFrame;
+      const busy = sinceData < GROW_MS || sincePick < PICK_MS;
+      if (!busy && lastFrame && now - lastFrame < FRAME_MS) return;
+      const dt = lastFrame === 0 ? 0 : Math.min(MAX_STEP_MS, now - lastFrame);
       lastFrame = now;
       const still = reducedMotion();
       const paused = still || pulsesPaused(host);
-      const routeSpeed = paused ? 0 : IDLE_FLOW + (Number.isFinite(graph?.activity) ? (graph?.activity ?? 0) : 0) * BUSY_FLOW;
-      routePhase = advancePhase(routePhase, dt, routeSpeed, PULSES_PER_LINK);
-      // Hold the accumulated phase while paused (routeSpeed is 0 there, so routePhase has not moved):
-      // forcing 0 teleported every pulse on resume — the phase jump read as a frame of double-bright
-      // pulses scattered along the route instead of the frozen picture starting to flow again.
+      sinceData = still ? Infinity : sinceData + dt;
+      sincePick = still ? Infinity : sincePick + dt;
+      const climbing = trafficDrawn && sinceData - dt < FLOW_MS;
+      const flowing = routeDrawn && !paused;
+      // The phases are held while paused, not zeroed: the frozen picture starts to flow again from where it stood.
+      if (flowing) routePhase = advancePhase(routePhase, dt, IDLE_FLOW + (Number.isFinite(graph?.activity) ? (graph?.activity ?? 0) : 0) * BUSY_FLOW, PULSES_PER_LINK);
       routeFlow.value = routePhase;
-      // rebuild() presents its own frame, so a tick has something new to show only while pulses move:
-      // re-rendering a paused or routeless picture submits the same frame at up to 30 fps.
-      if (paused || !routeDrawn) return;
-      if (!hostSize(host)) return; // minimized or detached: hold the last frame instead of sizing targets to zero
-      r.render(scene, camera);
+      settle();
+      // The last frame of a motion is drawn too, or its end would be missing from the picture.
+      if (hostSize(host) && (busy || climbing || flowing || still)) r.render(scene, camera);
+      if (!(climbing || flowing || sinceData < GROW_MS || sincePick < PICK_MS)) sleep();
     } catch (e) {
       console.warn("sortie-manager: GPU topology frame failed, using Canvas 2D", e);
       fireLost(); // a failed frame must not present as a stale picture or kill the loop silently
     }
-  });
+  };
+  // The loop runs only while something moves: a settled map asks for no frames.
+  const sleep = () => {
+    awake = false;
+    lastFrame = 0;
+    void r.setAnimationLoop(null);
+  };
+  const wake = () => {
+    if (awake || reducedMotion() || !(routeDrawn || (trafficDrawn && sinceData < FLOW_MS) || sinceData < GROW_MS || sincePick < PICK_MS)) return;
+    awake = true;
+    void r.setAnimationLoop(tick);
+  };
+  // Pulses rest while the pointer or the keyboard is on the map, and go on after.
+  const resume = () => { browserFrame(wake); };
+  for (const type of ["pointerleave", "focusout"]) host.addEventListener(type, resume);
+  const unwatchScale = watchScale(rebuildSafe);
 
   return {
     renderer: name,
-    render(g, passed) {
+    render(g, placed) {
       graph = g; // the loop reads activity from it
-      const prev = drawnMachines;
-      const unchanged = prev !== null && prev.length === g.machines.length && g.selected === drawnSelected
-        && g.machines.every((m, i) => {
-          const p = defined(prev[i]);
-          return p.id === m.id && p.label === m.label && p.detail === m.detail && p.lamp === m.lamp && p.backend === m.backend;
-        });
-      if (unchanged) return; // a telemetry tick changes only activity: nothing to rebuild
-      drawnMachines = g.machines.map((m) => ({ ...m }));
-      drawnSelected = g.selected;
-      // Hand the caller's layout to the rebuild below: it was computed for this graph at the
-      // size the caller measured, and rebuild re-measures the same host, so it is the layout
-      // rebuild would compute. A resize rebuild (no render call) finds null and computes its own.
-      pendingLayout = passed ?? null;
+      if (L === placed) return; // a telemetry tick changes only activity: nothing to rebuild
+      L = placed;
       rebuildSafe();
     },
-    onPick(cb) {
-      pick = cb;
-    },
     onFocus(id) {
-      if (focused === id) return;
-      focused = id;
+      if (traced === id) return;
+      traced = id;
       rebuildSafe();
     },
     // Awaited: the renderer dispose is async three teardown — free the context (WebGL)
     // and drop its contextlost listener before a successor mounts on the same host.
     async dispose() {
-      r.setAnimationLoop(null);
-      ro.disconnect();
+      sleep();
+      for (const type of ["pointerleave", "focusout"]) host.removeEventListener(type, resume);
       // Each step guarded: one throwing dispose (e.g. a WebGPU device already
-      // lost) must not skip the remaining frees, the renderer teardown, or the
-      // label-layer removal — and the first failure still surfaces after all
-      // of them ran, named beside the caller's operation. mountGraphics awaits
-      // this before a successor mounts and nulls the view refs after; an
-      // unguarded throw here stranded the successor mount (and the labels).
+      // lost) must not skip the remaining frees or the renderer teardown, and the
+      // first failure still surfaces after all of them ran, named beside the
+      // caller's operation. mountGraphics awaits this before a successor mounts and
+      // nulls the view refs after; an unguarded throw here stranded the successor mount.
       let failure: unknown;
       const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn("sortie-manager: GPU topology dispose step failed", e); } };
-      step(() => free(clear(), discGeometry));
-      for (const m of shared.values()) step(() => m.dispose());
-      step(() => discGeometry.dispose());
+      step(unwatchScale);
+      step(() => free(scene.children));
+      for (const m of materials.values()) step(() => m.dispose());
       await disposeRenderer().catch((e: unknown) => { failure ??= e; console.warn("sortie-manager: GPU topology renderer dispose failed", e); });
-      step(() => labels.domElement.remove());
       if (failure !== undefined) throw failure;
     },
   };
+}
+
+const browserFrame = (run: () => void): void => { requestAnimationFrame(run); };
+
+/** One slice per review in flight, which the shader runs up its climb. At rest they stand as the plain map draws them. */
+function reviews(traffic: ReturnType<typeof picture>["traffic"], material: MeshBasicNodeMaterial): Mesh {
+  const pos: number[] = [];
+  const start: number[] = [];
+  const way: number[] = [];
+  const turn: number[] = [];
+  const idx: number[] = [];
+  for (const t of traffic) {
+    const slice = packet({ ...t, a: { x: 0, y: 0 }, b: { x: 0, y: 0 } }, 0);
+    for (let i = 0; i < t.n; i++) {
+      const at = pos.length / 3;
+      for (let k = 0; k < 4; k++) {
+        pos.push(defined(slice[k * 2]), -defined(slice[k * 2 + 1]), 0);
+        start.push(t.a.x, -t.a.y);
+        way.push(t.b.x - t.a.x, t.a.y - t.b.y);
+        turn.push((i + 0.5) / t.n, 1 + Math.round(2 * t.share));
+      }
+      idx.push(at, at + 1, at + 2, at, at + 2, at + 3);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+  g.setAttribute("start", new Float32BufferAttribute(start, 2));
+  g.setAttribute("way", new Float32BufferAttribute(way, 2));
+  g.setAttribute("turn", new Float32BufferAttribute(turn, 2));
+  g.setIndex(idx);
+  const m = new Mesh(g, material);
+  m.renderOrder = 2;
+  m.frustumCulled = false; // its corners move in the shader
+  return m;
 }
 
 /** `u` runs 0..1 along a link, where the pulse shader reads it as `uv.x`; a trace has no use for it. */
@@ -525,7 +616,7 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
     // pinched at the corner, and the line bent between its samples.
     t.add(i > 0 ? into : prevT);
     const c = Math.max(t.dot(prevT), 1e-6); // 1 + cosine of the turn
-    const reach = half * Math.min(1 / c, MITER_LIMIT / Math.sqrt(2 * c));
+    const reach = half * Math.min(1 / c, MITER_LIMIT / Math.sqrt(2 * c)); // past the limit a spike narrows instead of growing a tip
     const nx = -t.y * reach;
     const ny = t.x * reach;
     pos.push(a.x + nx, a.y + ny, 0, a.x - nx, a.y - ny, 0);
@@ -546,126 +637,73 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
   const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
   r.domElement.style.pointerEvents = "none";
   const scene = new Scene();
-  const camera = new OrthographicCamera(0, 1, 1, 0, -1, 1);
+  // Pixels, y down: the renderers share the geometry.
+  const camera = new OrthographicCamera(0, 1, 0, -1, -1, 1);
+  const scale = flowUniform(1);
   const materials = new Map<string, MeshBasicNodeMaterial>();
-  // A lone-sample plate needs its own variant, a solid square like potato's: the ribbon's edge falloff would cut
-  // it to a dash, and additive blending would brighten it over a grid line.
-  const traceMaterial = (hex: string, dot = false) => {
-    const key = dot ? `${hex} dot` : hex;
+  const once = (key: string, make: () => MeshBasicNodeMaterial): MeshBasicNodeMaterial => {
     let m = materials.get(key);
-    if (!m) {
-      // DoubleSide: the y-flip camera mirrors these ribbons, and one-sided culling would eat them on a backend that flips winding.
-      // forceSinglePass: see linkMaterial — one additive pass, never back+front twice.
-      m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
-      m.colorNode = color(hex);
-      if (dot) m.blending = NormalBlending;
-      else {
-        const d = abs(uv().y.sub(0.5)).mul(2); // 0 on the line, 1 at the ribbon edge
-        // Flat trace, as potato's: one hard-edged line, old samples as bright as new ones; no halo.
-        m.opacityNode = float(1).sub(smoothstep(0.42, 0.5, d));
-      }
-      materials.set(key, m);
-    }
+    if (!m) materials.set(key, m = make());
     return m;
   };
-  // depthWrite off: the additive traces test at the same z=0 plane; a grid depth write would punch gaps in traces where they cross a grid line.
-  const gridMaterial = new LineBasicNodeMaterial({ color: new Color(COLORS.gridline), depthWrite: false });
-  let last: { charts: Chart[]; rows: HTMLElement[] } | null = null;
+  const painted = () => once("flat", () => {
+    const m = flat(false);
+    m.colorNode = attribute<"vec3">("color", "vec3");
+    return m;
+  });
+  let last: Parameters<ScopeView["render"]> | null = null;
 
-  const draw = (charts: Chart[], rows: HTMLElement[]) => {
+  const draw = (...[charts, rows, stepS]: Parameters<ScopeView["render"]>) => {
     try {
-    const size = hostSize(host);
-    if (!size) return; // keep the old targets on a zero-size host
-    const { w, h } = size;
-    r.setPixelRatio(canvasScale());
-    r.setSize(w, h, false);
-    camera.right = w;
-    camera.top = h;
-    camera.updateProjectionMatrix();
-    const old = [...scene.children];
-    scene.clear();
-    const base = host.getBoundingClientRect();
-    const grid: number[] = [];
-    charts.forEach((chart, i) => {
-      const row = rows[i];
-      if (!row) return;
-      const rr = row.getBoundingClientRect();
-      const head = scopeHeaderInset(row, rr.top);
-      const x0 = rr.left - base.left + 1;
-      const cw = rr.width - 2;
-      const ch = rr.height - head - 2;
-      const scale = chartScale(chart.max);
-      if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return; // a collapsed row has no drawable range; the grid still belongs to its box only when it does
-      const yTop = h - (rr.top - base.top + head); // GL y grows upward
-      if (!Number.isFinite(x0) || !Number.isFinite(yTop)) return; // non-finite row geometry names no drawable box (NaN <= 0 is false, so the range check alone cannot catch it)
-      const y0 = yTop - ch;
-      for (const f of [0.25, 0.5, 0.75]) grid.push(x0, y0 + ch * f, 0, x0 + cw, y0 + ch * f, 0);
-      if (!scale) return; // the grid stays, the trace is skipped: a bad max would invert it
-      for (const s of chart.series) {
-        const n = s.values.length;
-        const chartMax = chart.max;
-        const xs = warpRow(n);
-        let run: TracePoint[] = [];
-        const flush = () => {
-          if (run.length === 1) {
-            // One finite sample is a plate, not a vanished point: a zero-length ribbon has no area.
-            // Scope points keep canvas y-down like potato's; only this plate is placed in GL y-up space, so it takes p.y
-            // unnegated.
-            const sample = defined(run[0]);
-            const p = { x: insidePlot(sample.x, x0, x0 + cw), y: insidePlot(sample.y, y0, yTop) };
-            // TRACE_WIDTH_PX wide: the ribbon's cross-width, so the lone sample reads at trace width.
-            const g = new PlaneGeometry(TRACE_WIDTH_PX, TRACE_WIDTH_PX);
-            const m = new Mesh(g, traceMaterial(s.color, true));
-            m.position.set(p.x, p.y, 0);
-            scene.add(m);
-          } else if (run.length > 1) scene.add(new Mesh(ribbon(run, TRACE_WIDTH_PX), traceMaterial(s.color)));
-          run = [];
-        };
-        // Plain index loop, not forEach: no per-sample closure call in the scope's per-sample loop.
-        // Divisor expressions stay verbatim; only the per-series constants are hoisted.
-        for (let j = 0; j < n; j++) {
-          const v = s.values[j];
-          if (v === null || v === undefined || !Number.isFinite(v)) {
-            flush(); // a gap stays a gap; a non-finite sample would poison the ribbon vertices
-            continue;
-          }
-          // Share first: ch * clamped overflows to Infinity for a chartMax past ~1e307.
-          // GL y grows upward from y0, so a value rises from the bottom edge, not the top (yBase): the
-          // mirrored form put zero at the top and max above the chart, the inverse of potato's trace.
-          run.push({ x: x0 + cw * defined(xs[j]), y: y0 + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax), u: 0 });
-        }
-        flush();
+      const size = hostSize(host);
+      if (!size) return; // keep the old picture on a zero-size host
+      scale.value = canvasScale();
+      r.setPixelRatio(scale.value);
+      r.setSize(size.w, size.h, false);
+      camera.right = size.w;
+      camera.bottom = -size.h;
+      camera.updateProjectionMatrix();
+      const old = [...scene.children];
+      scene.clear();
+      const ground = new Sheet();
+      const marks = new Sheet();
+      const drawn = traces(charts, rows, host.getBoundingClientRect(), stepS);
+      for (const t of drawn) for (const s of t.fills) ground.shape(s);
+      for (const t of drawn) for (const s of t.marks) marks.shape(s);
+      if (drawn.length) scene.add(ground.mesh(null, painted(), 0));
+      for (const t of drawn) for (const { c, points } of t.lines) {
+        const line = new Mesh(ribbon(points.map((p) => ({ x: p.x, y: -p.y, u: 0 })), TRACE_PX + 2 * LINK_MARGIN_PX), once(c, () => linkMaterial(c, TRACE_PX, scale, null, null)));
+        line.renderOrder = 1;
+        scene.add(line);
       }
-    });
-    const g = new BufferGeometry();
-    g.setAttribute("position", new Float32BufferAttribute(grid, 3));
-    const lines = new LineSegments(g, gridMaterial);
-    lines.renderOrder = -1; // same z=0 plane: draw the grid before the traces
-    scene.add(lines);
-    r.render(scene, camera);
-    free(old);
+      const plates = marks.mesh(null, painted(), 2);
+      if (plates.geometry.index?.count) scene.add(plates);
+      else plates.geometry.dispose();
+      r.render(scene, camera);
+      free(old);
     } catch (e) {
       console.warn("sortie-manager: GPU scope frame failed, using Canvas 2D", e);
       fireLost(); // drop the failed frame (render or geometry build) to potato instead of leaving a stale scope picture
     }
   };
-  const ro = new ResizeObserver(() => last && draw(last.charts, last.rows));
+  const ro = new ResizeObserver(() => last && draw(...last));
   ro.observe(host);
-  // A display-scale change alone fires no ResizeObserver, and this view has no animation loop
-  // polling the ratio like topology's: without the watcher the drawing buffer stays at the old
-  // scale (stretched soft or clipped) until the next telemetry redraw, unlike both potato
-  // views and topology. draw() re-reads canvasScale() on every call, so the repaint re-sizes it.
-  const unwatchScale = watchScale(() => last && draw(last.charts, last.rows));
+  // A display-scale change alone fires no ResizeObserver: without the watcher the drawing buffer stays at
+  // the old scale (stretched soft or clipped) until the next telemetry redraw. draw() re-reads canvasScale().
+  const again = () => { if (last) draw(...last); };
+  const unwatchScale = watchScale(again);
+  const offPaper = onPaper(host, again);
 
   return {
     renderer: name,
-    render(charts, rows) {
-      last = { charts, rows };
-      draw(charts, rows);
+    render(...args) {
+      last = args;
+      draw(...args);
     },
     // Awaited teardown: see topology dispose — free the context before a successor mounts.
     async dispose() {
       ro.disconnect();
+      offPaper();
       // Same each-step-guarded teardown as the topology view: one throwing
       // dispose must not skip the remaining frees or the renderer teardown,
       // and the first failure still surfaces after all steps ran.
@@ -674,7 +712,6 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       step(unwatchScale);
       step(() => free(scene.children));
       for (const m of materials.values()) step(() => m.dispose());
-      step(() => gridMaterial.dispose());
       await disposeRenderer().catch((e: unknown) => { failure ??= e; console.warn("sortie-manager: GPU scope renderer dispose failed", e); });
       if (failure !== undefined) throw failure;
     },

@@ -126,16 +126,15 @@
         <span class="visually-hidden" id="render-mode-hint">Full: drawn by the graphics card; falls back to Plain if unavailable. Plain: the same map and charts without it; lighter on this computer.</span>
       </fieldset>
     </div>
-    <div id="lanes" class="topology" role="group" aria-label="Machine groups"></div>
-    <div hidden id="topology" class="topology" role="group" tabindex="0" aria-label="Connections. Arrows to move, Home and End to jump, Enter or Space to select, Escape to clear." aria-describedby="topo-live"></div>
+    <div id="topology" class="topology"><div id="lanes" role="group" aria-label="Machines on the map. Arrows to move, Home and End to jump, Enter or Space to select, Escape to clear."></div></div>
     <p class="topo-tip" id="topo-tip" hidden></p>
     <p class="visually-hidden" id="topo-live" role="status" aria-live="polite"></p>
     <div class="map-foot">
       <div class="state-chips" id="state-chips" role="group" aria-label="Filter fleet by machine state">
-        <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running" aria-hidden="true"></span><span class="n">0</span> running</button>
-        <button type="button" data-lamp="caution" aria-pressed="false" aria-describedby="state-chip-hint"><span class="lamp caution" aria-hidden="true"></span><span class="n">0</span> finished / unknown</button>
-        <button type="button" data-lamp="failed" aria-pressed="false" aria-describedby="state-chip-hint"><span class="lamp failed" aria-hidden="true"></span><span class="n">0</span> failed</button>
-        <button type="button" data-lamp="idle" aria-pressed="false"><span class="lamp idle" aria-hidden="true"></span><span class="n">0</span> stopped</button>
+        <button type="button" class="none" data-lamp="running" aria-pressed="false"><span class="lamp running" aria-hidden="true"></span><span class="n">n/a</span> running</button>
+        <button type="button" class="none" data-lamp="caution" aria-pressed="false" aria-describedby="state-chip-hint"><span class="lamp caution" aria-hidden="true"></span><span class="n">n/a</span> finished or unknown</button>
+        <button type="button" class="none" data-lamp="failed" aria-pressed="false" aria-describedby="state-chip-hint"><span class="lamp failed" aria-hidden="true"></span><span class="n">n/a</span> failed</button>
+        <button type="button" class="none" data-lamp="idle" aria-pressed="false"><span class="lamp idle" aria-hidden="true"></span><span class="n">n/a</span> stopped</button>
       </div>
       <output id="renderer"></output>
       <span id="sync-time"></span>

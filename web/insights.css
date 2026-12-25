@@ -242,7 +242,7 @@
   :where(.dashboard) .extremes > div:nth-child(-2n + 3) { min-height: 3.0625rem; }
 }
 @media (pointer: coarse) {
-  :where(.dashboard) .wall-open { min-height: 2.75rem; }
+  :where(.dashboard) :is(.wall-open, .wall-bar button) { min-height: 2.75rem; }
   :where(.dashboard) .readings > :is(select, button) { min-height: 2.75rem; }
 }
 @container (max-width: 54rem) {
@@ -292,7 +292,10 @@
 @media (prefers-reduced-motion: no-preference) {
   body:not(.potato) :where(.dashboard) .rate-bar > span { transition: height 200ms cubic-bezier(0.2, 0.8, 0.2, 1), width 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 }
-@media print { .dashboard [role="region"] { max-height: none !important; overflow: visible !important; } }
+@media print {
+  .dashboard [role="region"] { max-height: none !important; overflow: visible !important; }
+  .dashboard :is(.rate, .track, .strip, .plot, .stack) { print-color-adjust: exact; }
+}
 @media (forced-colors: active) {
   /* These spell their figures in the page's own colors, so they keep its background too. */
   .dashboard .run-card svg, .dashboard [role="region"] > svg { forced-color-adjust: none; background: var(--panel); }

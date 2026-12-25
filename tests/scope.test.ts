@@ -1,141 +1,84 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { link } from "../web/viz/flow.ts";
-import { autoscale, HISTORY, warpX } from "../web/viz/model.ts";
+import { mix } from "../web/viz/flow.ts";
+import { runs, spanOf, trace, type Plot } from "../web/viz/trace.ts";
+import { autoscale, COLORS, HISTORY, type Chart, type Series } from "../web/viz/model.ts";
 
-test("warpX pins the newest sample to the right and the oldest to the left", () => {
-  expect(warpX(HISTORY - 1, HISTORY)).toBe(1);
-  expect(warpX(0, HISTORY)).toBe(0);
+const plot: Plot = { x: 10, y: 20, w: 290, h: 100 };
+const chart = (max: number, ...series: (number | null)[][]): Chart => ({ key: "cpu", max, series: series.map((values, i): Series => ({ label: `s${i}`, color: i ? COLORS.trace2 : COLORS.trace, values })) });
+const span = (p: number[], from: 0 | 1): [number, number] => { const v = p.filter((_, i) => i % 2 === from); return [Math.min(...v), Math.max(...v)]; };
+
+test("time runs evenly, the newest sample at the right edge and a full span from the left one", () => {
+  const xs = defined(runs(Array(30).fill(1), 1, plot)[0]).map((p) => p.x);
+  expect([xs[0], xs.at(-1)]).toEqual([10, 300]);
+  for (const [i, x] of xs.entries()) expect(x).toBeCloseTo(10 + i * 10, 9);
+  // Fewer samples than the span stand at the right, as far apart as they will be when it is full.
+  const few = defined(runs([1, 1, 1], 1, plot)[0]).map((p) => p.x);
+  expect(few).toEqual([280, 290, 300].map((x) => expect.closeTo(x, 9)));
 });
 
-test("warpX is monotonic from old to new", () => {
-  let prev = -1;
-  for (let j = 0; j < HISTORY; j++) {
-    const x = warpX(j, HISTORY);
-    expect(x).toBeGreaterThan(prev);
-    expect(x).toBeLessThanOrEqual(1);
-    prev = x;
-  }
+test("the span grows in steps, so the first minute fills a chart and the plot does not shrink with every sample", () => {
+  expect([0, 1, 30, 31, 60, 61, HISTORY, HISTORY + 1].map(spanOf)).toEqual([30, 30, 30, 60, 60, HISTORY, HISTORY, HISTORY + 1]);
+  expect(runs([], 1, plot)).toEqual([]);
+  expect(runs([5], 10, { ...plot, w: 0 })).toEqual([[{ x: 10, y: 70 }]]);
 });
 
-test("warpX spreads recent samples and packs old ones", () => {
-  const recent = warpX(HISTORY - 1, HISTORY) - warpX(HISTORY - 2, HISTORY);
-  const old = warpX(1, HISTORY) - warpX(0, HISTORY);
-  // A bare `recent > old` passes for a near-linear warp (e.g. log1p(1.01*age)):
-  // pin the exact spacing the log warp produces at both ends.
-  expect(recent).toBeGreaterThan(old);
-  expect(recent).toBeCloseTo(0.020288095518158134, 12);
-  expect(old).toBe(0.002964806352464766);
+test("zero lies on the bottom line and the maximum on the top one, and what is past either is held there", () => {
+  const ys = defined(runs([0, 50, 100, 400, -5], 100, plot)[0]).map((p) => p.y);
+  expect(ys).toEqual([120, 70, 20, 20, 120]);
+  // The share first: `h * v / max` overflowed to Infinity for a maximum past about 1e307.
+  expect(defined(runs([1e308, 5e307], 1e308, plot)[0]).map((p) => p.y)).toEqual([20, 70]);
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(runs([1, 2], bad, plot)).toEqual([]);
 });
 
-test("warpX handles a single or empty history", () => {
-  expect(warpX(0, 1)).toBe(1);
-  expect(warpX(0, 0)).toBe(1);
-});
-
-test("autoscale floors at min, ignores nulls, and takes the peak across series", () => {
-  expect(autoscale([], 100)).toBe(100);
-  expect(autoscale([{ label: "a", color: "", values: [null, null] }], 50)).toBe(50);
-  expect(autoscale([{ label: "a", color: "", values: [10, null, 40] }, { label: "b", color: "", values: [5] }], 20)).toBe(40);
-  expect(autoscale([{ label: "a", color: "", values: [5] }], 100)).toBe(100);
-});
-
-// The hoisted viz hot loops (207b1f0: locals in `link`, frame-constant denominator in `warpX`)
-// claim bit-exact output - regrouping the sampled expressions changes the last bit. Pin exact
-// values against independent recomputation of the pre-hoist expressions, not endpoints/monotonicity.
-test("link stays bit-exact against the unhoisted expression", () => {
-  const ref = (a: { x: number; y: number }, b: { x: number; y: number }, steps: number) => {
-    const n = Number.isFinite(steps) ? Math.max(1, Math.floor(steps)) : 1;
-    const mx = a.x / 2 + b.x / 2;
-    const pts: { x: number; y: number }[] = [];
-    for (let i = 0; i <= n; i++) {
-      const t = i / n;
-      const u = 1 - t;
-      pts.push({
-        x: u * u * u * a.x + 3 * u * u * t * mx + 3 * u * t * t * mx + t * t * t * b.x,
-        y: u * u * u * a.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * b.y,
-      });
-    }
-    return pts;
-  };
-  const cases: [{ x: number; y: number }, { x: number; y: number }, number][] = [
-    [{ x: 0, y: 0 }, { x: 10, y: 10 }, 4],
-    [{ x: -3.7, y: 123.45 }, { x: 987.6, y: -42.1 }, 7],
-    [{ x: 1e9, y: 1e-9 }, { x: -1e9, y: 2 }, 32],
-    [{ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.4 }, 3],
-  ];
-  for (const [a, b, steps] of cases) expect(link(a, b, steps)).toEqual(ref(a, b, steps));
-  expect(link({ x: 0, y: 0 }, { x: 10, y: 10 }, 4)).toEqual([
-    { x: 0, y: 0 },
-    { x: 2.96875, y: 1.5625 },
-    { x: 5, y: 5 },
-    { x: 7.03125, y: 8.4375 },
-    { x: 10, y: 10 },
+test("a gap stays a gap: no trace, no ground and no zero where a sample is missing", () => {
+  const values = [1, 2, null, 3, null, Number.NaN, 4, 5];
+  expect(runs(values, 10, plot).map((r) => r.length)).toEqual([2, 1, 2]);
+  const { lines, fills, marks } = trace(chart(10, values), plot, 2);
+  expect(lines.map((l) => l.points.length)).toEqual([2, 2]);
+  const grounds = fills.filter((f) => f.c === mix(COLORS.trace, 0.16));
+  expect(grounds.map((g) => span(g.p, 0))).toEqual(lines.map((l) => [defined(l.points[0]).x, defined(l.points.at(-1)).x]));
+  for (const g of grounds) expect(span(g.p, 1)[1]).toBe(120); // down to the bottom line
+  // The sample alone between two gaps is a square, which a line of one point would not show.
+  expect(marks.map((m) => { const [x0, x1] = span(m.p, 0); const [y0, y1] = span(m.p, 1); return [m.c, x1 - x0, y1 - y0]; })).toEqual([
+    [COLORS.trace, expect.closeTo(5, 9), expect.closeTo(5, 9)],
+    [COLORS.night, expect.closeTo(11, 9), expect.closeTo(11, 9)], [COLORS.trace, expect.closeTo(8, 9), expect.closeTo(8, 9)],
   ]);
 });
 
-test("warpX stays bit-exact against recomputing its denominator per call", () => {
-  const ref = (j: number, n: number): number => {
-    if (!Number.isFinite(n) || n <= 1) return 1;
-    const age = Math.min(1, Math.max(0, (n - 1 - j) / (n - 1)));
-    if (!Number.isFinite(age)) return 1;
-    return 1 - Math.log1p(6 * age) / Math.log1p(6);
+test("the newest reading has a square of its own, over every trace; a missing one has none", () => {
+  const squares = (...series: (number | null)[][]) => trace(chart(10, ...series), plot, 2).marks.filter((m) => m.c !== COLORS.night).map((m) => [m.c, (span(m.p, 0)[0] + span(m.p, 0)[1]) / 2, (span(m.p, 1)[0] + span(m.p, 1)[1]) / 2]);
+  expect(squares([1, 5], [1, 10])).toEqual([[COLORS.trace2, 300, 20], [COLORS.trace, 300, 70]]); // the large readout's trace last, so on top
+  expect(squares([1, 5, null])).toEqual([]);
+  expect(squares([null, null])).toEqual([]);
+});
+
+test("the grid divides the scale in quarters and time in round steps", () => {
+  const lines = (n: number, stepS: number) => {
+    const { fills } = trace(chart(100, Array(n).fill(null)), plot, stepS);
+    const flat = fills.filter((f) => span(f.p, 0)[1] - span(f.p, 0)[0] === plot.w);
+    const upright = fills.filter((f) => span(f.p, 0)[1] - span(f.p, 0)[0] === 1);
+    return { flat: flat.map((f) => [f.c, span(f.p, 1)[0]]), at: upright.map((f) => (plot.w - (span(f.p, 0)[0] - plot.x)) / plot.w * (spanOf(n) - 1) * stepS) };
   };
-  for (let j = 0; j < HISTORY; j++) expect(warpX(j, HISTORY)).toBe(ref(j, HISTORY));
-  expect(warpX(1, HISTORY)).toBe(0.002964806352464766);
-  expect(warpX(74, HISTORY)).toBe(0.28500537764015654);
-});
-
-test("autoscale and link survive non-finite samples and steps", async () => {
-  const { autoscale } = await import("../web/viz/model.ts");
-  expect(autoscale([{ label: "x", color: "#fff", values: [Infinity, 10] }], 5)).toBe(10);
-  // No finite peak and min 0: autoscale's documented floor is exactly 1 (peak > 0 ? peak : 1),
-  // not merely "some positive number" — returning NaN or 0 would invert the chart via chartScale.
-  expect(autoscale([{ label: "x", color: "#fff", values: [NaN] }], 0)).toBe(1);
-  expect(autoscale([{ label: "x", color: "#fff", values: [NaN, null] }], Number.NaN)).toBe(1);
-  const pts = link({ x: 0, y: 0 }, { x: 10, y: 10 }, 0);
-  expect(pts).toHaveLength(2);
-  expect(pts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
-  // The `(ax + bx) / 2` midpoint overflowed to Infinity for same-sign huge
-  // endpoints, and `0 * Infinity` poisoned even the endpoints with NaN.
-  const huge = link({ x: 1e308, y: 0 }, { x: 1e308, y: 0 }, 2);
-  expect(huge[0]).toEqual({ x: 1e308, y: 0 });
-  expect(huge[2]).toEqual({ x: 1e308, y: 0 });
-  expect(huge.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
-});
-
-test("warpRow is bit-exact against warpX per sample", async () => {
-  const { warpRow } = await import("../web/viz/model.ts");
-  for (const n of [0, 1, 2, 3, 30, HISTORY]) {
-    const row = warpRow(n);
-    expect(row).toHaveLength(n);
-    for (let j = 0; j < n; j++) expect(row[j]).toBe(warpX(j, n));
+  expect(lines(30, 2).flat).toEqual([[COLORS.gridline, 20], [COLORS.gridline, 45], [COLORS.gridline, 70], [COLORS.gridline, 95], [COLORS.ruleFaint, 120]]);
+  // Minutes at the default interval, and never more than five lines whatever it is.
+  for (const [n, stepS, every, count] of [[30, 2, 15, 3], [60, 2, 30, 3], [150, 2, 60, 4], [150, 5, 300, 2], [150, 60, 1800, 4], [150, 3600, 107280, 4]] as const) {
+    const { at } = lines(n, stepS);
+    expect(at, `${n} every ${stepS}s`).toHaveLength(count);
+    for (const [i, s] of at.entries()) expect(Math.abs(s - every * (i + 1)), `${n} every ${stepS}s`).toBeLessThanOrEqual((spanOf(n) - 1) * stepS / plot.w); // whole pixels
   }
 });
 
-test("warpRow returns an empty row for a length naming no samples instead of throwing", async () => {
-  const { warpRow } = await import("../web/viz/model.ts");
-  // warpX already answers 1 for these n (no history); the row form must not throw
-  // RangeError from `new Array(n)` before its own guard can run.
-  for (const n of [-1, -100, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) {
-    expect(warpRow(n)).toEqual([]);
-  }
-});
-
-test("warpRow memoises by length: same row per repeated length, frozen against caller mutation", async () => {
-  const { warpRow } = await import("../web/viz/model.ts");
-  // The scope draws every series through warpRow on each telemetry tick; series lengths
-  // repeat (30-sample pad, then up to HISTORY), so a repeat length must return the same
-  // frozen row rather than recomputing its log1p per sample. A caller's write must not
-  // poison later draws sharing the row.
-  const a = warpRow(30);
-  expect(warpRow(30)).toBe(a);
-  expect(warpRow(2)).not.toBe(a);
-  expect(Object.isFrozen(a)).toBe(true);
-  expect(() => {
-    (a as number[])[0] = 99;
-  }).toThrow(TypeError);
-  expect(warpRow(30)[0]).toBe(warpX(0, 30));
-  // A length past HISTORY is not memoised (series never exceed it): fresh rows each call.
-  expect(warpRow(HISTORY + 5)).not.toBe(warpRow(HISTORY + 5));
-  expect(warpRow(HISTORY + 5)[HISTORY + 4]).toBe(warpX(HISTORY + 4, HISTORY + 5));
+test("autoscale rounds up to a power of two, so half of a scale is a round figure as well", () => {
+  const one = (...values: (number | null)[]): Series[] => [{ label: "a", color: "", values }];
+  for (const [peak, max] of [[1, 1], [3, 4], [40, 64], [64, 64], [65, 128], [1024 ** 2 + 1, 2 * 1024 ** 2]] as const) expect(autoscale(one(peak), 1)).toBe(max);
+  expect(autoscale([], 100)).toBe(128);
+  expect(autoscale(one(null, null), 64)).toBe(64); // at least the floor, and nulls are not readings
+  expect(autoscale([...one(10, null, 40), ...one(5)], 20)).toBe(64);
+  expect(autoscale(one(Infinity, 10), 5)).toBe(16);
+  // No finite peak and no floor: exactly 1, since NaN or 0 would turn the chart over.
+  expect(autoscale(one(NaN), 0)).toBe(1);
+  expect(autoscale(one(NaN, null), Number.NaN)).toBe(1);
+  expect(autoscale(one(Number.MAX_VALUE), 1)).toBe(Number.MAX_VALUE); // no power of two above it
+  expect(autoscale(one(Number.MIN_VALUE), 0)).toBe(Number.MIN_VALUE);
 });

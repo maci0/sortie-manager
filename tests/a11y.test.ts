@@ -69,12 +69,13 @@ test("topology tip is display:none while hidden; the live region carries it", ()
 });
 
 test("topology keyboard: arrows, Home/End, Enter and Space select", () => {
-  expect(app).toContain('e.key === "Home"');
-  expect(app).toContain('e.key === " "');
+  // The machines on the map are buttons, in both renderers: Enter and Space are the browser's. The keys run in tests/map.test.ts.
+  expect(lanes).toContain('e.key === "Home"');
+  expect(lanes).toContain('el("button", { type: "button", className: `spot ${m.lamp}`');
   expect(html).toContain("Home and End");
   expect(html).toContain("Enter or Space");
   expect(html).toContain("Escape to clear");
-  expect(app).toContain('e.key === "Escape" && topoFocus');
+  expect(lanes).toContain('e.key === "Escape"');
 });
 
 test("a11y round 2: dashboard headings, canvas hides, bulk busy, terminal exit", () => {
@@ -284,10 +285,9 @@ test("a11y round 4: no native confirm, sort names at creation, nomad poll silent
 });
 
 test("a11y round 5: GPU labels hidden, login viewport, no title-only state/render help", () => {
-  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // The 3D label layer is visual-only: the focusable host names the map and #topo-live
-  // announces the focused machine, so labels must not re-enter the reading order (WCAG 1.1.1).
-  expect(gpu).toContain('labels.domElement.setAttribute("aria-hidden", "true")');
+  // The figures of a scale repeat what the machines and the readouts say: they stay out of the reading order (WCAG 1.1.1).
+  expect(lanes).toContain('el("span", { className: "scale", "aria-hidden": "true" }');
+  expect(readFileSync("web/viz/trace.ts", "utf8")).toContain('axis.setAttribute("aria-hidden", "true")');
   // The sign-in page reflows and zooms like the app (WCAG 1.4.4/1.4.10).
   expect(LOGIN_PAGE).toContain("width=device-width, initial-scale=1");
   // State-chip and render-mode help is describedby text, not title-only hover (WCAG 1.3.1/4.1.2):
@@ -357,7 +357,8 @@ test("a11y round 6: selection announced, scroll regions focusable, bulk gates re
   expect(html).toContain('id="machine-hint" role="status"');
   expect(app).toContain('if (focusDetail) $("machine-title").focus()');
   expect(machine).toContain('"aria-label": "Machine output"');
-  expect(readFileSync("web/lanes.ts", "utf8")).toContain("panel.tabIndex = 0");
+  // Every machine fits on the map at any size of it: it has no scroll region to reach by keyboard.
+  expect(readFileSync("web/branches.css", "utf8")).not.toMatch(/(?:#lanes|\.lane|\.topology)[^{}]*\{[^}]*overflow[^:]*:\s*(?:auto|scroll)/);
   expect(readFileSync("web/resources.ts", "utf8")).toContain('tabindex="0" role="region" aria-label="Resource readings for filtered machines"');
   expect(profileViews).toContain('"aria-label": "k0s network diagram"');
   expect(html).toContain('id="bulk-pull" aria-disabled="true"');
@@ -410,7 +411,7 @@ test("a11y round 8: dock initial state, coarse targets, text resize, splitter ke
   // Text-resize: fixed heights become minimums and clipped one-liners wrap (WCAG 1.4.4/1.4.12).
   expect(css).toContain(".fleet-list .row { display: flex; align-items: center; min-height: var(--row);");
   expect(css).toContain("position: relative; flex: 1; min-height: 4.75rem;");
-  expect(machineCss).toContain("position: relative; min-height: 9rem;");
+  expect(machineCss).toContain("position: relative; min-height: 9.5rem;");
   expect(css).not.toContain("position: relative; height: 4.75rem;");
   // Links are not color-alone (WCAG 1.4.1).
   expect(css).toContain("a { text-decoration: underline;");
@@ -484,8 +485,8 @@ test("a11y round 10: bulk meter valuetext, history reflow, topology focus inside
   // The history lanes are sized in rem: they grow with the text of the browser (WCAG 1.4.4).
   const historyCss = readFileSync("web/history.css", "utf8");
   expect(historyCss.match(/\.history-graph \{[^}]*\}/g)?.map((rule) => /(?<!-)height: ([^;]+);/.exec(rule)?.[1])).toEqual([expect.stringMatching(/rem$/), expect.stringMatching(/rem$/), expect.stringMatching(/rem$/)]);
-  // Focusable topology host has overflow:hidden: outward ring clips, inside ring shows (WCAG 2.4.7).
-  expect(css).toContain('.topology[tabindex="0"]:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }');
+  // The machines on the map stand edge to edge and the map clips: an outward ring would be cut off (WCAG 2.4.7).
+  expect(readFileSync("web/branches.css", "utf8")).toContain("#lanes .spot:focus-visible { outline-offset: -2px; }");
   // Toasts pause on keyboard focus as well as hover (WCAG 2.1.1, 2.2.1).
   // Run in tests/alerts.test.ts.
   expect(alerts).toContain("hovered || focused");
@@ -559,9 +560,8 @@ test("a11y round 13: required marked in text, invalid marked on the field, progr
   expect(gpu).toContain("const paused = still || pulsesPaused(host);");
   // Overflow buttons name what they control (WCAG 4.1.2).
   expect(insights).toContain("aria-controls");
-  expect(lanes).toContain("aria-controls");
-  // An unpicked tile goes back under the fold: its focus goes to the button of the fold (WCAG 2.4.3).
-  expect(lanes).toContain("active.dataset.group === group) || focus?.hidden) focus = more;");
+  // The map folds nothing away; focus on a machine that leaves goes to the heading of its panel (WCAG 2.4.3, tests/map.test.ts).
+  expect(lanes).toContain('refocus(inside, panel, document.getElementById("machine-title") ?? undefined);');
 });
 
 test("print turns every text and state token dark enough for white paper", () => {
@@ -620,11 +620,9 @@ test("a11y round 14: hair/grid 3:1, forced-colors progress edge, GPU canvas hidd
 });
 
 test("a11y round 15: topology position, select-all count, search clear, lanes forced-colors", () => {
-  // The keyboard cursor's machine name rides with its place in the map ("3 of 12, ..."):
-  // arrows change the machine with no other cue, so AT could not tell a wrap from the
-  // end of the map (WCAG 4.1.3).
-  expect(app).toContain("placed.indexOf(i.id) + 1");
-  expect(app).toContain("of ${placed.length}, ${name}");
+  // The focused button says which machine; its place in the map goes along ("3 of 12"):
+  // without it AT could not tell a wrap from the end of the map (WCAG 4.1.3).
+  expect(lanes).toMatch(/placed\.indexOf\(.*\) \+ 1\} of \$\{placed\.length\}/);
   // The select-all box is named with its count, not only the wrapping label text:
   // "mixed" alone carried no number and no total (WCAG 4.1.2).
   expect(app).toContain("Select all visible machines, ");
@@ -632,9 +630,9 @@ test("a11y round 15: topology position, select-all count, search clear, lanes fo
   // its own; its describedby hint names what it does (WCAG 4.1.2).
   expect(html).toContain("The clear button inside the search box only clears the text.");
   expect(css).toContain('#lanes button[aria-pressed="true"]');
-  // The lanes tiles already carry aria-pressed; the forced-colors ring must
-  // ride it too, not only the route border paint (WCAG 1.4.11).
-  expect(lanes).toContain("aria-pressed");
+  // The machines on the map carry aria-pressed; the forced-colors ring must
+  // ride it too, not only the ring on the canvas (WCAG 1.4.11).
+  expect(lanes).toContain('"aria-pressed": String(graph.selected === m.id)');
 });
 
 test("a11y round 16: scroll regions focusable, actions skip link, hint kept on error, 24px clear", () => {
@@ -686,7 +684,7 @@ test("a11y round 18: no interactive title duplicating its aria-label", () => {
   // title on a named control duplicates the accessible name on hover and is unavailable to keyboard/touch (WCAG 4.1.2).
   expect(app).not.toContain("b.title =");
   expect(lanes).not.toContain('className: "mini", title,');
-  expect(lanes).toContain('"aria-label": title');
+  expect(lanes).toContain('"aria-label": `${title}');
   expect(profileViews).not.toContain('title: `Sort by');
   expect(profileViews).toContain('"aria-label":');
 });

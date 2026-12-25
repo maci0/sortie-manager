@@ -42,15 +42,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] An artifact download or preview that stops halfway ends after 65 seconds with an error. The dialog stayed busy until it was closed.
 - [Fixed] A terminal that cannot open says so on the page. Some causes went only to the browser's console.
 - [Fixed] The Profiles dialog stays closed when it is closed while a script is being saved, a saved script is not reported as failed when only the list could not be read again, and a name field marked as wrong is clean the next time.
-- [Fixed] The name shown over a machine in the packed **Connections** map is that of the machine a click opens. In some window sizes it was a neighbour's.
-- [Fixed] With many SSH hosts, all machines of the **Connections** map lie inside it, as large as the room allows. From about 37 hosts on, in a low map, the rest were drawn past its edge.
-- [Fixed] The names on the **Connections** map get rows and columns for the text size that is set in the browser. With **Plain** graphics they ignored it, and with **Full** ones larger names were cut early or stood too close.
-- [Fixed] The name over a machine on the map wraps where it is too long, and no longer covers the heading of the map when the arrow keys move it.
-- [Fixed] A machine on the map that is not running spells out its state; only the color of its dot told.
 - [Fixed] Telemetry charts keep their height when the text is enlarged to 200% in a narrow window. They shrank to 3 pixels.
-- [Fixed] When the browser asks for more contrast, the filled part of a meter stands out again: the setting lightened the empty part to nearly the same color. The lines of the packed map are lighter, at 3:1.
+- [Fixed] When the browser asks for more contrast, the filled part of a meter stands out again: the setting lightened the empty part to nearly the same color.
 - [Fixed] Moving through a grouped fleet list or a readings table by keyboard no longer stops with the focused line under the heading.
-- [Fixed] Printing includes every group of the default map, all rows of a readings table and all agents under **Tokens by agent**.
+- [Fixed] Printing includes all rows of a readings table and all agents under **Tokens by agent**.
 - [Fixed] A pressed state filter keeps its look under the pointer, and a bulk **Release** that is not available does not light up.
 - [Fixed] In a high-contrast theme with a light background, the k0s diagram and the small trend charts keep their dark plate, on which their text can be read.
 - [Fixed] The review counts of a gauntlet machine in the readings table add up: skipped and other reviews are listed.
@@ -89,7 +84,6 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] The numbers beside a telemetry chart have the colors of its lines, so it can be told which line is which.
 - [Changed] The process lists of the gauntlet and k0s profiles have a header, ages as `1h 30m` instead of seconds, and "none found" when there is none. Where `ps` tells no age it reads `n/a`; it read `0`.
 - [Changed] Metric history draws percentages against 100, as the machine page does, and names the machines beside their session IDs. So do **Artifacts** and the question before a bulk release.
-- [Fixed] A tile on the map says `finished`, `unknown` or `refused`, as the list does. It said "finished or unknown", or `failed` for a refused one.
 - [Fixed] In the machine list, the second line of a machine without a token rate was cut far too early.
 - [Changed] The tables of the profile views name a machine as the list does, by its repository when it has no name, and a run reads `exited 0` instead of `0`. The launch form marks the fields that may stay empty.
 - [Fixed] With a terminal open, the bottom bar of the map is whole again instead of cut to a strip.
@@ -102,7 +96,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **Prune old sessions** says how many sessions it removed when sortie could not check another one. It reported a failure and nothing of the rest.
 - [Fixed] A terminal launch that was cancelled or failed names the machines that are new in the fleet since, for sortie may have left one behind.
 - [Fixed] **Preflight** takes over the checkout and the SSH host of the machine that is open now. It kept those of the first one.
-- [Fixed] Keyboard focus stays on the page after a process has ended, after a bulk **Release**, when a tile in a folded group is unpicked, and when the filters are cleared with the machine list hidden.
+- [Fixed] Keyboard focus stays on the page after a process has ended, after a bulk **Release**, and when the filters are cleared with the machine list hidden.
 - [Fixed] A machine whose telemetry never started says "No telemetry" and why. It said that the stream was lost, with a notice.
 - [Fixed] **Show desktops** says when none of the ticked machines is running. It said that there is no running machine in the list.
 - [Fixed] A machine row no longer tells screen readers "currently selected" after another machine was picked.
@@ -128,7 +122,6 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **Agents** and **Processes** say that a machine has no `ps` command. They said "none found".
 - [Changed] `--verify-history` refuses a snapshot that its owner cannot write: a restore needs mode `0600`.
 - [Internal] The preset row of the launch form loads with that form (`web/launch-presets.ts`). The first load of the page is 1.8 kB smaller.
-- [Internal] Two comments in the map code say what it draws today.
 - [Fixed] A refused launch or preflight names the field as the form does ("Checkout does not exist", "Label 2 must be KEY=VALUE"). It used the names of the API (`dir`, `labels[1]`).
 - [Fixed] A log search with more than 100 matches says that it shows the newest 100. It reported 100 as the total. `GET /api/logs` returns `more`.
 - [Fixed] Render progress reads "frame 97 of 1 to 250".
@@ -141,6 +134,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] Every state has a shape of its own as well as a color, the same on every surface: a disc for running, an open ring for finished or unknown, a diamond for failed, a bar for stopped. Nothing blinks.
 - [Changed] When the fleet cannot be read, the header says since when the page is not updated, and the cause stands above the list, where it can be read in full. A long cause pushed the header apart.
 - [Changed] The activity list and toasts use the words of the machine list (finished, unknown). They said "caution".
+- [Changed] The fleet map is one picture for every fleet size and grouping. Each group is a station with an airway that runs past its machines, and each machine climbs from it as high as its token rate, on one labelled scale, at the angle of the mark. Shape and color of its mark tell the state, slices on the climb are reviews in flight, and the airway is as heavy as the throughput it still carries. Every machine is drawn: text steps down from three lines to none as they grow in number, and nothing folds behind "more". **Full** draws it with depth, **Plain** draws the same shapes flat.
+- [Changed] Selecting a machine lights the way to it, first the airway, then its climb. Names, figures and buttons on the map are page text: they follow the text size, and a double click on one opens it instead of opening and closing it.
+- [Changed] The heading of the map says what the height means and names the fastest machine. The state counts read `n/a` until the fleet is known.
+- [Changed] A telemetry chart has a scale at its right and a time axis below, a large latest value, and gaps where samples are missing. A machine without a GPU has no GPU chart.
 - [Changed] On a phone, the open machine comes before the map.
 - [Fixed] Printed pages use dark colors on white for text, lamps and lines.
 - [Changed] The start page reads from trouble to detail: machines that need attention, the throughput of the fleet with one column per machine and its median, the fleet mix, and the sessions on one time axis. It replaces the profile ring and the separate cards for backends, repositories, versions, oldest and idle machines. An empty fleet shows the first steps.

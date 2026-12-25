@@ -1,173 +1,121 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { link } from "../web/viz/flow.ts";
-import { dotRadius, groupByBackend, hubCaption, isMachineState, routeCaption, lampOf, layout, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
+import { linkOf } from "../web/lanes.ts";
+import { band, ceiling, fastest, FIN, FIN_ROUTE, FIN_TOP, layout, picture, pickMachine, scaleLines, stateMark, stepMachine, stepRow, SWEEP, type Group, type Layout, type Shape } from "../web/viz/flow.ts";
+import { COLORS, isMachineState, LAMP_COLOR, lampOf, type Lamp, type MachineNode } from "../web/viz/model.ts";
 
-function fleet(n: number): Graph {
-  const machines: MachineNode[] = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: "running", backend: i % 3 ? "grok" : "ssh host" }));
-  return { machines, selected: null, activity: null };
+/** Stations of these sizes, their machines numbered through. */
+function fleet(sizes: number[], over: Partial<MachineNode> = {}): Group[] {
+  let id = 0;
+  return sizes.map((n, i) => ({ name: `station ${i}`, machines: Array.from({ length: n }, (): MachineNode => ({ id: `m${id++}`, label: "m", detail: "", lamp: "running", backend: "grok", ...over })) }));
 }
-const W = 900;
-const H = 400;
+const W = 1046;
+const H = 242;
 
-test("a small fleet keeps one labelled row per machine", () => {
-  const L = layout(fleet(6), W, H);
-  expect(L.cell).toBeNull();
-  expect(new Set([...L.machines.values()].map((p) => p.x)).size).toBe(1);
-  const p = defined(L.machines.get("m4"));
-  expect(pickMachine(L, p.x + 100, p.y)).toBe("m4"); // labels accept hits
-});
+/** Every mark inside the map, no cell over another, each machine picked at its mark and nothing beside the fleet. */
+function check(L: Layout, count: number, where: string): void {
+  expect(L.machines.size, where).toBe(count);
+  const all = [...L.machines];
+  expect(all.filter(([, p]) => !(p.x - L.mark >= 0 && p.x + L.mark <= L.w && p.y - L.mark >= 0 && p.y + L.mark <= L.h)), `${where}: outside`).toEqual([]);
+  // Every machine of a small fleet, and about 50 across a large one: a pick walks all of them.
+  expect(all.filter(([id, p], i) => i % Math.ceil(count / 50) === 0 && pickMachine(L, p.x, p.y) !== id), `${where}: another machine picked`).toEqual([]);
+  const least = (at: number[]): number => at.sort((a, b) => a - b).reduce((min, v, i) => (i ? Math.min(min, v - defined(at[i - 1])) : min), Infinity);
+  const rows = Map.groupBy(all.map(([, p]) => p), (p) => p.y);
+  expect(least([...rows.keys()]), `${where}: rows apart`).toBeGreaterThanOrEqual(L.climb + L.block - 1e-6);
+  expect(Math.min(...[...rows.values()].map((row) => least(row.map((p) => p.left)))), `${where}: cells apart`).toBeGreaterThanOrEqual(L.pitch - 1e-6);
+}
 
-test("200 machines pack into a grid inside the panel, none overlapping, each one pickable", () => {
-  const g = fleet(200);
-  const L = layout(g, W, H);
-  expect(L.cell).not.toBeNull();
-  const spots = new Set<string>();
-  for (const [id, p] of L.machines) {
-    expect(p.x).toBeGreaterThan(0);
-    expect(p.x).toBeLessThan(W);
-    expect(p.y).toBeGreaterThan(0);
-    expect(p.y).toBeLessThan(H);
-    spots.add(`${p.x},${p.y}`);
-    expect(pickMachine(L, p.x, p.y)).toBe(id);
-  }
-  expect(spots.size).toBe(200);
-  expect(pickMachine(L, 5, 5)).toBeNull();
-  const hub = defined(L.backends.get("grok"));
-  const block = g.machines.filter((m) => m.backend === "grok").map((m) => defined(L.machines.get(m.id)));
-  expect(hub.x).toBeLessThan(Math.min(...block.map((p) => p.x))); // the hub sits left of its block
-  expect(hub.y).toBeGreaterThan(Math.min(...block.map((p) => p.y)) - defined(L.cell));
-  expect(hub.y).toBeLessThan(Math.max(...block.map((p) => p.y)) + defined(L.cell));
-});
-
-test("many hubs in a short panel stay inside it", () => {
-  const machines: MachineNode[] = Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, label: "", detail: "", lamp: "running", backend: `ssh host-${i % 20}` }));
-  const L = layout({ machines, selected: null, activity: null }, W, 300);
-  for (const p of [...L.machines.values(), ...L.backends.values()]) {
-    expect(p.y).toBeGreaterThan(0);
-    expect(p.y).toBeLessThan(300);
+test("a small fleet shows all of a machine's text; a large one fits by showing less of it", () => {
+  // Text lines under a machine: name, rate, age. A fleet that has no room for a level takes the next, whole.
+  for (const [sizes, lines] of [[[4, 2], 3], [[24, 4, 4, 4, 2, 2], 1], [[120, 20, 20, 20, 10, 10], 0]] as const) {
+    const L = layout(fleet([...sizes]), W, H);
+    expect(L.lines).toBe(lines);
+    check(L, sizes.reduce<number>((a, b) => a + b, 0), `${sizes}`);
   }
 });
 
-test("more hubs than one stack can hold go side by side, each machine inside the panel and each caption in its own stack", () => {
+test("machines lie inside the map however many stations there are, each one pickable, on every size of map", () => {
   // From the 19th SSH host on, machines were below the edge of the map in a 1440x960 window.
-  // Low and narrow maps: from the 37th and the 17th on.
-  for (const [hosts, w, h] of [[20, 1046, 267], [30, 1046, 267], [45, 1046, 267], [60, 1046, 267], [80, 1000, 168], [40, 296, 239]] as const) {
-    const machines: MachineNode[] = Array.from({ length: hosts > 60 || w < 1000 ? hosts : 200 }, (_, i) => ({ id: `m${i}`, label: "", detail: "", lamp: "running", backend: `ssh host-${i % hosts}` }));
-    const L = layout({ machines, selected: null, activity: null }, w, h);
-    const r = dotRadius(L);
-    for (const [id, p] of L.machines) {
-      expect(p.y - r).toBeGreaterThan(0);
-      expect(p.y + r).toBeLessThan(h);
-      expect(p.x + r).toBeLessThan(w);
-      expect(pickMachine(L, p.x, p.y)).toBe(id);
-    }
-    const hubs = [...L.backends.values()];
-    expect(new Set(hubs.map((b) => `${b.x},${b.y}`)).size).toBe(hosts);
-    for (const b of hubs) {
-      const left = b.x - (b.x % L.stack);
-      for (const p of L.machines.values()) expect(p.x > b.x || p.x < left).toBe(true); // no machine under the caption
+  for (const [w, h] of [[1500, 340], [1046, 242], [1046, 172], [650, 230], [358, 304], [294, 304], [1000, 76]] as const) {
+    for (const stations of [1, 5, 18, 43, 80, 200]) for (const each of [1, 8, 20]) for (const own of [false, true]) {
+      check(layout(fleet(Array(stations).fill(each)), w, h, 1, own), stations * each, `${stations} stations with ${each} on ${w}x${h}, own rows ${own}`);
     }
   }
 });
 
-test("machines lie inside the map however many hosts there are, and as large as the split allows", () => {
-  const hosts = (n: number, each: number) => layout({ machines: Array.from({ length: n * each }, (_, i): MachineNode => ({ id: `m${i}`, label: "", detail: "", lamp: "running", backend: `ssh host-${i % n}` })), selected: null, activity: null }, w, h);
-  let w = 0;
-  let h = 0;
-  for ([w, h] of [[294, 239], [650, 230], [928, 280], [1400, 340]] as const) {
-    for (const n of [5, 18, 30, 43, 80, 137, 200]) for (const each of [1, 8, 20]) {
-      const L = hosts(n, each);
-      const r = dotRadius(L);
-      for (const [id, p] of L.machines) {
-        const where = `${n} hosts with ${each} on ${w}x${h}: ${id} at ${p.x},${p.y}`;
-        expect(p.x - r >= 0 && p.x + r <= w && p.y - r >= 0 && p.y + r <= h, where).toBe(true);
-        expect(pickMachine(L, p.x, p.y), where).toBe(id);
-      }
+test("a station keeps its machines together and its name clear of them", () => {
+  const groups = fleet([30, 6, 6, 2]);
+  const L = layout(groups, W, H);
+  for (const [i, s] of L.stations.entries()) {
+    expect(s.machines).toBe(defined(groups[i]).machines); // the graph's own nodes: a draw groups the fleet once
+    expect(s.rows.flatMap((r) => r.machines)).toEqual(s.machines);
+    for (const row of s.rows) {
+      const spots = row.machines.map((m) => defined(L.machines.get(m.id)));
+      expect(new Set(spots.map((p) => p.y))).toEqual(new Set([row.y]));
+      expect(row.end).toBe(Math.max(...spots.map((p) => p.x)));
+      // The name stands over the start of the first airway.
+      for (const p of spots) expect(p.left - (s.x - L.hub)).toBeGreaterThanOrEqual(s.width - 1e-6);
     }
+    // Stations on one row stand apart.
+    for (const other of L.stations.slice(0, i)) if (other.rows.some((r) => r.y === s.y)) expect(Math.abs(other.x - s.x)).toBeGreaterThanOrEqual(s.width);
   }
-  // The smallest squares were kept once there were two stacks, with half of the map empty.
-  [w, h] = [928, 280];
-  expect(defined(hosts(18, 1).cell)).toBeGreaterThan(14);
+});
+
+test("Connections gives every station a row of its own", () => {
+  const rows = (own: boolean) => new Set(layout(fleet([4, 2]), W, H, 1, own).stations.map((s) => s.y)).size;
+  expect([rows(true), rows(false)]).toEqual([2, 1]);
+});
+
+test("a station takes the room its name needs, and a longer name never pushes a machine out", () => {
+  const named = (chars: number) => layout(fleet([4, 2]).map((g) => ({ ...g, chars })), W, H);
+  expect(defined(named(4).stations[0]).width).toBeLessThan(defined(named(22).stations[0]).width);
+  for (const chars of [4, 22, 300, 1e9]) check(named(chars), 6, `${chars} letters`);
 });
 
 test("names on the map get rows and columns for the browser's text size", () => {
-  const L = layout(fleet(9), W, H);
-  const large = layout(fleet(9), W, H, 1.5);
-  expect([L.cell, L.text, large.text]).toEqual([null, 1, 1.5]);
-  expect(large.cell).not.toBeNull(); // nine rows of 45 px do not fit
-  const few = layout(fleet(6), W, H, 1.5);
-  const [a, b] = [...few.machines.values()];
-  expect(defined(b).y - defined(a).y).toBeGreaterThanOrEqual(45);
-  expect(defined(a).x).toBe(W - 420);
-  expect(pickMachine(few, defined(a).x + 400, defined(a).y + 20)).toBe("m1"); // grok sorts before ssh
-});
-
-test("pickMachine hits exactly the half-cell square in the grid branch (inclusive edge)", () => {
-  // The grid arm admits |d| <= cell/2 on both axes: a click on the shared edge
-  // belongs to the first machine in map order, and one pixel past it belongs
-  // to the next. Exact-centre picks alone pass even with the edge flipped.
-  const L = layout(fleet(200), W, H);
-  const cell = defined(L.cell);
-  const p = defined(L.machines.get("m0"));
-  expect(pickMachine(L, p.x + cell / 2 - 1, p.y)).toBe("m0");
-  expect(pickMachine(L, p.x + cell / 2, p.y)).toBe("m0");
-  expect(pickMachine(L, p.x + cell / 2 + 1, p.y)).not.toBe("m0");
-  expect(pickMachine(L, p.x, p.y + cell / 2 - 1)).toBe("m0");
-  expect(pickMachine(L, p.x, p.y + cell / 2)).toBe("m0");
-  expect(pickMachine(L, p.x, p.y + cell / 2 + 1)).not.toBe("m0");
-});
-
-test("pickMachine in the label branch admits 13px and the 280px label reach, not 14", () => {
-  // The label arm is strict on purpose: |dy| < 14 and x-open (-14, +280) about
-  // the dot. Pinning only the dot centre would pass with every bound widened.
-  const L = layout(fleet(3), W, H);
-  expect(L.cell).toBeNull();
-  const p = defined(L.machines.get("m0"));
-  expect(pickMachine(L, p.x, p.y - 13)).toBe("m0");
-  expect(pickMachine(L, p.x, p.y - 14)).toBeNull();
-  expect(pickMachine(L, p.x, p.y + 14)).toBeNull();
-  expect(pickMachine(L, p.x - 13, p.y)).toBe("m0");
-  expect(pickMachine(L, p.x - 14, p.y)).toBeNull();
-  expect(pickMachine(L, p.x + 279, p.y)).toBe("m0");
-  expect(pickMachine(L, p.x + 280, p.y)).toBeNull();
-});
-
-test("a narrow panel keeps the packed grid on-canvas instead of past its right edge", () => {
-  // Short and narrow: rows no longer fit, so the grid branch runs. At the fixed gx=470 every dot
-  // sat outside a 200px panel and nothing drew; the grid now pulls left until one cell fits.
-  for (const [w, h] of [[200, 150], [320, 240], [480, 200]] as const) {
-    const L = layout(fleet(200), w, h);
-    expect(L.cell).not.toBeNull();
-    for (const [id, p] of L.machines) {
-      expect(p.x).toBeGreaterThan(0);
-      expect(p.x).toBeLessThan(w);
-      expect(pickMachine(L, p.x, p.y)).toBe(id);
-    }
+  const usual = layout(fleet([4, 2]), W, H);
+  const large = layout(fleet([4, 2]), W, H, 2);
+  expect([usual.lines, usual.text, large.text]).toEqual([3, 1, 2]);
+  expect(large.lines).toBeLessThan(3); // six machines with three lines of double text do not fit
+  // Room per line of text, at any size of it.
+  for (const text of [1, 1.25, 1.5, 2]) for (const n of [1, 3, 6, 12, 40]) {
+    const L = layout(fleet([n]), W, H, text);
+    if (!L.lines) continue;
+    expect(L.block, `${n} at ${text}`).toBeGreaterThanOrEqual(defined([0, 26, 42, 66][L.lines]) * text - 1e-6);
+    expect(L.pitch, `${n} at ${text}`).toBeGreaterThanOrEqual(defined([0, 60, 84, 112][L.lines]) * text - 1e-6);
+    check(L, n, `${n} at ${text}`);
   }
-  // Wide panels keep the unclamped label room: the grid column and cell are unchanged at 900px.
-  const wide = layout(fleet(200), W, H);
-  expect(wide.cell).toBe(24);
-  expect(Math.min(...[...wide.machines.values()].map((p) => p.x))).toBe(482);
+});
+
+test("pickMachine takes a machine's whole cell, which leans at the sweep above its airway", () => {
+  const L = layout(fleet([4, 2]), W, H);
+  const p = defined(L.machines.get("m1"));
+  // Under the airway the cell stands upright: left edge in, right edge the next machine's.
+  expect(pickMachine(L, p.left, p.y + 5)).toBe("m1");
+  expect(pickMachine(L, p.left - 0.5, p.y + 5)).toBe("m0");
+  expect(pickMachine(L, p.left + L.pitch, p.y + 5)).toBe("m2");
+  expect(pickMachine(L, p.x, p.y + L.block - 0.5)).toBe("m1");
+  expect(pickMachine(L, p.x, p.y + L.block)).toBeNull();
+  // Over it the cell goes along with the climb: the top of a climb is its own machine's, though it stands over the next one.
+  const up = L.reach;
+  expect(pickMachine(L, p.x + L.mark + up / SWEEP, p.y - up)).toBe("m1");
+  expect(pickMachine(L, p.left + up / SWEEP - 0.5, p.y - up)).toBe("m0");
+  expect(pickMachine(L, p.left + L.climb / SWEEP, p.y - L.climb)).toBe("m1");
+  expect(pickMachine(L, p.left + L.climb / SWEEP + 1, p.y - L.climb - 0.5)).toBeNull();
+  // A station and the space beside the fleet are no machine.
+  const s = defined(L.stations[0]);
+  expect(pickMachine(L, s.x, s.y)).toBeNull();
+  expect(pickMachine(L, W - 1, 1)).toBeNull();
 });
 
 test("an empty fleet and a one-machine fleet lay out without NaN", () => {
-  expect(layout(fleet(0), W, H).machines.size).toBe(0);
-  const p = defined(layout(fleet(1), W, H).machines.get("m0"));
-  expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+  const empty = layout([], W, H);
+  expect([empty.machines.size, empty.stations.length, fastest(empty), ceiling(empty)]).toEqual([0, 0, null, 0]);
+  expect(picture(empty, { selected: null }, null).over.flatMap((s) => s.p).every(Number.isFinite)).toBe(true);
+  check(layout(fleet([1]), W, H), 1, "one");
 });
 
-test("dotRadius, hubCaption and lampOf state the diagram constants", () => {
-  expect(dotRadius(layout(fleet(2), W, H))).toBe(5);
-  // 200-machine grid at 900x400 pins cell 24, so the dot fills 34% of it: 24 * 0.34.
-  expect(layout(fleet(200), W, H).cell).toBe(24);
-  expect(dotRadius(layout(fleet(200), W, H))).toBe(8.16);
-  // Degenerate-grid floor: a cell below the floor still draws a 1.5px dot, never 0.
-  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 1, stack: 100, text: 1, groups: new Map() })).toBe(1.5);
-  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 10, stack: 100, text: 1, groups: new Map() })).toBeCloseTo(3.4, 12);
-  expect(hubCaption("grok", 3)).toBe("tailcat relay \u00b7 3");
-  expect(hubCaption("ssh host-1", 2)).toBe("SSH \u00b7 2");
-  expect(hubCaption("mystery", 1)).toBe("link \u00b7 1");
+test("lampOf reads the six machine states, and any other as one that needs a look", () => {
   expect(lampOf("running")).toBe("running");
   expect(lampOf("finished")).toBe("caution");
   expect(lampOf("unknown")).toBe("caution");
@@ -189,15 +137,25 @@ test("dotRadius, hubCaption and lampOf state the diagram constants", () => {
   expect(isMachineState(undefined)).toBe(false);
 });
 
-test("a grid with empty backends lays out no NaN hubs", () => {
-  const L = layout({ machines: [], selected: null, activity: null }, W, 300);
-  expect(L.backends.size).toBe(0);
-  const small = layout({ machines: [], selected: null, activity: null }, W, H);
-  expect(small.backends.size).toBe(0);
+test("the four states differ by shape as well as by color, and the two that need a look are larger", () => {
+  const width = (s: Shape): number => { const xs = s.p.filter((_, i) => i % 2 === 0); return Math.max(...xs) - Math.min(...xs); };
+  const height = (s: Shape): number => { const ys = s.p.filter((_, i) => i % 2 === 1); return Math.max(...ys) - Math.min(...ys); };
+  const [running, caution, failed, idle] = (["running", "caution", "failed", "idle"] as const satisfies Lamp[]).map((l) => stateMark(l, 50, 50, 5));
+  for (const [lamp, shapes] of [["running", running], ["caution", caution], ["failed", failed], ["idle", idle]] as const) expect(defined(shapes?.[0]).c).toBe(LAMP_COLOR[lamp]);
+  expect(defined(running?.[0]).p.length).toBeGreaterThan(40); // a filled disc
+  expect(running).toHaveLength(1);
+  expect(caution).toHaveLength(2); // an open ring, its stroke 2px wide
+  expect(defined(caution?.[1]).c).toBe(COLORS.night);
+  expect((width(defined(caution?.[0])) - width(defined(caution?.[1]))) / 2).toBeCloseTo(2, 9);
+  expect(defined(failed?.[0]).p).toHaveLength(8); // a diamond on its corner
+  expect(defined(failed?.[0]).p.slice(0, 2)).toEqual([57.5, 50]);
+  expect(width(defined(idle?.[0])) / height(defined(idle?.[0]))).toBeCloseTo(10 / 3, 9); // a short flat bar
+  expect(width(defined(failed?.[0]))).toBeGreaterThan(width(defined(running?.[0])));
+  expect(width(defined(caution?.[0]))).toBeGreaterThan(width(defined(running?.[0])));
 });
 
 test("stepMachine walks layout order and wraps for keyboard use", () => {
-  const L = layout(fleet(3), W, H);
+  const L = layout(fleet([3]), W, H);
   const ids = [...L.machines.keys()];
   expect(stepMachine(L, null, 1)).toBe(ids[0] ?? "");
   expect(stepMachine(L, null, -1)).toBe(ids[ids.length - 1] ?? "");
@@ -208,7 +166,7 @@ test("stepMachine walks layout order and wraps for keyboard use", () => {
   expect(stepMachine(L, ids[1] ?? "", -5)).toBe(ids[2] ?? "");
   expect(stepMachine(L, ids[0] ?? "", -4)).toBe(ids[2] ?? "");
 
-  expect(stepMachine(layout(fleet(0), W, H), null, 1)).toBeNull();
+  expect(stepMachine(layout([], W, H), null, 1)).toBeNull();
   // Whole steps only: a fractional count truncates, NaN holds position, an infinity
   // steps as one in its sign's direction, and a step larger than the fleet wraps.
   expect(stepMachine(L, ids[0] ?? "", 1.5)).toBe(ids[1] ?? "");
@@ -223,69 +181,128 @@ test("stepMachine walks layout order and wraps for keyboard use", () => {
   expect(stepMachine(L, ids[0] ?? "", -9007199254740992)).toBe(ids[2] ?? "");
 });
 
-test("hubCaption knows every LINK_OF transport, prefixing ssh hosts", () => {
-  expect(hubCaption("grok", 2)).toBe("tailcat relay · 2");
-  expect(hubCaption("agy", 2)).toBe("tailcat relay · 2");
-  expect(hubCaption("ssh", 2)).toBe("SSH · 2");
-  expect(hubCaption("provider", 2)).toBe("SSH · 2");
-  expect(hubCaption("ssh myhost", 2)).toBe("SSH · 2"); // first word is the transport
-  expect(hubCaption("ssh-myhost", 2)).toBe("link · 2"); // a hyphenated host is not the bare transport
+test("stepRow goes to the machine above or below, and on in order from the last row", () => {
+  const L = layout(fleet([4, 2, 3]), W, H, 1, true); // m0-m3, m4-m5, m6-m8
+  expect(stepRow(L, "m1", 1)).toBe("m5");
+  expect(stepRow(L, "m3", 1)).toBe("m5"); // the nearest there is
+  expect(stepRow(L, "m5", 1)).toBe("m7");
+  expect(stepRow(L, "m5", -1)).toBe("m1");
+  expect(stepRow(L, "m8", 1)).toBe("m0");
+  expect(stepRow(L, "m0", -1)).toBe("m8");
+  expect(stepRow(L, null, 1)).toBe("m0");
+  expect(stepRow(L, "gone", -1)).toBe("m8");
+  expect(stepRow(layout([], W, H), null, 1)).toBeNull();
 });
 
-test("groupByBackend buckets in first-seen order, preserving member order", () => {
-  const a = { backend: "ssh", id: "a" };
-  const b = { backend: "grok", id: "b" };
-  const c = { backend: "ssh", id: "c" };
-  const by = groupByBackend([a, b, c]);
-  expect([...by.keys()]).toEqual(["ssh", "grok"]);
-  expect(by.get("ssh")).toEqual([a, c]);
-  expect(by.get("grok")).toEqual([b]);
-  expect(groupByBackend([]).size).toBe(0);
+test("linkOf knows every transport by the first word of a backend", () => {
+  for (const [backend, link] of [["grok", "tailcat relay"], ["agy", "tailcat relay"], ["ssh", "SSH"], ["provider", "SSH"], ["ssh myhost", "SSH"], ["ssh-myhost", "link"], ["mystery", "link"], ["constructor", "link"], ["__proto__", "link"]] as const) {
+    expect(linkOf(backend), backend).toBe(link);
+  }
 });
 
-test("link is the cubic with horizontal tangents: exact endpoints, midpoint pulled toward the shared mid-x", () => {
-  const pts = link({ x: 0, y: 0 }, { x: 100, y: 40 }, 4);
-  expect(pts).toHaveLength(5);
-  expect(pts[0]).toEqual({ x: 0, y: 0 });
-  expect(pts[4]).toEqual({ x: 100, y: 40 });
-  // At t=0.5 the cubic with both control points at mid-x (50) gives x=50, y=20 exactly.
-  expect(defined(pts[2]).x).toBeCloseTo(50, 12);
-  expect(defined(pts[2]).y).toBeCloseTo(20, 12);
-  // Horizontal tangent at the start: the first step moves mostly in x, barely in y.
-  expect(Math.abs(defined(pts[1]).y - defined(pts[0]).y)).toBeLessThan(Math.abs(defined(pts[1]).x - defined(pts[0]).x) / 3);
-  expect(Math.abs(defined(pts[4]).y - defined(pts[3]).y)).toBeLessThan(Math.abs(defined(pts[4]).x - defined(pts[3]).x) / 3);
-  // Degenerate steps collapse to a straight two-point segment, never NaN.
-  expect(link({ x: 1, y: 2 }, { x: 3, y: 4 }, -2)).toEqual([{ x: 1, y: 2 }, { x: 3, y: 4 }]);
-  expect(link({ x: 1, y: 2 }, { x: 3, y: 4 }, Number.NaN)).toHaveLength(2);
-  // A finite but unallocatable step count clamps instead of throwing RangeError.
-  const huge = link({ x: 0, y: 0 }, { x: 1, y: 1 }, 1e308);
-  expect(huge.length).toBeLessThanOrEqual(1_000_001);
-  expect(huge[0]).toEqual({ x: 0, y: 0 });
+const rated = (...rates: (number | null)[]): Layout => layout([{ name: "grok", machines: rates.map((rate, i): MachineNode => ({ id: `m${i}`, label: "", detail: "", lamp: "running", backend: "grok", rate })) }], W, H);
+
+test("the scale ends at the next round figure, and no rate means no scale", () => {
+  for (const [rate, full] of [[169, 200], [788, 800], [1000, 1000], [1001, 1200], [12, 12], [13, 15], [0.4, 0.4], [0.41, 0.5]] as const) expect(ceiling(rated(5e-3, rate)), String(rate)).toBeCloseTo(full, 9);
+  for (const none of [[], [0], [null], [Number.NaN], [-4], [Number.POSITIVE_INFINITY]]) expect(ceiling(rated(...none))).toBe(0);
+  for (const far of [Number.MAX_VALUE, Number.MIN_VALUE]) expect(ceiling(rated(far))).toBeGreaterThanOrEqual(far);
+  expect(fastest(rated(3, 9, 9, null))?.id).toBe("m1");
+  // Half of it has a line of its own only where the figure clears the station's name.
+  expect(scaleLines(rated(5))).toEqual([1, 0.5]);
+  expect(scaleLines(layout(fleet([4, 2]), W, 170))).toEqual([1]);
+  expect(scaleLines(layout(fleet([200]), 300, 200))).toEqual([]);
 });
 
-test("connection captions distinguish running and total machines at both widths", () => {
-  const nodes = fleet(3).machines;
-  defined(nodes[0]).lamp = "failed";
-  expect(routeCaption("grok", nodes, 500)).toBe("grok · tailcat relay · 2/3 running");
-  expect(routeCaption("grok", nodes, 120)).toBe("2/3 · grok");
+const tall = (s: Shape): number => { const ys = s.p.filter((_, i) => i % 2 === 1); return Math.max(...ys) - Math.min(...ys); };
+
+test("a climb is as high as its rate on the scale, leans at the sweep and ends in a flat edge at the exact height", () => {
+  const L = rated(200, 100, 50, 0, null, Number.NaN);
+  const { climbs, tops } = picture(L, { selected: null }, null);
+  // Zero is a reading: an edge on the airway. No reading draws nothing at all.
+  expect(climbs).toHaveLength(3);
+  expect(tops).toHaveLength(4);
+  for (const [i, share] of [1, 0.5, 0.25].entries()) {
+    const at = defined(L.machines.get(`m${i}`));
+    const [x0, y0, x1, , x2, y2, x3, y3] = defined(climbs[i]).p as [number, number, number, number, number, number, number, number];
+    expect(y0).toBe(Math.round(at.y));
+    expect(y0 - y3).toBeCloseTo(L.reach * share, 9);
+    expect((y0 - y3) / (x3 - x0)).toBeCloseTo(14 / 11, 9);
+    expect([x1 - x0, x2 - x3]).toEqual([L.fin, L.fin].map((v) => expect.closeTo(v, 9)));
+    expect(y2).toBe(y3);
+    expect(defined(tops[i]).p.slice(0, 4)).toEqual([x3, y3, x2, y3]);
+  }
+  expect(defined(tops[3]).p[1]).toBe(Math.round(defined(L.machines.get("m3")).y));
+  // Nothing leaves the map, the last column's climb included.
+  for (const s of [...climbs, ...tops]) for (let i = 0; i < s.p.length; i += 2) expect(defined(s.p[i])).toBeLessThanOrEqual(W);
 });
 
-test("routeCaption fits by display columns, not UTF-16 units, on non-ASCII hub names", () => {
-  // Unknown backends caption as "link \u00b7 3/3 running" (21 columns after the name): the fit
-  // threshold in px is (name columns + 21) * 7 whatever the spelling. UTF-16 units would
-  // fit CJK wide text too wide (10 units but 20 columns) and combining/flag/ZWJ text too narrow.
-  const nodesNamed = (name: string): MachineNode[] => Array.from({ length: 3 }, () => ({ id: "x", label: "", detail: "", lamp: "running" as const, backend: name }));
-  const fits = (name: string, px: number): boolean => routeCaption(name, nodesNamed(name), px).includes("running");
-  // NFD and NFC spellings of one name fit at the same width: units differ (25 vs 20), columns do not (20).
-  expect(fits("cafe\u0301".repeat(5), (20 + 21) * 7)).toBe(true);
-  expect(fits("caf\u00e9".repeat(5), (20 + 21) * 7)).toBe(true);
-  expect(fits("cafe\u0301".repeat(5), (20 + 21) * 7 - 1)).toBe(false);
-  // Wide text: 10 CJK characters are 20 columns, not 10 units.
-  expect(fits("\u6a5f".repeat(10), (20 + 21) * 7)).toBe(true);
-  expect(fits("\u6a5f".repeat(10), (20 + 21) * 7 - 1)).toBe(false);
-  // One grapheme, two columns each: astral emoji, flag pairs, ZWJ families, composed Hangul Jamo.
-  expect(fits("\u{1f600}".repeat(12), (24 + 21) * 7)).toBe(true);
-  expect(fits("\u{1f1eb}\u{1f1f7}".repeat(5), (10 + 21) * 7)).toBe(true);
-  expect(fits("\u{1f468}\u200d\u{1f469}\u200d\u{1f467}".repeat(3), (6 + 21) * 7)).toBe(true);
-  expect(fits("\u1100\u1161\u11a8".repeat(4), (8 + 21) * 7)).toBe(true);
+test("the fastest machine is the bright one, the picked one the route's color, whichever is which", () => {
+  const colors = (selected: string | null) => picture(rated(50, 200, 100), { selected }, null).climbs.map((s) => s.c);
+  expect(colors(null)).toEqual([FIN, FIN_TOP, FIN]);
+  expect(colors("m0")).toEqual([FIN_ROUTE, FIN_TOP, FIN]);
+  expect(colors("m1")).toEqual([FIN, FIN_ROUTE, FIN]);
+  const lum = (hex: string): number => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * defined([0.2126, 0.7152, 0.0722][i]), 0);
+  for (const c of [FIN, FIN_TOP, FIN_ROUTE, COLORS.ruleFaint]) expect((lum(c) + 0.05) / (lum(COLORS.night) + 0.05), c).toBeGreaterThanOrEqual(3);
+});
+
+test("an airway is as heavy as the throughput it still carries", () => {
+  const L = rated(100, 100, 100, 100);
+  const airway = picture(L, { selected: null }, null).under.filter((s) => s.c === COLORS.ruleFaint);
+  expect(airway.map(tall)).toEqual([6, 5, 4, 3]); // 2px for the airway itself, up to 4 for the traffic
+  expect(picture(rated(null, null), { selected: null }, null).under.filter((s) => s.c === COLORS.ruleFaint).map(tall)).toEqual([2, 2]);
+});
+
+test("a route runs from the station straight to its machine and turns at the sweep where it changes rows", () => {
+  const L = layout(fleet([24, 4], { rate: 10 }), W, H);
+  const s = defined(L.stations[0]);
+  const second = defined(s.rows[1]);
+  const id = defined(second.machines[1]).id;
+  const at = defined(L.machines.get(id));
+  const { routes, over } = picture(L, { selected: id }, "m2");
+  expect(routes.map((r) => r.selected)).toEqual([true, false]);
+  const [from, down, on, to] = defined(routes[0]).points;
+  expect([from, to]).toEqual([{ x: s.x, y: s.y }, { x: at.x, y: at.y }]);
+  expect(defined(down).x).toBe(s.x);
+  expect(defined(on).y).toBe(second.y);
+  expect((defined(on).y - defined(down).y) / (defined(on).x - defined(down).x)).toBeCloseTo(14 / 11, 9);
+  expect(defined(routes[1]).points).toEqual([{ x: s.x, y: s.y }, { x: defined(L.machines.get("m2")).x, y: s.y }]);
+  // The ring around the picked machine goes over everything else, so no neighbour cuts it.
+  const ring = over.findLastIndex((shape) => shape.c === COLORS.route);
+  expect(over.slice(ring + 1).map((shape) => shape.c)).toEqual([COLORS.night, COLORS.green]);
+});
+
+test("the ring of the picked machine stays inside its cell at every density", () => {
+  for (const n of [1, 6, 40, 200, 1000]) {
+    const L = layout(fleet([n]), W, H);
+    const id = `m${Math.floor(n / 2)}`;
+    const at = defined(L.machines.get(id));
+    const { over } = picture(L, { selected: id }, null);
+    const ring = defined(over.findLast((s) => s.c === COLORS.route));
+    const r = Math.max(...ring.p.filter((_, i) => i % 2 === 0)) - at.x;
+    expect(r, `${n}`).toBeGreaterThan(L.mark);
+    expect(r + L.mark, `${n}`).toBeLessThanOrEqual(Math.max(L.pitch, L.mark * 2.3)); // no neighbour's mark under it
+  }
+});
+
+test("reviews in flight stand on their machine's climb, as many as it has room for", () => {
+  const machines = [3, 0, null, 500].map((flight, i): MachineNode => ({ id: `m${i}`, label: "", detail: "", lamp: "running", backend: "b", rate: 100, flight }));
+  const L = layout([{ name: "b", machines }], W, H);
+  const { traffic } = picture(L, { selected: null }, null);
+  expect(traffic).toHaveLength(2);
+  expect(defined(traffic[0]).n).toBe(3);
+  expect(defined(traffic[1]).n).toBe(Math.floor(L.reach / 7));
+  for (const t of traffic) expect((t.a.y - t.b.y) / (t.b.x - t.a.x)).toBeCloseTo(SWEEP, 1);
+});
+
+test("a band keeps its width through a turn and holds a bad point back", () => {
+  const p = band([{ x: 0, y: 0 }, { x: 0, y: 20 }, { x: 11, y: 34 }], 4);
+  expect(p.slice(0, 4)).toEqual([2, 0, -2, 0]);
+  const [lx, ly, rx, ry] = p.slice(4, 8) as [number, number, number, number];
+  expect([(lx + rx) / 2, (ly + ry) / 2]).toEqual([expect.closeTo(0, 9), expect.closeTo(20, 9)]);
+  // Both corners of the joint are 2px off both lines: a mitre, not a pinch.
+  for (const [x, y] of [[lx, ly], [rx, ry]] as const) {
+    expect(Math.abs(x)).toBeCloseTo(2, 9);
+    expect(Math.abs((x * 14 - (y - 20) * 11) / Math.hypot(14, 11))).toBeCloseTo(2, 9);
+  }
+  expect(band([{ x: 5, y: 5 }, { x: 5, y: 5 }], 4).every(Number.isFinite)).toBe(true);
 });

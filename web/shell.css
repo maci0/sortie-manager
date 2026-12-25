@@ -59,6 +59,7 @@
   }
   .bar button:not(#alarm), .deck [role="separator"], .fleet-tools, .search, .fleet-head label, .bulk, .activity-foot { display: none; }
   .bar #alarm { background: none; color: var(--red); }
+  button.primary { background: none; color: var(--route); }
   .fleet-head { margin-block: 0 0.5rem; }
   .machine-head { margin-top: 0.75rem; }
 }

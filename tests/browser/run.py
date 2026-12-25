@@ -210,15 +210,19 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     topology = page.get_by_label("Topology view", exact=True)
     tiles = page.locator("#lanes button[data-machine]")
     expect(tiles).to_have_count(6)
-    expect(page.locator("#lanes .lane > svg:visible path")).to_have_count(6)
+    expect(page.locator("#lanes .station strong")).to_have_text(["grok", "build-01"])
     expect(page.locator("#visible-count")).to_have_text("6")
     expect(page.locator("#sync-time")).to_contain_text("Updated")
-    bars = page.locator("#lanes .bar-meter > span")
-    expect(bars).to_have_count(6, timeout=ANSWER_MS)
-    assert bars.evaluate_all("els => Math.max(...els.map(el => parseFloat(el.style.width))) === 100")
+    rates = page.locator("#lanes .spot .rate b")
+    expect(rates).to_have_count(6, timeout=ANSWER_MS)
+    # The note names the fastest of them, and the scale ends at or above it.
+    fastest = max(rates.evaluate_all("els => els.map(el => parseFloat(el.textContent) * (el.textContent.endsWith('k') ? 1000 : 1))"))
+    assert float(page.locator("#map-note b").inner_text().replace("k", "e3")) == fastest
+    assert float(page.locator("#lanes .scale").first.inner_text().replace("k", "e3")) >= fastest
     tiles.first.hover()
-    expect(page.locator("#lanes path.highlight")).to_have_count(1)
+    expect(page.locator("#topo-tip")).to_contain_text("ledger")
     page.mouse.move(0, 0)
+    expect(page.locator("#topo-tip")).to_be_hidden()
     with page.expect_response("**/api/sessions", timeout=ANSWER_MS), page.expect_request("**/api/sessions"):
         page.get_by_role("button", name="Refresh fleet").click()
     expect(page.locator("#refresh-fleet")).to_be_enabled(timeout=ANSWER_MS)
@@ -282,8 +286,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         # Turning Full on must change the presented pixels, not only the backend label
         # (section 7): capture the forced-Plain frame first (so the potato path is
         # pixel-checked too), then require the Full frame to differ in a real share of
-        # pixels. The additive GPU ribbons and the source-over potato strokes agree on
-        # palette/layout by construction, not on presented pixels.
+        # pixels. Both agree on shapes, palette and layout by construction; Full adds depth.
         page.get_by_role("radio", name="Plain").check()
         expect(page.locator("#renderer")).to_have_text("Canvas 2D")
         plain_width, plain_height, plain_pixels = presented_pixels(page, "topology")
@@ -291,9 +294,9 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         page.get_by_role("radio", name="Full").check()
         expect(page.locator("#renderer")).to_have_text(re.compile(r"^(WebGL2|WebGPU)$"), timeout=15000)
         print("Full renderer:", page.locator("#renderer").inner_text(), flush=True)
-        # Backend name and CSS2D labels prove nothing about presented pixels: a failed frame
+        # Backend name and the names over the canvas prove nothing about presented pixels: a failed frame
         # (clear colour only) must fail here, on the canvas's own pixels.
-        expect(page.locator("#topology .topo-label")).not_to_have_count(0, timeout=15000)
+        expect(tiles).to_have_count(6)
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         assert_presented_canvas(page, "topology")
         full_width, full_height, full_pixels = presented_pixels(page, "topology")
@@ -311,36 +314,51 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         grip = page.get_by_role("separator", name="Topology panel resize")
         for _ in range(5):
             grip.press("ArrowDown")
-        expect(host.locator(".topo-label").filter(has_text="ledger")).to_be_visible()
-        expect(host.locator(".hub").filter(has_text="4/4 running")).to_be_visible()
-        assert host.locator(".hub").evaluate_all("els => els.every(el => el.scrollWidth <= el.clientWidth)")
-        storefront = host.locator(".topo-label").filter(has_text="storefront")
-        expect(storefront).to_be_visible()
-        label = storefront.evaluate("el => el.getBoundingClientRect().toJSON()")
-        assert label["width"] > 0 and label["height"] > 0
-        page.mouse.click(label["x"] + 12, label["y"] + label["height"] / 2)
+        expect(tiles.filter(has_text="ledger")).to_be_visible()
+        expect(host.locator(".station").filter(has_text="4/4\u00a0running")).to_be_visible()
+        assert host.locator(".station > *").evaluate_all("els => els.every(el => el.scrollWidth <= el.clientWidth)")
+        storefront = tiles.filter(has_text="storefront")
+        label = storefront.locator("strong").bounding_box()
+        assert label and label["width"] > 0 and label["height"] > 0
+        # A double click picks the machine once: its second click used to take the pick back.
+        page.mouse.dblclick(label["x"] + 12, label["y"] + label["height"] / 2)
         expect(page.locator("#machine-title")).to_contain_text("storefront")
+        expect(storefront).to_have_attribute("aria-pressed", "true")
         page.locator("#back-to-summary").click()
-        host.press("Home")
-        expect(page.locator("#topo-live")).to_contain_text("ledger")
-        host.press("Enter")
+        tiles.last.focus()
+        page.keyboard.press("Home")
+        expect(page.locator("#topo-live")).to_have_text("1 of 6")
+        expect(tiles.first).to_be_focused()
+        page.keyboard.press("Enter")
         expect(page.locator("#machine-title")).to_contain_text("ledger")
         expect(page.locator("#v-mem")).to_contain_text("GiB", timeout=ANSWER_MS)
         assert_presented_canvas(page, "scope")
         page.locator("#back-to-summary").click()
-        expect(host).to_be_focused()
+        expect(tiles.first).to_be_focused()
         page.evaluate("window.scrollTo(0, 0)")
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         capture("08-connections")
         # Resizing away and back must restore the same presented pixels (a stale-size target fails here),
-        # also while the still/reduced-motion picture is paused.
+        # in the still/reduced-motion picture: reviews and pulses would move between the captures while not paused.
         grip.press("Home")
         assert_presented_canvas(page, "topology")
         # The resize-away-and-back check above only proves pixels return if this capture is
         # compared to the pre-resize frame: a stale-size target stretched back to the box
         # still holds lit pixels and passes assert_presented_canvas. Compare byte-for-byte
         # (PNG-encoded, so the comparison is of decoded presented pixels, not file bytes).
-        resized_width, resized_height, resized_pixels = presented_pixels(page, "topology")
+        page.emulate_media(reduced_motion="reduce")
+        for _ in range(3):
+            shown = page.locator("#lanes").inner_text()
+            grip.press("Home")
+            full_width, full_height, full_pixels = presented_pixels(page, "topology")
+            for _ in range(5):
+                grip.press("ArrowDown")
+            expect(page.locator("#topology canvas").first).not_to_have_js_property("clientHeight", full_height)
+            grip.press("Home")
+            resized_width, resized_height, resized_pixels = presented_pixels(page, "topology")
+            if page.locator("#lanes").inner_text() == shown:
+                break  # else new figures came in between
+        page.emulate_media(reduced_motion="no-preference")
         assert (resized_width, resized_height) == (full_width, full_height), (
             f"topology canvas size changed across resize {(full_width, full_height)} -> {(resized_width, resized_height)}"
         )
@@ -362,7 +380,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         page.get_by_role("radio", name="Plain").check()
         expect(page.locator("#renderer")).to_have_text("Canvas 2D")
         expect(host.locator("canvas")).to_have_count(1)
-        expect(host.locator(".topo-label")).to_have_count(0)
+        expect(tiles).to_have_count(6)
     topology.select_option("auto")
     expect(tiles.first).to_be_visible()
     tiles.first.press("Enter")
@@ -383,7 +401,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.locator('[data-lamp="running"]').click()
     expect(page.locator("#filter-count")).to_have_text("1 of 6 · running")
     page.locator("#fleet-filter").fill("no-such-repository")
-    expect(page.locator("#lanes")).to_contain_text("Clear filters")
+    expect(page.locator("#lanes")).to_contain_text("Clear the filters")
     page.locator("#clear-filters").click()
     expect(page.locator("#fleet-filter")).to_be_focused()
     expect(page.locator("#fleet .pick")).to_have_count(6)
@@ -647,7 +665,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     seed = sessions["items"][0]
     sessions["items"] = []
     page.goto(base + "/")
-    expect(page.locator("#lanes")).to_contain_text("Launch one to start.")
+    expect(page.locator("#lanes")).to_contain_text("Machines you launch appear here.")
     expect(page.locator("#fleet").get_by_role("button", name="Launch a machine")).to_be_visible()
     sessions["items"] = [
         dict(seed, id=f"20261101-09{n // 60:02}{n % 60:02}", name=f"worker-{n:02}",
@@ -657,15 +675,10 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     ]
     page.goto(base + "/")
     expect(tiles).to_have_count(69)
-    more = page.get_by_role("button", name="+28 more tiles in shell")
-    expect(more).to_be_visible()
-    expect(page.locator("#lanes button[data-machine]:visible")).to_have_count(12)
-    assert page.locator("#lanes").evaluate("el => el.scrollHeight <= el.clientHeight")
+    # Every machine is on the map, inside it, with none behind a fold.
+    expect(page.locator("#lanes button[data-machine]:visible")).to_have_count(69)
+    assert page.locator("#lanes").evaluate("el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth")
     capture("07-large-fleet")
-    more.click()
-    expect(page.locator("#lanes button[data-machine]:visible")).to_have_count(40)
-    page.get_by_role("button", name="Fold to 4 tiles in shell").click()
-    expect(page.locator("#lanes button[data-machine]:visible")).to_have_count(12)
     topology.select_option("state")
     expect(page.locator("#lanes strong").first).to_have_text("Failed")
     sidebar_grip = page.get_by_role("separator", name="Machines panel resize")
@@ -1214,7 +1227,7 @@ def races(page: Page, base: str) -> None:
 
     # The name that the arrow keys show on the map stands on the map, not on its heading.
     page.locator("#map-view").select_option("links")
-    page.locator("#topology").press("ArrowRight")
+    page.locator('#lanes [data-machine][tabindex="0"]').press("ArrowRight")
     tip, area = page.locator("#topo-tip").bounding_box(), page.locator("#topology").bounding_box()
     assert tip and area and tip["y"] >= area["y"], (tip, area)
     page.locator("#map-view").select_option(index=0)
