@@ -225,11 +225,46 @@ export type Sample = {
   /** `sizeKiB` is used plus available, the whole that df's percentage is of: root's reserve and space btrfs cannot allocate are not in it. */
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
   /** The last /proc/<pid>/stat walk and the uptime it was read at. */
-  procs: { at: number; /** Seconds since the boot that start times count from: past `at` in a container whose uptime is its own. */ now: number; byPid: Map<number, Proc> } | null;
+  procs: ProcsTable | null;
   /** `cpu` is the share of one core over the window between two walks; `mem` is null without a page size. `started` is the pid's /proc starttime in ticks: the kill guard's identity for this pid, since a recycled pid is a different process. */
   top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
 };
-type Proc = { ticks: number; start: number; rssPages: number; comm: string };
+/** Flat parallel arrays for one `/proc/<pid>/stat` walk, avoiding per-process objects and eager `comm` slicing. */
+export type ProcsTable = {
+  at: number;
+  /** Seconds since the boot that start times count from: past `at` in a container whose uptime is its own. */
+  now: number;
+  count: number;
+  pids: Int32Array;
+  ticks: Float64Array;
+  starts: Float64Array;
+  rssPages: Float64Array;
+  lineIdx: Int32Array;
+  commStart: Int32Array;
+  lines: string[];
+  /** Open-addressing hash table mapping `pid` -> `slot + 1` (0 = empty). */
+  index: Int32Array;
+};
+
+/** Look up `pid` in an open-addressing `Int32Array` index (load factor <= 0.5). Returns row index or -1. */
+function pidSlot(index: Int32Array, pids: Int32Array, pid: number): number {
+  const mask = index.length - 1;
+  let h = (Math.imul(pid, 2654435761) >>> 0) & mask;
+  while (true) {
+    const entry = index[h] ?? 0;
+    if (entry === 0) return -1;
+    if (pids[entry - 1] === pid) return entry - 1;
+    h = (h + 1) & mask;
+  }
+}
+
+/** Insert a new `pid` -> `row` mapping into `index`. Caller ensures `pid` is absent and load factor <= 0.5. */
+function putPidIndex(index: Int32Array, pid: number, row: number): void {
+  const mask = index.length - 1;
+  let h = (Math.imul(pid, 2654435761) >>> 0) & mask;
+  while ((index[h] ?? 0) !== 0) h = (h + 1) & mask;
+  index[h] = row + 1;
+}
 
 /**
  * One-decimal rounding. `v * 10` overflows for a finite `v` above ~1.8e307, and JSON would then
@@ -244,50 +279,55 @@ function round1(v: number): number {
 
 type TopRow = NonNullable<Sample["top"]>[number];
 
-/** Insert `row` into the kept top list, busiest first, evicting the last past TOP_PROCESSES.
+/** Insert `row` and its table index into the kept top list, busiest first, evicting the last past TOP_PROCESSES.
  * On a tie the row that came first stays ahead and is never displaced. */
-function keepTop(rows: TopRow[], row: TopRow): void {
+function keepTop(rows: TopRow[], keptIdx: number[], idx: number, row: TopRow): void {
   let i = 0;
   while (i < rows.length && defined(rows[i]).cpu >= row.cpu) i++;
   if (i >= TOP_PROCESSES) return;
   rows.splice(i, 0, row);
-  if (rows.length > TOP_PROCESSES) rows.pop();
+  keptIdx.splice(i, 0, idx);
+  if (rows.length > TOP_PROCESSES) {
+    rows.pop();
+    keptIdx.pop();
+  }
 }
 
-function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTotalKiB: number | undefined, pageKiB: number | null, cpuCap: number): Sample["top"] {
+function busiest(cur: ProcsTable, prev: Sample["procs"], memTotalKiB: number | undefined, pageKiB: number | null, cpuCap: number): Sample["top"] {
   if (!prev || !(cur.at > prev.at)) return [];
   const rows: Sample["top"] = [];
+  const keptIdx: number[] = [];
   let floor = -Infinity; // cpu of the last kept row once the list is full: cheaper rows never enter
-  for (const [pid, p] of cur.byPid) {
-    const before = prev.byPid.get(pid);
+  for (let i = 0; i < cur.count; i++) {
+    const pid = cur.pids[i] ?? 0;
+    const ticks = cur.ticks[i] ?? NaN;
+    const start = cur.starts[i] ?? NaN;
+    const prevIdx = pidSlot(prev.index, prev.pids, pid);
     // Same pid with another start time is a new process: all its ticks fall inside the window.
-    const base = before?.start === p.start ? before.ticks : p.start / USER_HZ >= prev.now ? 0 : null;
+    const base = prevIdx >= 0 && prev.starts[prevIdx] === start ? (prev.ticks[prevIdx] ?? NaN) : start / USER_HZ >= prev.now ? 0 : null;
     // A negative or fractional tick count on either side is malformed: skip the row for this
-    // window (a -1e6 base showed as 1,000,010%). It stays in `byPid`, so the next pair of good
+    // window (a -1e6 base showed as 1,000,010%). It stays in `procs`, so the next pair of good
     // readings has a rate again.
-    if (base === null || !Number.isFinite(p.ticks) || p.ticks < 0 || !Number.isInteger(p.ticks) || !Number.isFinite(base) || base < 0 || !Number.isInteger(base) || p.ticks < base) continue;
+    if (base === null || !Number.isFinite(ticks) || ticks < 0 || !Number.isInteger(ticks) || !Number.isFinite(base) || base < 0 || !Number.isInteger(base) || ticks < base) continue;
     // Capped at 100% per core. The cap comes before round1, which would make an infinite share
     // (a huge tick delta in a tiny window) 0.
-    const cpuPct = ((p.ticks - base) / USER_HZ / (cur.at - prev.at)) * 100;
+    const cpuPct = ((ticks - base) / USER_HZ / (cur.at - prev.at)) * 100;
     const cpu = round1(Math.min(cpuPct, cpuCap));
     if (rows.length >= TOP_PROCESSES && !(cpu > floor)) continue; // cannot displace the weakest kept row
     // Divide first: rss * page can overflow where the share is finite.
-    const memPct = pageKiB !== null && memTotalKiB && Number.isFinite(p.rssPages) && p.rssPages >= 0 ? (p.rssPages / memTotalKiB) * pageKiB * 100 : null;
+    const rssPages = cur.rssPages[i] ?? NaN;
+    const memPct = pageKiB !== null && memTotalKiB && Number.isFinite(rssPages) && rssPages >= 0 ? (rssPages / memTotalKiB) * pageKiB * 100 : null;
     // A resident set cannot exceed RAM: an overflow reads as 100 too.
     const mem = memPct === null ? null : round1(Math.min(100, memPct));
-    keepTop(rows, {
-      pid,
-      started: p.start,
-      cpu,
-      mem,
-      elapsedS: Math.round(cur.now - p.start / USER_HZ),
-      comm: p.comm,
-    });
+    keepTop(rows, keptIdx, i, { pid, started: start, cpu, mem, elapsedS: Math.round(cur.now - start / USER_HZ), comm: "" });
     if (rows.length >= TOP_PROCESSES) floor = defined(rows[rows.length - 1]).cpu;
   }
-  // Clean/NFC/redact only the surviving top rows instead of every PID in /proc.
-  for (const row of rows) {
-    if (row.comm) row.comm = cleanText(row.comm);
+  // Slice, clean, NFC-fold, and redact only the surviving top rows instead of every PID in /proc.
+  for (let k = 0; k < rows.length; k++) {
+    const idx = defined(keptIdx[k]);
+    const line = defined(cur.lines[cur.lineIdx[idx] ?? 0]);
+    const start = cur.commStart[idx] ?? line.length;
+    if (start < line.length) defined(rows[k]).comm = cleanText(line.slice(start));
   }
   return rows;
 }
@@ -514,11 +554,22 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   }
   const pids = s.get("pids");
   if (pids) {
-    // Scan each line in place: splitting it and joining the comm again costs too much on a
-    // machine with many thousand processes, all to keep eight rows.
-    const byPid = new Map<number, Proc>();
+    // Scan each line in place into parallel typed arrays: avoiding per-row objects and eager
+    // `comm` slices keeps large process walks cheap when only TOP_PROCESSES rows survive.
+    const maxRows = Math.max(16, pids.length);
+    let tableSize = 32;
+    while (tableSize < maxRows * 2) tableSize <<= 1;
+    const procPids = new Int32Array(maxRows);
+    const procTicks = new Float64Array(maxRows);
+    const procStarts = new Float64Array(maxRows);
+    const procRss = new Float64Array(maxRows);
+    const procLineIdx = new Int32Array(maxRows);
+    const procCommStart = new Int32Array(maxRows);
+    const procIndex = new Int32Array(tableSize);
+    let count = 0;
     let newest = 0;
-    for (const line of pids) {
+    for (let lineIdx = 0; lineIdx < pids.length; lineIdx++) {
+      const line = defined(pids[lineIdx]);
       // Five fields, each from `pos` to the next space. An empty field (adjacent spaces) reads as
       // 0 and does not shift the later ones.
       let pos = 0;
@@ -541,18 +592,24 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       // fields read as 0. A line that ends with rss keeps its row, with an empty comm.
       if (pos >= line.length) continue;
       pos = sp < 0 ? line.length : sp + 1;
-      // Deferred to `busiest()` so NFC/redaction runs only on the TOP_PROCESSES surviving rows.
-      const comm = pos >= line.length ? "" : line.slice(pos);
       // Pid and starttime identify the process to the kill endpoint. Drop a row it would refuse:
       // its button could never end anything. Bad ticks or RSS do not drop the row; `busiest`
       // deals with them.
       if (!Number.isSafeInteger(pid) || pid < 2 || pid > PID_MAX) continue;
       if (!Number.isSafeInteger(start) || start < 0) continue;
-      byPid.set(pid, { ticks, start, rssPages, comm });
+      const existing = pidSlot(procIndex, procPids, pid);
+      const slot = existing >= 0 ? existing : count++;
+      procPids[slot] = pid;
+      procTicks[slot] = ticks;
+      procStarts[slot] = start;
+      procRss[slot] = rssPages;
+      procLineIdx[slot] = lineIdx;
+      procCommStart[slot] = pos;
+      if (existing < 0) putPidIndex(procIndex, pid, slot);
       if (start > newest) newest = start;
     }
     // The walk lists the processes that make it, which started just now.
-    sample.procs = { at: sample.uptime, now: Math.max(sample.uptime, newest / USER_HZ), byPid };
+    sample.procs = { at: sample.uptime, now: Math.max(sample.uptime, newest / USER_HZ), count, pids: procPids, ticks: procTicks, starts: procStarts, rssPages: procRss, lineIdx: procLineIdx, commStart: procCommStart, lines: pids, index: procIndex };
     // The CPU cap is 100% for each core in this sample; without per-core lines there is none.
     sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB && Number.isFinite(pageKiB) ? pageKiB : null, sample.cores.length ? sample.cores.length * 100 : Number.POSITIVE_INFINITY);
   }
@@ -629,6 +686,11 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
   const m = cur.mem;
   const total = m.MemTotal ?? null;
   const avail = m.MemAvailable ?? null;
+  const nonNegDiff = (a: number | null | undefined, b: number | null | undefined): number | null => {
+    if (a === null || a === undefined || b === null || b === undefined) return null;
+    const d = a - b;
+    return Number.isFinite(d) && d >= 0 ? d : null;
+  };
   return {
     uptimeS: cur.uptime,
     load: cur.load,
@@ -647,9 +709,9 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     }),
     ctxtPerS: prev && cur.ctxt !== null && prev.ctxt !== null ? rate(cur.ctxt, prev.ctxt, dt) : null,
     memTotalKiB: total,
-    memUsedKiB: total !== null && avail !== null && Number.isFinite(total - avail) && total - avail >= 0 ? total - avail : null,
+    memUsedKiB: nonNegDiff(total, avail),
     memCachedKiB: m.Cached ?? null,
-    swapUsedKiB: m.SwapTotal !== undefined && m.SwapFree !== undefined && Number.isFinite(m.SwapTotal - m.SwapFree) && m.SwapTotal - m.SwapFree >= 0 ? m.SwapTotal - m.SwapFree : null,
+    swapUsedKiB: nonNegDiff(m.SwapTotal, m.SwapFree),
     netRxBps: prev ? sum(counted.map((i) => i.rxBps)) : null,
     netTxBps: prev ? sum(counted.map((i) => i.txBps)) : null,
     ifaces,

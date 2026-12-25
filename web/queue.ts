@@ -1,6 +1,6 @@
 /** What became of queued launches while nobody looks at the queue: the count on its button, a toast, and the line that said they were submitted. */
 import { dropPeriod, el, errMessage } from "./dom.ts";
-import type { BrowserTimers } from "./timers.ts";
+import { backoffMs, pollTimer, type BrowserTimers, type PollTimer } from "./timers.ts";
 
 export type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; message?: string; session?: string };
 /** `from` is the folder of the checkout. */
@@ -57,7 +57,7 @@ export class QueueWatch {
   private running: number | null = null;
   /** The batch the page's line is about. */
   private batch: string | null = null;
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly poll: PollTimer;
   private failures = 0;
   private waitingVisible = false;
   /** The record of the seen failures, where the browser had no room to store it. */
@@ -71,6 +71,10 @@ export class QueueWatch {
 
   constructor(page: Page) {
     this.page = page;
+    this.poll = pollTimer(page.timers, () => true, () => {
+      if (this.page.active()) void this.read();
+      else this.pauseUntilVisible();
+    });
     this.name = page.button.getAttribute("aria-label") ?? "";
     page.button.append(this.badge);
   }
@@ -89,7 +93,7 @@ export class QueueWatch {
     } catch (e) {
       this.failures++;
       console.warn(`sortie-manager: cannot read the provisioning queue: ${errMessage(e)}`);
-      if (this.batch !== null || this.badge.childElementCount) this.arm(Math.min(60_000, POLL_MS * 2 ** (this.failures - 1)));
+      if (this.batch !== null || this.badge.childElementCount) this.arm(backoffMs(POLL_MS, this.failures, 60_000));
     }
   }
 
@@ -124,14 +128,9 @@ export class QueueWatch {
       }
     }
     this.failures = 0;
-    this.disarm();
+    this.poll.disarm();
     this.unwatchVisible();
     if (waiting) this.arm(POLL_MS);
-  }
-
-  private disarm(): void {
-    if (this.timer !== undefined) this.page.timers.clearTimeout(this.timer);
-    this.timer = undefined;
   }
 
   private unwatchVisible(): void {
@@ -151,16 +150,12 @@ export class QueueWatch {
   }
 
   private arm(delayMs: number): void {
-    this.disarm();
+    this.poll.disarm();
     if (!this.page.active()) {
       this.pauseUntilVisible();
       return;
     }
-    this.timer = this.page.timers.setTimeout(() => {
-      this.timer = undefined;
-      if (this.page.active()) void this.read();
-      else this.pauseUntilVisible();
-    }, delayMs);
+    this.poll.arm(delayMs);
   }
 
   /** A failure counts until the queue has shown it; before that, how many are on their way. */

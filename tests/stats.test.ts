@@ -483,7 +483,16 @@ test("fields that are empty or not decimal are malformed", () => {
   expect(parseSample(defined(splitFrames("@@uptime\n 0\n@@loadavg\n0 0 0 1/1 1\n@@end\n").frames[0]), null, null)).toBeNull();
   // The process rows are parsed as strictly: 0x10 becomes 0 and not 16, and a double
   // space is an empty utime, which does not move the fields behind it.
-  const pidsOf = (pids: string) => defined(defined(parseSample(defined(splitFrames(`@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@pids\n${pids}\n@@end\n`).frames[0]), null, null)).procs).byPid;
+  const pidsOf = (pids: string) => {
+    const p = defined(defined(parseSample(defined(splitFrames(`@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@pids\n${pids}\n@@end\n`).frames[0]), null, null)).procs);
+    const out = new Map<number, { ticks: number; start: number; rssPages: number; comm: string }>();
+    for (let i = 0; i < p.count; i++) {
+      const line = defined(p.lines[p.lineIdx[i] ?? 0]);
+      const start = p.commStart[i] ?? line.length;
+      out.set(p.pids[i] ?? 0, { ticks: p.ticks[i] ?? NaN, start: p.starts[i] ?? NaN, rssPages: p.rssPages[i] ?? NaN, comm: start < line.length ? line.slice(start) : "" });
+    }
+    return out;
+  };
   // A pid of 0x10 reads as 0 and is dropped, like every pid that cannot be killed.
   expect([...pidsOf("0x10 5 5 1000 10 A\n11 0 0 1000 10 B").entries()]).toEqual([
     [11, { ticks: 0, start: 1000, rssPages: 10, comm: "B" }],
@@ -899,4 +908,26 @@ test("an NVMe drive with multipath counts once", () => {
   const want = [2000 * 512, 4000 * 512, 50];
   expect(rates(path[0] + row("nvme0n1", 2000, 4000, 100), path[1] + row("nvme0n1", 4000, 8000, 600))).toEqual(want);
   expect(rates(path[0] + row("nvme0n1", 0, 0, 0), path[1] + row("nvme0n1", 0, 0, 0))).toEqual(want);
+});
+
+test("flat process table overwrites duplicate pids in place, keeps top 8 in tie order, and redacts surviving comms", () => {
+  const mk = (up: number, rows: string[], prev: Sample | null = null) =>
+    defined(parseSample(new Map([["uptime", [`${up}.00 1`]], ["loadavg", ["0 0 0 1/2 3"]], ["pids", rows]]), prev, 4));
+  const prevRows = [
+    "10 0 0 100 1 first",
+    ...Array.from({ length: 12 }, (_, i) => `${20 + i} 0 0 100 1 worker-${i}`),
+    "10 0 0 100 1 token=super-secret-value",
+  ];
+  const curRows = [
+    "10 50 0 100 1 first",
+    ...Array.from({ length: 12 }, (_, i) => `${20 + i} ${i < 9 ? 50 : 10} 0 100 1 worker-${i}`),
+    "10 100 0 100 1 token=super-secret-value",
+  ];
+  const a = mk(100, prevRows);
+  expect(a.procs?.count).toBe(13);
+  const b = mk(102, curRows, a);
+  expect(b.procs?.count).toBe(13);
+  expect(b.top).toHaveLength(8);
+  expect(b.top.map((r) => r.pid)).toEqual([10, 20, 21, 22, 23, 24, 25, 26]);
+  expect(b.top[0]).toMatchObject({ pid: 10, cpu: 50, comm: "token=[redacted]" });
 });

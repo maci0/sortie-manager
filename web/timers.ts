@@ -39,6 +39,32 @@ export function everyMs(timers: BrowserTimers, fn: () => void, ms: number): () =
   };
 }
 
+/** Capped exponential backoff delay after `failures` consecutive errors (1×, 2×, 4×, ... up to `capMs`). */
+export const backoffMs = (baseMs: number, failures: number, capMs: number): number =>
+  failures > 0 ? Math.min(capMs, baseMs * 2 ** (failures - 1)) : baseMs;
+
+/** One-shot retryable poll timer gated by `isLive()`. */
+export interface PollTimer {
+  arm: (delayMs: number) => void;
+  disarm: () => void;
+}
+
+export function pollTimer(timers: BrowserTimers, isLive: () => boolean, run: () => void): PollTimer {
+  let handle: ReturnType<BrowserTimers["setTimeout"]> | undefined;
+  const disarm = () => {
+    if (handle !== undefined) { timers.clearTimeout(handle); handle = undefined; }
+  };
+  const arm = (delayMs: number) => {
+    disarm();
+    if (!isLive()) return;
+    handle = timers.setTimeout(() => {
+      handle = undefined;
+      if (isLive()) run();
+    }, delayMs);
+  };
+  return { arm, disarm };
+}
+
 /**
  * Resolves once nothing on the page is pressed. A list rebuilt between press and release has another element
  * under the pointer, and the browser then sends no click. Release events wake the check immediately (deferred

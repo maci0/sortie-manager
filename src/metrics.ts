@@ -93,95 +93,75 @@ function promTs(ts: string): string {
   return ms <= TS_MAX_MS ? ` ${ms}` : "";
 }
 
+type LabelScan = { value: string; ts: string };
+
 /**
- * Fast path for nearly every sample: label values that unescapeLabel and escapeLabel would not
- * change (see NEEDS_REESCAPE), so the series string is built by scanning the line in place.
- * Returns the rendered series (name and braces) with value and timestamp, or null to leave the
- * line to parseSample. It accepts what SAMPLE accepts, less a repeated label name.
- * `extraPrefix` is the injected labels, joined (`machine="…",`), or "".
+ * Scans optional `{k="v",...}` labels and the trailing value (plus optional timestamp/exemplar)
+ * in `text[pos..end]`. `onLabel(key, val)` returns `true` to keep scanning, `"skip"` for a clean
+ * non-match, or `false` to fall back to `parseSample`. Returns `true` when matched (filling `out`),
+ * `"skip"` for a clean non-match, or `false` to fall back.
  */
-function fastSeries(
-  line: string,
-  extraPrefix: string,
-  extraNoComma: string,
-  conflict: ReadonlySet<string>,
-  own: string[],
+function scanLabels(
+  text: string,
+  pos: number,
+  end: number,
   seenList: string[],
-  credMemo: Map<string, boolean>,
-): { name: string; series: string; value: string; ts: string } | null {
-  NAME_AT.lastIndex = 0;
-  const name = NAME_AT.exec(line)?.[0];
-  if (!name) return null;
-  let pos = NAME_AT.lastIndex;
-  own.length = 0;
-  seenList.length = 0;
-  const skipSep = (): void => { while (line[pos] === " " || line[pos] === "\t") pos++; };
-  if (line[pos] === "{") {
+  onLabel: (key: string, val: string) => boolean | "skip",
+  out: LabelScan,
+): boolean | "skip" {
+  const skipSep = (): void => { while (pos < end && (text[pos] === " " || text[pos] === "\t")) pos++; };
+  if (text[pos] === "{") {
     pos++;
+    seenList.length = 0;
     let seenSet: Set<string> | undefined;
-    let renderedSeen: Set<string> | undefined;
     for (;;) {
       skipSep();
-      if (line[pos] === "}") { pos++; break; }
+      if (text[pos] === "}") { pos++; break; }
       LABEL_NAME_AT.lastIndex = pos;
-      const key = LABEL_NAME_AT.exec(line)?.[0];
-      if (!key) return null;
+      const key = LABEL_NAME_AT.exec(text)?.[0];
+      if (!key || LABEL_NAME_AT.lastIndex > end) return false;
       pos = LABEL_NAME_AT.lastIndex;
       skipSep();
-      if (line[pos] !== "=") return null;
+      if (text[pos] !== "=") return false;
       pos++;
       skipSep();
-      if (line[pos] !== '"') return null;
+      if (text[pos] !== '"') return false;
       const valStart = pos + 1;
-      const valEnd = line.indexOf('"', valStart);
-      if (valEnd < 0) return null;
-      const val = line.slice(valStart, valEnd);
+      const valEnd = text.indexOf('"', valStart);
+      if (valEnd < 0 || valEnd >= end) return false;
+      if (key === "__name__") return false;
       const dup = seenSet ? seenSet.has(key) : seenList.includes(key);
-      if (dup || key === "__name__" || NEEDS_REESCAPE.test(val) || mayHoldCredential(val)) return null;
-      let isCred = credMemo.get(key);
-      if (isCred === undefined) {
-        isCred = isCredentialLabel(key);
-        credMemo.set(key, isCred);
-      }
-      if (isCred) return null;
-      if (seenSet) {
-        seenSet.add(key);
-      } else {
+      if (dup) return "skip";
+      if (seenSet) seenSet.add(key);
+      else {
         seenList.push(key);
         if (seenList.length === 8) seenSet = new Set(seenList);
       }
-      // A sample with both `machine` and its rename target `exported_machine` would render the
-      // label twice, and Prometheus then refuses the page: leave it to the slow path, which drops
-      // it. `seen` holds raw names, so the rendered names have their own set. Only a rename can
-      // collide, so the set is built at the first one.
-      if (conflict.has(key)) {
-        renderedSeen ??= new Set(own.map((o) => o.slice(0, o.indexOf("="))));
-        const rendered = `exported_${key}`;
-        if (renderedSeen.has(rendered)) return null;
-        renderedSeen.add(rendered);
-        own.push(`${rendered}="${val}"`);
-      } else {
-        if (renderedSeen?.has(key)) return null;
-        renderedSeen?.add(key);
-        own.push(`${key}="${val}"`);
-      }
+      const res = onLabel(key, text.slice(valStart, valEnd));
+      if (res !== true) return res;
       pos = valEnd + 1;
       skipSep();
-      if (line[pos] === ",") { pos++; continue; }
-      if (line[pos] === "}") { pos++; break; }
-      return null;
+      if (text[pos] === ",") { pos++; continue; }
+      if (text[pos] === "}") { pos++; break; }
+      return false;
     }
   }
   // SAMPLE requires separator whitespace before the value: `x{a="1"}5` is no sample.
   const sepStart = pos;
   skipSep();
-  if (pos === sepStart) return null;
-  VALUE_AT.lastIndex = pos;
-  const [, value, ts = ""] = VALUE_AT.exec(line) ?? [];
-  if (value === undefined || !inRange(value)) return null;
-  // Braces even with no labels at all, as the slow path renders them.
-  const series = `${name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraNoComma}}`;
-  return { name, series, value, ts: promTs(ts) };
+  if (pos === sepStart || pos >= end) return false;
+  let m: RegExpExecArray | null;
+  if (end === text.length) {
+    VALUE_AT.lastIndex = pos;
+    m = VALUE_AT.exec(text);
+  } else {
+    VALUE_AT.lastIndex = 0;
+    m = VALUE_AT.exec(text.slice(pos, end));
+  }
+  if (!m || m[1] === undefined) return false;
+  out.value = m[1];
+  out.ts = m[2] ?? "";
+  return true;
 }
 
 type Sample = { name: string; labels: [string, string][]; value: string; ts: string };
@@ -255,6 +235,33 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
   const ownBuf: string[] = [];
   const seenBuf: string[] = [];
   const credMemo = new Map<string, boolean>();
+  const scanOut: LabelScan = { value: "", ts: "" };
+  let renderedSeen: Set<string> | undefined;
+  const onSeriesLabel = (key: string, val: string): boolean => {
+    if (NEEDS_REESCAPE.test(val) || mayHoldCredential(val)) return false;
+    let isCred = credMemo.get(key);
+    if (isCred === undefined) {
+      isCred = isCredentialLabel(key);
+      credMemo.set(key, isCred);
+    }
+    if (isCred) return false;
+    // A sample with both `machine` and its rename target `exported_machine` would render the
+    // label twice, and Prometheus then refuses the page: leave it to the slow path, which drops
+    // it. `seen` holds raw names, so the rendered names have their own set. Only a rename can
+    // collide, so the set is built at the first one.
+    if (conflict.has(key)) {
+      renderedSeen ??= new Set(ownBuf.map((o) => o.slice(0, o.indexOf("="))));
+      const rendered = `exported_${key}`;
+      if (renderedSeen.has(rendered)) return false;
+      renderedSeen.add(rendered);
+      ownBuf.push(`${rendered}="${val}"`);
+    } else {
+      if (renderedSeen?.has(key)) return false;
+      renderedSeen?.add(key);
+      ownBuf.push(`${key}="${val}"`);
+    }
+    return true;
+  };
   // A tail without "\n" is a torn last line and is dropped.
   let current = "";
   const fam = (name: string) => {
@@ -290,16 +297,23 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
         continue;
       }
     }
-    const fast = fastSeries(line, extraPrefix, extraNoComma, conflict, ownBuf, seenBuf, credMemo);
-    if (fast) {
-      const owner = familyOwner(fast.name, current);
-      if (skipPrefix && (fast.name.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
-      const f = fam(owner);
-      f.seen ??= new Set();
-      if (f.seen.has(fast.series)) continue;
-      f.seen.add(fast.series);
-      f.samples.push(`${fast.series} ${fast.value}${fast.ts}`);
-      continue;
+    NAME_AT.lastIndex = 0;
+    const fastName = NAME_AT.exec(line)?.[0];
+    if (fastName) {
+      ownBuf.length = 0;
+      renderedSeen = undefined;
+      if (scanLabels(line, NAME_AT.lastIndex, line.length, seenBuf, onSeriesLabel, scanOut) === true && inRange(scanOut.value)) {
+        const owner = familyOwner(fastName, current);
+        if (skipPrefix && (fastName.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
+        // Braces even with no labels at all, as the slow path renders them.
+        const series = `${fastName}{${ownBuf.length ? `${extraPrefix}${ownBuf.join(",")}` : extraNoComma}}`;
+        const f = fam(owner);
+        f.seen ??= new Set();
+        if (f.seen.has(series)) continue;
+        f.seen.add(series);
+        f.samples.push(`${series} ${scanOut.value}${promTs(scanOut.ts)}`);
+        continue;
+      }
     }
     const s = parseSample(line);
     if (!s || !inRange(s.value)) continue;
@@ -409,73 +423,6 @@ export function render(page: Page): string {
   return out.length ? `${out.join("\n")}\n` : "";
 }
 
-/** Fast sticky scan for `counterSum`; returns matched value string, `false` for clean non-match, or `undefined` to fall back to `parseSample`. */
-function fastCounterValue(
-  text: string,
-  pos0: number,
-  end: number,
-  nameLen: number,
-  whereMap: Map<string, string> | null,
-  seenList: string[],
-): string | false | undefined {
-  let pos = pos0 + nameLen;
-  let hits = 0;
-  let mismatch = false;
-  const skipSep = (): void => { while (pos < end && (text[pos] === " " || text[pos] === "\t")) pos++; };
-  if (text[pos] === "{") {
-    pos++;
-    seenList.length = 0;
-    let seenSet: Set<string> | undefined;
-    for (;;) {
-      skipSep();
-      if (text[pos] === "}") { pos++; break; }
-      LABEL_NAME_AT.lastIndex = pos;
-      const key = LABEL_NAME_AT.exec(text)?.[0];
-      if (!key || LABEL_NAME_AT.lastIndex > end) return undefined;
-      pos = LABEL_NAME_AT.lastIndex;
-      skipSep();
-      if (text[pos] !== "=") return undefined;
-      pos++;
-      skipSep();
-      if (text[pos] !== '"') return undefined;
-      const valStart = pos + 1;
-      const valEnd = text.indexOf('"', valStart);
-      if (valEnd < 0 || valEnd >= end) return undefined;
-      const val = text.slice(valStart, valEnd);
-      if (val.includes("\\") || val.includes("\u0000") || key === "__name__") return undefined;
-      const dup = seenSet ? seenSet.has(key) : seenList.includes(key);
-      if (dup) return false;
-      if (seenSet) {
-        seenSet.add(key);
-      } else {
-        seenList.push(key);
-        if (seenList.length === 8) seenSet = new Set(seenList);
-      }
-      if (whereMap && !mismatch) {
-        const want = whereMap.get(key);
-        if (want !== undefined) {
-          if (val !== want && normText(val) !== want) mismatch = true;
-          else hits++;
-        }
-      }
-      pos = valEnd + 1;
-      skipSep();
-      if (text[pos] === ",") { pos++; continue; }
-      if (text[pos] === "}") { pos++; break; }
-      return undefined;
-    }
-  }
-  const sepStart = pos;
-  skipSep();
-  if (pos === sepStart || pos >= end) return undefined;
-  const line = text.slice(pos, end);
-  VALUE_AT.lastIndex = 0;
-  const value = VALUE_AT.exec(line)?.[1];
-  if (value === undefined) return undefined;
-  if (mismatch || (whereMap && hits !== whereMap.size)) return false;
-  return value;
-}
-
 /** Sum of a counter's samples on one machine's page whose labels include every `where` pair; null when it has none.
  *  Both sides compare as addPage folds them: unescaped, in NFC, and with U+FFFD for a lone surrogate,
  *  which is what a page decoded from UTF-8 has in its place. */
@@ -484,6 +431,20 @@ export function counterSum(text: string, name: string, where: Record<string, str
   const whereEntries = Object.entries(where);
   const whereMap = whereEntries.length ? new Map(whereEntries.map(([k, v]) => [k, normText(v)])) : null;
   const seenBuf: string[] = [];
+  const scanOut: LabelScan = { value: "", ts: "" };
+  let hits = 0;
+  let mismatch = false;
+  const onCounterLabel = (key: string, val: string): boolean => {
+    if (val.includes("\\") || val.includes("\u0000")) return false;
+    if (whereMap && !mismatch) {
+      const want = whereMap.get(key);
+      if (want !== undefined) {
+        if (val !== want && normText(val) !== want) mismatch = true;
+        else hits++;
+      }
+    }
+    return true;
+  };
   // One forward pass. Only a line that opens with the name and then `{`, a space, or a tab is parsed.
   const n = name.length;
   for (let pos = 0; pos < text.length; ) {
@@ -492,25 +453,27 @@ export function counterSum(text: string, name: string, where: Record<string, str
     const end = end0 > pos && text[end0 - 1] === "\r" ? end0 - 1 : end0;
     const sep = text[pos + n];
     if (text.startsWith(name, pos) && (sep === "{" || sep === " " || sep === "\t")) {
-      const fastVal = fastCounterValue(text, pos, end, n, whereMap, seenBuf);
+      hits = 0;
+      mismatch = false;
+      const res = scanLabels(text, pos + n, end, seenBuf, onCounterLabel, scanOut);
       let matchedValue: string | null = null;
-      if (fastVal !== undefined) {
-        if (fastVal !== false) matchedValue = fastVal;
-      } else {
+      if (res === true) {
+        if (!mismatch && (!whereMap || hits === whereMap.size)) matchedValue = scanOut.value;
+      } else if (res === false) {
         const s = parseSample(text.slice(pos, end));
         if (s && s.name === name) {
           let matched = true;
           if (whereMap) {
-            let hits = 0;
+            let sHits = 0;
             for (let i = 0; i < s.labels.length; i++) {
               const [lk, lv] = defined(s.labels[i]);
               const want = whereMap.get(lk);
               if (want === undefined) continue;
               if (normText(unescapeLabel(lv)) !== want) { matched = false; break; }
-              hits++;
-              if (hits === whereMap.size) break;
+              sHits++;
+              if (sHits === whereMap.size) break;
             }
-            if (matched && hits !== whereMap.size) matched = false;
+            if (matched && sHits !== whereMap.size) matched = false;
           }
           if (matched) matchedValue = s.value;
         }

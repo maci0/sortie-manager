@@ -1,6 +1,7 @@
 /** Geometry of the telemetry charts, for both renderers. Time runs evenly from left to right; the newest sample stands at the scale. */
 import { defined } from "../../defined.ts";
 import { formatBytes } from "../bytes.ts";
+import { el } from "../dom.ts";
 import { mix, textScale, widthOf, type Point, type Shape } from "./flow.ts";
 import { chartScale, COLORS, HISTORY, scopeHeaderInset, type Chart } from "./model.ts";
 
@@ -47,10 +48,7 @@ const spell = (s: number): string => (s < 60 ? `${s} s` : s < 3600 ? `${Number((
 function label(chart: Chart, row: HTMLElement, plot: Plot, r: DOMRect, base: DOMRect, stepS: number, text: number): void {
   let axis = row.querySelector<HTMLElement>(".scope-axis");
   if (!axis) {
-    axis = document.createElement("div");
-    axis.className = "scope-axis";
-    axis.setAttribute("aria-hidden", "true");
-    axis.append(...[...FIGURES, "ago", "now"].map(() => document.createElement("span")));
+    axis = el("div", { className: "scope-axis", "aria-hidden": "true" }, ...[...FIGURES, "ago", "now"].map(() => el("span")));
     row.append(axis);
   }
   const x = plot.x + base.left - r.left - row.clientLeft;

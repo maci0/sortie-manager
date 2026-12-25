@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { formatBytes } from "./bytes.ts";
 import { mountDialog } from "./dialog.ts";
 import styles from "./machine.css" with { type: "text" };
-import { adoptStyles, dropPeriod, remoteText, showDialogRestoringFocus } from "./dom.ts";
+import { adoptStyles, dropPeriod, el, remoteText, showDialogRestoringFocus } from "./dom.ts";
 import { REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.ts";
 
 adoptStyles(styles);
@@ -104,9 +104,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
         const url = URL.createObjectURL(blob);
         // In `finally`, so that a click() that throws does not keep the URL.
         try {
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = path.split("/").at(-1) ?? "artifact";
+          const link = el("a", { href: url, download: path.split("/").at(-1) ?? "artifact" });
           link.click();
         } finally {
           timers.setTimeout(() => URL.revokeObjectURL(url), 1000);

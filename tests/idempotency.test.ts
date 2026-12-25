@@ -977,7 +977,9 @@ test("a keyed Nomad action that was not accepted frees its key", async () => {
   expect(await ledger.once("nomad-op", "h", run)).toEqual({ kind: "ran", value: null });
   expect(runs).toBe(2);
   // The server forgets on the null outcome only.
-  expect(readFileSync("src/server.ts", "utf8")).toContain("if (clientKey && done.value === null) nomadActions.forget(clientKey, done.value)");
+  const server = readFileSync("src/server.ts", "utf8");
+  expect(server).toContain("if (key && opts?.forgetWhen?.(done.value)) ledger.forget(key, done.value);");
+  expect(server).toMatch(/guardedRoute\(nomadActions,[\s\S]*?forgetWhen:\s*\(v\)\s*=>\s*v\s*===\s*null/);
 });
 
 test("the page keeps one key per submit, not one per attempt", () => {

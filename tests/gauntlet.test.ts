@@ -465,3 +465,16 @@ test("review_start and review_end pair across lone-surrogate and U+FFFD spelling
   expect(stats.inFlight).toBe(0);
   expect(stats.reviews).toBe(1);
 });
+
+test("parseJournal backward @@reviews scan handles empty, blank, CRLF, missing @@end, and MAX_EVENTS boundary", () => {
+  expect(parseJournal("@@now\n100\n@@reviews\n")).toBeNull();
+  expect((parseJournal("@@end\n") as RunStats).reviews).toBe(0);
+  expect((parseJournal("@@end\n") as RunStats).truncated).toBe(false);
+  const emptyRev = parseJournal(`@@now\n${now}\n@@reviews\n@@end\n`) as RunStats;
+  expect([emptyRev.reviews, emptyRev.truncated]).toEqual([0, false]);
+  const r = (i: number) => ev({ ev: "review_end", ts: iso(0), review: `r${i}`, agent: "a", status: "ok", tokens: 1, elapsed_s: 1 });
+  const exact = parseJournal(`@@now\n${now}\n@@reviews\n\n${Array.from({ length: 5000 }, (_, i) => r(i)).join("\n")}\n\n@@end\n`) as RunStats;
+  expect([exact.reviews, exact.truncated]).toEqual([5000, false]);
+  const over = parseJournal(`@@now\n${now}\r\n@@reviews\r\n${Array.from({ length: 5001 }, (_, i) => r(i)).join("\r\n")}\r\n@@lock\r\n@@end\r\n`) as RunStats;
+  expect([over.reviews, over.truncated]).toEqual([5000, true]);
+});

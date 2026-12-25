@@ -131,8 +131,8 @@ function intCount(v: unknown): number {
 /** NFC, grapheme-capped, lone-surrogate-replaced and redacted agent key. */
 const cleanAgentKey = (name: string): string => redact(replaceLoneSurrogates(headGraphemes(name, MAX_AGENT_CHARS).normalize("NFC")));
 
-/** Scan the first frame keeping only the last `MAX_EVENTS` `@@reviews` lines so huge frames do not allocate discarded strings. */
-function readJournalFrame(output: string): { sections: Map<string, string[]>; reviewCount: number } | null {
+/** Scan the first frame, keeping only the last `MAX_EVENTS` `@@reviews` lines via a backward scan so earlier lines are never touched. */
+function readJournalFrame(output: string): { sections: Map<string, string[]>; truncated: boolean } | null {
   const buf = output.includes("\r") && output.includes("\r\n") ? output.replaceAll("\r\n", "\n") : output;
   let end: number;
   for (let from = 0; ;) {
@@ -143,10 +143,8 @@ function readJournalFrame(output: string): { sections: Map<string, string[]>; re
   }
   const sections = new Map<string, string[]>();
   let cur: string[] | undefined;
-  let inReviews = false;
-  let reviewCount = 0;
-  const revStarts = new Int32Array(MAX_EVENTS);
-  const revEnds = new Int32Array(MAX_EVENTS);
+  let revStart = -1;
+  let revEnd = -1;
   let pos = 0;
   while (pos < end) {
     const nl = buf.indexOf("\n", pos);
@@ -155,43 +153,52 @@ function readJournalFrame(output: string): { sections: Map<string, string[]>; re
       const name = buf.slice(pos + 2, lineEnd).trim();
       if (name === "reviews") {
         cur = undefined;
-        inReviews = true;
-        reviewCount = 0;
-      } else {
-        inReviews = false;
-        cur = [];
-        sections.set(name, cur);
+        revStart = lineEnd + 1;
+        if (revStart >= end || (buf.charCodeAt(revStart) === 64 && buf.charCodeAt(revStart + 1) === 64)) {
+          revEnd = revStart;
+        } else {
+          const next = buf.indexOf("\n@@", revStart);
+          revEnd = next < 0 || next + 1 > end ? end : next + 1;
+        }
+        pos = revEnd;
+        continue;
       }
-    } else if (lineEnd > pos) {
-      if (inReviews) {
-        const slot = reviewCount % MAX_EVENTS;
-        revStarts[slot] = pos;
-        revEnds[slot] = lineEnd;
-        reviewCount++;
-      } else if (cur) {
-        cur.push(buf.slice(pos, lineEnd));
-      }
+      cur = [];
+      sections.set(name, cur);
+    } else if (cur && lineEnd > pos) {
+      cur.push(buf.slice(pos, lineEnd));
     }
     pos = lineEnd + 1;
   }
-  const kept = Math.min(reviewCount, MAX_EVENTS);
-  if (kept > 0) {
+  let truncated = false;
+  if (revStart >= 0 && revEnd > revStart) {
     const reviews: string[] = [];
-    const first = reviewCount > MAX_EVENTS ? reviewCount - MAX_EVENTS : 0;
-    for (let i = first; i < reviewCount; i++) {
-      const slot = i % MAX_EVENTS;
-      reviews.push(buf.slice(defined(revStarts[slot]), defined(revEnds[slot])));
+    let cursor = revEnd;
+    let count = 0;
+    while (cursor > revStart) {
+      const lineEnd = buf.charCodeAt(cursor - 1) === 10 ? cursor - 1 : cursor;
+      if (lineEnd <= revStart) break;
+      const prevNl = buf.lastIndexOf("\n", lineEnd - 1);
+      const lineStart = prevNl < revStart ? revStart : prevNl + 1;
+      if (lineEnd > lineStart) {
+        count++;
+        if (count > MAX_EVENTS) { truncated = true; break; }
+        reviews.push(buf.slice(lineStart, lineEnd));
+      }
+      if (prevNl < revStart) break;
+      cursor = prevNl;
     }
+    reviews.reverse();
     sections.set("reviews", reviews);
   }
-  return { sections, reviewCount };
+  return { sections, truncated };
 }
 
 /** Null when the probe answered no frame. */
 export function parseJournal(output: string): RunStats | { error: string } | null {
   const frame = readJournalFrame(output);
   if (!frame) return null;
-  const { sections: s, reviewCount } = frame;
+  const { sections: s, truncated } = frame;
   const moved = s.get("moved") ?? [];
   if (moved.length) return { error: `the run's env file sets ${[...new Set(moved)].join(" and ")}, which moves gauntlet's journal out of ~/.local/state/gauntlet` };
   const now = Number(s.get("now")?.[0]); // `date -u +%s`
@@ -218,7 +225,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     // Null prototype: an agent named __proto__ or constructor is data, not a prototype to mutate.
     byAgent: Object.create(null) as Record<string, AgentCounts>,
     // `journalScript` sends one event more than is kept when the journal has more.
-    truncated: reviewCount > MAX_EVENTS,
+    truncated,
   };
   // A retried attempt starts again without an end, so only a review's latest start can be open.
   const open = new Map<string, number>();

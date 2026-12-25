@@ -135,8 +135,9 @@ test("a closed telemetry stream says how to open it again, whatever stood there 
 
 test("picking a machine scrolls to it only where the page is one column", () => {
   expect(app).toContain('matchMedia("(max-width: 60rem), (max-height: 42rem)")');
+  expect(app).toContain('matchMedia("(prefers-reduced-motion: reduce)")');
   // With reduced motion it jumps (WCAG 2.3.3).
-  expect(app).toContain('behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"');
+  expect(app).toContain('if (compactQuery?.matches) $("machine").scrollIntoView({ behavior: reducedMotionQuery?.matches ? "instant" : "smooth", block: "start" });');
 });
 
 test("a value in a launch field that is hidden now is warned of while typing", () => {
@@ -199,7 +200,7 @@ test("the queue of launches says what it reads, what failed and that it is empty
   // The empty queue offers the next step as a button.
   expect(prov).toContain("Launch a machine</button>");
   // It asks every second while active, and a hidden tab not at all.
-  expect(prov).toContain("if (!dialog.open || document.hidden) return;");
+  expect(prov).toContain("pollTimer(timers, () => dialog.open && !document.hidden,");
   expect(prov).toContain("if (hasActive(jobs) || list.querySelector(\":active\")) arm(ACTIVE_POLL_MS);");
 });
 

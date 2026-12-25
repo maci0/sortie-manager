@@ -224,15 +224,17 @@ function digestOf(a: string): Uint8Array {
   return new Bun.CryptoHasher("sha256").update(a).digest();
 }
 
+function sha256Hex(input: string | Uint8Array): string {
+  return new Bun.CryptoHasher("sha256").update(input).digest("hex");
+}
+
 /** Dedup hash over one logical launch (`{argv, cwd, count}`): NFC-normalized, so a retry that
  * spells a message, argument or directory in NFD joins the first launch instead of
  * provisioning a second machine. The spawned argv stays byte-verbatim; only this digest folds.
  * The HTTP launches and the /ws/launch terminal both hash through here, so that each
  * recognizes the other's launch. */
 function launchHash(argv: string[], cwd: string, count: number): string {
-  return new Bun.CryptoHasher("sha256")
-    .update(JSON.stringify({ argv: argv.map((a) => a.normalize("NFC")), cwd: cwd.normalize("NFC"), count }))
-    .digest("hex");
+  return sha256Hex(JSON.stringify({ argv: argv.map((a) => a.normalize("NFC")), cwd: cwd.normalize("NFC"), count }));
 }
 
 /** Bounded route label for a request target, or "other" when it does not parse. */
@@ -305,13 +307,53 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // no-store: a POST result must never come from a cache.
     if (req && req.method === "GET" && status === 200) {
       const bytes = encoder.encode(JSON.stringify(body));
-      const etag = `"${new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
+      const etag = `"${sha256Hex(bytes).slice(0, 16)}"`;
       return jsonResponseBytes(bytes, etag, req);
     }
     return Response.json(body, { status, headers: { "cache-control": "no-store", ...secHeaders } });
   };
   const noStoreJson = (text: string): Response =>
     new Response(text, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
+  const noStoreHtml = (html: string, status = 200): Response =>
+    new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...loginHeaders(serverPort) } });
+  const negotiatedReply = async (
+    req: Request,
+    bytes: Uint8Array,
+    headers: Headers,
+    opts?: { status?: number; preferBrotli?: boolean; onError?: (e: unknown) => void },
+  ): Promise<Response> => {
+    const status = opts?.status ?? 200;
+    try {
+      const { body, encoding } = await negotiateJson(req, bytes, ts, opts?.preferBrotli ?? false);
+      headers.set("vary", "Accept-Encoding");
+      if (!encoding) return new Response(body as BodyInit, { status, headers });
+      headers.set("content-encoding", encoding);
+      headers.set("content-length", String(body.byteLength));
+      return new Response(body as BodyInit, { status, headers });
+    } catch (e) {
+      if (!opts?.onError) throw e;
+      opts.onError(e);
+      return new Response(bytes as BodyInit, { status, headers });
+    }
+  };
+  async function guardedRoute<V>(
+    ledger: DedupLedger<V>,
+    req: Request,
+    scopeKey: string,
+    hash: string,
+    run: () => Promise<V>,
+    label: string,
+    opts?: { key?: string | null; mismatch?: string; forgetWhen?: (v: V) => boolean; after?: () => void },
+  ): Promise<{ ok: true; value: V } | { ok: false; response: Response }> {
+    const key = opts?.key !== undefined ? opts.key : idempotencyKey(req.headers);
+    const done = await ledger.guarded(key, scopeKey, hash, run);
+    if (done.kind === "mismatch") {
+      return { ok: false, response: bad(opts?.mismatch ?? (key ? `a different ${label} already used this idempotency-key` : `${label} already in progress`), 409) };
+    }
+    if (key && opts?.forgetWhen?.(done.value)) ledger.forget(key, done.value);
+    opts?.after?.();
+    return { ok: true, value: done.value };
+  }
   const fromSortie = (r: SortieResult, req?: Request): Response => {
     // Success data holds remote text that the page shows (ls, status, pull, rm, prune, doctor): a
     // credential sortie printed must not reach the browser.
@@ -462,12 +504,21 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Each peeks at the other's hashes in flight (the launch guards below), so one launch that
   // arrives on both at once provisions one machine.
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
-  const releaseTermClaims = (d: TermData): void => {
-    d.provisionSlot?.();
+  const drainWsClaims = (d: TermData, code?: number): void => {
+    if (code === undefined) d.provisionSlot?.();
+    const releaseLaunchKey = code === undefined || (code > 0 && code < 128) || code === 130;
+    if (d.idempotencyKey) {
+      if (releaseLaunchKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
+      else wsLaunches.refresh(d.idempotencyKey, d.claimToken);
+    }
     if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
-    if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
     if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-    if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
+    if (d.componentsKey) {
+      componentUpdates.release(d.componentsKey, d.coalesceToken);
+      if (code === 0 && d.id) {
+        componentUpdates.seedReplay(d.componentsKey, `components:${d.id}:update`, JSON.stringify({ ok: true, output: "" }));
+      }
+    }
   };
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released in the `exited` handler. A socket close only kills the child (or, for `keepOnClose`, arms the orphan grace); the exit that follows does the release. */
@@ -887,20 +938,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const loginBytes = new TextEncoder().encode(LOGIN_PAGE);
 
   /** The login page in the best encoding the client accepts, br first (4.6 KB of 13 KB, measured 2026-12-25), then zstd and gzip; uncompressed on any failure. */
-  async function loginPageResponse(req: Request): Promise<Response> {
+  function loginPageResponse(req: Request): Promise<Response> {
     const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", vary: "Accept-Encoding", ...loginHeaders(serverPort) });
-    try {
-      const { body, encoding } = await negotiateJson(req, loginBytes, ts, true);
-      if (!encoding) return new Response(loginBytes as BodyInit, { headers });
-      headers.set("content-encoding", encoding);
-      headers.set("vary", "Accept-Encoding");
-      headers.set("content-length", String(body.byteLength));
-      return new Response(body as BodyInit, { headers });
-    } catch (e) {
-      // The uncompressed page is still correct, but a broken codec must leave a trace.
-      logLine("warn", "login page compression failed, serving identity", { route: "/login", ...errFields(e) }, undefined, ts);
-      return new Response(loginBytes as BodyInit, { headers });
-    }
+    return negotiatedReply(req, loginBytes, headers, {
+      preferBrotli: true,
+      onError: (e) => logLine("warn", "login page compression failed, serving identity", { route: "/login", ...errFields(e) }, undefined, ts),
+    });
   }
 
   /** B612 latin woff2 checked in under web/fonts/ (byte-identical to the pinned @fontsource packages, pinned in tests/release.test.ts); served with `FONT_CC`: an upgrade can change the bytes under a name. */
@@ -1092,7 +1135,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   function refusedVisit(req: Request, no: Response): Response {
     if (req.method !== "GET" || req.headers.get("sec-fetch-mode") !== "navigate" || (no.status !== 401 && no.status !== 403)) return no;
     const why = no.status === 403 ? "crossSite" : sessionExpired() ? "sessionOver" : "signedOut";
-    return new Response(refusedPage(why), { status: no.status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...loginHeaders(serverPort) } });
+    return noStoreHtml(refusedPage(why), no.status);
   }
 
   function statsCollector(id: string): Collector | null {
@@ -1186,7 +1229,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // run, so a replay does not start the server again; when it fails, it throws and gets its
           // own 502 below.
           const actKey = `nomad:${job.ID}:${action}`;
-          const actHash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "nomad", job: job.ID, action })).digest("hex");
+          const actHash = sha256Hex(JSON.stringify({ op: "nomad", job: job.ID, action }));
           const clientKey = idempotencyKey(req.headers);
           const runAction = async (): Promise<Awaited<ReturnType<typeof nomad>>> => {
             if (cfg.nomad?.managed) {
@@ -1196,11 +1239,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             }
             return nomad(defined(cfg.nomad), job, action, new Set<string>(), ts, timers);
           };
-          const done = await nomadActions.guarded(clientKey, actKey, actHash, runAction);
-          if (done.kind === "mismatch") return bad(clientKey ? "a different Nomad action already used this idempotency-key" : "Nomad action already in progress for this job", 409);
-          // Null means that no evaluation was registered or stopped: the key is freed, so that the
-          // page's retry submits again instead of replaying the 404 for the whole window.
-          if (clientKey && done.value === null) nomadActions.forget(clientKey, done.value);
+          const done = await guardedRoute(nomadActions, req, actKey, actHash, runAction, "Nomad action", {
+            key: clientKey,
+            mismatch: clientKey ? "a different Nomad action already used this idempotency-key" : "Nomad action already in progress for this job",
+            // Null means that no evaluation was registered or stopped: free the key so retries resubmit.
+            forgetWhen: (v) => v === null,
+          });
+          if (!done.ok) return done.response;
           if (done.value === null) return bad("Nomad allocation or task is unavailable", 404);
           return json(done.value, 202);
         }
@@ -1260,7 +1305,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           : undefined;
         const payload = items === undefined ? data : { ...(data as Record<string, unknown>), items, ...(ls.warnings ? { warnings: ls.warnings } : {}) };
         const bytes = encoder.encode(JSON.stringify(redactDeep(payload)));
-        const etag = `"${new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
+        const etag = `"${sha256Hex(bytes).slice(0, 16)}"`;
         sessionsMemo = { source: ls, data: ls.data, warnings: ls.warnings, bytes, etag };
       }
       return jsonResponseBytes(sessionsMemo.bytes, sessionsMemo.etag, req);
@@ -1346,11 +1391,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // the first settles; a failed pull frees its key.
       const pullKey = idempotencyKey(req.headers);
       const pullHash = `pull:${id}`;
-      const pullRes = await fleetActions.guarded(pullKey, pullHash, pullHash, async () => sortieJSON(cfg, ["pull", "--", id], undefined, { logFailure: true, timeoutMs: PULL_TIMEOUT_MS }));
-      if (pullRes.kind === "mismatch") return bad(pullKey ? "a different pull already used this idempotency-key" : "pull already in progress for this machine", 409);
-      if (pullKey && !pullRes.value.ok) fleetActions.forget(pullKey, pullRes.value);
-      lsBust();
-      return fromSortie(pullRes.value);
+      const done = await guardedRoute(fleetActions, req, pullHash, pullHash,
+        () => sortieJSON(cfg, ["pull", "--", id], undefined, { logFailure: true, timeoutMs: PULL_TIMEOUT_MS }),
+        "pull", {
+          key: pullKey,
+          mismatch: pullKey ? "a different pull already used this idempotency-key" : "pull already in progress for this machine",
+          forgetWhen: (v) => !v.ok,
+          after: lsBust,
+        });
+      return done.ok ? fromSortie(done.value) : done.response;
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "release") {
       const b = (await body(req)) as { force?: unknown };
@@ -1390,15 +1439,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         lsBust();
         return r;
       };
-      const key = idempotencyKey(req.headers);
-      const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "release", id, force: b.force === true })).digest("hex");
-      const done = await fleetActions.guarded(key, `release:${id}:${hash}`, hash, runRelease);
-      if (done.kind === "mismatch") return bad("a different release already used this idempotency-key", 409);
-      // A failed rm may have done nothing (machine unreachable, refused), and the page holds this
-      // key across retries: free it, so that the next submit re-runs rm. A success stays
-      // replayable: the machine is gone, and a second rm can only fail.
-      if (!done.value.ok && key) fleetActions.forget(key, done.value);
-      return fromSortie(done.value);
+      const hash = sha256Hex(JSON.stringify({ op: "release", id, force: b.force === true }));
+      const done = await guardedRoute(fleetActions, req, `release:${id}:${hash}`, hash, runRelease, "release", {
+        mismatch: "a different release already used this idempotency-key",
+        // Free the key on a failed rm so retries re-run; keep successes replayable.
+        forgetWhen: (v) => !v.ok,
+      });
+      return done.ok ? fromSortie(done.value) : done.response;
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "components") {
       const mode = ((await body(req)) as { mode?: unknown }).mode;
@@ -1415,14 +1462,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // calls and checks only join a running one.
       const key = mode === "update" ? idempotencyKey(req.headers) : null;
       const hash = `components:${id}:${mode}`;
-      const done = await componentUpdates.guarded(key, hash, hash, run);
-      // A terminal that runs it has no answer to share.
-      if (done.kind === "mismatch") return bad(componentUpdates.peek(hash, hash) || !key ? `a component ${mode} is already running on this machine` : "a different component update already used this idempotency-key", 409);
-      if (key && mode === "update") {
-        const ok = (JSON.parse(done.value) as { ok?: unknown }).ok === true;
-        if (!ok) componentUpdates.forget(key, done.value);
-      }
-      return noStoreJson(done.value);
+      const done = await guardedRoute(componentUpdates, req, hash, hash, run, "component update", {
+        key,
+        // A terminal that runs it has no answer to share.
+        mismatch: componentUpdates.peek(hash, hash) || !key ? `a component ${mode} is already running on this machine` : "a different component update already used this idempotency-key",
+        forgetWhen: (v) => mode === "update" && (JSON.parse(v) as { ok?: unknown }).ok !== true,
+      });
+      return done.ok ? noStoreJson(done.value) : done.response;
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {
       const kb = (await body(req)) as { pid?: unknown; started?: unknown };
@@ -1449,21 +1495,22 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return code === 0 ? { ok: true as const } : { ok: false as const, message: probeFault(err, code, "kill") };
       };
       const clientKillKey = idempotencyKey(req.headers);
-      const done = await killActions.guarded(clientKillKey, killKey, killKey, killRun);
-      if (done.kind === "mismatch") return bad(clientKillKey ? "a different kill already used this idempotency-key" : "kill already in progress for this process", 409);
-      if (clientKillKey && !done.value.ok) killActions.forget(clientKillKey, done.value);
+      const done = await guardedRoute(killActions, req, killKey, killKey, killRun, "kill", {
+        key: clientKillKey,
+        mismatch: clientKillKey ? "a different kill already used this idempotency-key" : "kill already in progress for this process",
+        forgetWhen: (v) => !v.ok,
+      });
+      if (!done.ok) return done.response;
       return done.value.ok ? json({ ok: true }) : bad(done.value.message, 502);
     }
     if (m === "POST" && route === "prune") {
       // Overlapping prunes run once; a later deliberate prune runs again. A keyed retry
       // replays the settled outcome (a second `sortie prune` can only forget sessions
       // archived between the two runs); a failed prune frees its key.
-      const pruneKey = idempotencyKey(req.headers);
-      const done = await fleetActions.guarded(pruneKey, "op:prune", "op:prune", async () => prunedOrError(await sortieJSON(cfg, ["prune", ...(schema.pruneYes ? ["--yes"] : [])], undefined, { logFailure: true })));
-      if (done.kind === "mismatch") return bad(pruneKey ? "a different prune already used this idempotency-key" : "prune already in progress", 409);
-      if (pruneKey && !done.value.ok) fleetActions.forget(pruneKey, done.value);
-      lsBust();
-      return fromSortie(done.value);
+      const done = await guardedRoute(fleetActions, req, "op:prune", "op:prune",
+        async () => prunedOrError(await sortieJSON(cfg, ["prune", ...(schema.pruneYes ? ["--yes"] : [])], undefined, { logFailure: true })),
+        "prune", { forgetWhen: (v) => !v.ok, after: lsBust });
+      return done.ok ? fromSortie(done.value) : done.response;
     }
     if (m === "GET" && route === "gauntlet") {
       const requested = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
@@ -1601,18 +1648,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const name = p[1] ?? "";
       if (m === "PUT" && p.length === 2) {
         const script = ((await body(req)) as { script?: unknown }).script;
-        const key = idempotencyKey(req.headers);
-        const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "profile-put", name, script: typeof script === "string" ? script : null })).digest("hex");
-        const done = await profileActions.guarded(key, `profile-put:${name}:${hash}`, hash, async () => JSON.stringify(await saveProfile(cfg.profilesDir, name, script, cfg.tmpName, ts)));
-        if (done.kind === "mismatch") return bad(key ? "a different profile save already used this idempotency-key" : "profile save already in progress", 409);
-        return noStoreJson(done.value);
+        const hash = sha256Hex(JSON.stringify({ op: "profile-put", name, script: typeof script === "string" ? script : null }));
+        const done = await guardedRoute(profileActions, req, `profile-put:${name}:${hash}`, hash,
+          async () => JSON.stringify(await saveProfile(cfg.profilesDir, name, script, cfg.tmpName, ts)),
+          "profile save");
+        return done.ok ? noStoreJson(done.value) : done.response;
       }
       if (m === "DELETE" && p.length === 2) {
-        const key = idempotencyKey(req.headers);
-        const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "profile-delete", name })).digest("hex");
-        const done = await profileActions.guarded(key, `profile-delete:${name}:${hash}`, hash, async () => { await deleteProfile(cfg.profilesDir, name, ts); return JSON.stringify({ deleted: name }); });
-        if (done.kind === "mismatch") return bad(key ? "a different profile delete already used this idempotency-key" : "profile delete already in progress", 409);
-        return noStoreJson(done.value);
+        const hash = sha256Hex(JSON.stringify({ op: "profile-delete", name }));
+        const done = await guardedRoute(profileActions, req, `profile-delete:${name}:${hash}`, hash,
+          async () => { await deleteProfile(cfg.profilesDir, name, ts); return JSON.stringify({ deleted: name }); },
+          "profile delete");
+        return done.ok ? noStoreJson(done.value) : done.response;
       }
     }
     return bad("no such endpoint", 404);
@@ -1987,7 +2034,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (srv.upgrade(req, { data })) return undefined;
         // The upgrade failed, so `open` never runs: free the claims this request took, or the key
         // and the machine stay blocked for the whole dedup TTL.
-        if (data.kind === "term") releaseTermClaims(data);
+        if (data.kind === "term") drainWsClaims(data);
         logLine("warn", "websocket upgrade failed", { rid, route, kind: data.kind }, undefined, ts);
         reg.pageFailure("websocket_upgrade");
         return finish(bad("websocket upgrade failed"));
@@ -2001,14 +2048,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const metricsHeaders = new Headers({ "content-type": "text/plain; version=0.0.4; charset=utf-8", ...PLAIN_SEC_HEADERS });
         // The page is rebuilt per scrape and grows with the fleet, so it is compressed like polled
         // JSON when the scraper offers an encoding. A codec failure never fails the scrape.
-        const metricsReply = async (text: string): Promise<Response> => {
-          const { body, encoding } = await negotiateJson(req, encoder.encode(text), ts);
-          metricsHeaders.set("vary", "Accept-Encoding");
-          if (!encoding) return new Response(body as BodyInit, { headers: metricsHeaders });
-          metricsHeaders.set("content-encoding", encoding);
-          metricsHeaders.set("content-length", String(body.byteLength));
-          return new Response(body as BodyInit, { headers: metricsHeaders });
-        };
+        const metricsReply = (text: string): Promise<Response> =>
+          negotiatedReply(req, encoder.encode(text), metricsHeaders);
         // The fleet page fans out SSH and carries machine and repo labels, so it takes what
         // `denied()` asks of a read: the cookie, and neither a foreign Origin nor a cross-site
         // fetch stamp. Anything less gets the cookie-free self series.
@@ -2233,7 +2274,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (d.refused) return refuseTerm(ws, d, d.refused.message, 1008, d.refused.status === 409);
         if (!streamSlot()) {
           reg.streamRefused("terminal");
-          releaseTermClaims(d);
+          drainWsClaims(d);
           logLine("warn", "terminal stream refused: streaming cap reached", { ...ridField(), argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
           return refuseTerm(ws, d, "too many live streams", 1011);
         }
@@ -2333,7 +2374,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // ran.
           reg.streamEnd("terminal", "spawn");
           // The launch never started, so its key is free for the caller's retry.
-          releaseTermClaims(d);
+          drainWsClaims(d);
           logLine("error", "terminal spawn failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(e) }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) sendExit(ws, d, -1, 1011, "cannot run sortie");
           return;
@@ -2384,23 +2425,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             reg.streamEnd("terminal", outcome);
             streamDone();
             if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
-            // The dedup window of the client key runs from exit: a launch can outlast the window
-            // counted from its claim, and the next retry under the key would then provision a
-            // second machine. The hash guard is freed, so a later deliberate relaunch runs again.
-            // An exit of 1 to 127, or 130 after Ctrl-C, is sortie's own answer that the launch
-            // failed: the page may still hold this key, and its next Launch must run.
-            if (d.idempotencyKey && (code > 0 && code < 128 || code === 130)) wsLaunches.release(d.idempotencyKey, d.claimToken);
-            else if (d.idempotencyKey) wsLaunches.refresh(d.idempotencyKey, d.claimToken);
-            if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
-            if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-            // A successful update leaves its outcome under the client key for a window that starts
-            // now, so a retry after a lost socket replays it instead of installing again. A failed
-            // one frees the key, so the retry re-runs. The machine's own claim is freed above
-            // either way.
-            if (d.componentsKey && d.id) {
-              if (code === 0) { componentUpdates.release(d.componentsKey, d.coalesceToken); componentUpdates.seedReplay(d.componentsKey, `components:${d.id}:update`, JSON.stringify({ ok: true, output: "" })); }
-              else componentUpdates.release(d.componentsKey, d.coalesceToken);
-            }
+            // Exit 1..127 or 130 frees the launch key; otherwise its dedup window runs from exit.
+            // A successful component update seeds its replay outcome under the client key.
+            drainWsClaims(d, code);
           }
         });
       },

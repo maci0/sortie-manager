@@ -2681,9 +2681,11 @@ test("a compression failure is logged with route and cause, and the plain body i
     expect(hits).toHaveLength(1);
     expect(hits[0]?.ts).toBe("2027-01-01T00:00:00.000Z");
     // Every call of negotiateJson and assetResponse in server.ts must pass the wall clock.
-    expect(server).toContain("negotiateJson(req, bytes, ts)");
-    expect(server).toContain("negotiateJson(req, encoder.encode(text), ts)");
-    expect(server).toContain("negotiateJson(req, loginBytes, ts, true)");
+    const negotiateCalls = [...server.matchAll(/\bnegotiateJson\(([^)]*)\)/g)].map((m) => m[1] ?? "");
+    expect(negotiateCalls).toHaveLength(2);
+    for (const args of negotiateCalls) expect(args).toContain(", ts");
+    expect(server).toContain("negotiatedReply(req, encoder.encode(text), metricsHeaders)");
+    expect(server).toContain("negotiatedReply(req, loginBytes, headers, {");
     expect(server).toContain('assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts)');
     expect(server).toContain('assetResponseBase(cache, req, bytes, contentType, cacheControl, level, key, ts)');
   } finally {

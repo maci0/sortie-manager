@@ -113,7 +113,7 @@ test("the headings of the page and of each dialog skip no level", () => {
 test("the canvases are hidden from assistive technology and take no focus", () => {
   expect(app).toContain("  hideCanvases(topoHost);\n  hideCanvases(scopeHost);");
   // Both renderers hide theirs when they make it, before the page gets to it (WCAG 1.1.1, 4.1.2).
-  expect(potato).toContain('c.setAttribute("aria-hidden", "true")');
+  expect(potato).toContain('el("canvas", { "aria-hidden": "true", tabIndex: -1 })');
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain('r.domElement.setAttribute("aria-hidden", "true");');
   expect(gpu).toContain("r.domElement.tabIndex = -1;");
@@ -494,7 +494,7 @@ test("the keyboard moves the cursor of the chart of session starts, and the line
 test("the scales of the charts and the lamps are not read out", () => {
   // They repeat what the machines and the readouts say (WCAG 1.1.1).
   expect(lanes).toContain('el("span", { className: "scale", "aria-hidden": "true" }');
-  expect(readFileSync("web/viz/trace.ts", "utf8")).toContain('axis.setAttribute("aria-hidden", "true")');
+  expect(readFileSync("web/viz/trace.ts", "utf8")).toContain('el("div", { className: "scope-axis", "aria-hidden": "true" }');
   expect(profileViews).toContain('el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" })');
 });
 

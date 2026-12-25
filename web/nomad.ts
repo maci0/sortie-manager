@@ -1,7 +1,7 @@
 import { graphemeSegmenter } from "../grapheme.ts";
 import { fillSelect, lamp, mountDialog, reading } from "./dialog.ts";
 import { byId, el, errMessage, remoteText, showDialogRestoringFocus } from "./dom.ts";
-import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
+import { backoffMs, pollTimer, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 /** The first 8 graphemes. A cut by UTF-16 units can leave half a surrogate pair, and one by code points can
  * split a flag, a joined emoji or a letter with combining marks. A browser without a segmenter counts code points. */
@@ -287,25 +287,16 @@ export function mountNomad(
         if (document.activeElement === document.body && focused instanceof HTMLElement && dialog.contains(focused)) focused.focus({ preventScroll: true });
       }
       if (busyBtn && busyLabel !== undefined) { busyBtn.textContent = busyLabel; busyBtn.removeAttribute("aria-busy"); }
-      if (dialog.open && !document.hidden && mine === latest) armPoll(pollFailures ? Math.min(60_000, 5000 * 2 ** (pollFailures - 1)) : 5000);
+      if (dialog.open && !document.hidden && mine === latest) armPoll(pollFailures ? backoffMs(5000, pollFailures, 60_000) : 5000);
     }
   }
   // Armed by `open`, disarmed at every close. The close listener must not be a `once` one: it would miss the second
   // close, and each reopening would leave a 5 s poll behind for good.
-  let pollTimer: ReturnType<BrowserTimers["setTimeout"]> | undefined;
   let pollFailures = 0;
-  const disarmPoll = () => {
-    if (pollTimer !== undefined) timers.clearTimeout(pollTimer);
-    pollTimer = undefined;
-  };
-  const armPoll = (delayMs: number) => {
-    disarmPoll();
-    if (!dialog.open || document.hidden) return;
-    pollTimer = timers.setTimeout(() => {
-      pollTimer = undefined;
-      if (dialog.open && !document.hidden) poll();
-    }, delayMs);
-  };
+  const poll = () => void update(undefined, true);
+  const timer = pollTimer(timers, () => dialog.open && !document.hidden, poll);
+  const disarmPoll = timer.disarm;
+  const armPoll = timer.arm;
   const stopPolling = () => {
     disarmPoll();
     pollFailures = 0;
@@ -315,7 +306,6 @@ export function mountNomad(
     notice = ""; // the next opening starts clean
     noticeBad = false;
   };
-  const poll = () => void update(undefined, true);
   const onVisible = () => {
     if (document.hidden) disarmPoll();
     else if (dialog.open) { pollFailures = 0; poll(); }

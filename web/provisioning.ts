@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { lamp, mountDialog, stateBar } from "./dialog.ts";
 import { dropPeriod, el, showDialogRestoringFocus } from "./dom.ts";
 import type { Copy, Job } from "./queue.ts";
-import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
+import { backoffMs, pollTimer, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 const markup = `<dialog id="provisioning" aria-labelledby="provisioning-title">
   <div class="dialog-head">
@@ -38,25 +38,15 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
     dialog.close();
     document.getElementById("open-launch")?.click();
   });
-  let pollTimer: ReturnType<BrowserTimers["setTimeout"]> | undefined;
+  const timer = pollTimer(timers, () => dialog.open && !document.hidden, () => void refresh(true));
   let failures = 0;
   let pending = false;
   let rendered = "";
   // The outcome of the last cancel, which every poll shows again, as it writes the status line.
   let notice = "";
   let noticeBad = false;
-  const disarm = () => {
-    if (pollTimer !== undefined) timers.clearTimeout(pollTimer);
-    pollTimer = undefined;
-  };
-  const arm = (delayMs: number) => {
-    disarm();
-    if (!dialog.open || document.hidden) return;
-    pollTimer = timers.setTimeout(() => {
-      pollTimer = undefined;
-      if (dialog.open && !document.hidden) void refresh(true);
-    }, delayMs);
-  };
+  const disarm = timer.disarm;
+  const arm = timer.arm;
   const hasActive = (jobs: Job[]) => jobs.some((job) => job.copies.some((copy) => copy.state === "queued" || copy.state === "running"));
   // Reads the queue again in place.
   const retry = el("button", { type: "button", className: "mini", hidden: true }, "Retry");
@@ -124,7 +114,7 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
         retry.hidden = false;
         // Only where the focus is lost or on the status line: from a button of the queue it stays.
         if (lostFocus() || document.activeElement === status) retry.focus({ preventScroll: true });
-        arm(Math.min(ERROR_MAX_MS, ACTIVE_POLL_MS * 2 ** (failures - 1)));
+        arm(backoffMs(ACTIVE_POLL_MS, failures, ERROR_MAX_MS));
       }
     } finally {
       pending = false;

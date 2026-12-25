@@ -1,11 +1,17 @@
 import { defined } from "../../defined.ts";
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
+import { el } from "../dom.ts";
 import { band, onPaper, packet, picture, type Layout, type Shape, type TopologyView } from "./flow.ts";
 import { COLORS, canvasScale, watchScale, type Chart, type Graph, type ScopeView } from "./model.ts";
 import { MITER_LIMIT, TRACE_PX, traces } from "./trace.ts";
 
 /** Forced colors do not reach a canvas: the plate behind it and the names over it keep the same palette. */
 const keepPalette = (host: HTMLElement) => host.style.setProperty("forced-color-adjust", "none");
+const makeCanvas = (): HTMLCanvasElement => {
+  const c = el("canvas", { "aria-hidden": "true", tabIndex: -1 });
+  c.setAttribute("focusable", "false");
+  return c;
+};
 
 /** Sizes the bitmap and starts an empty picture on it. */
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
@@ -41,7 +47,7 @@ function fill(ctx: CanvasRenderingContext2D, { c, p, strip }: Shape): void {
 
 export class PotatoTopology implements TopologyView {
   readonly renderer = "Canvas 2D";
-  private readonly canvas = (() => { const c = document.createElement("canvas"); c.setAttribute("aria-hidden", "true"); c.setAttribute("focusable", "false"); c.tabIndex = -1; return c; })();
+  private readonly canvas = makeCanvas();
   private readonly unwatchScale: () => void;
   private readonly onVisible = () => { if (document.hidden !== true && this.dirty) this.draw(); };
   private readonly hasDocEvents = typeof document.addEventListener === "function";
@@ -94,7 +100,7 @@ export class PotatoTopology implements TopologyView {
 
 export class PotatoScope implements ScopeView {
   readonly renderer = "Canvas 2D";
-  private readonly canvas = (() => { const c = document.createElement("canvas"); c.setAttribute("aria-hidden", "true"); c.setAttribute("focusable", "false"); c.tabIndex = -1; return c; })();
+  private readonly canvas = makeCanvas();
   private readonly ro: ResizeObserver;
   private readonly unwatchScale: () => void;
   private readonly offPaper: () => void;

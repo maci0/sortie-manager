@@ -1,3 +1,4 @@
+import { svg } from "./dom.ts";
 /** Distro marks: the paths of simple-icons 16.40.0, without its brand colors. Those are no tokens of this page,
  *  where a color stands for a state or a reading, so every mark is drawn in `--dim`. */
 type Mark = { path: string };
@@ -23,13 +24,7 @@ const LINUX: Mark = { path: "M12.504 0c-.155 0-.315.008-.48.021-4.226.333-3.105 
 /** The mark of `os`, or the Linux one for a name that is not in the table. */
 export function distroIcon(os: string): SVGSVGElement {
   const icon = DISTROS.find(([re]) => re.test(os))?.[1] ?? LINUX;
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("class", "distro");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", icon.path);
-  path.setAttribute("fill", "var(--dim)");
-  svg.append(path);
-  return svg;
+  const mark = svg("svg", { viewBox: "0 0 24 24", class: "distro", "aria-hidden": "true" });
+  mark.append(svg("path", { d: icon.path, fill: "var(--dim)" }));
+  return mark as SVGSVGElement;
 }

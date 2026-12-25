@@ -18,11 +18,13 @@ import { formatCount } from "./bytes.ts";
 import { duration } from "../duration.ts";
 import { browserClocks, parseHttpDateMs, parseInstantMs, ServerClock, when, whenShort } from "./time.ts";
 import { rowLine, sharedLine, sharedTraits, traits } from "./rows.ts";
-import { everyMs, REAL_BROWSER_TIMERS, released, withDeadline, type BrowserTimers } from "./timers.ts";
+import { backoffMs, everyMs, REAL_BROWSER_TIMERS, released, withDeadline, type BrowserTimers } from "./timers.ts";
 import type { Card, Item, Run } from "./types.ts";
 import type { ProfileList } from "./profiles.ts";
 
 const FLEET_POLL_MS = 15_000;
+const compactQuery: MediaQueryList | null = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 60rem), (max-height: 42rem)") : null;
+const reducedMotionQuery: MediaQueryList | null = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 const PROBE_POLL_MS = 30_000;
 /** Faster polls reread the server's 45 s journal cache. */
 const GAUNTLET_POLL_MS = 60_000;
@@ -622,7 +624,7 @@ const pollDue = (s: PollState) => s.active === 0 && browserClocks.mono() >= s.ne
 const pollOk = (s: PollState) => { s.failures = 0; s.nextAt = 0; };
 const pollFail = (s: PollState, baseMs: number) => {
   s.failures++;
-  s.nextAt = browserClocks.mono() + baseMs * Math.min(BACKOFF_CAP_FACTOR, 2 ** Math.min(s.failures - 1, 2));
+  s.nextAt = browserClocks.mono() + backoffMs(baseMs, s.failures, baseMs * BACKOFF_CAP_FACTOR);
 };
 
 /** Last rendered profile option list and fleet list snapshot, to avoid redundant DOM rebuilds. */
@@ -1421,7 +1423,7 @@ function open(id: string, focusDetail: boolean) {
   $("machine-actions").hidden = false;
   // Stacked, the detail sits below the fleet and the map, and a tap would seem to do nothing. Side
   // by side the page does not scroll. With prefers-reduced-motion it jumps (WCAG 2.3.3).
-  if (window.matchMedia("(max-width: 60rem), (max-height: 42rem)").matches) $("machine").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
+  if (compactQuery?.matches) $("machine").scrollIntoView({ behavior: reducedMotionQuery?.matches ? "instant" : "smooth", block: "start" });
   $<HTMLButtonElement>("back-to-summary").hidden = false;
   void renderDashboard();
   $("machine").scrollTop = 0;
@@ -1667,8 +1669,7 @@ function warmDock(): void {
   // The sheet loads beside the chunk, not after it. The Dock takes it over and names its failure.
   const css = document.querySelector<HTMLLinkElement>('link[href$="xterm.css"]');
   if (!css) {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
+    const link = el("link", { rel: "stylesheet" });
     link.href = "/xterm.css";
     link.addEventListener("error", () => { link.dataset.xtermCssFailed = "true"; });
     document.head.append(link);

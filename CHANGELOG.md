@@ -4,6 +4,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+
+- [Changed] `src/stats.ts` replaces `procs.byPid` (`Map<number, Proc>`) with a flat typed-array `ProcsTable` and open-addressing index, deferring `comm` slicing and redaction to the surviving top 8 rows in `busiest()`, and shares `nonNegDiff()` across `memUsedKiB` and `swapUsedKiB`.
+- [Changed] `src/metrics.ts` unifies `fastSeries()` and `counterSum()`'s label parsing behind a single `scanLabels()` sticky scanner, and `src/gauntlet.ts` replaces the ring buffers in `readJournalFrame()` with a backward `lastIndexOf("\n")` scan of `@@reviews` (`-30` net lines combined; `1.68×` faster `parseJournal` at 100K events vs baseline).
+- [Changed] `src/server.ts` extracts `sha256Hex()`, `noStoreHtml()`, `negotiatedReply()`, `guardedRoute()`, and `drainWsClaims(d, code?)` across the repeated digest, HTML header, negotiated response, idempotent action, and WebSocket claim-release sites, with matching source-shape test updates.
+- [Changed] `web/timers.ts` exports shared `backoffMs()` and `pollTimer()` reused by `web/{provisioning,nomad,queue,app}.ts`; `web/app.ts` caches `compactQuery` and `reducedMotionQuery` media queries and uses `el()` for the stylesheet link; `web/artifacts.ts`, `web/distro.ts`, and `web/viz/trace.ts` convert remaining DOM builders to `el()`/`svg()`; `web/viz/potato.ts` extracts shared `makeCanvas()`.
+
 ## [0.18.2] - 2026-12-25
 
 ### Fixed

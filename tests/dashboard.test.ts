@@ -561,3 +561,35 @@ test("released() wakes immediately after pointerup without waiting 100 ms", asyn
     dom.restore();
   }
 });
+
+test("backoffMs caps exponential delays and pollTimer respects isLive and disarm", async () => {
+  const { fakeTimers } = await import("./fixtures/fake-timers.ts");
+  const { backoffMs, pollTimer } = await import("../web/timers.ts");
+  expect([
+    backoffMs(5000, 0, 60_000),
+    backoffMs(5000, 1, 60_000),
+    backoffMs(5000, 2, 60_000),
+    backoffMs(5000, 4, 60_000),
+    backoffMs(5000, 5, 60_000),
+    backoffMs(5000, 2000, 60_000),
+  ]).toEqual([5000, 5000, 10_000, 40_000, 60_000, 60_000]);
+  const timers = fakeTimers();
+  let live = true;
+  let ran = 0;
+  const pt = pollTimer(timers, () => live, () => { ran++; });
+  pt.arm(100);
+  pt.arm(200);
+  timers.advance(100);
+  expect(ran).toBe(0);
+  timers.advance(100);
+  expect(ran).toBe(1);
+  pt.arm(100);
+  live = false;
+  timers.advance(100);
+  expect(ran).toBe(1);
+  pt.arm(100);
+  live = true;
+  pt.disarm();
+  timers.advance(100);
+  expect(ran).toBe(1);
+});
