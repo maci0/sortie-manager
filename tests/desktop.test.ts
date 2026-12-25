@@ -24,6 +24,8 @@ test("desktop script probes python under either name", () => {
   // (redirections apply from left to right). The octal has three digits, as in
   // the Paseo environ read: BSD `tr` wants `\ooo`, and `\0` is a GNU form.
   expect(DESKTOP_SCRIPT).toContain('tr "\\000" " " 2>/dev/null < $f');
+  expect(DESKTOP_SCRIPT).toContain("wait -n 2>/dev/null");
+  expect(DESKTOP_SCRIPT).toContain("sleep 1");
 });
 
 test("view-only filter drops keys, pointer and clipboard, passes display requests", () => {

@@ -5,13 +5,29 @@ import { lampOf, type Lamp } from "./viz/model.ts";
 import { parseInstantMs } from "./time.ts";
 import type { Item } from "./types.ts";
 
-/** Missing dates sort last in either direction. */
-export function compareCreated(a: string, b: string, newest = false): number {
-  const x = parseInstantMs(a);
-  const y = parseInstantMs(b);
+const CREATED_CACHE_MAX = 2048;
+const createdCache = new Map<string, number | null>();
+
+function cachedInstantMs(iso: string): number | null {
+  const hit = createdCache.get(iso);
+  if (hit !== undefined) return hit;
+  const ms = parseInstantMs(iso);
+  if (createdCache.size >= CREATED_CACHE_MAX) createdCache.clear();
+  createdCache.set(iso, ms);
+  return ms;
+}
+
+/** Compare pre-parsed timestamps; missing dates sort last in either direction. */
+export function compareInstants(x: number | null, y: number | null, newest = false): number {
   if (x === null) return y === null ? 0 : 1;
   if (y === null) return -1;
   return newest ? y - x : x - y;
+}
+
+/** Missing dates sort last in either direction. */
+export function compareCreated(a: string, b: string, newest = false): number {
+  if (a === b) return 0;
+  return compareInstants(cachedInstantMs(a), cachedInstantMs(b), newest);
 }
 
 export type Breakdown = { key: string; total: number; lamps: Record<Lamp, number> };

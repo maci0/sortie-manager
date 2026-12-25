@@ -1,5 +1,5 @@
 /** A machine's desktop: noVNC speaking RFB to `/ws/desktop`, which the server pipes to the machine's VNC server. */
-import { adoptStyles, dropPeriod } from "./dom.ts";
+import { adoptStyles, dropPeriod, el } from "./dom.ts";
 import styles from "./desktop.css" with { type: "text" };
 import type { RFB } from "./novnc.d.ts";
 import { COLORS } from "./viz/model.ts";
@@ -23,23 +23,13 @@ let desktopSeq = 0;
  */
 export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean, timers: BrowserTimers = REAL_BROWSER_TIMERS, told: (state: string, words: string) => void = () => {}): () => void {
   const seq = ++desktopSeq;
-  const note = document.createElement("p");
-  note.className = "desktop-note";
-  note.setAttribute("role", "status");
-  note.id = `desktop-note-${id}-${seq}`;
-  note.textContent = `Connecting to the desktop of ${id}…`;
-  const screen = document.createElement("div");
-  screen.className = "desktop-screen";
+  const note = el("p", { className: "desktop-note", role: "status", id: `desktop-note-${id}-${seq}` }, `Connecting to the desktop of ${id}…`);
+  const screen = el("div", { className: "desktop-screen" });
   // The full pane holds noVNC's canvas, which takes keys, so it is a labeled group and never
   // role=img (WCAG 4.1.2). A desktop is an image without a text alternative (WCAG 1.1.1): its
   // description says so and names Shell and Logs. That text stands outside `screen`, which
   // connect() empties. A thumbnail is silent: the button of its tile names it.
-  const altNote = thumbnail ? null : document.createElement("p");
-  if (altNote) {
-    altNote.className = "visually-hidden";
-    altNote.id = `desktop-alt-${id}-${seq}`;
-    altNote.textContent = `The desktop of machine ${id} is shown as an image. Its contents have no text alternative and are not announced. Use Shell or Logs for text access to this machine.`;
-  }
+  const altNote = thumbnail ? null : el("p", { className: "visually-hidden", id: `desktop-alt-${id}-${seq}` }, `The desktop of machine ${id} is shown as an image. Its contents have no text alternative and are not announced. Use Shell or Logs for text access to this machine.`);
   if (thumbnail) {
     screen.setAttribute("aria-hidden", "true");
     screen.tabIndex = -1;
@@ -52,6 +42,11 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
   }
   let rfb: RFB | null = null;
   let disposed = false;
+  let activeDeadline: ReturnType<BrowserTimers["setTimeout"]> | undefined;
+  const clearDeadline = () => {
+    if (activeDeadline !== undefined) timers.clearTimeout(activeDeadline);
+    activeDeadline = undefined;
+  };
   // Counts the connects and the dispose: a late import, or an event of an old client, belongs to an attempt that is over.
   let attempt = 0;
   const ended = (text: string) => {
@@ -72,30 +67,17 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
     }
   };
   const tool = (label: string, run: (client: RFB) => void, needsClient = true) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = label;
     // The reason stands in the visible note, never in `title` alone (WCAG 3.3.1).
-    b.setAttribute("aria-describedby", note.id);
-    if (needsClient) {
-      b.disabled = true;
-      tools.push(b);
-    }
+    const b = el("button", { type: "button", "aria-describedby": note.id, disabled: needsClient }, label);
+    if (needsClient) tools.push(b);
     b.addEventListener("click", () => rfb && run(rfb));
     return b;
   };
-  const reconnect = document.createElement("button");
-  reconnect.type = "button";
-  reconnect.textContent = "Reconnect";
-  reconnect.setAttribute("aria-describedby", note.id);
   // On only once an attempt has ended: during one it would read as a second way to start it.
-  reconnect.disabled = true;
+  const reconnect = el("button", { type: "button", "aria-describedby": note.id, disabled: true }, "Reconnect");
   const setReconnect = (on: boolean) => { reconnect.disabled = !on; };
-  const refused = document.createElement("span");
-  refused.className = "hint";
-  refused.setAttribute("role", "alert");
-  const bar = document.createElement("div");
-  bar.className = "desktop-bar";
+  const refused = el("span", { className: "hint", role: "alert" });
+  const bar = el("div", { className: "desktop-bar" });
   // noVNC takes its canvas out of the tab order and then keeps every key, Tab too: a button leads in, a chord leads out.
   // Its canvas is no text field, so a touch device keeps its on-screen keyboard closed.
   const typingNote = `${matchMedia("(hover: none) and (pointer: coarse)").matches ? "Typing on a connected keyboard goes to the desktop; the on-screen keyboard does not open for it." : "Typing goes to the desktop."} Press Ctrl+Alt+Shift to come back here.`;
@@ -151,9 +133,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
     tool("Screenshot", (c) =>
       c.toBlob((blob) => {
         if (!blob) { refused.textContent = "No screenshot: the desktop gave no image. Press Screenshot to try again once connected."; return; }
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = `desktop-${id}.png`;
+        const a = el("a", { href: URL.createObjectURL(blob), download: `desktop-${id}.png` });
         // A second later, as the download reads the blob after click() has returned. In `finally`, so
         // that a click() that throws does not keep the blob either.
         try { a.click(); } finally { timers.setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
@@ -177,6 +157,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
     screen.replaceChildren();
     rfb?.disconnect();
     rfb = null;
+    clearDeadline();
     (import(NOVNC_URL) as Promise<{ default: typeof RFB }>).then(
       ({ default: Client }) => {
         if (disposed || mine !== attempt) return;
@@ -192,7 +173,8 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         const client = new Client(screen, socket, { shared: true });
         rfb = client;
         // Without this, "Connecting…" would stand for good after a server that accepts and then says nothing.
-        const deadline = timers.setTimeout(() => {
+        const deadline = activeDeadline = timers.setTimeout(() => {
+          if (activeDeadline === deadline) activeDeadline = undefined;
           if (heard) why ||= "the VNC server did not finish connecting within a minute";
           client.disconnect();
         }, CONNECT_MS);
@@ -206,7 +188,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         client.addEventListener("connect", () => {
           if (mine !== attempt) return;
           connected = true;
-          timers.clearTimeout(deadline);
+          clearDeadline();
           // The disabled tools are described by this text, so it must not name a state that is over (WCAG 4.1.2).
           note.textContent = "";
           note.hidden = true;
@@ -226,6 +208,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         client.addEventListener("securityfailure", (e) => { why ||= (e as CustomEvent<{ reason?: string }>).detail.reason ?? ""; });
         client.addEventListener("disconnect", () => {
           timers.clearTimeout(deadline);
+          if (activeDeadline === deadline) activeDeadline = undefined;
           if (mine !== attempt) return;
           if (rfb === client) rfb = null; // ended attempts stay available for Reconnect, and hold no reference here
           // The pane, not Reconnect: the next Space or Enter was meant for the desktop.
@@ -248,7 +231,11 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
   return () => {
     disposed = true;
     attempt++;
-    rfb?.disconnect();
-    rfb = null;
+    clearDeadline();
+    try {
+      rfb?.disconnect();
+    } finally {
+      rfb = null;
+    }
   };
 }

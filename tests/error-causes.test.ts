@@ -169,7 +169,9 @@ test("nomad reads, the paseo tunnel probe and component updates are bounded and 
   // The deadline runs on the injected timers: a simulated replay cannot advance
   // AbortSignal.timeout.
   expect(nomadSrc).not.toContain("AbortSignal.timeout(8000)");
-  expect(nomadSrc).toContain("timers.setTimeout(() => ctl.abort(), 8000)");
+  expect(nomadSrc).toContain("const READ_IDLE_MS = 8000;");
+  expect(nomadSrc).toContain("deadline = timers.setTimeout(onDeadline, READ_IDLE_MS);");
+  expect(nomadSrc).toContain("ctl.abort();");
   const server = readFileSync("src/server.ts", "utf8");
   expect(server).toContain('"paseo tunnel probe unparseable"');
   expect(server).toContain("const COMPONENTS_TIMEOUT_MS = 10 * 60_000");

@@ -53,7 +53,7 @@ function nomadDialog() {
   const last = () => calls.at(-1) as (typeof calls)[number];
   return {
     calls, asked, open, last,
-    async tick() { timers.advance(5000); await settle(); },
+    async tick(ms = 5000) { timers.advance(ms); await settle(); },
     async answer(rows: string, tasks: string[] = [], call = last()) {
       call.answer.resolve({ total: tasks.length, scheduling: { reason: rows, failures: [] }, allocations: tasks.map((t) => ({ id: `${t}-id`, node: null, session: null, tasks: [t], state: "running", reason: "", cpu: null, rss: null })) });
       await settle();
@@ -146,10 +146,12 @@ test("a Nomad poll that fails while an outcome is shown says so once, and the ne
   await n.tick();
   await n.fail("HTTP 502");
   expect(text("nomad-status")).toBe(`${outcome} The allocation list could not be reloaded: HTTP 502. Press Refresh to try again.`);
-  await n.tick();
+  await n.tick(5000);
   await n.fail("HTTP 503");
   expect(text("nomad-status")).toContain("HTTP 502");
-  await n.tick();
+  await n.tick(5000);
+  expect(n.calls).toHaveLength(5); // backed off to 10s after second failure
+  await n.tick(5000);
   await n.answer("Placed");
   expect(text("nomad-status")).toBe(outcome);
   expect(isBad("nomad-status")).toBe(false);
@@ -342,6 +344,7 @@ test("a pressed Cancel stays on the page until it is released, however the queue
   await p.net.answer(jobs(1));
   expect(cancel.isConnected).toBe(true);
   dom.document.pressed = null;
+  dom.document.fire("pointerup");
   await p.tick();
   await p.net.answer(jobs(1));
   const job = p.dialog.querySelector(".job");
@@ -368,7 +371,9 @@ test("a rebuild waits for the release of what is pressed, two seconds at most", 
   await pass(500);
   expect(done).toBe(0);
   dom.document.pressed = null;
-  await pass(100);
+  dom.document.fire("pointerup");
+  timers.advance(0);
+  await settle();
   expect(done).toBe(1);
   dom.document.pressed = button; // left set by a context menu
   await wait();
@@ -969,4 +974,51 @@ test("the Paseo buttons wait for the state, and a poll that brings nothing new s
   paseo.connection(null);
   expect(off()).toEqual([true, true]);
   expect(said.at(-1)).toBe("Paseo forward unavailable: this machine is stopped.");
+});
+
+test("provisioning stops polling when empty or settled, pauses when hidden, and backs off on errors", async () => {
+  const net = heldApi();
+  const timers = fakeTimers();
+  const open = provisioningPanel(net.api, () => {}, timers);
+  const dialog = dom.get("provisioning");
+  open();
+  await net.answer({ jobs: [] });
+  expect(net.calls).toHaveLength(1);
+  timers.advance(30_000);
+  await settle();
+  expect(net.calls).toHaveLength(1); // empty queue stops polling
+
+  // Visibility return refreshes once.
+  dom.document.hidden = true;
+  dom.document.fire("visibilitychange");
+  dom.document.hidden = false;
+  dom.document.fire("visibilitychange");
+  await settle();
+  expect(net.calls).toHaveLength(2);
+  await net.answer({ jobs: [{ id: "j1", from: "ledger", copies: [{ state: "started" }] }] });
+  timers.advance(30_000);
+  await settle();
+  expect(net.calls).toHaveLength(2); // settled queue stops polling
+
+  // Error backoff: 1s -> 2s -> 4s.
+  (dialog.querySelector(".mini") as FakeElement).click();
+  await net.fail("offline");
+  expect(net.calls).toHaveLength(3);
+  timers.advance(999); await settle();
+  expect(net.calls).toHaveLength(3);
+  timers.advance(1); await settle();
+  expect(net.calls).toHaveLength(4);
+  await net.fail("offline");
+  timers.advance(1999); await settle();
+  expect(net.calls).toHaveLength(4);
+  timers.advance(1); await settle();
+  expect(net.calls).toHaveLength(5);
+
+  // Hiding stops the backoff timer.
+  await net.fail("offline");
+  dom.document.hidden = true;
+  dom.document.fire("visibilitychange");
+  timers.advance(30_000); await settle();
+  expect(net.calls).toHaveLength(5);
+  dialog.close();
 });

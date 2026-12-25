@@ -133,7 +133,7 @@ test("a terminal, its tab and its panel have names", () => {
   // xterm's helper textarea names its machine (WCAG 4.1.2).
   expect(term).toContain("Terminal input for");
   expect(term).toContain(".xterm-helper-textarea");
-  expect(term).toContain('pane.setAttribute("aria-labelledby", `tab-${n}`)');
+  expect(term).toContain('"aria-labelledby": `tab-${n}`');
   // The tab's text is its name: some screen readers lose the name of an element that is labelled by itself.
   expect(term).not.toContain('select.setAttribute("aria-labelledby"');
   // The dock starts closed: its button says what the first press opens (WCAG 4.1.2).
@@ -161,7 +161,8 @@ test("each core is a meter, and one without a reading says n/a and has no value"
 });
 
 test("filesystem bar has a text percent beside the decorative bar", () => {
-  expect(telemetry).toContain('el("span", { className: "visually-hidden" }, `${pctText(f.sizeKiB');
+  expect(telemetry).toContain("const ratio = f.sizeKiB ? f.usedKiB / f.sizeKiB : Number.NaN;");
+  expect(telemetry).toContain('el("span", { className: "visually-hidden" }, `${pctText(ratio)} `)');
 });
 
 test("dashboard state stack is one labelled image, not colour alone", () => {
@@ -269,7 +270,7 @@ test("desktop tools enable only while connected", () => {
   expect(desktop).toContain("setToolsEnabled(false)");
   expect(desktop).toContain("setToolsEnabled(true)");
   // A disabled tool is described by the note about the connection, which is emptied once it stands (WCAG 4.1.2).
-  expect(desktop).toContain('b.setAttribute("aria-describedby", note.id)');
+  expect(desktop).toContain('el("button", { type: "button", "aria-describedby": note.id, disabled: needsClient }, label)');
   expect(desktop).toContain('note.textContent = "";');
 });
 
@@ -277,7 +278,7 @@ test("a desktop that connects takes no focus, and its failures are alerts", () =
   const connected = desktop.slice(desktop.indexOf('client.addEventListener("connect"'), desktop.indexOf('client.addEventListener("credentialsrequired"'));
   expect(connected).toContain("setToolsEnabled(true)");
   expect(connected).not.toContain(".focus(");
-  expect(desktop).toContain('refused.setAttribute("role", "alert")');
+  expect(desktop).toContain('const refused = el("span", { className: "hint", role: "alert" });');
 });
 
 test("a desktop says that its picture is not read out, and a preview takes no focus", () => {

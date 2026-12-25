@@ -21,9 +21,7 @@ function loadXtermCss(): void {
     else warmed.addEventListener("error", () => { xtermCssFailed = true; }, { once: true });
     return;
   }
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = "/xterm.css";
+  const link = el("link", { rel: "stylesheet", href: "/xterm.css" });
   link.addEventListener("error", () => {
     xtermCssFailed = true;
     console.warn("sortie-manager: terminal stylesheet failed to load, terminals will be unstyled");
@@ -241,31 +239,12 @@ export class Dock {
     const n = ++this.seq;
     const behind = quiet && this.tabs.size > 0;
     if (!this.tabs.size) this.opener = document.activeElement;
-    const pane = document.createElement("div");
-    pane.className = "pane";
-    pane.id = `pane-${n}`;
-    pane.setAttribute("role", "tabpanel");
-    pane.hidden = behind;
-    const tab = document.createElement("div");
-    tab.className = "tab";
-    const select = document.createElement("button");
-    select.type = "button";
-    select.className = "tab-select";
-    select.setAttribute("role", "tab");
-    select.setAttribute("aria-selected", "false");
-    select.tabIndex = -1;
-    select.id = `tab-${n}`;
-    select.setAttribute("aria-controls", pane.id);
+    const pane = el("div", { className: "pane", id: `pane-${n}`, role: "tabpanel", hidden: behind, tabIndex: -1, "aria-labelledby": `tab-${n}` });
     // No aria-labelledby on the tab: some screen readers find no name in one that points at itself (WCAG 4.1.2). Its text is its name.
-    select.append(lamp("busy"), title);
-    pane.setAttribute("aria-labelledby", `tab-${n}`);
-    pane.tabIndex = -1;
-    const close = document.createElement("button");
-    close.type = "button";
-    close.className = "close shut";
-    close.setAttribute("aria-label", `Close ${title}`);
-    close.textContent = "Close";
-    tab.append(select, close);
+    const select = el("button", { type: "button", className: "tab-select", role: "tab", tabIndex: -1, id: `tab-${n}`, "aria-selected": "false", "aria-controls": pane.id }, lamp("busy"), title);
+    const closeLabel = `Close ${title}`;
+    const close = el("button", { type: "button", className: "close shut", "aria-label": closeLabel }, "Close");
+    const tab = el("div", { className: "tab" }, select, close);
     this.tablist.append(tab);
     this.panes.append(pane);
     this.root.classList.add("open");
@@ -396,12 +375,24 @@ export class Dock {
     // Skip the oldest waiting output instead, which the scrollback of 5,000 lines would drop anyway.
     let backlog = 0;
     let queue: (string | Uint8Array)[] = [];
+    let queueHead = 0;
     let queued = 0;
     const put = (d: string | Uint8Array) => {
-      if (queue.length || backlog >= BACKLOG_BYTES) {
+      if (queueHead < queue.length || backlog >= BACKLOG_BYTES) {
         queue.push(d);
         queued += d.length;
-        while (queued > BACKLOG_BYTES) queued -= queue.shift()?.length ?? 0;
+        while (queued > BACKLOG_BYTES && queueHead < queue.length) {
+          const dropped = queue[queueHead];
+          queue[queueHead++] = "";
+          queued -= dropped?.length ?? 0;
+        }
+        if (queueHead === queue.length) {
+          queue = [];
+          queueHead = 0;
+        } else if (queueHead >= 64 && queueHead * 2 >= queue.length) {
+          queue = queue.slice(queueHead);
+          queueHead = 0;
+        }
         return;
       }
       backlog += d.length;
@@ -409,9 +400,11 @@ export class Dock {
         backlog -= d.length;
         if (backlog) return;
         const next = queue;
+        const from = queueHead;
         queue = [];
+        queueHead = 0;
         queued = 0;
-        for (const q of next) put(q);
+        for (let i = from; i < next.length; i++) put(defined(next[i]));
       });
     };
     term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: "i", d })));

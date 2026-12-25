@@ -181,7 +181,10 @@ export class Provisioning {
   }
 
   private settle(job: Job): void {
-    if (!job.copies.some((copy) => copy.state === "queued") && job.timer) this.timers.clearTimeout(job.timer);
+    if (!job.copies.some((copy) => copy.state === "queued") && job.timer) {
+      this.timers.clearTimeout(job.timer);
+      delete job.timer;
+    }
     if (job.settled !== undefined || job.copies.some((copy) => !copy.result)) return;
     job.settled = this.now();
     delete job.run;
@@ -191,6 +194,7 @@ export class Provisioning {
   private pump(): void {
     if (this.controller.signal.aborted) return;
     for (const job of this.jobs.values()) {
+      if (job.settled !== undefined) continue;
       for (const [index, copy] of job.copies.entries()) {
         if (this.active >= this.parallel) return;
         if (copy.state !== "queued") continue;

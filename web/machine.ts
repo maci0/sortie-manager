@@ -187,24 +187,39 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
     head,
 
     facts(i, status) {
-      const started = el("dd", {}, localTime(i.created));
-      if (since(i.created) !== na) started.append(" ", el("span", { className: "unit" }, `${since(i.created)} ago`));
+      const ago = since(i.created);
+      const startedText = localTime(i.created);
+      const startedFull = ago !== na ? `${startedText} ${ago} ago` : startedText;
+      const versions = `sortie ${i.sortie_version ?? na}, gauntlet ${i.gauntlet_version ?? na}, microagent ${i.microagent_version ?? na}`;
+      const runText = status ? status.run ?? na : "asking";
+      const labelText = i.labels?.length ? i.labels.join("") : na;
+      const checkout = i.dir || na;
+      // Compare before building DOM: text that somebody is selecting stays where nothing changed.
+      const now = [
+        `Session ID${i.id}`,
+        ...(i.name ? [`Name${i.name}`] : []),
+        `Labels${labelText}`,
+        `Checkout${checkout}`,
+        `Machine${i.machine}`,
+        `Run${runText}`,
+        `Started${startedFull}`,
+        `Versions${versions}`,
+      ].join("\n");
+      if (now === factsText) return;
+      factsText = now;
+      const started = el("dd", {}, startedText);
+      if (ago !== na) started.append(" ", el("span", { className: "unit" }, `${ago} ago`));
       const rows: [string, string | HTMLElement][] = [
         ["Session ID", i.id],
         ...(i.name ? [["Name", i.name] as [string, string]] : []),
         ["Labels", i.labels?.length ? el("dd", { className: "label-chips" }, ...i.labels.map((l) => el("span", { className: "label-chip", lang: "und", dir: "auto" }, l))) : na],
         ["Checkout", i.dir || na],
         ["Machine", i.machine],
-        ["Run", status ? status.run ?? na : "asking"],
+        ["Run", runText],
         ["Started", started],
-        ["Versions", `sortie ${i.sortie_version ?? na}, gauntlet ${i.gauntlet_version ?? na}, microagent ${i.microagent_version ?? na}`],
+        ["Versions", versions],
       ];
-      const facts = rows.map(([name, v]) => fact(name, typeof v === "string" ? remoteText(dd(v)) : v));
-      // Each poll calls this: text that somebody is selecting stays where nothing changed.
-      const now = facts.map((f) => f.textContent).join("\n");
-      if (now === factsText) return;
-      factsText = now;
-      session.replaceChildren(...facts);
+      session.replaceChildren(...rows.map(([name, v]) => fact(name, typeof v === "string" ? remoteText(dd(v)) : v)));
     },
 
     host(info) {

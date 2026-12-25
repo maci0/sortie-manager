@@ -221,22 +221,23 @@ export function redact(text: string): string {
   // `[redacted]` glued to what followed (`--token "a b"rest` → `--token [redacted]rest`). So a
   // pattern whose value reads on to the next space tries the literal `[redacted]` first, or the
   // second pass would take the text after it along.
+  const headOnly = (_m: string, head: string) => `${head}[redacted]`;
   return line
     .replace(SECRET_PRIVATE_KEY, "[redacted]") // first: `KEY=-----BEGIN …` is a named value of one word to the others
     .replace(SECRET_BLOCK, (_m, head: string, indent: string) => `${head}${indent}  [redacted]`)
     .replace(SECRET_JSON, (_m, head: string, tail: string | undefined) => `${head}[redacted]${tail ?? ""}`)
     .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
-    .replace(SECRET_QUOTED_HEADER, (_m, head: string) => `${head}[redacted]`)
-    .replace(SECRET_QUOTED_FLAG, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_QUOTED_HEADER, headOnly)
+    .replace(SECRET_QUOTED_FLAG, headOnly)
     .replace(SECRET_QUOTED_ASSIGN, (_m, quote: string, head: string) => `${quote}${head}[redacted]`)
     .replace(SECRET_QUOTED_USER, (_m, quote: string, head: string) => `${quote}${head}[redacted]`)
-    .replace(SECRET_HEADER, (_m, head: string) => `${head}[redacted]`)
-    .replace(SECRET_JSON_NUMBER, (_m, head: string) => `${head}[redacted]`)
-    .replace(SECRET_COLON, (_m, head: string) => `${head}[redacted]`)
-    .replace(SECRET_BARE_HEADER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_HEADER, headOnly)
+    .replace(SECRET_JSON_NUMBER, headOnly)
+    .replace(SECRET_COLON, headOnly)
+    .replace(SECRET_BARE_HEADER, headOnly)
     .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)
-    .replace(SECRET_ASSIGN, (_m, head: string) => `${head}[redacted]`)
-    .replace(SECRET_BEARER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_ASSIGN, headOnly)
+    .replace(SECRET_BEARER, headOnly)
     .replace(SECRET_BARE, "[redacted]")
     .replace(SECRET_CURL_USER, (_m, lead: string, flag: string, user: string) => `${lead}${flag}${user}:[redacted]`);
 }

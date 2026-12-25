@@ -572,3 +572,23 @@ test("the sign-in and refused pages ask the browser for nothing but the sign-in 
     expect(Bun.gzipSync(html, { level: 9 }).byteLength).toBeLessThan(5_600);
   }
 });
+
+test("a compressible 304 skips compression and preserves ETag and Vary", async () => {
+  const cache: AssetCache = new Map();
+  const first = await assetResponse(cache, new Request("http://x/chunk-abc.js"), big, CT, CC, 9, "chunk-abc");
+  const etag = defined(first.headers.get("etag"));
+  const orig = globalThis.CompressionStream;
+  let called = 0;
+  globalThis.CompressionStream = class { constructor() { called++; throw new Error("should not compress"); } } as never;
+  try {
+    const hit = await assetResponse(cache, new Request("http://x/chunk-abc.js", { headers: { "if-none-match": etag, "accept-encoding": "br" } }), big, CT, CC, 9, "chunk-abc");
+    expect(hit.status).toBe(304);
+    expect(hit.headers.get("etag")).toBe(etag);
+    expect(hit.headers.get("vary")).toBe("Accept-Encoding");
+    expect((await hit.arrayBuffer()).byteLength).toBe(0);
+    expect(called).toBe(0);
+  } finally {
+    globalThis.CompressionStream = orig;
+  }
+});
+

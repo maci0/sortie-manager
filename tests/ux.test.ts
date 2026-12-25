@@ -198,8 +198,9 @@ test("the queue of launches says what it reads, what failed and that it is empty
   expect(prov).toContain("Nothing is being set up.");
   // The empty queue offers the next step as a button.
   expect(prov).toContain("Launch a machine</button>");
-  // It asks every second, and a hidden tab not at all.
-  expect(prov).toContain('everyMs(timers, () => { if (!document.hidden) void refresh(true); }, 1_000)');
+  // It asks every second while active, and a hidden tab not at all.
+  expect(prov).toContain("if (!dialog.open || document.hidden) return;");
+  expect(prov).toContain("if (hasActive(jobs) || list.querySelector(\":active\")) arm(ACTIVE_POLL_MS);");
 });
 
 test("a stopped Paseo machine says why there is no forward", () => {
@@ -322,8 +323,10 @@ test("Clear filters in an empty list clears the profile view too", () => {
 
 test("the NFC and NFD spellings of a profile are one choice of the view", () => {
   // A sortie config written on macOS may spell it NFD. Two options would look alike, and each hide the machines of the other.
-  expect(app).toContain('i.profile.normalize("NFC") === view.value.normalize("NFC")');
-  expect(app).toContain('new Set(items.map((i) => i.profile.normalize("NFC")))');
+  expect(app).toContain('profileNfc: i.profile.normalize("NFC")');
+  expect(app).toContain('memoOf(i).profileNfc === scopeProfile');
+  expect(app).toContain('view.value ? view.value.normalize("NFC") : ""');
+  expect(app).toContain('new Set(items.map((i) => memoOf(i).profileNfc))');
 });
 
 test("a failed action says which it was, and most say what to press", () => {
@@ -558,8 +561,9 @@ test("a failed artifact listing can be tried again in the dialog", () => {
 test("the rows left out of a card of the start page open in place, and stay open over a rebuild", () => {
   const insights = readFileSync("web/insights.ts", "utf8");
   const pv = readFileSync("web/profile-views.ts", "utf8");
-  expect(insights).toContain("function overflowRow(title: string, rest: HTMLElement[], collapsed: string, fold = `Fold to ${DASH_ROWS} rows`)");
-  expect(insights).toContain("more.textContent = open ? fold : collapsed;");
+  expect(insights).toContain("function folding<T>(title: string, className: string, items: readonly T[], build: (item: T) => HTMLElement, keep: number, collapsed: (rest: number) => string, fold = `Fold to ${DASH_ROWS} rows`)");
+  expect(insights).toContain("more.textContent = open ? fold : collapsed(tail.length);");
+  expect(insights).toContain("if (open && rest === null)");
   expect(insights).toContain("const dashExpanded = new Set<string>();");
   expect(insights).toContain("`and ${h.restGroups} more with ${machines(h.restMachines)}`");
   expect(insights).toContain("`and ${rest} more`");
@@ -579,7 +583,7 @@ test("a screenshot, the clipboard and Fullscreen say what came of the press", ()
 
 test("a queue that did not load can be read again in the dialog", () => {
   expect(prov).toContain("retry.hidden = false;");
-  expect(prov).toContain('retry.addEventListener("click", () => void refresh());');
+  expect(prov).toContain('retry.addEventListener("click", () => { failures = 0; void refresh(); });');
 });
 
 test("an import says how many presets are new", () => {
@@ -644,8 +648,9 @@ test("the sign-in page shows what the link looks like", () => {
 test("a name that may be cut short has all of it in its title", () => {
   const insights = readFileSync("web/insights.ts", "utf8");
   const alerts = readFileSync("web/alerts.ts", "utf8");
-  expect(app).toContain("repoSpan.title = shortName(i)");
-  expect(app).toContain('profileSpan.title = [i.repo, hubOf(i), i.branch, i.profile, i.id].filter(Boolean).join(" · ")');
+  expect(app).toContain("const name = shortName(i);");
+  expect(app).toContain("repoSpan.title = name");
+  expect(app).toContain('profileSpan.title = [i.repo, memo.hub, i.branch, i.profile, i.id].filter(Boolean).join(" · ")');
   expect(app).toContain("groupName.title = name");
   expect(insights).toContain('el("span", { className: "name", title: name }, name)');
   expect(insights).toContain("nameSpan.title = shortName(i)");
@@ -1063,7 +1068,8 @@ test("machines without a name on two repositories of the same name can be told a
   const row = fnBody("function fleetRow(");
   expect(row).toContain("`${i.name || i.repo || i.id}, ${i.id}, ");
   // The visible line keeps both owners: tests/rows.test.ts.
-  expect(row).toContain("rowLine(traits(i, hubOf(i)), common, shortName(i), groupOf(i)");
+  expect(fnBody("function memoOf(")).toContain("traits: traits(i, hub)");
+  expect(row).toContain("rowLine(memo.traits, common, name, group");
 });
 
 test("Clone says that the user of an SSH machine is missing", () => {
@@ -1104,4 +1110,21 @@ test("the sheet of one area names its area in every rule, so it changes nothing 
     expect(selectors.length, sheet).toBeGreaterThan(sheet === "desktop" ? 15 : 40);
     for (const s of selectors) expect(s, sheet).toMatch(own);
   }
+});
+
+test("runs replacements keep visibleMemo sound, updateSubmits clears on any exit code, and polls coalesce with backoff", () => {
+  const drop = fnBody("function dropStoppedRuns(");
+  expect(drop).toContain("next ??= { ...runs };");
+  expect(drop).not.toContain("delete runs[");
+  const gauntlet = fnBody("async function refreshGauntlet(");
+  const catchPart = gauntlet.slice(gauntlet.indexOf("} catch (e) {"));
+  expect(catchPart).toContain("next ??= { ...runs };");
+  expect(catchPart).not.toContain("runs[id] ??=");
+  const act = fnBody("async function act(");
+  expect(act).toContain("if (code !== null) clearSubmitKey(updateSubmits, i.id);");
+  expect(act).not.toContain("if (code === 0) clearSubmitKey(updateSubmits, i.id);");
+  expect(app).toContain("if (!filterRaf) filterRaf = requestAnimationFrame(() => { filterRaf = 0; renderFleet(); });");
+  expect(app).toContain("if (!pollDue(fleetPoll)) return;");
+  expect(app).toContain("if (!document.hidden && pollDue(gauntletPoll)) void refreshGauntlet();");
+  expect(app).toContain("if (selected === id && !document.hidden && pollDue(probePoll)) void probe(id, i.profile);");
 });

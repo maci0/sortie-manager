@@ -692,9 +692,10 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
   const presetRow = launchPresets.mountPresets({ ask, guard, setStatus, describeByStatus, storeGet, storeSet, fillSelect, notOffered, syncLaunchCount, syncLaunchFields, unread: () => unread, browserTimers });
   $("launch-count").addEventListener("input", syncLaunchCount);
   // `launchSpec` drops a field that the backend or profile hides: say so before the launch.
+  const STALE_FIELDS = ["host", "provider", "rendezvous", "envFile", "image", "message", "args"] as const;
   const syncLaunchStale = () => {
     syncLaunchFields();
-    const stale = (["host", "provider", "rendezvous", "envFile", "image", "message", "args"] as const).filter((k) => {
+    const stale = STALE_FIELDS.filter((k) => {
       const elx = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
       return elx?.closest("label")?.hidden && (elx as HTMLInputElement).value.trim();
     });
@@ -703,9 +704,8 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     else if ($("launch-status").textContent?.startsWith("Not sent on launch")) setStatus("launch-status", "");
   };
   for (const f of ["launch-backend", "launch-profile"] as const) $(f).addEventListener("change", syncLaunchStale);
-  for (const k of ["host", "provider", "rendezvous", "envFile", "image", "message", "args"] as const) {
-    const elx = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
-    elx?.addEventListener("input", syncLaunchStale);
+  for (const k of STALE_FIELDS) {
+    document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`)?.addEventListener("input", syncLaunchStale);
   }
   form.addEventListener("input", (e) => {
     if (!(e.target as HTMLElement).closest("#preset-name-row")) unmark();

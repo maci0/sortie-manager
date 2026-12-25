@@ -19,11 +19,51 @@ export type WallDeps = {
 
 /** Desktops shown at once on the start page: each is its own `sortie ssh` stream and a full-size framebuffer. */
 const WALL_MAX = 8;
-const wall = { card: null as HTMLElement | null, ends: [] as (() => void)[] };
+/** Grace period before disconnecting wall previews in a hidden tab so quick tab switches avoid reconnect churn. */
+const HIDDEN_GRACE_MS = 15_000;
+const wall = {
+  card: null as HTMLElement | null,
+  ends: [] as (() => void)[],
+  paused: false,
+  hideTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+  start: null as (() => void) | null,
+};
 
-export function hideWall(): void {
+function clearHideTimer(): void {
+  if (wall.hideTimer !== undefined) clearTimeout(wall.hideTimer);
+  wall.hideTimer = undefined;
+}
+
+function stopStreams(): void {
   for (const end of wall.ends.splice(0)) end();
   wall.card?.querySelector(".wall")?.replaceChildren();
+}
+
+function onWallVisibility(): void {
+  if (document.hidden) {
+    if (!wall.ends.length || wall.paused || wall.hideTimer !== undefined) return;
+    wall.hideTimer = setTimeout(() => {
+      wall.hideTimer = undefined;
+      if (!document.hidden || !wall.ends.length) return;
+      stopStreams();
+      wall.paused = true;
+    }, HIDDEN_GRACE_MS);
+  } else {
+    clearHideTimer();
+    if (wall.paused && wall.card?.isConnected) {
+      wall.paused = false;
+      wall.start?.();
+    }
+  }
+}
+
+export function hideWall(): void {
+  clearHideTimer();
+  wall.paused = false;
+  if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+    document.removeEventListener("visibilitychange", onWallVisibility);
+  }
+  stopStreams();
   const b = wall.card?.querySelector<HTMLButtonElement>("button");
   if (b) { b.textContent = "Show desktops"; b.disabled = false; b.removeAttribute("aria-busy"); b.setAttribute("aria-expanded", "false"); }
 }
@@ -35,8 +75,7 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
   const toggle = el("button", { type: "button" }, "Show desktops");
   toggle.setAttribute("aria-expanded", "false");
   toggle.dataset.focusKey = "wall-toggle";
-  toggle.addEventListener("click", () => {
-    if (wall.ends.length) return hideWall();
+  const connectWall = () => {
     toggle.disabled = true;
     toggle.setAttribute("aria-busy", "true");
     toggle.textContent = "Connecting to live desktops…";
@@ -92,6 +131,14 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
     toggle.removeAttribute("aria-busy");
     toggle.setAttribute("aria-expanded", "true");
     if (!running.length) wall.ends.push(() => {});
+  };
+  wall.start = connectWall;
+  toggle.addEventListener("click", () => {
+    if (wall.ends.length || wall.paused) return hideWall();
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onWallVisibility);
+    }
+    connectWall();
   });
   const bar = el("div", { className: "row wall-bar" }, el("h3", {}, "Desktops"), el("p", { className: "hint" }, `Live view-only screens of up to ${WALL_MAX} running machines`), toggle);
   wall.card = el("section", { className: "card wide wall-card" }, bar, grid);

@@ -86,6 +86,8 @@ class MessageCarry extends Uint8Array {
   skip = 0;
 }
 
+const EMPTY_CARRY = new MessageCarry(0);
+
 /**
  * The client's RFB handshake at the start of `buf`: `ready` bytes may be forwarded, `total` complete it.
  * ProtocolVersion (12 bytes), the chosen security type (absent in 3.3, where the server picks), ClientInit.
@@ -108,9 +110,14 @@ function handshake(buf: Uint8Array): { ready: number; total: number; login: bool
  * `login` when the client chose a security type other than None: the stream then never gets further.
  */
 export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uint8Array; carry: Uint8Array; login?: boolean } {
-  const buf = new Uint8Array(carry.length + chunk.length);
-  buf.set(carry, 0);
-  buf.set(chunk, carry.length);
+  let buf: Uint8Array;
+  if (carry.length === 0) {
+    buf = chunk;
+  } else {
+    buf = new Uint8Array(carry.length + chunk.length);
+    buf.set(carry, 0);
+    buf.set(chunk, carry.length);
+  }
   if (!buf.length) return { fwd: buf, carry };
   const owed = carry instanceof MessageCarry ? carry.skip : 0;
   let off = Math.min(owed, buf.length);
@@ -157,6 +164,7 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
   // message, up to Bun's 16 MB payload cap) behind at most
   // VIEW_ONLY_MAX_MESSAGE_BYTES of carry for the socket's life.
   const heldEnd = Math.min(buf.length, off + VIEW_ONLY_MAX_MESSAGE_BYTES);
+  if (heldEnd === off && skip === 0) return { fwd, carry: EMPTY_CARRY };
   const carryOut = new MessageCarry(heldEnd - off);
   carryOut.set(buf.subarray(off, heldEnd));
   carryOut.skip = skip;
@@ -176,7 +184,7 @@ const DEFAULT_RFB_PORT = 5901;
  * bash's /dev/tcp where bash is present (these machines carry no nc or socat), else a python
  * socket pump: a musl image may ship python without bash, and only as `python`, with no
  * `python3` name. With neither, the script says so and exits 127, which closes the stream.
- * The bash connector ends within a second of either side closing; it polls because `wait -n`
- * needs bash 4.3.
+ * The bash connector uses `wait -n` on bash 4.3+ (zero polling) and falls back to a 1 s
+ * `kill -0` loop on older bash.
  */
-export const DESKTOP_SCRIPT: string = `port=; for f in $(grep -l -e -rfbport /proc/[0-9]*/cmdline 2>/dev/null); do a=$(tr "\\000" " " 2>/dev/null < $f); case "$a" in *vnc*-rfbport*) prev=; for w in $(printf "%s" "$a"); do [ "$prev" = -rfbport ] && [ "$w" -gt 0 ] 2>/dev/null && port=$w; prev=$w; done;; esac; done; [ -n "$port" ] || { p=$(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | LC_ALL=C awk '$4=="0A" {split($2,a,":"); if ((a[1]=="0100007F" || a[1]~/^0+$/) && a[2]~/^17[0-6][0-9A-F]$/ && a[2]>="170C" && (p=="" || a[2]<p)) p=a[2]} END {print p}' 2>/dev/null); port=${DEFAULT_RFB_PORT}; [ -z "$p" ] || port=$((0x$p)); }; if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 || { echo "no VNC server on port $1" >&2; exit 1; }; exec 4<&0; cat <&3 & r=$!; cat <&4 >&3 & w=$!; while kill -0 $r && kill -0 $w; do sleep 1; done 2>/dev/null; kill $r $w 2>/dev/null; exit 0' _ "$port"; else py=$(command -v python3 || command -v python || true); if [ -z "$py" ]; then echo "desktop: bash or python3/python required" >&2; exit 127; fi; exec $py -c 'import socket,sys,threading,os\ns=socket.create_connection(("127.0.0.1",int(sys.argv[1])))\ndef pump():\n while True:\n  try: d=os.read(0,65536)\n  except OSError: break\n  if not d: break\n  try: s.sendall(d)\n  except OSError: break\n try: s.shutdown(socket.SHUT_WR)\n except OSError: pass\nthreading.Thread(target=pump,daemon=True).start()\nwhile True:\n try: d=s.recv(65536)\n except OSError: break\n if not d: break\n try:\n  while d: d=d[os.write(1,d):]\n except OSError: break' "$port"; fi`;
+export const DESKTOP_SCRIPT: string = `port=; for f in $(grep -l -e -rfbport /proc/[0-9]*/cmdline 2>/dev/null); do a=$(tr "\\000" " " 2>/dev/null < $f); case "$a" in *vnc*-rfbport*) prev=; for w in $(printf "%s" "$a"); do [ "$prev" = -rfbport ] && [ "$w" -gt 0 ] 2>/dev/null && port=$w; prev=$w; done;; esac; done; [ -n "$port" ] || { p=$(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | LC_ALL=C awk '$4=="0A" {split($2,a,":"); if ((a[1]=="0100007F" || a[1]~/^0+$/) && a[2]~/^17[0-6][0-9A-F]$/ && a[2]>="170C" && (p=="" || a[2]<p)) p=a[2]} END {print p}' 2>/dev/null); port=${DEFAULT_RFB_PORT}; [ -z "$p" ] || port=$((0x$p)); }; if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 || { echo "no VNC server on port $1" >&2; exit 1; }; exec 4<&0; cat <&3 & r=$!; cat <&4 >&3 & w=$!; if [ "\${BASH_VERSINFO[0]}" -gt 4 ] || { [ "\${BASH_VERSINFO[0]}" -eq 4 ] && [ "\${BASH_VERSINFO[1]}" -ge 3 ]; }; then wait -n 2>/dev/null; else while kill -0 $r && kill -0 $w; do sleep 1; done 2>/dev/null; fi; kill $r $w 2>/dev/null; exit 0' _ "$port"; else py=$(command -v python3 || command -v python || true); if [ -z "$py" ]; then echo "desktop: bash or python3/python required" >&2; exit 127; fi; exec $py -c 'import socket,sys,threading,os\ns=socket.create_connection(("127.0.0.1",int(sys.argv[1])))\ndef pump():\n while True:\n  try: d=os.read(0,65536)\n  except OSError: break\n  if not d: break\n  try: s.sendall(d)\n  except OSError: break\n try: s.shutdown(socket.SHUT_WR)\n except OSError: pass\nthreading.Thread(target=pump,daemon=True).start()\nwhile True:\n try: d=s.recv(65536)\n except OSError: break\n if not d: break\n try:\n  while d: d=d[os.write(1,d):]\n except OSError: break' "$port"; fi`;

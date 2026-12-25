@@ -198,8 +198,17 @@ class Sheet {
     for (let i = 2; i < corners.length; i++) this.idx.push(strip ? at + i - 2 : at, at + i - 1, at + i);
   }
 
-  shape(s: Shape, late?: number[]): void {
-    this.add(s.c, points(s).map((p) => [p.x, p.y, 0]), s.strip, late);
+  shape(s: Shape, late: number[] = []): void {
+    let c = Sheet.paint.get(s.c);
+    if (!c) Sheet.paint.set(s.c, c = new Color(s.c));
+    const at = this.pos.length / 3;
+    const count = s.p.length / 2;
+    for (let i = 0; i < count; i++) {
+      this.pos.push(defined(s.p[i * 2]), -defined(s.p[i * 2 + 1]), 0);
+      this.col.push(c.r, c.g, c.b);
+      this.late.push(late[i] ?? 0);
+    }
+    for (let i = 2; i < count; i++) this.idx.push(s.strip ? at + i - 2 : at, at + i - 1, at + i);
   }
 
   /** `from` holds the corners and colors as last drawn, when they are the same corners: the mesh grows out of them. */
@@ -376,13 +385,21 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
   let routePhase = 0;
   // Reviews run from where they stand to a whole number of rounds, which is where the plain map draws them.
   let climbFrom = 0;
+  let projW = 0;
+  let projH = 0;
+  let projEyeX = Number.NaN;
   const settle = () => {
     grown.value = ease(sinceData / GROW_MS);
     lit.value = ease(sincePick / PICK_MS);
     eyeX = eyeFrom + (eyeTo - eyeFrom) * ease(sincePick / PICK_MS);
     const t = Math.min(1, sinceData / FLOW_MS);
     climbFlow.value = climbFrom + (Math.ceil(climbFrom) + 1 - climbFrom) * t * t * (3 - 2 * t);
-    camera.updateProjectionMatrix();
+    if (eyeX !== projEyeX || size.w !== projW || size.h !== projH) {
+      projEyeX = eyeX;
+      projW = size.w;
+      projH = size.h;
+      camera.updateProjectionMatrix();
+    }
   };
 
   function rebuild() {
@@ -405,7 +422,8 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     const depths = new Sheet();
     ground(depths, L, climbs);
     for (const s of climbs) sides(depths, s, 2); // its top edge lies there, in a color of its own
-    for (const s of [...tops, ...over]) sides(depths, s);
+    for (const s of tops) sides(depths, s);
+    for (const s of over) sides(depths, s);
     const faces = new Sheet();
     for (const s of under) faces.shape(s);
     for (const s of climbs) faces.shape(s, [0, 0, 1, 1]);
@@ -473,6 +491,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
 
   const tick = (now: number) => {
     try {
+      if (document.hidden === true || !hostSize(host)) { sleep(); return; }
       const busy = sinceData < GROW_MS || sincePick < PICK_MS;
       if (!busy && lastFrame && now - lastFrame < FRAME_MS) return;
       const dt = lastFrame === 0 ? 0 : Math.min(MAX_STEP_MS, now - lastFrame);
@@ -489,7 +508,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       settle();
       // The last frame of a motion is drawn too, or its end would be missing from the picture.
       if (hostSize(host) && (busy || climbing || flowing || still)) r.render(scene, camera);
-      if (!(climbing || flowing || sinceData < GROW_MS || sincePick < PICK_MS)) sleep();
+      if (!(climbing || flowing || sinceData < GROW_MS || sincePick < PICK_MS) || (paused && !busy && !climbing)) sleep();
     } catch (e) {
       console.warn("sortie-manager: GPU topology frame failed, using Canvas 2D", e);
       fireLost(); // or the loop would die in silence and leave a stale picture
@@ -505,13 +524,16 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     rest();
   };
   const wake = () => {
-    if (awake || reducedMotion() || !(flows() || (trafficDrawn && sinceData < FLOW_MS) || sinceData < GROW_MS || sincePick < PICK_MS)) return;
+    if (awake || reducedMotion() || document.hidden === true || !hostSize(host) || !(flows() || (trafficDrawn && sinceData < FLOW_MS) || sinceData < GROW_MS || sincePick < PICK_MS)) return;
     awake = true;
     void r.setAnimationLoop(tick);
   };
-  // Pulses rest while the pointer or the keyboard is on the map, and go on after.
+  // Pulses rest while the pointer or the keyboard is on the map, or the tab is hidden, and go on after.
   const resume = () => { browserFrame(wake); };
+  const onVisible = () => { if (document.hidden === true) sleep(); else resume(); };
+  const hasDocEvents = typeof document.addEventListener === "function";
   for (const type of ["pointerleave", "focusout"]) host.addEventListener(type, resume);
+  if (hasDocEvents) document.addEventListener("visibilitychange", onVisible);
   const unwatchScale = watchScale(rebuildSafe);
 
   return {
@@ -531,6 +553,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     async dispose() {
       sleep();
       for (const type of ["pointerleave", "focusout"]) host.removeEventListener(type, resume);
+      if (hasDocEvents) document.removeEventListener("visibilitychange", onVisible);
       // A step that throws (a WebGPU device already lost, for example) must not skip the later ones or the
       // renderer's teardown. The first failure is thrown once all of them ran.
       let failure: unknown;
@@ -579,9 +602,9 @@ function reviews(traffic: ReturnType<typeof picture>["traffic"], material: MeshB
 }
 
 /** `u` runs 0..1 along a link, where the pulse shader reads it as `uv.x`; a trace has no use for it. */
-type TracePoint = { x: number; y: number; u: number };
+type TracePoint = { x: number; y: number; u?: number };
 
-function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
+function ribbon(points: readonly TracePoint[], widthPx: number, ySign = 1): BufferGeometry {
   const pos: number[] = [];
   const uvs: number[] = [];
   const idx: number[] = [];
@@ -594,8 +617,10 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
   for (let i = 0; i < points.length; i++) {
     const a = defined(points[i]);
     const b = defined(points[Math.min(i + 1, last)]);
+    const ay = a.y * ySign;
+    const by = b.y * ySign;
     into.copy(prevT);
-    t.set(b.x - a.x, b.y - a.y); // zero at the last point, which keeps its segment's direction
+    t.set(b.x - a.x, by - ay); // zero at the last point, which keeps its segment's direction
     // The squared length is checked too: that of a huge finite tangent is Infinity, which passes `> 0` and
     // normalizes to (0, 0), so the corner would fall onto the sample point. A subnormal tangent squares to 0 and
     // reuses prevT.
@@ -609,8 +634,9 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
     const reach = half * Math.min(1 / c, MITER_LIMIT / Math.sqrt(2 * c)); // past the limit a spike narrows instead of growing a tip
     const nx = -t.y * reach;
     const ny = t.x * reach;
-    pos.push(a.x + nx, a.y + ny, 0, a.x - nx, a.y - ny, 0);
-    uvs.push(a.u, 1, a.u, 0);
+    pos.push(a.x + nx, ay + ny, 0, a.x - nx, ay - ny, 0);
+    const u = a.u ?? 0;
+    uvs.push(u, 1, u, 0);
     if (i > 0) {
       const k = i * 2;
       idx.push(k - 2, k - 1, k, k - 1, k + 1, k);
@@ -642,17 +668,27 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
     return m;
   });
   let last: Parameters<ScopeView["render"]> | null = null;
+  let lastW = 0;
+  let lastH = 0;
+  let lastRatio = 0;
 
   const draw = (...[charts, rows, stepS]: Parameters<ScopeView["render"]>) => {
     try {
+      if (document.hidden === true) return;
       const size = hostSize(host);
       if (!size) return; // keep the old picture on a zero-size host
-      scale.value = canvasScale(Math.max(size.w, size.h), most);
-      r.setPixelRatio(scale.value);
-      r.setSize(size.w, size.h, false);
-      camera.right = size.w;
-      camera.bottom = -size.h;
-      camera.updateProjectionMatrix();
+      const ratio = canvasScale(Math.max(size.w, size.h), most);
+      if (size.w !== lastW || size.h !== lastH || ratio !== lastRatio) {
+        lastW = size.w;
+        lastH = size.h;
+        lastRatio = ratio;
+        scale.value = ratio;
+        r.setPixelRatio(ratio);
+        r.setSize(size.w, size.h, false);
+        camera.right = size.w;
+        camera.bottom = -size.h;
+        camera.updateProjectionMatrix();
+      }
       const old = [...scene.children];
       scene.clear();
       const ground = new Sheet();
@@ -662,7 +698,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       for (const t of drawn) for (const s of t.marks) marks.shape(s);
       if (drawn.length) scene.add(ground.mesh(null, painted(), 0));
       for (const t of drawn) for (const { c, points } of t.lines) {
-        const line = new Mesh(ribbon(points.map((p) => ({ x: p.x, y: -p.y, u: 0 })), TRACE_PX + 2 * LINK_MARGIN_PX), once(c, () => linkMaterial(c, TRACE_PX, scale, null, null)));
+        const line = new Mesh(ribbon(points, TRACE_PX + 2 * LINK_MARGIN_PX, -1), once(c, () => linkMaterial(c, TRACE_PX, scale, null, null)));
         line.renderOrder = 1;
         scene.add(line);
       }
@@ -681,6 +717,9 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
   ro.observe(host);
   // draw() reads canvasScale() again: see `watchScale` for why the ResizeObserver is not enough.
   const again = () => { if (last) draw(...last); };
+  const onVisible = () => { if (document.hidden !== true) again(); };
+  const hasDocEvents = typeof document.addEventListener === "function";
+  if (hasDocEvents) document.addEventListener("visibilitychange", onVisible);
   const unwatchScale = watchScale(again);
   const offPaper = onPaper(host, again);
 
@@ -693,6 +732,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
     // As in the topology view: awaited, and no step skips the ones after it.
     async dispose() {
       ro.disconnect();
+      if (hasDocEvents) document.removeEventListener("visibilitychange", onVisible);
       offPaper();
       let failure: unknown;
       const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn("sortie-manager: GPU scope dispose step failed", e); } };

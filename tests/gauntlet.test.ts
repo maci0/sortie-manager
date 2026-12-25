@@ -233,11 +233,12 @@ test("the journal script reads the env file in the C locale", () => {
   expect(script).toContain("LC_ALL=C awk -F= '/^(GAUNTLET_HOME|XDG_STATE_HOME)=./{print $1}'");
 });
 
-test("the journal script takes the first run_start with head, not grep -m", () => {
+test("the journal script takes the first run_start once with sed q, not grep -m", () => {
   // Common BusyBox builds of `grep` (musl, Alpine) refuse `-m`: neither the start nor the reviews would be read.
   const script = journalScript("20261211-122115");
   expect(script).not.toContain("grep -m");
-  expect(script).toContain(`grep '"ev":"run_start"' "$f" | head -n 1`);
+  expect(script).toContain(`_rs=$(sed -n '/"ev":"run_start"/{p;q;}' "$f")`);
+  expect(script).not.toContain(`grep '"ev":"run_start"' "$f" | head -n 1`);
 });
 
 test("a negative count of a machine adds nothing to the fleet, and a fraction is cut off", () => {

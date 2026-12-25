@@ -236,3 +236,14 @@ test("each readout starts with the value of the first line, then that of the sec
   for (const key of ["cpu", "net", "disk"] as const) for (const [i, label] of defined(lines[key]).entries()) expect(defined(parts[key][i])[1]).toBe(label);
   expect(lines["mem"]).toHaveLength(1);
 });
+
+test("pctText treats missing or zero-size filesystem ratios as n/a consistently with meter", async () => {
+  const { pctText } = await import("../web/telemetry.ts");
+  const { readFileSync } = await import("node:fs");
+  expect(pctText(Number.NaN)).toBe("n/a");
+  expect(pctText(Number.POSITIVE_INFINITY)).toBe("n/a");
+  const src = readFileSync("web/telemetry.ts", "utf8");
+  expect(src).toContain("const ratio = f.sizeKiB ? f.usedKiB / f.sizeKiB : Number.NaN;");
+  expect(src).toContain("meter(ratio, \"gauge \")");
+  expect(src).toContain("pctText(ratio)");
+});

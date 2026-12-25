@@ -27,11 +27,9 @@ export function mountPanes(): void {
     target.id ||= side ? "sidebar" : "fleet-map";
     toggle.setAttribute("aria-controls", target.id);
     tools.append(toggle);
-    const grip = el("div", { role: "separator", tabIndex: 0, "aria-label": `${name} panel resize`,
-      "aria-orientation": side ? "vertical" : "horizontal", "aria-controls": target.id,
-      });
     // The label names the keys, as keyboard and screen reader users do not reach a `title` (WCAG 4.1.2).
-    grip.setAttribute("aria-label", `${name} panel resize. Arrow keys resize, Home resets, End maximizes.`);
+    const grip = el("div", { role: "separator", tabIndex: 0, "aria-label": `${name} panel resize. Arrow keys resize, Home resets, End maximizes.`,
+      "aria-orientation": side ? "vertical" : "horizontal", "aria-controls": target.id });
     const axis = side ? "width" : "height";
     const template = side ? "--columns" : "--rows";
     const coordinate = side ? "clientX" : "clientY";

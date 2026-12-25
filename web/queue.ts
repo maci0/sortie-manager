@@ -58,8 +58,16 @@ export class QueueWatch {
   /** The batch the page's line is about. */
   private batch: string | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private failures = 0;
+  private waitingVisible = false;
   /** The record of the seen failures, where the browser had no room to store it. */
   private unstored: string | null = null;
+  private readonly onVisible = () => {
+    if (document.hidden || !this.waitingVisible) return;
+    this.unwatchVisible();
+    if (this.page.active()) void this.read();
+    else this.pauseUntilVisible();
+  };
 
   constructor(page: Page) {
     this.page = page;
@@ -70,6 +78,8 @@ export class QueueWatch {
   /** `job` was submitted here, and the page's line says so. */
   submitted(job: string): void {
     this.batch = job;
+    this.failures = 0;
+    this.unwatchVisible();
     void this.read();
   }
 
@@ -77,8 +87,9 @@ export class QueueWatch {
     try {
       this.take((await this.page.read()).jobs, false);
     } catch (e) {
+      this.failures++;
       console.warn(`sortie-manager: cannot read the provisioning queue: ${errMessage(e)}`);
-      if (this.batch !== null || this.badge.childElementCount) this.arm();
+      if (this.batch !== null || this.badge.childElementCount) this.arm(Math.min(60_000, POLL_MS * 2 ** (this.failures - 1)));
     }
   }
 
@@ -112,8 +123,10 @@ export class QueueWatch {
         this.page.ended(text, Boolean(job && lost(job).length), seen);
       }
     }
+    this.failures = 0;
     this.disarm();
-    if (waiting) this.arm();
+    this.unwatchVisible();
+    if (waiting) this.arm(POLL_MS);
   }
 
   private disarm(): void {
@@ -121,9 +134,33 @@ export class QueueWatch {
     this.timer = undefined;
   }
 
-  private arm(): void {
+  private unwatchVisible(): void {
+    if (!this.waitingVisible) return;
+    this.waitingVisible = false;
+    if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", this.onVisible);
+    }
+  }
+
+  private pauseUntilVisible(): void {
+    if (this.waitingVisible) return;
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      this.waitingVisible = true;
+      document.addEventListener("visibilitychange", this.onVisible);
+    }
+  }
+
+  private arm(delayMs: number): void {
     this.disarm();
-    this.timer = this.page.timers.setTimeout(() => { if (this.page.active()) void this.read(); else this.arm(); }, POLL_MS);
+    if (!this.page.active()) {
+      this.pauseUntilVisible();
+      return;
+    }
+    this.timer = this.page.timers.setTimeout(() => {
+      this.timer = undefined;
+      if (this.page.active()) void this.read();
+      else this.pauseUntilVisible();
+    }, delayMs);
   }
 
   /** A failure counts until the queue has shown it; before that, how many are on their way. */

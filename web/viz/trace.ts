@@ -29,9 +29,8 @@ export type Plot = { x: number; y: number; w: number; h: number };
 const figure = (chart: Chart, share: number): string => (!share ? "0" : chart.key === "net" || chart.key === "disk" ? formatBytes(chart.max * share, "/s").replace(".0 ", " ") : `${chart.max * share}%`);
 const FIGURES = [1, 0.5, 0];
 
-function plotOf(chart: Chart, row: HTMLElement, base: DOMRect): Plot | null {
+function plotOf(chart: Chart, row: HTMLElement, base: DOMRect, text: number): { plot: Plot; rect: DOMRect } | null {
   const r = row.getBoundingClientRect();
-  const text = textScale();
   const head = scopeHeaderInset(row, r.top);
   const inset = (row.children[0]?.getBoundingClientRect().left ?? r.left) - r.left; // the name of the chart starts here
   const plot = {
@@ -39,13 +38,13 @@ function plotOf(chart: Chart, row: HTMLElement, base: DOMRect): Plot | null {
     w: r.width - 2 * inset - PAD_PX - Math.max(...FIGURES.map((f) => figure(chart, f).replace("%", "%%").length)) * CHAR_PX * text, h: r.height - head - TIME_PX * text,
   };
   // A hidden or collapsed row has no plot; `NaN <= 0` is false, so the range alone would let one through.
-  return Object.values(plot).every(Number.isFinite) && plot.w > 0 && plot.h > 0 ? plot : null;
+  return Number.isFinite(plot.x) && Number.isFinite(plot.y) && Number.isFinite(plot.w) && Number.isFinite(plot.h) && plot.w > 0 && plot.h > 0 ? { plot, rect: r } : null;
 }
 
 const spell = (s: number): string => (s < 60 ? `${s} s` : s < 3600 ? `${Number((s / 60).toFixed(1))} min` : `${Number((s / 3600).toFixed(1))} h`);
 
 /** Writes the figures of the scale and of the time beside the plot. The current values are text of their own: these are hidden from screen readers. */
-function label(chart: Chart, row: HTMLElement, plot: Plot, base: DOMRect, stepS: number): void {
+function label(chart: Chart, row: HTMLElement, plot: Plot, r: DOMRect, base: DOMRect, stepS: number, text: number): void {
   let axis = row.querySelector<HTMLElement>(".scope-axis");
   if (!axis) {
     axis = document.createElement("div");
@@ -54,20 +53,21 @@ function label(chart: Chart, row: HTMLElement, plot: Plot, base: DOMRect, stepS:
     axis.append(...[...FIGURES, "ago", "now"].map(() => document.createElement("span")));
     row.append(axis);
   }
-  const r = row.getBoundingClientRect();
   const x = plot.x + base.left - r.left - row.clientLeft;
   const y = plot.y + base.top - r.top - row.clientTop;
   const span = (spanOf(Math.max(0, ...chart.series.map((s) => s.values.length))) - 1) * stepS;
   const texts = [...FIGURES.map((f) => figure(chart, f)), `${spell(Math.round(span / 5) * 5 || span)} ago`, "now"];
-  [...axis.children].forEach((e, i) => {
+  const kids = axis.children;
+  for (let i = 0; i < kids.length; i++) {
+    const e = defined(kids[i]);
     const at = FIGURES[i];
     const style = (e as HTMLElement).style;
     if (e.textContent !== texts[i]) e.textContent = defined(texts[i]);
     // Both ends of the time need their room: a narrow plot names only the newest.
-    if (i === FIGURES.length) style.visibility = plot.w < widthOf(`${texts[i]}  now`, 12) * textScale() ? "hidden" : "";
+    if (i === FIGURES.length) style.visibility = plot.w < widthOf(`${texts[i]}  now`, 12) * text ? "hidden" : "";
     style.left = `${at === undefined && i === FIGURES.length ? x : x + plot.w + (at === undefined ? 0 : PAD_PX)}px`;
     style.top = `${at === undefined ? y + plot.h + 3 : y + plot.h * (1 - at)}px`;
-  });
+  }
 }
 
 const bar = (c: string, x0: number, y0: number, x1: number, y1: number): Shape => ({ c, p: [x0, y0, x1, y0, x1, y1, x0, y1] });
@@ -103,17 +103,22 @@ export function trace(chart: Chart, plot: Plot, stepS: number): Trace {
   const lines: Trace["lines"] = [];
   const marks: Shape[] = [];
   // The first series is the one read out in large: it goes over the second.
-  [...chart.series.entries()].reverse().forEach(([i, s]) => {
+  for (let i = chart.series.length - 1; i >= 0; i--) {
+    const s = defined(chart.series[i]);
     const all = runs(s.values, chart.max, plot);
     for (const run of all) {
       if (run.length === 1) marks.push(square(s.color, defined(run[0]), SAMPLE_PX));
       else lines.push({ c: s.color, points: run });
-      if (!i && run.length > 1) fills.push({ c: mix(s.color, 0.16), strip: true, p: run.flatMap((p) => [p.x, p.y, p.x, y + h]) });
+      if (!i && run.length > 1) {
+        const p: number[] = [];
+        for (const pt of run) p.push(pt.x, pt.y, pt.x, y + h);
+        fills.push({ c: mix(s.color, 0.16), strip: true, p });
+      }
     }
     const newest = s.values.at(-1);
     const at = all.at(-1)?.at(-1);
     if (at && newest !== null && newest !== undefined && Number.isFinite(newest)) marks.push(square(COLORS.night, at, NEWEST_PX + 1.5), square(s.color, at, NEWEST_PX));
-  });
+  }
   for (const share of [1, 0.75, 0.5, 0.25]) fills.push(bar(COLORS.gridline, x, Math.round(y + h * (1 - share)), x + w, Math.round(y + h * (1 - share)) + 1));
   const spanS = (spanOf(Math.max(0, ...chart.series.map((s) => s.values.length))) - 1) * stepS;
   const every = TICKS_S.find((s) => spanS / s <= 5.5) ?? spanS / 5;
@@ -127,13 +132,17 @@ export function trace(chart: Chart, plot: Plot, stepS: number): Trace {
 
 /** The drawn charts among `charts`, each in its row, with the figures written beside them. `base` is the canvas. */
 export function traces(charts: Chart[], rows: HTMLElement[], base: DOMRect, stepS: number): Trace[] {
+  const text = textScale();
   // Every row is measured before the first figure is written: a write in between would lay the page out again for each.
-  const plots = charts.map((chart, i) => (rows[i] ? plotOf(chart, rows[i], base) : null));
-  return charts.flatMap((chart, i) => {
-    const plot = plots[i];
+  const measured = charts.map((chart, i) => (rows[i] ? plotOf(chart, rows[i], base, text) : null));
+  const out: Trace[] = [];
+  for (let i = 0; i < charts.length; i++) {
+    const entry = measured[i];
     const row = rows[i];
-    if (!plot || !row) return [];
-    label(chart, row, plot, base, stepS);
-    return [trace(chart, plot, stepS)];
-  });
+    if (!entry || !row) continue;
+    const chart = defined(charts[i]);
+    label(chart, row, entry.plot, entry.rect, base, stepS, text);
+    out.push(trace(chart, entry.plot, stepS));
+  }
+  return out;
 }

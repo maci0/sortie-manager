@@ -7,7 +7,7 @@ import { errnoCode } from "./errno.ts";
 import { errMessage } from "./error.ts";
 import { readNomad, type Nomad } from "./nomad.ts";
 import type { CollectTimers } from "./timers.ts";
-import { statSync } from "node:fs";
+import { statSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
@@ -99,7 +99,7 @@ function ensureUsableDir(name: string, dir: string): string {
   // (launch.ts) and the doctor dir (server.ts), take the first of given, NFC and NFD spelling that
   // exists; with none, the given one is created later.
   for (const candidate of new Set([dir, dir.normalize("NFC"), dir.normalize("NFD")])) {
-    let st: import("node:fs").Stats;
+    let st: Stats;
     try {
       st = statSync(candidate);
     } catch (e) {
@@ -161,13 +161,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // `.` and `..` name the working directory or its parent, a NUL truncates or throws at spawn, and
   // a leading `-` reads as an option: each would fail only at the first spawn, with a message that
   // blames a missing binary. A space in a PATH name is a command line (`sortie --verbose`); in an
-  // absolute path it is part of the path.
-  if ((/\s/.test(sortie) && !isAbsolute(sortie)) || sortie === "." || sortie === ".." || sortie.startsWith("-") || sortie.includes("\u0000")) {
-    throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
-  }
-  // Both separators, whatever the host's: a relative path in the other OS's spelling must not pass
-  // as a PATH name.
-  if ((sortie.includes("/") || sortie.includes("\\")) && !isAbsolute(sortie)) {
+  // absolute path it is part of the path. Both separators are checked whatever the host's OS.
+  if (((/\s/.test(sortie) || sortie.includes("/") || sortie.includes("\\")) && !isAbsolute(sortie)) || sortie === "." || sortie === ".." || sortie.startsWith("-") || sortie.includes("\u0000")) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
   }
   const profilesDirIn = profilesDirRaw === undefined ? join(configHome, "sortie-manager", "profiles") : absDir("SORTIE_MANAGER_PROFILES_DIR", env.SORTIE_MANAGER_PROFILES_DIR, join(configHome, "sortie-manager", "profiles"));

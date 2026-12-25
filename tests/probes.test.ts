@@ -364,11 +364,20 @@ test("the tailscale probe calls the client beside the running tailscaled with it
     writeFileSync(join(dir, "tailscale"), `#!/bin/sh\ncat "${dir}/status.json"\n`, { mode: 0o755 });
     const card = parseProbe("k0s", `${await run(`"${dir}/tailscaled"`)}@@end\n`).find((c) => c.title === "Tailscale paths");
     expect(card?.kind === "kv" && card.rows.length).toBe(400);
-    // POSIX head has no `-c`: `cut` and `dd bs=1 count=N` count the bytes.
+    // POSIX head has no `-c`; tailscale uses `cut`, and nomad uses `awk` byte capping instead of `dd bs=1`.
     expect(script).not.toContain("head -c");
     const nomadScript = defined(probeScript("nomad", "20261211-122115"));
-    expect(nomadScript).toContain("dd bs=1 count=");
+    expect(nomadScript).toContain("LC_ALL=C awk -v c=200000");
+    expect(nomadScript).not.toContain("dd bs=1");
     expect(nomadScript).not.toContain("head -c");
+    const awkCap = /LC_ALL=C awk -v c=200000 '[^']+'/.exec(nomadScript)?.[0];
+    if (!awkCap) throw new Error("nomad agent awk cap missing");
+    const multi = Bun.spawnSync(["sh", "-c", awkCap.replace("200000", "5")], { stdin: new TextEncoder().encode("abc\ndef\n") });
+    expect(multi.stdout.toString()).toBe("abc\nd");
+    const exact = Bun.spawnSync(["sh", "-c", awkCap.replace("200000", "4")], { stdin: new TextEncoder().encode("abc\ndef\n") });
+    expect(exact.stdout.toString()).toBe("abc\n");
+    const single = Bun.spawnSync(["sh", "-c", awkCap.replace("200000", "6")], { stdin: new TextEncoder().encode("abcdefghij") });
+    expect(single.stdout.toString()).toBe("abcdef");
   } finally {
     rmSync(dir, { recursive: true });
   }

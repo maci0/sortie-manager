@@ -782,3 +782,21 @@ test("the map's splitter announces the height shown and never moves against its 
   ([...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Hide Topology panel") as unknown as FakeElement).click();
   expect(set.get("--rows")).toBe("0 minmax(0, 1fr)");
 });
+
+test("disposing a desktop clears its connect deadline even if disconnect throws", async () => {
+  const timers = fakeTimers();
+  const pane = dom.document.createElement("div");
+  dom.document.body.append(pane);
+  const end = showDesktop(pane as unknown as HTMLElement, "20261211-122115", false, timers);
+  await settle();
+  await new Promise((r) => setTimeout(r));
+  let disconnects = 0;
+  Client.last.disconnect = () => {
+    disconnects++;
+    throw new Error("disconnect boom");
+  };
+  expect(() => end()).toThrow("disconnect boom");
+  expect(disconnects).toBe(1);
+  timers.advance(60_000);
+  expect(disconnects).toBe(1);
+});

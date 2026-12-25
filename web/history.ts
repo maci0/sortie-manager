@@ -74,8 +74,8 @@ export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
   if (!Number.isFinite(height) || height <= HEADROOM) return;
   // The bitmap is rounded: a canvas cuts a fractional size short, and the picture would be stretched over the rest.
   const scale = canvasScale();
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
+  if (canvas.width !== Math.round(width * scale)) canvas.width = Math.round(width * scale);
+  if (canvas.height !== Math.round(height * scale)) canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(scale, 0, 0, scale, 0, 0); // not ctx.scale: a repaint must not compound the transform
@@ -338,8 +338,10 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
         const v = defined(point.value);
         const top = point.peak !== null && Number.isFinite(point.peak) ? point.peak : v;
         const agg = byId.get(point.id) ?? { count: 0, mean: 0, peak: -Infinity, values: new Map<number, number>(), points: [] };
-        agg.count += point.count;
-        agg.mean = meanStep(agg.mean, agg.count / point.count, v); // by its share of the readings: the first and last bucket are cut short
+        if (point.count > 0) {
+          agg.count += point.count;
+          agg.mean = meanStep(agg.mean, agg.count / point.count, v); // by its share of the readings: the first and last bucket are cut short
+        }
         agg.peak = Math.max(agg.peak, top);
         agg.values.set(point.bucket, v);
         agg.points.push(point);

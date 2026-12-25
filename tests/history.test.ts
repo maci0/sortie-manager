@@ -787,3 +787,56 @@ test("verifying the copy of a stopped database leaves nothing beside it; a live 
     expect(() => verifyHistoryFile(file)).toThrow(/schema version/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("same-bucket writes skip no-op transactions while still storing cpu upgrades, alerts, and cached reads", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-skip-"));
+  const file = join(dir, "metrics.db");
+  const cfg = defined(historyConfig(file, undefined, "history"));
+  const store = new MetricHistory(cfg, () => {});
+  const ro = new Database(file, { readonly: true });
+  try {
+    const version = () => defined(ro.query<{ data_version: number }, []>("PRAGMA data_version").get()).data_version;
+    const base = { ...metrics(), fs: [], psi: { memory: null }, oomKills: 0 };
+
+    // First sample in bucket has null cpu: commits the row with NULL cpu and no workload.
+    store.sample(a, t, { ...base, cpuPct: null, top: [{ pid: 1, started: 1, elapsedS: 10, comm: "worker", cpu: 10, mem: 100 }] });
+    const vNull = version();
+    // Second sample still null cpu with no alerts: provably no-op, transaction skipped.
+    store.sample(a, t + 1000, { ...base, cpuPct: null, top: [{ pid: 1, started: 1, elapsedS: 11, comm: "worker", cpu: 20, mem: 200 }] });
+    expect(version(), "repeated null-cpu sample skips write transaction").toBe(vNull);
+
+    // Non-null cpu in the same bucket MUST commit and store workload rows.
+    store.sample(a, t + 2000, { ...base, cpuPct: 42, top: [{ pid: 1, started: 1, elapsedS: 12, comm: "worker", cpu: 30, mem: 300 }] });
+    const vUpgraded = version();
+    expect(vUpgraded, "null-to-cpu upgrade commits").not.toBe(vNull);
+
+    // Repeated non-null cpu in the same bucket with no alerts skips write transaction.
+    store.sample(a, t + 4000, { ...base, cpuPct: 99, top: [{ pid: 1, started: 1, elapsedS: 14, comm: "worker", cpu: 99, mem: 999 }] });
+    expect(version(), "repeated non-null-cpu sample skips write transaction").toBe(vUpgraded);
+
+    // An alert raised in the same bucket MUST still commit.
+    store.sample(a, t + 6000, { ...base, cpuPct: 50, psi: { memory: 50 } });
+    expect(version(), "alert in same bucket commits").not.toBe(vUpgraded);
+
+    // Cached prepared read statements work accurately across varying ids, fields, workloads, and alerts.
+    store.sample(b, t, { ...base, cpuPct: 12, top: [{ pid: 2, started: 1, elapsedS: 10, comm: "worker", cpu: 12, mem: 120 }] });
+    const q1 = parseHistoryQuery(new URLSearchParams(`ids=${a}&metric=cpu&alerts=1`));
+    const q2 = parseHistoryQuery(new URLSearchParams(`ids=${a},${b}&metric=memory`));
+    const q3 = parseHistoryQuery(new URLSearchParams(`ids=${a}&metric=workloadCpu&workload=worker`));
+    const q4 = parseHistoryQuery(new URLSearchParams(`ids=${a}&metric=cpu&alerts=1`));
+    expect(q1 && q2 && q3 && q4).toBeTruthy();
+    const r1 = store.read(defined(q1), t + 10_000, 2);
+    expect(r1.points).toHaveLength(1);
+    expect(r1.points[0]?.value).toBe(42);
+    expect(r1.events.map((e) => e.kind)).toEqual(["memory-pressure"]);
+    expect(store.read(defined(q2), t + 10_000, 2).points).toHaveLength(2);
+    expect(store.read(defined(q3), t + 10_000, 2).points[0]?.value).toBe(30);
+    expect(store.read(defined(q4), t + 10_000, 2).events.map((e) => e.kind)).toEqual(["memory-pressure"]);
+    store.close();
+  } finally {
+    try { ro.close(); } catch { /* ignore */ }
+    try { store.close(); } catch { /* already closed */ }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

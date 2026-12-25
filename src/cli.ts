@@ -155,6 +155,17 @@ export type CliParse =
   | { kind: "verify-history"; source: string }
   | { kind: "usage"; message: string };
 
+function historyFlag(flag: string, args: string[], role: string): { path: string } | { message: string } {
+  const path = args[1];
+  if (path === undefined || !isAbsolute(path) || path.includes("\u0000")) {
+    return { message: `sortie-manager: ${flag} requires an absolute ${role} path` };
+  }
+  if (args.length !== 2) {
+    return { message: `sortie-manager: ${flag} takes exactly one ${role} path` };
+  }
+  return { path };
+}
+
 export function parseCliArgs(args: string[]): CliParse {
   const arg = args[0];
   if (arg === undefined) return { kind: "run" };
@@ -169,23 +180,14 @@ export function parseCliArgs(args: string[]): CliParse {
   if (arg.startsWith("--verify-history=")) return { kind: "usage", message: "sortie-manager: --verify-history takes a separate source argument (not --verify-history=<source>)" };
   if (arg.startsWith("--help=") || arg.startsWith("--version=")) return { kind: "usage", message: `sortie-manager: ${arg.slice(0, arg.indexOf("="))} takes no value` };
   if (arg === "--backup-history") {
-    // Snapshot of the configured history database without a running server, so
-    // a cron job can take it (docs/recovery.md).
-    const dest = args[1];
-    if (dest === undefined || !isAbsolute(dest) || dest.includes("\u0000")) return { kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" };
-    if (args.length !== 2) return { kind: "usage", message: "sortie-manager: --backup-history takes exactly one destination path" };
-    return { kind: "backup-history", dest };
+    // Snapshot of the configured history database without a running server (docs/recovery.md).
+    const parsed = historyFlag("--backup-history", args, "destination");
+    return "message" in parsed ? { kind: "usage", message: parsed.message } : { kind: "backup-history", dest: parsed.path };
   }
   if (arg === "--verify-history") {
-    // Read-only check that a snapshot, or the live database, passes what the
-    // server demands on open (docs/recovery.md). It reads no configuration, so
-    // it also works while the serving environment is broken: a scheduled job
-    // can run it on the newest off-host copy and find a bad one before it is
-    // needed.
-    const source = args[1];
-    if (source === undefined || !isAbsolute(source) || source.includes("\u0000")) return { kind: "usage", message: "sortie-manager: --verify-history requires an absolute source path" };
-    if (args.length !== 2) return { kind: "usage", message: "sortie-manager: --verify-history takes exactly one source path" };
-    return { kind: "verify-history", source };
+    // Read-only check that a snapshot or live database passes open checks (docs/recovery.md).
+    const parsed = historyFlag("--verify-history", args, "source");
+    return "message" in parsed ? { kind: "usage", message: parsed.message } : { kind: "verify-history", source: parsed.path };
   }
   // The server takes no positional arguments, so a bare `--` is an unknown
   // argument too and must not start it. An empty argument (a trailing space in

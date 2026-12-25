@@ -181,3 +181,47 @@ test("a session file sortie cannot read is named to the page while it lasts, and
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("GET /api/sessions caches stripped redacted bytes per ls entry, serves 304, and refreshes after TTL", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-sess-memo-"));
+  const sortie = join(dir, "sortie");
+  const dataFile = join(dir, "ls.json");
+  const secret = `ghp_${"a".repeat(36)}`;
+  writeFileSync(dataFile, JSON.stringify({ items: [{ id: "20261224-010101", profile: "shell", machine: "running", deploy_key: true, note: secret }] }));
+  writeFileSync(sortie, `#!/bin/sh\ncat "${dataFile}"\n`, { mode: 0o700 });
+  const clock = fakeTimers();
+  const local = startServer({ port: 0, sortie, intervalS: 2, profilesDir: dir, timers: clock, now: clock.now }, schema, token);
+  const url = `http://127.0.0.1:${local.port}/api/sessions`;
+  try {
+    const r1 = await fetch(url, { headers: authed });
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get("vary")).toBe("Accept-Encoding");
+    expect(r1.headers.get("content-length")).not.toBeNull();
+    const etag1 = r1.headers.get("etag");
+    expect(etag1).toBeTruthy();
+    const b1 = await r1.json() as { items: Record<string, unknown>[] };
+    expect(b1.items[0]?.deploy_key).toBeUndefined();
+    expect(String(b1.items[0]?.note)).not.toContain(secret);
+
+    // Revalidate with matching ETag -> 304.
+    const r304 = await fetch(url, { headers: { ...authed, "if-none-match": etag1 ?? "" } });
+    expect(r304.status).toBe(304);
+    expect(r304.headers.get("vary")).toBe("Accept-Encoding");
+
+    // Within TTL, even if backing file changes, memo matches lsCached() entry.
+    writeFileSync(dataFile, JSON.stringify({ items: [{ id: "20261224-020202", profile: "shell", machine: "running" }] }));
+    const r2 = await fetch(url, { headers: authed });
+    expect(r2.headers.get("etag")).toBe(etag1);
+    expect((await r2.json() as { items: { id: string }[] }).items[0]?.id).toBe("20261224-010101");
+
+    // After TTL expires, fresh ls produces new bytes and new ETag.
+    clock.advance(15_000);
+    const r3 = await fetch(url, { headers: authed });
+    expect(r3.headers.get("etag")).not.toBe(etag1);
+    expect((await r3.json() as { items: { id: string }[] }).items[0]?.id).toBe("20261224-020202");
+  } finally {
+    await local.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

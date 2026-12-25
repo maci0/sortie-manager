@@ -342,6 +342,24 @@ export function mountTelemetry(scope: HTMLElement, endButton: (pid: number, star
 
   const gpu = defined(part("gpu").closest<HTMLElement>(".instrument"));
   let last = NOTHING;
+  let lastFs: Metrics["fs"] | null = null;
+  let lastIfaces: Metrics["ifaces"] | null = null;
+  let lastTop: Metrics["top"] | null = null;
+  const sameFs = (a: Metrics["fs"] | null, b: Metrics["fs"]) =>
+    a !== null && a.length === b.length && a.every((x, i) => {
+      const y = defined(b[i]);
+      return x.mount === y.mount && x.type === y.type && Object.is(x.sizeKiB, y.sizeKiB) && Object.is(x.usedKiB, y.usedKiB);
+    });
+  const sameIfaces = (a: Metrics["ifaces"] | null, b: Metrics["ifaces"]) =>
+    a !== null && a.length === b.length && a.every((x, i) => {
+      const y = defined(b[i]);
+      return x.name === y.name && Object.is(x.rxBps, y.rxBps) && Object.is(x.txBps, y.txBps);
+    });
+  const sameTop = (a: Metrics["top"] | null, b: Metrics["top"]) =>
+    a !== null && a.length === b.length && a.every((x, i) => {
+      const y = defined(b[i]);
+      return x.pid === y.pid && x.started === y.started && Object.is(x.cpu, y.cpu) && Object.is(x.mem, y.mem) && Object.is(x.elapsedS, y.elapsedS) && x.comm === y.comm;
+    });
 
   return {
     show(m, summary) {
@@ -371,27 +389,40 @@ export function mountTelemetry(scope: HTMLElement, endButton: (pid: number, star
     averaged.textContent = samples ? `Averages over ${seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds)}, ${samples} sample${samples === 1 ? "" : "s"}` : "No samples yet";
     showCores(cores, m.corePct);
     showMemory(memory, m);
-    fillRows("filesystems", m.fs.map((f) => el("tr", {},
-      el("td", {}, f.mount),
-      el("td", {}, f.type),
-      el("td", { className: missing(formatKiB(f.usedKiB)) }, meter(f.sizeKiB ? f.usedKiB / f.sizeKiB : 0, "gauge "), el("span", { className: "visually-hidden" }, `${pctText(f.sizeKiB ? f.usedKiB / f.sizeKiB : Number.NaN)} `), el("span", { className: "num" }, formatKiB(f.usedKiB))),
-      num(formatKiB(f.sizeKiB)),
-    )));
-    fillRows("ifaces", m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), num(formatBytes(f.rxBps, "/s")), num(formatBytes(f.txBps, "/s")))));
-    const held = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const row = held?.closest<HTMLTableRowElement>("#processes tr")?.sectionRowIndex;
-    const busiest = Math.max(0, ...m.top.map((p) => (Number.isFinite(p.cpu) ? p.cpu : 0)));
-    fillRows("processes", m.top.map((p) => {
-      const load = Number.isFinite(p.cpu) ? `${p.cpu}%` : na;
-      const cpu = num(load);
-      cpu.replaceChildren(...behindBar(share(busiest ? p.cpu / busiest : 0), load));
-      return el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), cpu, num(finite(p.mem) ? `${p.mem}%` : na), num(duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm)));
-    }));
-    refocus(held, processes);
-    // Its process has ended: on to the one that took its place in the list.
-    if (row !== undefined && document.activeElement === document.body) {
-      const ends = processes.querySelectorAll<HTMLElement>("tbody button");
-      (ends[Math.min(row, ends.length - 1)] ?? document.getElementById("machine-title"))?.focus({ preventScroll: true });
+    if (!sameFs(lastFs, m.fs)) {
+      lastFs = m.fs.map((f) => ({ ...f }));
+      fillRows("filesystems", m.fs.map((f) => {
+        const ratio = f.sizeKiB ? f.usedKiB / f.sizeKiB : Number.NaN;
+        const used = formatKiB(f.usedKiB);
+        return el("tr", {},
+          el("td", {}, f.mount),
+          el("td", {}, f.type),
+          el("td", { className: missing(used) }, meter(ratio, "gauge "), el("span", { className: "visually-hidden" }, `${pctText(ratio)} `), el("span", { className: "num" }, used)),
+          num(formatKiB(f.sizeKiB)),
+        );
+      }));
+    }
+    if (!sameIfaces(lastIfaces, m.ifaces)) {
+      lastIfaces = m.ifaces.map((f) => ({ ...f }));
+      fillRows("ifaces", m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), num(formatBytes(f.rxBps, "/s")), num(formatBytes(f.txBps, "/s")))));
+    }
+    if (!sameTop(lastTop, m.top)) {
+      lastTop = m.top.map((p) => ({ ...p }));
+      const held = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const row = held?.closest<HTMLTableRowElement>("#processes tr")?.sectionRowIndex;
+      const busiest = Math.max(0, ...m.top.map((p) => (finite(p.cpu) ? p.cpu : 0)));
+      fillRows("processes", m.top.map((p) => {
+        const load = finite(p.cpu) ? `${p.cpu}%` : na;
+        const cpu = num(load);
+        cpu.replaceChildren(...behindBar(share(busiest ? p.cpu / busiest : 0), load));
+        return el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), cpu, num(finite(p.mem) ? `${p.mem}%` : na), num(duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm)));
+      }));
+      refocus(held, processes);
+      // Its process has ended: on to the one that took its place in the list.
+      if (row !== undefined && document.activeElement === document.body) {
+        const ends = processes.querySelectorAll<HTMLElement>("tbody button");
+        (ends[Math.min(row, ends.length - 1)] ?? document.getElementById("machine-title"))?.focus({ preventScroll: true });
+      }
     }
   }
 }

@@ -7,7 +7,7 @@ import { defined } from "../defined.ts";
 import type { Subprocess } from "bun";
 import { wallClock } from "./clock.ts";
 import { childEnv } from "./childenv.ts";
-import { splitFrames } from "./frames.ts";
+import { FrameSplitter } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { drainStderr, GROUP_SPAWN, killGroup, STDERR_KEEP } from "./spawn.ts";
@@ -25,7 +25,20 @@ export type StatsData = { kind: "stats"; id: string; mode: StatsMode; collector?
 type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined; timers?: CollectTimers | undefined };
 
 const STATS_RETRY_MS = 5_000;
+const STATS_RETRY_MAX_MS = 60_000;
 const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
+
+function retryDelayMs(failures: number): number {
+  if (failures <= 1) return STATS_RETRY_MS;
+  const base = Math.min(STATS_RETRY_MAX_MS, STATS_RETRY_MS * 2 ** (failures - 1));
+  const jittered = Math.round(base * (0.9 + Math.random() * 0.2));
+  return Math.min(STATS_RETRY_MAX_MS, Math.max(STATS_RETRY_MS, jittered));
+}
+
+function deferralRetryMs(): number {
+  return STATS_RETRY_MS + Math.round(Math.random() * STATS_RETRY_MS * 0.5);
+}
+
 /**
  * How long a stream may go without a parsed sample before the watchdog kills it: two intervals
  * plus 30 s, at least 60 s. A healthy stream samples every intervalS (max 60 s), but rates need
@@ -100,6 +113,34 @@ export class Collector {
     this.timers = cfg.timers ?? REAL_TIMERS;
     this.metrics = metrics;
     this.observe = observe;
+  }
+
+  private clearRetry(): void {
+    if (this.retry) {
+      this.timers.clearTimeout(this.retry);
+      this.retry = null;
+    }
+  }
+
+  private clearStall(): void {
+    if (this.stall) {
+      this.timers.clearTimeout(this.stall);
+      this.stall = null;
+    }
+  }
+
+  private clearState(): void {
+    this.info = null;
+    this.last = null;
+    this.prev = null;
+  }
+
+  private scheduleRetry(delayMs: number): void {
+    this.clearRetry();
+    this.retry = this.timers.setTimeout(() => {
+      this.retry = null;
+      if (this.subs.size && !this.stopped) this.start();
+    }, delayMs);
   }
 
   /** Claim one streaming slot unless this collector already holds it; `dropSlot` releases it once. False means the server is at its cap: no slot is held then, and the caller defers. A collector without `onClaim` (tests) always claims. */
@@ -186,21 +227,19 @@ export class Collector {
     // One live stream per machine: a retry must not overlap a running proc, or two
     // readers race on prev/info/last and the orphaned proc is never tracked or killed.
     if (this.proc) return;
-    if (this.retry) {
-      this.timers.clearTimeout(this.retry);
-      this.retry = null;
-    }
+    this.clearRetry();
     this.stopped = false;
     this.mode = mode;
     this.interactive = mode === "watch";
     this.waiting = false;
     if (!this.takeSlot()) {
-      // The cap has filled since this collector was created: defer to the retry tick a dead
-      // stream uses. A collector without watchers arms no timer; its next subscriber starts it.
+      // The cap has filled since this collector was created: defer with jitter so waiting
+      // collectors do not thunder-herd. A collector without watchers arms no timer.
+      const retryMs = deferralRetryMs();
       this.metrics?.streamRefused("stats");
       logLine("warn", "telemetry stream deferred: streaming cap reached", { ...ridField(), id: this.id }, undefined, wallClock(this.cfg));
-      this.send({ t: "down", message: "telemetry busy: streaming cap reached", retryMs: STATS_RETRY_MS });
-      if (this.subs.size && !this.stopped) this.retry = this.timers.setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
+      this.send({ t: "down", message: "telemetry busy: streaming cap reached", retryMs });
+      if (this.subs.size && !this.stopped) this.scheduleRetry(retryMs);
       return;
     }
     let proc: Subprocess<"ignore" | "pipe", "pipe", "pipe">;
@@ -218,30 +257,27 @@ export class Collector {
       // has not run.
       this.metrics?.streamEnd("telemetry", "spawn");
       this.failures++;
+      const retryMs = retryDelayMs(this.failures);
       logLine("warn", "telemetry spawn failed", { ...ridField(), id: this.id, attempt: this.failures, kind: "telemetry", outcome: "spawn", ...errFields(e) }, undefined, wallClock(this.cfg));
       // No stream ever started: nothing fresh to replay to a watcher joining in the retry window.
-      this.info = null;
-      this.last = null;
-      this.prev = null;
+      this.clearState();
       this.notify(null);
-      this.send({ t: "down", message: `cannot run sortie ssh ${this.id}`, retryMs: STATS_RETRY_MS });
-      if (this.subs.size && !this.stopped) this.retry = this.timers.setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
+      this.send({ t: "down", message: `cannot run sortie ssh ${this.id}`, retryMs });
+      if (this.subs.size && !this.stopped) this.scheduleRetry(retryMs);
       else this.dropSlot();
       return;
     }
     this.proc = proc;
     this.metrics?.streamStart();
-    this.prev = null;
     // server open() sends c.info/c.last to each new watcher: clear both until fresh frames
     // arrive, or it would replay the previous stream's readings.
-    this.info = null;
-    this.last = null;
+    this.clearState();
     // Stall watchdog: on expiry it kills the group, which settles proc.exited and runs the
     // down/retry path below; `stalled` keeps that path from counting a second failure.
     // Identity-checked so a superseded stream's timer cannot kill its replacement.
     let stalled = false;
     const armStall = () => {
-      if (this.stall) this.timers.clearTimeout(this.stall);
+      this.clearStall();
       this.stallProc = proc;
       this.stall = this.timers.setTimeout(() => {
         if (this.stallProc === proc) this.stall = null;
@@ -258,13 +294,12 @@ export class Collector {
     const drained = drainStderr(proc.stderr, () => this.proc === proc, (e) => logLine("error", "telemetry stderr read failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg)));
     this.stderrStop = drained.cancel;
     void (async () => {
-      let buf = "";
+      // A stream that never frames (a login banner, a hung ssh) must not buffer without bound.
+      const splitter = new FrameSplitter(FRAME_TAIL_KEEP, tailChars);
       try {
         for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream("utf-8"))) {
           if (this.proc !== proc) break; // superseded or stopped: fall through to the exit path so this stream's exit is still counted, but never write fresh state
-          const { frames, rest } = splitFrames(buf + chunk);
-          // A stream that never frames (a login banner, a hung ssh) must not buffer without bound.
-          buf = rest.length > FRAME_TAIL_KEEP ? tailChars(rest, FRAME_TAIL_KEEP) : rest;
+          const frames = splitter.push(chunk);
           for (const f of frames) {
             // Checked per frame too: `send()` stops this collector when its last subscriber
             // fails, and a new watcher may start() it again. A stale frame of this chunk must
@@ -283,10 +318,7 @@ export class Collector {
             if (this.waiting) {
               // Watch mode pauses on `read` until the next `resume()`: the watchdog must not
               // kill an idle stream between ticks.
-              if (this.stall) {
-                this.timers.clearTimeout(this.stall);
-                this.stall = null;
-              }
+              this.clearStall();
             } else {
               armStall();
             }
@@ -315,8 +347,7 @@ export class Collector {
       // Only this stream's own watchdog is cleared here: a successor's (stop()+start()
       // while this proc exited) must keep its stall bound.
       if (this.stallProc === proc) {
-        if (this.stall) this.timers.clearTimeout(this.stall);
-        this.stall = null;
+        this.clearStall();
         this.stallProc = null;
       }
       // Every exit after streamStart ends the live gauge here, before the stopped and superseded
@@ -332,23 +363,20 @@ export class Collector {
       // Redacted here because `down` carries it to the page, and before the cut, which could drop
       // a credential's name and keep its value.
       const tail = tailChars(redact(lastLines(drained.text(), 3)), STDERR_KEEP);
-      // Drop the readings now, or a watcher that joins in the 5 s before the retry is replayed
+      // Drop the readings now, or a watcher that joins before the retry is replayed
       // the dead stream's last sample as if fresh.
-      this.info = null;
-      this.last = null;
-      this.prev = null;
+      this.clearState();
       if (!stalled) this.failures++;
+      const retryMs = retryDelayMs(this.failures);
       // A stall has already logged its watchdog line, so this one is debug.
       logLine(stalled || this.failures > 1 ? "debug" : "warn", "telemetry stream ended", { ...ridField(), id: this.id, kind: "telemetry", outcome: "error", exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, wallClock(this.cfg));
       this.notify(null);
-      this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
-      if (this.retry) this.timers.clearTimeout(this.retry);
-      if (this.subs.size && !this.stopped) {
-        this.retry = this.timers.setTimeout(() => {
-          this.retry = null;
-          if (this.subs.size && !this.stopped) this.start();
-        }, STATS_RETRY_MS);
-      } else this.dropSlot();
+      this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs });
+      if (this.subs.size && !this.stopped) this.scheduleRetry(retryMs);
+      else {
+        this.clearRetry();
+        this.dropSlot();
+      }
     })();
   }
 
@@ -357,14 +385,11 @@ export class Collector {
     this.waiting = false;
     this.armStallFn = null;
     // The collector can stay in the server's map: a later watcher must not be replayed the
-    // stopped stream's readings.
-    this.info = null;
-    this.last = null;
-    if (this.retry) this.timers.clearTimeout(this.retry);
-    this.retry = null;
+    // stopped stream's readings, and `prev` must not retain a full process map.
+    this.clearState();
+    this.clearRetry();
     this.dropSlot();
-    if (this.stall) this.timers.clearTimeout(this.stall);
-    this.stall = null;
+    this.clearStall();
     this.stallProc = null;
     this.stderrStop?.();
     this.stderrStop = null;

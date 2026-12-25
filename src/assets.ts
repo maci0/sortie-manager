@@ -111,34 +111,21 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
   if (building) return building;
   const build = (async (): Promise<Uint8Array | undefined> => {
     let made: Uint8Array;
-    if (enc === "br") {
-      try {
-        made = await brotliCompress(bytes, key, ts);
-      } catch (e) {
-        // Another accepted encoding or identity serves the client; the line names the fault.
-        logLine("warn", "asset compression failed, falling back", { key, encoding: enc, ...errFields(e) }, undefined, ts);
-        return undefined;
-      }
-    } else {
-      try {
-        made = compress(bytes, enc, level);
-      } catch (e) {
-        logLine("warn", "asset compression failed, falling back", { key, encoding: enc, ...errFields(e) }, undefined, ts);
-        return undefined;
-      }
+    try {
+      made = enc === "br" ? await brotliCompress(bytes, key, ts) : compress(bytes, enc, level);
+    } catch (e) {
+      // Another accepted encoding or identity serves the client; the line names the fault.
+      logLine("warn", "asset compression failed, falling back", { key, encoding: enc, ...errFields(e) }, undefined, ts);
+      return undefined;
     }
     entry.byEncoding.set(enc, made);
     return made;
   })();
   entry.building.set(enc, build);
-  void build.then(
-    () => {
-      if (entry.building.get(enc) === build) entry.building.delete(enc);
-    },
-    () => {
-      if (entry.building.get(enc) === build) entry.building.delete(enc);
-    },
-  );
+  const clear = () => {
+    if (entry.building.get(enc) === build) entry.building.delete(enc);
+  };
+  void build.then(clear, clear);
   return build;
 }
 
@@ -166,12 +153,13 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
   // HEAD gets GET's headers, the negotiated Content-Length included, and no body.
   const head = req.method === "HEAD";
   const reply = (body: Uint8Array): Response => new Response(head ? null : (body as BodyInit), { headers });
+  // A 304 or an identity-only client compresses nothing, and an encoding is built only when a
+  // client asks for it, so a first request pays for one variant, not three. Fonts and tiny bodies
+  // are not compressed, but a revalidation still answers 304.
+  const etag = etagOf(bytes);
+  headers.set("etag", etag);
+  if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
   if (compressible) {
-    // A 304 or an identity-only client compresses nothing, and an encoding is built only when a
-    // client asks for it, so a first request pays for one variant, not three.
-    const etag = etagOf(bytes);
-    headers.set("etag", etag);
-    if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
     for (const enc of acceptedEncodings(req)) {
       const bodyBytes = await variant(cache, key, bytes, level, enc, ts);
       if (bodyBytes) {
@@ -181,15 +169,9 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
         return reply(bodyBytes);
       }
     }
-    headers.set("content-length", String(bytes.byteLength));
-    // The view goes in as it is: `new Response` copies it once and respects its byteOffset.
-    return reply(bytes);
   }
-  // Fonts and tiny bodies are not compressed, but a revalidation still answers 304.
-  const etag = etagOf(bytes);
-  headers.set("etag", etag);
-  if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
   headers.set("content-length", String(bytes.byteLength));
+  // The view goes in as it is: `new Response` copies it once and respects its byteOffset.
   return reply(bytes);
 }
 /**
@@ -205,7 +187,16 @@ export async function negotiateJson(req: Request, bytes: Uint8Array, ts?: () => 
   if (bytes.byteLength < COMPRESS_MIN_BYTES) return { body: bytes, encoding: null };
   // Within the two groups the client's q order stands.
   const offered = acceptedEncodings(req);
-  const ordered = preferBrotli ? offered : [...offered.filter((e) => e !== "br"), ...offered.filter((e) => e === "br")];
+  let ordered = offered;
+  if (!preferBrotli) {
+    ordered = [];
+    let hasBr = false;
+    for (const e of offered) {
+      if (e === "br") hasBr = true;
+      else ordered.push(e);
+    }
+    if (hasBr) ordered.push("br");
+  }
   for (const enc of ordered) {
     try {
       if (enc === "br") {

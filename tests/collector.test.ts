@@ -602,14 +602,15 @@ test("a stream that stalls again and again logs one error and counts its attempt
   writeFileSync(stalling, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
   const c = new Collector({ sortie: stalling, intervalS: 1, stallMs: 100, now: fake.now, timers: fake }, "20261211-122115");
   let downs = 0;
-  c.subs.add({ send: (s: string) => { if (s.includes("stalled")) downs++; } });
+  const retries: number[] = [];
+  c.subs.add({ send: (s: string) => { if (s.includes("stalled")) { downs++; retries.push((JSON.parse(s) as { retryMs: number }).retryMs); } } });
   const { lines, restore } = captureStderr();
   try {
     c.start();
     for (let i = 1; i <= 3; i++) {
       fake.advance(100); // the watchdog
       await until(() => downs === i);
-      fake.advance(5000); // the retry
+      fake.advance(defined(retries[i - 1])); // the retry
     }
   } finally {
     restore();
@@ -620,6 +621,12 @@ test("a stream that stalls again and again logs one error and counts its attempt
   // `debug` lines go out only under a log level that asks for them.
   expect(stalls.filter((l) => l.level === "error").map((l) => l.attempt)).toEqual([1]);
   expect((c as unknown as { failures: number }).failures).toBe(3);
+  expect(retries[0]).toBe(5_000);
+  expect(retries[1]).toBeGreaterThanOrEqual(9_000);
+  expect(retries[1]).toBeLessThanOrEqual(11_000);
+  expect(retries[2]).toBeGreaterThanOrEqual(18_000);
+  expect(retries[2]).toBeLessThanOrEqual(22_000);
+  expect((c as unknown as { prev: unknown }).prev).toBeNull();
 });
 
 test("stall watchdog fires off the injected timers, so one seed replays the stall", async () => {
@@ -692,11 +699,12 @@ test("a detail subscriber joining between retries gets the full stream, not the 
     try {
       c.start("watch");
       await until(() => sent.some((s) => s.includes('"down"')));
+      const down = JSON.parse(defined(sent.find((s) => s.includes('"down"')))) as { retryMs: number };
       const before = started();
       admit = true;
       c.subs.add({ send: () => {} });
       c.resume(true);
-      clock.advance(5_000);
+      clock.advance(down.retryMs);
       await until(() => started().length > before.length);
       return started();
     } finally {

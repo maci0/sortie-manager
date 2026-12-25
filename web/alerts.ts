@@ -16,7 +16,16 @@ const LOG_MAX = 200;
 // Time to read a toast and to tab to its Dismiss; focus and hover pause it. With reduced motion
 // it stays until dismissed (WCAG 2.2.1, 2.3.3).
 const TOAST_MS = 20_000;
-const toastHold = (): number => (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ? Number.POSITIVE_INFINITY : TOAST_MS);
+let reducedMotionFn: typeof matchMedia | undefined;
+let reducedMotionQuery: MediaQueryList | null = null;
+const toastHold = (): number => {
+  if (typeof matchMedia !== "function") return TOAST_MS;
+  if (reducedMotionFn !== matchMedia) {
+    reducedMotionFn = matchMedia;
+    reducedMotionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+  }
+  return reducedMotionQuery?.matches ? Number.POSITIVE_INFINITY : TOAST_MS;
+};
 const TOASTS_MAX = 3;
 const NOTIFY_KEY = "sortie-manager.notify";
 const TITLE = "sortie manager";

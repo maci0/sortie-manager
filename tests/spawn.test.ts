@@ -176,6 +176,24 @@ test("collectOutput drops a character that its cap cuts", async () => {
   // With a cap that fits, the same bytes come out whole.
   const full = await collectOutput(sh("printf '\\303\\251\\303\\251\\303\\251'"), { timeoutMs: 5_000, maxBytes: 1024 });
   expect(full.out).toBe("ééé");
+  // Split UTF-8 bytes across chunks decode cleanly; an incomplete sequence at EOF becomes U+FFFD.
+  const split = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(c) {
+      c.enqueue(new Uint8Array([0x61, 0xf0, 0x9f]));
+      c.enqueue(new Uint8Array([0x98, 0x80, 0x62]));
+      c.close();
+    },
+  });
+  const s = await collectOutput({ pid: 0, kill: () => {}, stdout: split, stderr: new ReadableStream({ start(c) { c.close(); } }), exited: Promise.resolve(0), exitCode: 0 }, { timeoutMs: 5_000, maxBytes: 1024 });
+  expect(s.out).toBe("a😀b");
+  const trunc = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(c) {
+      c.enqueue(new Uint8Array([0x61, 0xc3]));
+      c.close();
+    },
+  });
+  const t = await collectOutput({ pid: 0, kill: () => {}, stdout: trunc, stderr: new ReadableStream({ start(c) { c.close(); } }), exited: Promise.resolve(0), exitCode: 0 }, { timeoutMs: 5_000, maxBytes: 1024 });
+  expect(t.out).toBe("a\uFFFD");
 });
 
 test("collectOutput settles when a grandchild holds the pipes past the child's exit", async () => {

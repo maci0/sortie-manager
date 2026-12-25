@@ -166,3 +166,27 @@ test("the Resources table has the colors of the boards, and a GPU column only wh
   expect(shown().slice(0, 3)).toEqual(["Machine", "CPU", "GPU"]);
   expect([cell("ledger", "GPU").textContent, cell("b", "GPU").textContent, cell("b", "GPU").hidden]).toEqual(["0.0%", "n/a", false]);
 });
+
+test("stopSampling cancels the pending 250 ms scan timer and unchanged gauntlet skips rebuilding", async () => {
+  const items: Item[] = [{ id: "g1", backend: "ssh", host: "h1", machine: "running", profile: "gauntlet", repo: "acme/docs", branch: "main", created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null }];
+  const timers = fakeTimers();
+  let calls = 0;
+  const ctx = {
+    api: <T>() => { calls++; return Promise.resolve({ cards: [] } as T); },
+    interval: 2, nowMs: () => 0, monoMs: () => 0, timers,
+    hubOf: (i: Item) => `ssh ${i.host}`, hostOf: () => "h1",
+  };
+  const [panel] = profilePanel("k0s", [{ ...defined(items[0]), profile: "k0s" }], {}, () => {}, ctx) as unknown as FakeElement[];
+  dom.document.body.append(defined(panel));
+  stopSampling();
+  timers.advance(500);
+  await settle();
+  expect(calls).toBe(0);
+
+  const runs = { g1: { live: 10, tokPerS: 5, tokPerAgentS: null, tokens: 100, thinking: 0, reviews: 2, ok: 2, failed: 0, timeouts: 0, skipped: 0, other: 0, inFlight: 1, linesAdded: null, linesRemoved: null, byAgent: {}, started: null, truncated: false, trend: [], trendSpans: 0 } };
+  const [first] = profilePanel("gauntlet", items, runs, () => {}, ctx);
+  const [second] = profilePanel("gauntlet", items, runs, () => {}, ctx);
+  expect(second).toBe(first);
+  const [third] = profilePanel("gauntlet", items, { g1: { ...runs.g1, reviews: 3 } }, () => {}, ctx);
+  expect(third).not.toBe(first);
+});

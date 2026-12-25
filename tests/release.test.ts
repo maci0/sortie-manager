@@ -181,7 +181,9 @@ test("0.11.0 Nomad-surrogate, Nomad job-key and blank-schema breaks are labelled
 });
 
 test("docs that list the refused-login reasons list every reason the server logs", () => {
-  const reasons = [...read("src/server.ts").matchAll(/"login refused", \{ rid, reason: "([^"]+)" \}/g)].map((m) => m[1] ?? "");
+  const server = read("src/server.ts");
+  expect(server).toContain('logLine("warn", "login refused", { rid, reason }');
+  const reasons = [...server.matchAll(/\brefuseLogin\("([^"]+)"\)/g)].map((m) => m[1] ?? "");
   expect(reasons).toContain("throttled");
   for (const doc of ["SECURITY.md", "README.md", "docs/THREAT_MODEL.md"]) {
     // A list opens with `throttled` and closes at the parenthesis or comma after its last item.

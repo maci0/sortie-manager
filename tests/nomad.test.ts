@@ -580,3 +580,72 @@ test("the job `nomad job run -output` prints loads as it is, with its unset fiel
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a chunked Nomad reply does not churn timers per chunk and still aborts after stalling", async () => {
+  const fake = fakeTimers();
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_input: URL | RequestInfo, init?: RequestInit) => {
+    const signal = defined(init?.signal);
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { controller = c; },
+    });
+    signal.addEventListener("abort", () => controller?.error(Error("The operation was aborted")), { once: true });
+    return new Response(body, { headers: { "content-type": "application/json" } });
+  }, { preconnect: fetch.preconnect }));
+  try {
+    let settled = false;
+    const pending = nomad(cfg, job, "status", new Set(), undefined, fake).finally(() => { settled = true; });
+    await until(() => controller !== undefined && fake.timers.some((t) => !t.cleared));
+    const timersBeforeChunks = fake.timers.length;
+    const enc = new TextEncoder();
+    for (let i = 0; i < 20; i++) controller?.enqueue(enc.encode(" "));
+    await Bun.sleep(5);
+    expect(fake.timers.length, "chunks do not allocate new timers").toBe(timersBeforeChunks);
+
+    // First deadline sees sawByte=true and rearms without aborting.
+    fake.advance(8000);
+    await until(() => fake.timers.length > timersBeforeChunks);
+    expect(settled).toBe(false);
+
+    // Next deadline sees no new bytes and aborts.
+    fake.advance(8000);
+    await expect(pending).rejects.toThrow("The operation was aborted");
+    expect(settled).toBe(true);
+  } finally {
+    get.mockRestore();
+  }
+});
+
+test("Nomad picks the newest task event across tasks with codepoint tie-breaking", async () => {
+  const allocId = "00000000-0000-4000-8000-000000000001";
+  const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/allocations")) {
+      return Response.json([{
+        ID: allocId,
+        ClientStatus: "failed",
+        CreateIndex: 10,
+        TaskStates: {
+          b: { Events: [
+            { Time: 100, DisplayMessage: "z-tie" },
+            { Time: Number.NaN, DisplayMessage: "nan-time" },
+          ] },
+          a: { Events: [
+            { Time: 50, DisplayMessage: "older" },
+            { Time: 100, DisplayMessage: "a-tie" },
+            { Time: 100, DisplayMessage: "" },
+          ] },
+        },
+      }]);
+    }
+    return Response.json([]);
+  }, { preconnect: fetch.preconnect }));
+  try {
+    const status = await nomad(cfg, job, "status");
+    if (!status || !("allocations" in status)) throw new Error("expected status");
+    expect(status.allocations[0]?.reason).toBe("a-tie");
+  } finally {
+    get.mockRestore();
+  }
+});
+

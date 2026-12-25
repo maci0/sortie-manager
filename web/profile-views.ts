@@ -325,7 +325,25 @@ function reviewCells(run: Run, mixed: boolean): HTMLElement[] {
 
 /** What the reader set on a board. A changed fleet rebuilds the board, which takes it over. */
 type Choice = { sort: Metric | "progress" | undefined; ascending: boolean; filter: string };
-let active: { profile: string; choice: () => Choice | undefined; seen: Item[]; reorder: (items: Item[]) => void; panel: HTMLElement; plan?: HTMLElement; controller: AbortController; update: () => void } | undefined;
+type RunEntry = Run | { error: string } | undefined;
+const copyRun = (r: RunEntry): RunEntry => (r ? { ...r } : undefined);
+const sameRun = (a: RunEntry, b: RunEntry): boolean => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if ("error" in a || "error" in b) return "error" in a && "error" in b && a.error === b.error;
+  return a.inFlight === b.inFlight && a.reviews === b.reviews && a.ok === b.ok && a.failed === b.failed
+    && a.timeouts === b.timeouts && a.skipped === b.skipped && a.other === b.other
+    && a.truncated === b.truncated && Object.is(a.live, b.live) && Object.is(a.tokPerS, b.tokPerS);
+};
+const sameRuns = (prev: readonly RunEntry[] | undefined, items: readonly Item[], runs: Record<string, Run | { error: string }>): boolean => {
+  if (!prev || prev.length !== items.length) return false;
+  for (let i = 0; i < items.length; i++) {
+    if (!sameRun(prev[i], runs[defined(items[i]).id])) return false;
+  }
+  return true;
+};
+
+let active: { profile: string; choice: () => Choice | undefined; seen: Item[]; seenRuns?: RunEntry[] | undefined; reorder: (items: Item[]) => void; panel: HTMLElement; plan?: HTMLElement; controller: AbortController; update: () => void } | undefined;
 
 /** What a board is built from: it is built again when one of these changes. A name or host that is absent counts as null. */
 const boardKey = (i: Item): readonly unknown[] => [i.id, i.created, i.profile, i.machine, i.name ?? null, i.host ?? null, i.backend, i.repo, i.branch, i.labels?.join("\0") ?? ""];
@@ -355,16 +373,18 @@ export function stopSampling(): void {
 }
 
 export function profilePanel(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling): HTMLElement[] {
-  // Copies: if the caller changed its array or a row in place between two draws, the comparison would miss it.
-  const seen = items.map((i) => ({ ...i }));
-  if (!active || !sameBoard(active.seen, seen) || profile === "gauntlet") {
-    const kept = active?.profile === profile ? active.choice() : undefined;
+  let current = active;
+  if (!current || current.profile !== profile || !sameBoard(current.seen, items) || (profile === "gauntlet" && !sameRuns(current.seenRuns, items, runs))) {
+    const kept = current?.profile === profile ? current.choice() : undefined;
     stopSampling();
     const controller = new AbortController();
-    active = { profile, seen, controller, ...board(profile, items, runs, select, context, controller.signal, kept) };
-  } else active.reorder(items);
-  active.update();
-  return active.plan ? [active.panel, active.plan] : [active.panel];
+    // Copies: if the caller changed its array or a row in place between two draws, the comparison would miss it.
+    const seen = items.map((i) => ({ ...i }));
+    const seenRuns = profile === "gauntlet" ? items.map((i) => copyRun(runs[i.id])) : undefined;
+    current = active = { profile, seen, seenRuns, controller, ...board(profile, items, runs, select, context, controller.signal, kept) };
+  } else current.reorder(items);
+  current.update();
+  return current.plan ? [current.panel, current.plan] : [current.panel];
 }
 
 function board(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling, lifetime: AbortSignal, kept?: Choice) {
@@ -443,6 +463,9 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   }
   let keys: string[] = [];
   let numeric = new Set<string>();
+  const itemResults = new Map<string, [string, string][]>();
+  const keyCounts = new Map<string, number>();
+  const nonNumericCounts = new Map<string, number>();
   let keyHeads: HTMLElement[] = [];
   const fills: ((keys: readonly string[]) => void)[] = [];
   const workers = items.map(i => {
@@ -465,7 +488,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     /** Writes what the workload said, with a cell for each of `keys`. */
     function fill(keys: readonly string[]) {
       const reading = answers.get(i.id) ?? {};
-      const results = focus.results ? resultsOf(reading, profile) : [];
+      const results = focus.results ? (itemResults.get(i.id) ?? resultsOf(reading, profile)) : [];
       const says = focus.fields.map((f) => f.say(i, reading, cluster ? filters.value : "", results.filter(([key]) => !keys.includes(key)).length));
       const lost = reading.failed ? says.find((s) => s.text === "n/a") : undefined;
       if (lost) lost.sub = "Probe unavailable";
@@ -485,10 +508,57 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     /** Shows an answer. A result nobody had before gets its column in every row. */
     function paint(reading: Reading) {
       answers.set(i.id, reading);
-      const found = focus.results ? [...new Set(items.flatMap((x) => resultsOf(answers.get(x.id) ?? {}, profile).map(([key]) => key)))].slice(0, focus.results) : [];
-      const before = [keys, ...numeric].join("\0");
-      numeric = new Set(found.filter((key) => items.every((x) => resultsOf(answers.get(x.id) ?? {}, profile).every(([name, value]) => name !== key || MEASURED.test(value)))));
-      if ([found, ...numeric].join("\0") === before) return fill(keys);
+      if (!focus.results) return fill(keys);
+      const prev = itemResults.get(i.id);
+      let membershipChanged = false;
+      if (prev) {
+        for (const [key, value] of prev) {
+          const left = (keyCounts.get(key) ?? 1) - 1;
+          if (left <= 0) { keyCounts.delete(key); membershipChanged = true; }
+          else keyCounts.set(key, left);
+          if (!MEASURED.test(value)) {
+            const badLeft = (nonNumericCounts.get(key) ?? 1) - 1;
+            if (badLeft <= 0) nonNumericCounts.delete(key);
+            else nonNumericCounts.set(key, badLeft);
+          }
+        }
+      }
+      const next = resultsOf(reading, profile);
+      itemResults.set(i.id, next);
+      for (const [key, value] of next) {
+        const seen = keyCounts.get(key) ?? 0;
+        if (seen === 0) membershipChanged = true;
+        keyCounts.set(key, seen + 1);
+        if (!MEASURED.test(value)) nonNumericCounts.set(key, (nonNumericCounts.get(key) ?? 0) + 1);
+      }
+      let found = keys;
+      if (membershipChanged) {
+        const ordered: string[] = [];
+        const seenKeys = new Set<string>();
+        for (const x of items) {
+          const res = itemResults.get(x.id);
+          if (!res) continue;
+          for (const [key] of res) {
+            if (seenKeys.has(key)) continue;
+            seenKeys.add(key);
+            ordered.push(key);
+            if (ordered.length >= focus.results) break;
+          }
+          if (ordered.length >= focus.results) break;
+        }
+        found = ordered;
+      }
+      const nextNumeric = new Set<string>();
+      for (const key of found) if (!nonNumericCounts.has(key)) nextNumeric.add(key);
+      let changed = found.length !== keys.length || nextNumeric.size !== numeric.size;
+      if (!changed) {
+        for (let k = 0; k < found.length; k++) if (found[k] !== keys[k]) { changed = true; break; }
+      }
+      if (!changed) {
+        for (const key of nextNumeric) if (!numeric.has(key)) { changed = true; break; }
+      }
+      numeric = nextNumeric;
+      if (!changed) return fill(keys);
       keys = found;
       for (const head of keyHeads) head.remove();
       keyHeads = keys.map((key) => th(spaced(key), numeric.has(key)));
@@ -598,8 +668,17 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
           series.push(average);
           if (series.length > 24) series.shift();
         }
-        const values = [...readings.values()].flatMap((r) => { const v = r[k]; return v !== null && v !== undefined && Number.isFinite(v) ? [v] : []; });
-        const [low, high] = [Math.min(...values), Math.max(...values)];
+        const values: number[] = [];
+        let low = Number.POSITIVE_INFINITY;
+        let high = Number.NEGATIVE_INFINITY;
+        for (const r of readings.values()) {
+          const v = r[k];
+          if (v !== null && v !== undefined && Number.isFinite(v)) {
+            values.push(v);
+            if (v < low) low = v;
+            if (v > high) high = v;
+          }
+        }
         const spread = values.length > 1 ? spanOf(spell(k, low), spell(k, high)) : "";
         summary.append(summaryCell(`Avg ${metrics[k]}`, spell(k, average), [spread, together ? "" : `${s.count} / ${workers.length} reporting`],
           series.length > 1 && series.some(v => v !== null) ? trend(k, series) : undefined,
@@ -684,14 +763,20 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     if (signal.aborted && !lifetime.aborted) update();
     } catch (e) { failScan(e); }
   }
+  const timers = context.timers ?? REAL_FALLBACK_TIMERS;
+  const clearPending = () => {
+    if (pending === undefined) return;
+    timers.clearTimeout(pending);
+    pending = undefined;
+  };
+  lifetime.addEventListener("abort", clearPending, { once: true });
   refresh.onclick = scan;
   panel.addEventListener("toggle", () => {
     if (panel.open) update();
-    else current?.abort();
+    else { clearPending(); current?.abort(); }
   });
   function update() {
-    if (panel.open && context.monoMs() >= next && !refresh.disabled && !pending) {
-      const timers = context.timers ?? REAL_FALLBACK_TIMERS;
+    if (panel.open && context.monoMs() >= next && !refresh.disabled && pending === undefined) {
       pending = timers.setTimeout(() => { pending = undefined; void scan(); }, 250);
     }
   }

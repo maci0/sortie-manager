@@ -1,8 +1,9 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { isUp } from "../machinestate.ts";
+import { runBulk } from "./bulk.ts";
 import { lamp, mountDialog, reading } from "./dialog.ts";
-import { el, meter, natural, share, showDialogRestoringFocus } from "./dom.ts";
+import { el, errMessage, meter, natural, share, showDialogRestoringFocus } from "./dom.ts";
 import { lampOf } from "./viz/model.ts";
 import { formatBytes } from "./bytes.ts";
 import { MEMORY_PRESSURE_PCT } from "../pct.ts";
@@ -82,53 +83,37 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
     let malformed = 0;
     let opened = false;
     let settled = false;
-    const finish = () => {
+    let timer: ReturnType<BrowserTimers["setTimeout"]> | undefined;
+    const settle = (end: () => void) => {
       if (settled) return;
       settled = true;
-      timers.clearTimeout(timer);
+      if (timer !== undefined) timers.clearTimeout(timer);
+      timer = undefined;
       signal.removeEventListener("abort", finish);
       ws.close();
-      resolve(sample);
+      end();
     };
-    // No usable frame in time (a stalled stream, or only malformed frames) is a failure for the caller to name: an
-    // empty snapshot would read like a machine without telemetry. A partial sample still resolves, and so does an
-    // abort, which is the caller's own.
-    const expire = () => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener("abort", finish);
-      ws.close();
-      if (count === 0 && !signal.aborted) reject(new Error(`stats stream for ${id} timed out after ${timeout} ms with no sample`));
+    const finish = () => settle(() => resolve(sample));
+    // No usable frame in time, on close, or on `down` is a failure for the caller to name: an empty snapshot would
+    // read like a machine without telemetry. A partial sample still resolves, and so does an abort.
+    const settleOrFail = (message: () => string) => settle(() => {
+      if (count === 0 && !signal.aborted) reject(new Error(message()));
       else resolve(sample);
-    };
+    });
     // On the given timers, so a seeded test can expire a silent stream without waiting.
-    const timer = timers.setTimeout(expire, timeout);
+    timer = timers.setTimeout(() => settleOrFail(() => `stats stream for ${id} timed out after ${timeout} ms with no sample`), timeout);
     signal.addEventListener("abort", finish, { once: true });
     ws.addEventListener("open", () => { opened = true; });
     ws.addEventListener("close", (event) => {
-      if (settled) return;
-      settled = true;
-      timers.clearTimeout(timer);
-      signal.removeEventListener("abort", finish);
-      // Closed without a sample is a failure too, before it opened or after: past its cap the server opens a stream
-      // only to close it with the reason. An error needs no listener, since a close event always follows it.
-      if (count === 0 && !signal.aborted) reject(new Error(`stats stream for ${id} closed before ${opened ? "a sample" : "opening"}${event.reason ? `: ${event.reason}` : ""}`));
-      else resolve(sample);
+      // An error needs no listener, since a close event always follows it.
+      settleOrFail(() => `stats stream for ${id} closed before ${opened ? "a sample" : "opening"}${event.reason ? `: ${event.reason}` : ""}`);
     }, { once: true });
     ws.addEventListener("message", (event) => {
       try {
         const frame = JSON.parse(String(event.data)) as { t?: string; m?: unknown; message?: unknown } | null;
         if (frame?.t === "down") {
-          // `down` says why the stream failed (spawn failure, stall, stream cap). As at the timeout, this rejects only
-          // without a sample in hand, and never after an abort.
-          if (!settled && count === 0 && !signal.aborted) {
-            settled = true;
-            timers.clearTimeout(timer);
-            signal.removeEventListener("abort", finish);
-            ws.close();
-            const why = typeof frame.message === "string" && frame.message !== "" ? frame.message : "telemetry stream down";
-            reject(new Error(`stats stream for ${id} down: ${why}`));
-          } else finish();
+          const why = typeof frame.message === "string" && frame.message !== "" ? frame.message : "telemetry stream down";
+          settleOrFail(() => `stats stream for ${id} down: ${why}`);
           return;
         }
         if (frame?.t !== "m") return;
@@ -221,35 +206,32 @@ export function resourceOverview(fleet: () => Machine[], total: () => number, in
       if (!cancel.signal.aborted) {
         console.error("sortie-manager: resource scan failed", e);
         status.classList.add("bad");
-        status.textContent = `Resource sampling failed: ${e instanceof Error ? e.message : String(e)}. Press Refresh samples to try again.`;
+        status.textContent = `Resource sampling failed: ${errMessage(e)}. Press Refresh samples to try again.`;
       }
     };
     void (async () => {
     rows = fleet().map((i) => ({ ...i, ...empty }));
     const targets = rows.filter((row) => isUp(row.machine));
-    let next = 0, finished = 0;
+    let finished = 0;
     const failedNames: string[] = [];
     const report = () => { status.classList.remove("bad"); status.textContent = targets.length ? finished < targets.length ? `Sampling: ${finished} of ${targets.length} machines answered` : `Sampled ${targets.length} of ${rows.length} ${rows.length < total() ? "listed " : ""}${rows.length === 1 ? "machine" : "machines"}${rows.length > targets.length ? ". The others are not running or did not answer sortie" : ""}` : rows.length < total() ? "None of the listed machines is running. Clear the filter, then press Refresh samples." : "No running machines to sample. Launch a machine, then press Refresh samples."; };
     report();
     render();
-    await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
-      while (!cancel.signal.aborted && next < targets.length) {
-        const row = defined(targets[next++]);
-        // A failed sample is shown as n/a, so the machine and the cause go to the status line and the console.
-        const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal, false, timers).catch((e: unknown) => {
-          if (!cancel.signal.aborted) {
-            console.warn(`sortie-manager: resource sample failed for ${row.id}`, e);
-            failedNames.push(`${row.name}: ${e instanceof Error ? e.message : String(e)}`);
-          }
-          return empty;
-        });
-        if (cancel.signal.aborted) return;
-        Object.assign(row, result);
-        finished++;
-        report();
-        if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!cancel.signal.aborted) render(); });
-      }
-    }));
+    await runBulk(targets, 8, cancel.signal, async (row) => {
+      // A failed sample is shown as n/a, so the machine and the cause go to the status line and the console.
+      const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal, false, timers).catch((e: unknown) => {
+        if (!cancel.signal.aborted) {
+          console.warn(`sortie-manager: resource sample failed for ${row.id}`, e);
+          failedNames.push(`${row.name}: ${errMessage(e)}`);
+        }
+        return empty;
+      });
+      if (cancel.signal.aborted) return;
+      Object.assign(row, result);
+      finished++;
+      report();
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!cancel.signal.aborted) render(); });
+    });
     if (failedNames.length && !cancel.signal.aborted) {
       status.classList.add("bad");
       status.textContent = `Could not sample ${failedNames.join("; ")}. Shown as n/a. Press Refresh samples to try again.`;

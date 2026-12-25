@@ -20,7 +20,7 @@ const MAX_NOMAD_FILE_BYTES = 1_048_576;
 /** Byte cap for `job/<id>/allocations`, matching `sortie` 0.29 (`64 MiB`, ~3 KiB per allocation so jobs with thousands of allocations stay readable). */
 const MAX_NOMAD_ALLOCS_BYTES = 64 * MAX_NOMAD_FILE_BYTES;
 
-function localCredential(path: string, limit = MAX_NOMAD_FILE_BYTES, secret = false): Buffer {
+function readRegularFile(path: string, limit = MAX_NOMAD_FILE_BYTES, secret = false): { bytes: Buffer; mode: number } {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const st = fstatSync(fd);
@@ -29,7 +29,7 @@ function localCredential(path: string, limit = MAX_NOMAD_FILE_BYTES, secret = fa
     let size = 0;
     while (size < data.length) {
       const read = readSync(fd, data, size, data.length - size, null);
-      if (read === 0) return data.subarray(0, size);
+      if (read === 0) return { bytes: data.subarray(0, size), mode: st.mode };
       size += read;
     }
     throw Error();
@@ -38,29 +38,15 @@ function localCredential(path: string, limit = MAX_NOMAD_FILE_BYTES, secret = fa
   }
 }
 
+const localCredential = (path: string, limit = MAX_NOMAD_FILE_BYTES, secret = false): Buffer =>
+  readRegularFile(path, limit, secret).bytes;
+
 export function readNomad(path: string): Nomad {
   if (!isAbsolute(path)) throw Error();
   // Check and read one fd, like `localCredential`: the file whose mode and size are checked is
   // then the file whose bytes are parsed. A catalog that is a symlink is refused (ELOOP), like
   // every credential file it names (`docs/recovery.md`).
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  let file: ReturnType<typeof fstatSync>;
-  let bytes: Buffer | undefined;
-  try {
-    file = fstatSync(fd);
-    if (!file.isFile() || file.size > MAX_NOMAD_FILE_BYTES) throw Error();
-    const data = Buffer.alloc(file.size + 1);
-    let size = 0;
-    while (size < data.length) {
-      const read = readSync(fd, data, size, data.length - size, null);
-      if (read === 0) { bytes = data.subarray(0, size); break; }
-      size += read;
-      if (size >= data.length) throw Error();
-    }
-  } finally {
-    closeSync(fd);
-  }
-  if (bytes === undefined) throw Error();
+  const { bytes, mode } = readRegularFile(path);
   // The decoder strips a leading BOM, which JSON.parse refuses, and throws on invalid UTF-8.
   const cfg: Omit<Nomad, "tls"> & { tlsDir?: unknown; tokenFile?: unknown } =
     JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
@@ -78,7 +64,7 @@ export function readNomad(path: string): Nomad {
   if (loneSurrogate) throw Error();
   // With an inline `token` the catalog is a secret: any group or other permission bit is refused,
   // as for `tokenFile`, or every local user could read the ACL token while the panel works.
-  if (cfg.token !== undefined && (file.mode & 0o077) !== 0) throw Error();
+  if (cfg.token !== undefined && (mode & 0o077) !== 0) throw Error();
   // Empty strings are refused: `token: ""` would go out as an empty `X-Nomad-Token` header, and
   // Nomad rejects a job that names an empty namespace or region. The errors thrown here have no
   // message: no catalog content may reach the startup error.
@@ -221,11 +207,29 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     // the later ones at 8 s from the first. It stays armed through the body, since a peer that
     // sends headers and then nothing would hold a socket forever, one per status poll. Every
     // chunk arms it again: only 8 s without a byte aborts, not a large slow reply.
+    const READ_IDLE_MS = 8000;
     const ctl = new AbortController();
-    let deadline = timers.setTimeout(() => ctl.abort(), 8000);
-    const rearm = () => {
-      timers.clearTimeout(deadline);
-      deadline = timers.setTimeout(() => ctl.abort(), 8000);
+    let sawByte = false;
+    let lastByteAt = timers === REAL_TIMERS ? performance.now() : 0;
+    let deadline: ReturnType<typeof setTimeout>;
+    const onDeadline = () => {
+      if (sawByte) {
+        sawByte = false;
+        if (timers === REAL_TIMERS) {
+          const remaining = READ_IDLE_MS - (performance.now() - lastByteAt);
+          if (remaining <= 0) { ctl.abort(); return; }
+          deadline = timers.setTimeout(onDeadline, Math.ceil(remaining));
+        } else {
+          deadline = timers.setTimeout(onDeadline, READ_IDLE_MS);
+        }
+        return;
+      }
+      ctl.abort();
+    };
+    deadline = timers.setTimeout(onDeadline, READ_IDLE_MS);
+    const markByte = () => {
+      sawByte = true;
+      if (timers === REAL_TIMERS) lastByteAt = performance.now();
     };
     let res: Response;
     try {
@@ -247,7 +251,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          rearm();
+          markByte();
           if (value.length > limit - size) {
             data += decoder.decode(value.subarray(0, limit - size), { stream: true });
             await reader.cancel();
@@ -322,9 +326,22 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     const usage = stats?.ResourceUsage;
     // Name order: Nomad may give TaskStates in any order.
     const tasks = Object.keys(a.TaskStates ?? {}).filter(task => taskName.test(task)).sort(codepoint);
-    const event = tasks.flatMap(task => a.TaskStates?.[task]?.Events ?? [])
-      .filter(e => typeof e.DisplayMessage === "string" && e.DisplayMessage)
-      .sort((a, b) => byIndexDesc(a.Time, b.Time) || codepoint(String(a.DisplayMessage ?? ""), String(b.DisplayMessage ?? "")))[0];
+    let event: { DisplayMessage?: unknown; Time?: number } | undefined;
+    let eventKey = Number.NEGATIVE_INFINITY;
+    let eventMsg = "";
+    for (const task of tasks) {
+      const events = a.TaskStates?.[task]?.Events;
+      if (!events) continue;
+      for (const e of events) {
+        if (typeof e.DisplayMessage !== "string" || !e.DisplayMessage) continue;
+        const key = indexOfDesc(e.Time);
+        if (!event || key > eventKey || (key === eventKey && codepoint(e.DisplayMessage, eventMsg) < 0)) {
+          event = e;
+          eventKey = key;
+          eventMsg = e.DisplayMessage;
+        }
+      }
+    }
     return {
       id: a.ID, node, session, tasks,
       state: ["running", "pending", "complete", "failed", "lost", "unknown"].includes(a.ClientStatus) ? a.ClientStatus : "unknown",

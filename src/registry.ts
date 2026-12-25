@@ -255,41 +255,32 @@ export class Registry {
       const busy = [...counts].filter(([, n]) => n > 0).sort(([a], [b]) => codepoint(a, b));
       if (busy.length) lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} gauge`, ...busy.map(([kind, n]) => `${name}{kind="${escLabel(kind)}"} ${n}`));
     };
-    if (this.http.size) {
-      lines.push(`# HELP sortie_manager_http_requests_total HTTP requests finished, by route and status class.`, `# TYPE sortie_manager_http_requests_total counter`);
-      for (const [key, n] of [...this.http].sort(([a],[b])=>codepoint(a,b))) {
-        const [route = "", cls = ""] = key.split("\x00");
-        lines.push(`sortie_manager_http_requests_total{route="${escLabel(route)}",status="${cls}"} ${n}`);
+    const counter = (name: string, help: string, counts: ReadonlyMap<string, number>, label: string): void => {
+      if (!counts.size) return;
+      lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} counter`);
+      for (const [k, n] of [...counts].sort(([a], [b]) => codepoint(a, b))) lines.push(`${name}{${label}="${escLabel(k)}"} ${n}`);
+    };
+    const pairCounter = (name: string, help: string, counts: ReadonlyMap<string, number>, k1: string, k2: string): void => {
+      if (!counts.size) return;
+      lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} counter`);
+      for (const [key, n] of [...counts].sort(([a], [b]) => codepoint(a, b))) {
+        const [v1 = "", v2 = ""] = key.split("\x00");
+        lines.push(`${name}{${k1}="${escLabel(v1)}",${k2}="${escLabel(v2)}"} ${n}`);
       }
-    }
-    if (this.httpErr.size) {
-      lines.push(`# HELP sortie_manager_http_errors_total HTTP requests answered 5xx, by route and status class.`, `# TYPE sortie_manager_http_errors_total counter`);
-      for (const [key, n] of [...this.httpErr].sort(([a],[b])=>codepoint(a,b))) {
-        const [route = "", cls = ""] = key.split("\x00");
-        lines.push(`sortie_manager_http_errors_total{route="${escLabel(route)}",status="${cls}"} ${n}`);
+    };
+    const histogram = (name: string, help: string, map: ReadonlyMap<string, Histogram>, label: string): void => {
+      if (!map.size) return;
+      lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} histogram`);
+      for (const k of [...map.keys()].sort(codepoint)) {
+        const h = map.get(k);
+        if (h) lines.push(...this.histLines(name, `${label}="${escLabel(k)}"`, h));
       }
-    }
-    if (this.lat.size) {
-      lines.push(`# HELP sortie_manager_http_request_duration_seconds HTTP request duration.`, `# TYPE sortie_manager_http_request_duration_seconds histogram`);
-      for (const route of [...this.lat.keys()].sort(codepoint)) {
-        const h = this.lat.get(route);
-        if (h) lines.push(...this.histLines("sortie_manager_http_request_duration_seconds", `route="${escLabel(route)}"`, h));
-      }
-    }
-    if (this.sshTotal.size) {
-      lines.push(`# HELP sortie_manager_ssh_probes_total sortie ssh probes finished, by kind and outcome.`, `# TYPE sortie_manager_ssh_probes_total counter`);
-      for (const [key, n] of [...this.sshTotal].sort(([a],[b])=>codepoint(a,b))) {
-        const [kind = "", outcome = ""] = key.split("\x00");
-        lines.push(`sortie_manager_ssh_probes_total{kind="${escLabel(kind)}",outcome="${escLabel(outcome)}"} ${n}`);
-      }
-    }
-    if (this.sshDur.size) {
-      lines.push(`# HELP sortie_manager_ssh_probe_duration_seconds sortie ssh probe duration, by kind.`, `# TYPE sortie_manager_ssh_probe_duration_seconds histogram`);
-      for (const kind of [...this.sshDur.keys()].sort(codepoint)) {
-        const h = this.sshDur.get(kind);
-        if (h) lines.push(...this.histLines("sortie_manager_ssh_probe_duration_seconds", `kind="${escLabel(kind)}"`, h));
-      }
-    }
+    };
+    pairCounter("sortie_manager_http_requests_total", "HTTP requests finished, by route and status class.", this.http, "route", "status");
+    pairCounter("sortie_manager_http_errors_total", "HTTP requests answered 5xx, by route and status class.", this.httpErr, "route", "status");
+    histogram("sortie_manager_http_request_duration_seconds", "HTTP request duration.", this.lat, "route");
+    pairCounter("sortie_manager_ssh_probes_total", "sortie ssh probes finished, by kind and outcome.", this.sshTotal, "kind", "outcome");
+    histogram("sortie_manager_ssh_probe_duration_seconds", "sortie ssh probe duration, by kind.", this.sshDur, "kind");
     lines.push(
       `# HELP sortie_manager_ssh_probes_in_flight sortie ssh probes running now.`,
       `# TYPE sortie_manager_ssh_probes_in_flight gauge`,
@@ -297,25 +288,9 @@ export class Registry {
     );
     // A name of its own: beside the total, `sum()` over one name would count every probe twice.
     byKind("sortie_manager_ssh_probes_in_flight_by_kind", "sortie ssh probes running now, by kind.", this.sshInFlightByKind);
-    if (this.streamTotal.size) {
-      lines.push(`# HELP sortie_manager_streams_total Streaming spawns finished, by kind and outcome.`, `# TYPE sortie_manager_streams_total counter`);
-      for (const [key, n] of [...this.streamTotal].sort(([a],[b])=>codepoint(a,b))) {
-        const [kind = "", outcome = ""] = key.split("\x00");
-        lines.push(`sortie_manager_streams_total{kind="${escLabel(kind)}",outcome="${escLabel(outcome)}"} ${n}`);
-      }
-    }
-    if (this.pageFailures.size) {
-      lines.push(`# HELP sortie_manager_page_failures_total Failures by label: pages and assets that could not be built or served, refused sign-ins, failed websocket upgrades, internal errors.`, `# TYPE sortie_manager_page_failures_total counter`);
-      for (const [label, n] of [...this.pageFailures].sort(([a],[b])=>codepoint(a,b))) {
-        lines.push(`sortie_manager_page_failures_total{label="${escLabel(label)}"} ${n}`);
-      }
-    }
-    if (this.logins.size) {
-      lines.push(`# HELP sortie_manager_logins_total POST /login attempts by outcome.`, `# TYPE sortie_manager_logins_total counter`);
-      for (const [outcome, n] of [...this.logins].sort(([a],[b])=>codepoint(a,b))) {
-        lines.push(`sortie_manager_logins_total{outcome="${escLabel(outcome)}"} ${n}`);
-      }
-    }
+    pairCounter("sortie_manager_streams_total", "Streaming spawns finished, by kind and outcome.", this.streamTotal, "kind", "outcome");
+    counter("sortie_manager_page_failures_total", "Failures by label: pages and assets that could not be built or served, refused sign-ins, failed websocket upgrades, internal errors.", this.pageFailures, "label");
+    counter("sortie_manager_logins_total", "POST /login attempts by outcome.", this.logins, "outcome");
     const uptimeRaw = (this.clock() - this.startedAt) / 1000;
     // An injected clock that runs backwards or returns NaN must not print a negative or NaN
     // uptime. The monotonic clock of production never does.
@@ -337,26 +312,9 @@ export class Registry {
       `# TYPE sortie_manager_process_uptime_seconds gauge`,
       `sortie_manager_process_uptime_seconds ${Number(uptime.toFixed(6))}`,
     );
-    if (this.sortieTotal.size) {
-      lines.push(`# HELP sortie_manager_sortie_commands_total Local sortie -o json calls finished, by command and outcome.`, `# TYPE sortie_manager_sortie_commands_total counter`);
-      for (const [key, n] of [...this.sortieTotal].sort(([a],[b])=>codepoint(a,b))) {
-        const [cmd = "", outcome = ""] = key.split("\x00");
-        lines.push(`sortie_manager_sortie_commands_total{cmd="${escLabel(cmd)}",outcome="${escLabel(outcome)}"} ${n}`);
-      }
-    }
-    if (this.sortieDur.size) {
-      lines.push(`# HELP sortie_manager_sortie_command_duration_seconds Local sortie -o json call duration, by command.`, `# TYPE sortie_manager_sortie_command_duration_seconds histogram`);
-      for (const cmd of [...this.sortieDur.keys()].sort(codepoint)) {
-        const h = this.sortieDur.get(cmd);
-        if (h) lines.push(...this.histLines("sortie_manager_sortie_command_duration_seconds", `cmd="${escLabel(cmd)}"`, h));
-      }
-    }
-    if (this.streamingRefused.size) {
-      lines.push(`# HELP sortie_manager_streams_refused_total Streaming spawns refused at the live cap, by kind.`, `# TYPE sortie_manager_streams_refused_total counter`);
-      for (const [kind, n] of [...this.streamingRefused].sort(([a],[b])=>codepoint(a,b))) {
-        lines.push(`sortie_manager_streams_refused_total{kind="${escLabel(kind)}"} ${n}`);
-      }
-    }
+    pairCounter("sortie_manager_sortie_commands_total", "Local sortie -o json calls finished, by command and outcome.", this.sortieTotal, "cmd", "outcome");
+    histogram("sortie_manager_sortie_command_duration_seconds", "Local sortie -o json call duration, by command.", this.sortieDur, "cmd");
+    counter("sortie_manager_streams_refused_total", "Streaming spawns refused at the live cap, by kind.", this.streamingRefused, "kind");
     if (this.otlpIngest) {
       lines.push(`# HELP sortie_manager_otlp_spans_total OTLP spans by outcome: accepted, dropped (unusable), ignored (no review or agent run), deduped (delivered again).`, `# TYPE sortie_manager_otlp_spans_total counter`);
       lines.push(`sortie_manager_otlp_spans_total{outcome="accepted"} ${this.otlpIngest.accepted}`);
@@ -364,17 +322,7 @@ export class Registry {
       lines.push(`sortie_manager_otlp_spans_total{outcome="ignored"} ${this.otlpIngest.ignored}`);
       lines.push(`sortie_manager_otlp_spans_total{outcome="deduped"} ${this.otlpIngest.deduped}`);
     }
-    if (this.unhandled.size) {
-      lines.push(`# HELP sortie_manager_unhandled_total Fatal unhandled rejections and exceptions captured by the global handlers, by kind.`, `# TYPE sortie_manager_unhandled_total counter`);
-      for (const [kind, n] of [...this.unhandled].sort(([a],[b])=>codepoint(a,b))) {
-        lines.push(`sortie_manager_unhandled_total{kind="${escLabel(kind)}"} ${n}`);
-      }
-    }
-    if (this.telemetryAlerts.size) {
-      lines.push(`# HELP sortie_manager_telemetry_alerts_total Telemetry alerts emitted (history log route), by kind.`, `# TYPE sortie_manager_telemetry_alerts_total counter`);
-      for (const [kind, n] of [...this.telemetryAlerts].sort(([a],[b])=>codepoint(a,b))) {
-        lines.push(`sortie_manager_telemetry_alerts_total{kind="${escLabel(kind)}"} ${n}`);
-      }
-    }
+    counter("sortie_manager_unhandled_total", "Fatal unhandled rejections and exceptions captured by the global handlers, by kind.", this.unhandled, "kind");
+    counter("sortie_manager_telemetry_alerts_total", "Telemetry alerts emitted (history log route), by kind.", this.telemetryAlerts, "kind");
   }
 }

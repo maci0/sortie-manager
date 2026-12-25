@@ -45,7 +45,7 @@ function page(store = new Map<string, string>(), room = true) {
     set(...list: Job[]) { jobs = list; },
     see(on: boolean) { active = on; },
     /** The next look, when one is due. */
-    async tick() { timers.advance(5000); await settle(); },
+    async tick(ms = 5000) { timers.advance(ms); await settle(); },
     badge: () => { const b = button.querySelector(".badge"); return b?.hidden ? "" : `${b?.querySelector(".lamp")?.className} ${b?.textContent}`; },
     name: () => button.getAttribute("aria-label"),
   };
@@ -119,9 +119,11 @@ test("a launch that fails before the page first looks is still told, and a hidde
   p.see(false);
   const reads = p.reads();
   await p.tick();
+  await p.tick();
   expect(p.reads()).toBe(reads);
   p.see(true);
-  await p.tick();
+  dom.document.fire("visibilitychange");
+  await settle();
   expect(p.reads()).toBe(reads + 1);
 });
 
@@ -135,7 +137,7 @@ test("the line about a batch the server no longer knows goes, and one that all s
   expect(p.said()).toEqual(["fleet", "line good seen All 2 machines from ledger started."]);
 });
 
-test("a failed read is tried again while a batch is on its way", async () => {
+test("a failed read is tried again while a batch is on its way, with capped exponential backoff", async () => {
   const p = page();
   const warn = console.warn;
   console.warn = () => {};
@@ -144,9 +146,16 @@ test("a failed read is tried again while a batch is on its way", async () => {
     p.watch.submitted("a");
     await settle();
     p.set(null as unknown as Job);
-    await p.tick();
+    await p.tick(5000); // failure 1 -> retry in 5s
+    const afterFirstFail = p.reads();
+    await p.tick(5000);
+    expect(p.reads()).toBe(afterFirstFail + 1); // failure 2 -> retry in 10s
+    await p.tick(5000);
+    expect(p.reads()).toBe(afterFirstFail + 1);
+    await p.tick(5000);
+    expect(p.reads()).toBe(afterFirstFail + 2); // failure 3 -> retry in 20s
     p.set(job("a", "s"));
-    await p.tick();
+    await p.tick(20_000);
   } finally { console.warn = warn; }
   expect(p.said()).toEqual(["fleet", "line good The machine from ledger started."]);
 });

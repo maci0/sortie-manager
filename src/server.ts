@@ -161,6 +161,14 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
       "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
   };
 }
+/** Headers for non-document plain responses (/metrics and /healthz). No CSP: neither is a document. */
+const PLAIN_SEC_HEADERS: Readonly<Record<string, string>> = {
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+};
 
 /** Why a probe failed: the last line it wrote. A refusal of sortie itself is JSON there, of which only the message is for people. */
 function probeFault(err: string, code: number, what: string): string {
@@ -174,7 +182,7 @@ export function loopbackHosts(port: number): Set<string> {
   return new Set([...names.map((h) => `${h}:${port}`), ...(port === 80 ? names : [])]);
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean; ended?: boolean; heard?: boolean; end?: () => void; refused?: { message: string; status: number } };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean; ended?: boolean; heard?: boolean; end?: () => void; endTimer?: ReturnType<typeof setTimeout> | null; refused?: { message: string; status: number } };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; inputFailed?: boolean; ended?: boolean; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -278,6 +286,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let secHeaders = securityHeaders(cfg.port);
   // Stateless, so one instance serves every reply.
   const encoder = new TextEncoder();
+  // Per-server map from GET 200 JSON Response to its raw bytes so `compressJson()` avoids
+  // `res.clone().arrayBuffer()` and response reconstruction when below the floor or uncompressed.
+  const jsonBytes = new WeakMap<Response, Uint8Array>();
+  const jsonResponseBytes = (bytes: Uint8Array, etag: string, req: Request): Response => {
+    const headers = new Headers({ "cache-control": "private, no-cache", etag, vary: "Accept-Encoding", ...secHeaders });
+    if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
+    headers.set("content-type", "application/json");
+    headers.set("content-length", String(bytes.byteLength));
+    const res = new Response(bytes as BodyInit, { status: 200, headers });
+    jsonBytes.set(res, bytes);
+    return res;
+  };
   const json = (body: unknown, status = 200, req?: Request): Response => {
     // A 200 to a GET may be stored but is revalidated before each use (private, no-cache and a
     // strong ETag over the uncompressed body): the page's first fetch can then use what its head
@@ -286,13 +306,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (req && req.method === "GET" && status === 200) {
       const bytes = encoder.encode(JSON.stringify(body));
       const etag = `"${new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
-      const headers = new Headers({ "cache-control": "private, no-cache", etag, vary: "Accept-Encoding", ...secHeaders });
-      if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
-      headers.set("content-type", "application/json");
-      return new Response(bytes as BodyInit, { status, headers });
+      return jsonResponseBytes(bytes, etag, req);
     }
     return Response.json(body, { status, headers: { "cache-control": "no-store", ...secHeaders } });
   };
+  const noStoreJson = (text: string): Response =>
+    new Response(text, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
   const fromSortie = (r: SortieResult, req?: Request): Response => {
     // Success data holds remote text that the page shows (ls, status, pull, rm, prune, doctor): a
     // credential sortie printed must not reach the browser.
@@ -323,9 +342,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const ct = res.headers.get("content-type") ?? "";
     if (!ct.includes("application/json") && !ct.includes("text/")) return res;
     try {
-      const bytes = new Uint8Array(await res.clone().arrayBuffer());
+      const hasVary = res.headers.get("vary") === "Accept-Encoding";
+      const raw = jsonBytes.get(res);
+      if (raw && raw.byteLength < 1024 && hasVary) return res;
+      if (!raw && hasVary) {
+        const lenHeader = res.headers.get("content-length");
+        if (lenHeader !== null) {
+          const n = Number(lenHeader);
+          if (Number.isFinite(n) && n < 1024) return res;
+        }
+      }
+      const bytes = raw ?? new Uint8Array(await res.clone().arrayBuffer());
       const { body, encoding } = await negotiateJson(req, bytes, ts);
       if (!encoding) {
+        if (hasVary) return res;
         const headers = new Headers(res.headers);
         headers.set("vary", "Accept-Encoding");
         return new Response(body as BodyInit, { status: res.status, headers });
@@ -367,14 +397,21 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const historySubscriber = {};
   const provisioning = new Provisioning(4, undefined, now, cfg.jobId, ts, cfg.timers);
   const launchBudget = new LocalLaunchBudget(ts);
+  const clearEndTimer = (d: TermData): void => {
+    if (d.endTimer) { timers.clearTimeout(d.endTimer); d.endTimer = null; }
+  };
   /** Sends a terminal its exit code and closes its socket. Firefox drops every frame it gets together with the close while it
    *  is still opening the socket, so the page would lose both the output and the code of a program that ends at once. The page sends
    *  its size when the socket opens: the close waits for that. */
   const sendExit = (ws: ServerWebSocket<WSData>, d: TermData, code: number, close: number, reason: string): void => {
     ws.send(JSON.stringify({ t: "exit", code }));
-    d.end = () => { if (ws.readyState === WebSocket.OPEN) ws.close(close, reason); };
+    clearEndTimer(d);
+    d.end = () => {
+      clearEndTimer(d);
+      if (ws.readyState === WebSocket.OPEN) ws.close(close, reason);
+    };
     if (d.heard) d.end();
-    else timers.setTimeout(d.end, EXIT_CLOSE_MS);
+    else d.endTimer = timers.setTimeout(d.end, EXIT_CLOSE_MS);
   };
   /** Ends a terminal that never ran with the reason. `held`: another run has the claim, so there is no exit
    *  frame, which would make the page drop the submit key that keeps its retry from launching twice. */
@@ -425,6 +462,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Each peeks at the other's hashes in flight (the launch guards below), so one launch that
   // arrives on both at once provisions one machine.
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
+  const releaseTermClaims = (d: TermData): void => {
+    d.provisionSlot?.();
+    if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
+    if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
+    if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
+    if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
+  };
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released in the `exited` handler. A socket close only kills the child (or, for `keepOnClose`, arms the orphan grace); the exit that follows does the release. */
   let streamingLive = 0;
@@ -708,12 +752,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (!r.ok) return r;
     const rows = (r.data as { items?: { id?: unknown }[] } | null)?.items;
     if (!Array.isArray(rows)) return r;
-    await Promise.all(forwards.filter((id) => !rows.some((row) => row?.id === id)).map(async (id) => {
+    const listed = new Set(rows.map((row) => row?.id));
+    await Promise.all(forwards.filter((id) => !listed.has(id)).map(async (id) => {
       const s = await readSortie(["status", "--", id], { logFailure: false });
       if (!s.ok && s.kind === "not_found") paseoTunnels.stop(id);
     }));
     // `<id>: machine status unknown: …` of a listed machine can differ on every poll, and its page shows it.
-    const listed = new Set(rows.map((row) => row?.id));
     const warnings = r.warnings?.filter((w) => !listed.has(w.slice(0, w.indexOf(": ")))) ?? [];
     for (const warning of warnings) if (!lsWarned.includes(warning)) logLine("warn", "sortie ls warning", { ...ridField(), warning }, undefined, ts);
     lsWarned = warnings;
@@ -721,6 +765,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   }
 
   const lsCache = new Map<string, { at: number; answer: Promise<SortieResult> }>();
+  // Cached redacted/encoded `GET /api/sessions` payload keyed by the settled `ls` result identity.
+  // Lives inside `startServer` and stores immutable bytes so callers cannot mutate it.
+  let sessionsMemo: { source: SortieResult & { ok: true }; data: unknown; warnings: string[] | undefined; bytes: Uint8Array; etag: string } | null = null;
   function lsCached(): Promise<SortieResult> {
     // Was this ask served from an already-settled cache entry? Captured synchronously, before ttlCached can settle a fresh probe under this same call.
     const replay = (lsCache.get("ls") as { settled?: boolean } | undefined)?.settled === true;
@@ -739,6 +786,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** A fleet change must show on the next poll, not a TTL later: drop the cached `ls` after any mutating fleet call. */
   const lsBust = (): void => {
     lsCache.delete("ls");
+    sessionsMemo = null;
   };
 
   // Last merged fleet page, reused while its input is the same: `scrape` serves the same text
@@ -941,22 +989,26 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // still comes first.
         const hintNames: string[] = [];
         const hint = (name: string): void => { hintNames.push(name); };
-        // The machine groups (web/lanes.ts), drawn with the first fleet answer.
-        for (const [lazy, text] of lazyTexts) if (text.includes("#map-view")) hint(lazy);
-        // The telemetry panel (web/telemetry.ts, 10 KB), shown on the first pick.
-        for (const [lazy, text] of lazyTexts) if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hint(lazy);
-        // The desktops wall (web/wall.ts, 2.5 KB): paintDashboard adds it without waiting, after
-        // the insights cards. No wall stream connects until "Show desktops" is pressed.
-        for (const [lazy, text] of lazyTexts) if (text.includes("wall-screen")) hint(lazy);
-        // The Canvas 2D renderer (web/viz/potato.ts, 2.5 KB), which paints first and is the
-        // fallback.
-        for (const [lazy, text] of lazyTexts) if (text.includes('"Canvas 2D"') && text.includes("PotatoTopology")) hint(lazy);
+        let insights: [string, string] | undefined;
         // The distribution marks (web/distro.ts) get no hint: 23 KB (9 KB in br) on every load for
         // what only a machine pick reads, and the OS name shows without them.
-        // The dashboard (web/insights.ts) is hinted with everything it imports statically, as an
-        // import left out would be found a hop later.
         for (const [lazy, text] of lazyTexts) {
-          if (!text.includes("Needs attention")) continue;
+          // The machine groups (web/lanes.ts), drawn with the first fleet answer.
+          if (text.includes("#map-view")) hint(lazy);
+          // The telemetry panel (web/telemetry.ts, 10 KB), shown on the first pick.
+          if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hint(lazy);
+          // The desktops wall (web/wall.ts, 2.5 KB): paintDashboard adds it without waiting, after
+          // the insights cards. No wall stream connects until "Show desktops" is pressed.
+          if (text.includes("wall-screen")) hint(lazy);
+          // The Canvas 2D renderer (web/viz/potato.ts, 2.5 KB), which paints first and is the
+          // fallback.
+          if (text.includes('"Canvas 2D"') && text.includes("PotatoTopology")) hint(lazy);
+          // The dashboard (web/insights.ts) is hinted with everything it imports statically, as an
+          // import left out would be found a hop later.
+          if (!insights && text.includes("Needs attention")) insights = [lazy, text];
+        }
+        if (insights) {
+          const [lazy, text] = insights;
           hint(lazy);
           // Breadth first over the built bytes, `from"./chunk-…"` and side-effect
           // `import"./chunk-…"` edges alike.
@@ -972,7 +1024,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               queue.push(dep);
             }
           }
-          break;
         }
         const hints = [...new Set(hintNames)].sort(codepoint).map(preloadLow).join("");
         const tag = `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${hints}`;
@@ -1072,13 +1123,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (!collector) return;
     const first = collector.subs.size === 0;
     collector.subs.add(historySubscriber);
-    if (first && !idle.has(collector)) collector.start();
-    else if (first) {
-      // Parked idle (a browser detail stream that closed): the idle timer would stop
-      // this collector under the history watcher 45 s on, and its interactive stream
-      // samples only on resume. Unpark and resume like the stats open path does.
+    if (first && !idle.has(collector)) collector.start("full");
+    else {
+      // Parked idle (or an active watch socket): promote to full mode so the history watcher
+      // keeps sampling continuously instead of stopping after one brief snapshot.
       unpark(collector);
-      collector.resume(false);
+      collector.resume(true);
     }
   }
 
@@ -1203,11 +1253,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // `deploy_key` (whether the session holds a deploy key) is read nowhere in web/, so this
       // reply, polled every 15 s, leaves it out. The ls cache and the /metrics fleet reads keep the
       // raw data.
-      const data = ls.data;
-      const items = typeof data === "object" && data !== null && Array.isArray((data as { items?: unknown }).items)
-        ? (data as { items: Record<string, unknown>[] }).items.map(({ deploy_key: _drop, ...rest }) => rest)
-        : undefined;
-      return fromSortie({ ok: true, data: items === undefined ? data : { ...(data as Record<string, unknown>), items, ...(ls.warnings ? { warnings: ls.warnings } : {}) } }, req);
+      if (!sessionsMemo || sessionsMemo.source !== ls || sessionsMemo.data !== ls.data || sessionsMemo.warnings !== ls.warnings) {
+        const data = ls.data;
+        const items = typeof data === "object" && data !== null && Array.isArray((data as { items?: unknown }).items)
+          ? (data as { items: Record<string, unknown>[] }).items.map(({ deploy_key: _drop, ...rest }) => rest)
+          : undefined;
+        const payload = items === undefined ? data : { ...(data as Record<string, unknown>), items, ...(ls.warnings ? { warnings: ls.warnings } : {}) };
+        const bytes = encoder.encode(JSON.stringify(redactDeep(payload)));
+        const etag = `"${new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
+        sessionsMemo = { source: ls, data: ls.data, warnings: ls.warnings, bytes, etag };
+      }
+      return jsonResponseBytes(sessionsMemo.bytes, sessionsMemo.etag, req);
     }
     if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await readSortie(["status", "--", id]), req);
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "artifacts") {
@@ -1366,7 +1422,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const ok = (JSON.parse(done.value) as { ok?: unknown }).ok === true;
         if (!ok) componentUpdates.forget(key, done.value);
       }
-      return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
+      return noStoreJson(done.value);
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {
       const kb = (await body(req)) as { pid?: unknown; started?: unknown };
@@ -1549,14 +1605,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "profile-put", name, script: typeof script === "string" ? script : null })).digest("hex");
         const done = await profileActions.guarded(key, `profile-put:${name}:${hash}`, hash, async () => JSON.stringify(await saveProfile(cfg.profilesDir, name, script, cfg.tmpName, ts)));
         if (done.kind === "mismatch") return bad(key ? "a different profile save already used this idempotency-key" : "profile save already in progress", 409);
-        return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
+        return noStoreJson(done.value);
       }
       if (m === "DELETE" && p.length === 2) {
         const key = idempotencyKey(req.headers);
         const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify({ op: "profile-delete", name })).digest("hex");
         const done = await profileActions.guarded(key, `profile-delete:${name}:${hash}`, hash, async () => { await deleteProfile(cfg.profilesDir, name, ts); return JSON.stringify({ deleted: name }); });
         if (done.kind === "mismatch") return bad(key ? "a different profile delete already used this idempotency-key" : "profile delete already in progress", 409);
-        return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
+        return noStoreJson(done.value);
       }
     }
     return bad("no such endpoint", 404);
@@ -1570,7 +1626,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // restart. The drop is identity-checked: a build that fails late must not clear the promise of
     // the retry that replaced it.
     if (!bundlePromise) {
-      const buildingPromise: Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }> = buildPage().catch((e: unknown) => {
+      const buildingPromise: Promise<BuiltPage> = buildPage().catch((e: unknown) => {
         if (bundlePromise === buildingPromise) bundlePromise = null;
         logLine("error", "page bundle failed, next request retries", { route: "/", ...errFields(e) }, undefined, ts);
         throw e;
@@ -1661,8 +1717,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500(what, e, label);
         }
       };
+      const denyHost = (): Response | undefined => {
+        if (hostAllowed(req.headers.get("host"))) return undefined;
+        logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts);
+        return finish(bad("unexpected Host header", 421));
+      };
       if (url.pathname === "/login") {
-        if (!hostAllowed(req.headers.get("host"))) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
+        const badHost = denyHost();
+        if (badHost) return badHost;
+        const refuseLogin = (reason: string): Response | undefined => {
+          reg.login("refused");
+          reg.pageFailure("login_refused");
+          logLine("warn", "login refused", { rid, reason }, undefined, ts);
+          return finish(bad("wrong or missing token", 401));
+        };
         // The printed link carries the token in the fragment, which browsers never send to the
         // server (no query log, no Referer, no proxy line). The login page reads it and posts it
         // back; the POST reply sets the cookie and redirects to /. A query `?t=` is refused
@@ -1677,10 +1745,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // floors at 0).
           const loginNow = now();
           while (loginFailures.length && ageOf(loginNow, defined(loginFailures[0])) >= LOGIN_WINDOW_MS) loginFailures.shift();
-          if (loginFailures.length >= LOGIN_MAX_FAILURES) {
-            reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "throttled" }, undefined, ts);
-            return finish(bad("wrong or missing token", 401));
-          }
+          if (loginFailures.length >= LOGIN_MAX_FAILURES) return refuseLogin("throttled");
           loginFailures.push(loginNow);
           // A malformed body is a refused sign-in: the 401 of a wrong token.
           let presented: unknown;
@@ -1689,8 +1754,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           } catch (e) {
             if (e instanceof LaunchError) {
               // Already counted above.
-              reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "malformed body" }, undefined, ts);
-              return finish(bad("wrong or missing token", 401));
+              return refuseLogin("malformed body");
             }
             // The request was aborted or reset while its body was read.
             return fail500("login body read failed", e, "other");
@@ -1698,15 +1762,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (typeof presented !== "string" || !timingSafeEqual(digestOf(presented), tokenDigest)) {
             // The line is what shows a token-guessing burst in the log. The presented value is
             // never logged.
-            reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "bad token" }, undefined, ts);
-            return finish(bad("wrong or missing token", 401));
+            return refuseLogin("bad token");
           }
           // The session is over: the right token gets the 401 of a wrong one and no new cookie. A
           // restart is the only way to a fresh token.
-          if (sessionExpired()) {
-            reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "expired session" }, undefined, ts);
-            return finish(bad("wrong or missing token", 401));
-          }
+          if (sessionExpired()) return refuseLogin("expired session");
           loginFailures.length = 0;
           reg.login("ok");
           logLine("info", "login accepted", { rid }, undefined, ts);
@@ -1718,7 +1778,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (req.method !== "GET") return finish(bad("no such endpoint", 404));
         // Refused ahead of the throttle, so this line is the only trace of a query-token probe. Its
         // value must not be logged.
-        if (url.searchParams.has("t")) { reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "query token" }, undefined, ts); return finish(bad("wrong or missing token", 401)); }
+        if (url.searchParams.has("t")) return refuseLogin("query token");
         return finish(await loginPageResponse(req));
       }
       if (url.pathname === "/" && (req.method === "GET" || req.method === "HEAD")) {
@@ -1749,20 +1809,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("xterm.css unavailable", e, "xterm_css");
         }
       }
-      if ((req.method === "GET" || req.method === "HEAD") && /^\/(?:chunk-[A-Za-z0-9_-]+\.(?:js|css)|fonts\/[^/]+\.woff2)$/.test(url.pathname)) {
+      if ((req.method === "GET" || req.method === "HEAD") && /^\/chunk-[A-Za-z0-9_-]+\.(?:js|css)$/.test(url.pathname)) {
         const no = denied(req, false);
         if (no) return finish(no);
         const name = url.pathname.slice(1);
         let bytes: Uint8Array | undefined;
         try {
-          bytes = (await bundle()).assets.get(name) ?? (await fontFile(url.pathname)) ?? undefined;
+          bytes = (await bundle()).assets.get(name);
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return finish(bad("not found", 404));
-        const cc = name.endsWith(".woff2") ? FONT_CC : IMMUTABLE_CC;
-        const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
-        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name, ts), "page_build"));
+        const type = name.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8";
+        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, IMMUTABLE_CC, 9, name, ts), "page_build"));
       }
       if ((req.method === "GET" || req.method === "HEAD") && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
         const no = denied(req, false);
@@ -1928,13 +1987,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (srv.upgrade(req, { data })) return undefined;
         // The upgrade failed, so `open` never runs: free the claims this request took, or the key
         // and the machine stay blocked for the whole dedup TTL.
-        if (data.kind === "term") {
-          data.provisionSlot?.();
-          if (data.launchScopeKey) wsLaunches.release(data.launchScopeKey, data.claimToken);
-          if (data.idempotencyKey) wsLaunches.release(data.idempotencyKey, data.claimToken);
-          if (data.coalesceKey) componentUpdates.release(data.coalesceKey, data.coalesceToken);
-          if (data.componentsKey) componentUpdates.release(data.componentsKey, data.coalesceToken);
-        }
+        if (data.kind === "term") releaseTermClaims(data);
         logLine("warn", "websocket upgrade failed", { rid, route, kind: data.kind }, undefined, ts);
         reg.pageFailure("websocket_upgrade");
         return finish(bad("websocket upgrade failed"));
@@ -1942,9 +1995,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // Prometheus scrapes without the session cookie, on loopback behind the Host check, and gets
       // this process's own series only.
       if (url.pathname === "/metrics" && req.method === "GET") {
-        if (!hostAllowed(req.headers.get("host"))) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
+        const badHost = denyHost();
+        if (badHost) return badHost;
         // Prometheus ignores these; nosniff keeps a scraper or proxy from reinterpreting the text page. No CSP: /metrics is not a document.
-        const metricsHeaders = new Headers({ "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()" });
+        const metricsHeaders = new Headers({ "content-type": "text/plain; version=0.0.4; charset=utf-8", ...PLAIN_SEC_HEADERS });
         // The page is rebuilt per scrape and grows with the fleet, so it is compressed like polled
         // JSON when the scraper offers an encoding. A codec failure never fails the scrape.
         const metricsReply = async (text: string): Promise<Response> => {
@@ -1976,16 +2030,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // Liveness only: Host check, no cookie, no sortie/ssh fan-out. Answers whether the event
         // loop turns; whether the fleet can be reached is left out on purpose, so a dead machine
         // cannot fail the probe.
-        if (!hostAllowed(req.headers.get("host"))) {
-          logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts);
-          return finish(bad("unexpected Host header", 421));
-        }
+        const badHost = denyHost();
+        if (badHost) return badHost;
         const body = req.method === "HEAD" ? null : "ok\n";
         // The headers of the cookie-free /metrics, for the same reasons.
-        return finish(new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()" } }));
+        return finish(new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", ...PLAIN_SEC_HEADERS } }));
       }
       if (url.pathname === "/api/otlp/v1/traces" && req.method === "POST") {
-        if (!hostAllowed(req.headers.get("host"))) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
+        const badHost = denyHost();
+        if (badHost) return badHost;
         if (!otlpDigest) return finish(bad("OTLP ingestion is disabled", 404));
         // Any website can make the browser post here. No exporter is one, and its guesses would use up the exporter's attempts.
         const otlpOrigin = req.headers.get("origin");
@@ -2066,10 +2119,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           d.collector = c;
           const first = c.subs.size === 0;
           c.subs.add(ws);
-          if (first && !idle.has(c)) c.start(history ? "full" : d.mode);
+          const wantFull = d.mode === "full" || c.subs.has(historySubscriber) || Boolean(history && cfg.history?.watch.includes(d.id));
+          if (first && !idle.has(c)) c.start(wantFull ? "full" : d.mode);
           else {
             unpark(c);
-            c.resume(d.mode === "full");
+            c.resume(wantFull);
           }
           // A socket can go non-OPEN between upgrade and this replay: sending then
           // throws out of open(), and the subscriber would stay registered to a
@@ -2179,11 +2233,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (d.refused) return refuseTerm(ws, d, d.refused.message, 1008, d.refused.status === 409);
         if (!streamSlot()) {
           reg.streamRefused("terminal");
-          d.provisionSlot?.();
-          if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
-          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
-          if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-          if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
+          releaseTermClaims(d);
           logLine("warn", "terminal stream refused: streaming cap reached", { ...ridField(), argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
           return refuseTerm(ws, d, "too many live streams", 1011);
         }
@@ -2194,7 +2244,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // freed here, also when the socket closed mid-replay.
           void d.componentsValue.then((value) => {
             streamDone();
-            const ok = (JSON.parse(value) as { ok?: unknown }).ok === true;
+            let ok = false;
+            try {
+              ok = (JSON.parse(value) as { ok?: unknown }).ok === true;
+            } catch (e) {
+              logLine("warn", "component update replay value unparseable", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+            }
             if (ws.readyState === WebSocket.OPEN) sendExit(ws, d, ok ? 0 : 1, 1000, "process exited");
           }, () => {
             streamDone();
@@ -2277,12 +2332,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // The attempt counts in the total. For `spawn` the live gauge stays: streamStart never
           // ran.
           reg.streamEnd("terminal", "spawn");
-          d.provisionSlot?.();
           // The launch never started, so its key is free for the caller's retry.
-          if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
-          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
-          if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-          if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
+          releaseTermClaims(d);
           logLine("error", "terminal spawn failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(e) }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) sendExit(ws, d, -1, 1011, "cannot run sortie");
           return;
@@ -2390,11 +2441,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           return;
         }
-        if (d.kind === "term") {
-          d.heard = true;
-          d.end?.();
-        }
-        if (d.kind !== "term" || !d.proc || (!d.proc.terminal && !d.pipeTerm) || d.proc.exitCode !== null || typeof msg !== "string") return;
+        if (d.kind !== "term") return;
+        d.heard = true;
+        d.end?.();
+        if (!d.proc || (!d.proc.terminal && !d.pipeTerm) || d.proc.exitCode !== null || typeof msg !== "string") return;
         const termProc = d.proc;
         let m: { t?: unknown; d?: unknown; c?: unknown; r?: unknown };
         try {
@@ -2470,6 +2520,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         clearTermStall(d, timers);
+        clearEndTimer(d);
         if (!d.keepOnClose) {
           // Attach, logs and shell end with their tab (the remote run keeps going in tmux). The
           // readers go first, as for the desktop above.
@@ -2550,6 +2601,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // orphan timer: clear it, or it fires into a stopped server.
         step(() => clearOrphan(d));
         step(() => clearTermStall(d, timers));
+        step(() => clearEndTimer(d));
         if (d.claimRefresh) { const refresh = d.claimRefresh; d.claimRefresh = null; step(refresh); }
       }
       step(() => endStream(d, d.kind === "term" && d.keepOnClose ? "SIGTERM" : undefined));

@@ -43,13 +43,17 @@ export class PotatoTopology implements TopologyView {
   readonly renderer = "Canvas 2D";
   private readonly canvas = (() => { const c = document.createElement("canvas"); c.setAttribute("aria-hidden", "true"); c.setAttribute("focusable", "false"); c.tabIndex = -1; return c; })();
   private readonly unwatchScale: () => void;
+  private readonly onVisible = () => { if (document.hidden !== true && this.dirty) this.draw(); };
+  private readonly hasDocEvents = typeof document.addEventListener === "function";
   private drawn: { graph: Graph; L: Layout } | null = null;
   private traced: string | null = null;
+  private dirty = false;
 
   constructor(host: HTMLElement) {
     keepPalette(host);
     host.prepend(this.canvas);
     this.unwatchScale = watchScale(() => this.draw());
+    if (this.hasDocEvents) document.addEventListener("visibilitychange", this.onVisible);
   }
 
   onFocus(id: string | null): void {
@@ -65,11 +69,16 @@ export class PotatoTopology implements TopologyView {
   }
 
   private draw(): void {
-    const fitted = this.drawn && fit(this.canvas);
-    if (!fitted || !this.drawn) return;
+    if (!this.drawn) return;
+    if (document.hidden === true) { this.dirty = true; return; }
+    const fitted = fit(this.canvas);
+    if (!fitted) return;
+    this.dirty = false;
     const { ctx } = fitted;
     const { under, climbs, tops, traffic, routes, over } = picture(this.drawn.L, this.drawn.graph, this.traced);
-    for (const s of [...under, ...climbs, ...tops]) fill(ctx, s);
+    for (const s of under) fill(ctx, s);
+    for (const s of climbs) fill(ctx, s);
+    for (const s of tops) fill(ctx, s);
     // Still, one mark per review: as many as the moving map shows.
     for (const t of traffic) for (let i = 0; i < t.n; i++) fill(ctx, { c: COLORS.trace3, p: packet(t, (i + 0.5) / t.n) });
     for (const r of routes) fill(ctx, { c: COLORS.route, p: band(r.points, r.w), strip: true });
@@ -77,6 +86,7 @@ export class PotatoTopology implements TopologyView {
   }
 
   dispose(): void {
+    if (this.hasDocEvents) document.removeEventListener("visibilitychange", this.onVisible);
     this.unwatchScale();
     this.canvas.remove();
   }
@@ -88,25 +98,31 @@ export class PotatoScope implements ScopeView {
   private readonly ro: ResizeObserver;
   private readonly unwatchScale: () => void;
   private readonly offPaper: () => void;
+  private readonly onVisible = () => { if (document.hidden !== true && this.dirty && this.last) this.render(...this.last); };
+  private readonly hasDocEvents = typeof document.addEventListener === "function";
   private last: Parameters<ScopeView["render"]> | null = null;
+  private dirty = false;
 
   constructor(host: HTMLElement) {
     keepPalette(host);
     host.prepend(this.canvas);
     const again = () => {
       if (this.last) this.render(...this.last);
-      else fit(this.canvas);
+      else if (document.hidden !== true) fit(this.canvas);
     };
     this.ro = new ResizeObserver(again);
     this.ro.observe(host);
     this.unwatchScale = watchScale(again); // a new display scale fires no ResizeObserver
     this.offPaper = onPaper(host, again);
+    if (this.hasDocEvents) document.addEventListener("visibilitychange", this.onVisible);
   }
 
   render(charts: Chart[], rows: HTMLElement[], stepS: number): void {
     this.last = [charts, rows, stepS];
+    if (document.hidden === true) { this.dirty = true; return; }
     const fitted = fit(this.canvas);
     if (!fitted) return;
+    this.dirty = false;
     const { ctx } = fitted;
     ctx.lineWidth = TRACE_PX;
     ctx.lineJoin = "miter";
@@ -124,6 +140,7 @@ export class PotatoScope implements ScopeView {
   }
 
   dispose(): void {
+    if (this.hasDocEvents) document.removeEventListener("visibilitychange", this.onVisible);
     this.ro.disconnect();
     this.unwatchScale();
     this.offPaper();

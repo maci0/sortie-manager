@@ -5,10 +5,11 @@ import { MAX_TTL_SECONDS, NO_ARGS_PROFILES } from "../launchlimits.ts";
  * argv element without a shell, so a value cannot add a flag. `src/termargv.ts` builds the
  * argv of terminals.
  */
-import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, realpathSync, statSync, type Stats } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Schema } from "./sortie.ts";
 import { errnoCode } from "./errno.ts";
+import { errMessage } from "./error.ts";
 import { LaunchError } from "./launcherror.ts";
 import { headGraphemes } from "./text.ts";
 
@@ -69,7 +70,7 @@ export function existing(name: string, path: string | undefined, kind: "dir" | "
   // the input opens as given.
   let denied: unknown;
   for (const candidate of [path, path.normalize("NFC"), path.normalize("NFD")]) {
-    let st: import("node:fs").Stats;
+    let st: Stats;
     try {
       st = statSync(candidate);
       // `stat` accepts a directory without search permission, and the spawn then fails naming sortie.
@@ -85,9 +86,14 @@ export function existing(name: string, path: string | undefined, kind: "dir" | "
     if (kind === "dir" ? !st.isDirectory() : !st.isFile()) throw new LaunchError(`${name} is not a ${kind === "dir" ? "directory" : "file"}: ${path}`);
     return candidate;
   }
-  if (denied !== undefined) throw new LaunchError(`${name} cannot be checked: ${path}: ${denied instanceof Error ? denied.message : String(denied)}`);
+  if (denied !== undefined) throw new LaunchError(`${name} cannot be checked: ${path}: ${errMessage(denied)}`);
   throw new LaunchError(`${name} does not exist: ${path}`);
 }
+
+const matchNfc = (list: readonly string[], value: string): string | undefined => {
+  const nfc = value.normalize("NFC");
+  return list.find((item) => item.normalize("NFC") === nfc);
+};
 
 function list(name: string, item: string, v: unknown, re?: RegExp): string[] {
   if (v === undefined) return [];
@@ -138,7 +144,7 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   if (!cwd) throw new LaunchError("Checkout is required: the folder on this computer to launch from");
   const argv: string[] = [];
   const backendIn = text("Backend", r.backend);
-  const backend = backendIn !== undefined ? schema.backends.find((b) => b.normalize("NFC") === backendIn.normalize("NFC")) : undefined;
+  const backend = backendIn !== undefined ? matchNfc(schema.backends, backendIn) : undefined;
   if (backendIn !== undefined && backend === undefined) throw new LaunchError(`Backend must be one of ${schema.backends.join(", ")}`);
   if (backend !== undefined) {
     argv.push(`--backend=${backend}`);
@@ -160,7 +166,7 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   const profileIn = text("Profile", r.profile);
   // Compared in NFC, as every name here is, so a profile typed in NFD on macOS matches; the
   // argv carries the schema's own spelling.
-  const profile = profileIn !== undefined ? schema.profiles.find((p) => p.normalize("NFC") === profileIn.normalize("NFC")) : undefined;
+  const profile = profileIn !== undefined ? matchNfc(schema.profiles, profileIn) : undefined;
   const profilePath = existing("Profile file", text("Profile file", r.profileFile), "file");
   // `listProfiles` offers a symlink to a script, but sortie opens the script without following
   // links and refuses it: pass the target. `envFile` holds secrets, so sortie's refusal stands there.
@@ -214,7 +220,7 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   if (rendezvousIn !== undefined) {
     const allowed = schema.rendezvous;
     if (!allowed?.length) throw new LaunchError("Rendezvous needs a sortie that has run --rendezvous");
-    const rendezvous = allowed.find((v) => v.normalize("NFC") === rendezvousIn.normalize("NFC"));
+    const rendezvous = matchNfc(allowed, rendezvousIn);
     if (rendezvous === undefined) throw new LaunchError(`Rendezvous must be one of ${allowed.join(", ")}`);
     if (backend === "ssh" || backend === "provider") throw new LaunchError(`Rendezvous applies to cloud backends only, not ${backend}`);
     if ((rendezvous === "tailnet" || rendezvous === "boot") && backend === "agy") throw new LaunchError(`Rendezvous ${rendezvous} needs the grok backend`);

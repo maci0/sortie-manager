@@ -389,6 +389,8 @@ test("counterSum folds label values as addPage does, so NFD and escaped spelling
 
 test("counterSum matches the full metric name at a line start, not a longer name ending in it", () => {
   expect(counterSum('x_gauntlet_tokens_total{gauntlet_token_type="output"} 999\n', "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBeNull();
+  expect(counterSum("gauntlet_tokens_total\t42\n", "gauntlet_tokens_total", {})).toBe(42);
+  expect(counterSum("gauntlet_tokens_total\t10\ngauntlet_tokens_total 5\n", "gauntlet_tokens_total", {})).toBe(15);
   expect(ratePerS([{ at: 1000, tokens: 10 }], 0)).toBeNull();
 });
 

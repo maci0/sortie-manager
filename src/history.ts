@@ -243,7 +243,7 @@ export type HistoryResult = {
   buckets: number;
 };
 
-type Incident = { uptime: number; oom: number | null; active: Set<string>; down: boolean; seenMono: number; seenWall: number };
+type Incident = { uptime: number; oom: number | null; active: Set<string>; down: boolean; seenMono: number; seenWall: number; savedAt: number | null; savedHasCpu: boolean };
 
 export class MetricHistory {
   private readonly db: Database;
@@ -252,8 +252,7 @@ export class MetricHistory {
   private readonly ts: (() => number) | undefined;
   private readonly mono: () => number;
   private readonly routes: HistoryConfig["routes"];
-  // Prepared once, since `sample()` runs for every telemetry frame of every watched machine. The SQL
-  // in `read()` varies with the query.
+  // Prepared once, since `sample()` runs for every telemetry frame of every watched machine.
   private readonly insertAlert: Statement;
   private readonly insertHost: Statement;
   private readonly deleteWorkload: Statement;
@@ -262,6 +261,19 @@ export class MetricHistory {
   private readonly pruneHost: Statement;
   private readonly pruneAlert: Statement;
   private readonly oldestHost: Statement<{ at: number | null }, []>;
+  private readonly selectSessions: Statement<HistoryResult["sessions"][number], [number, number]>;
+  private readonly workloadsStmts = new Map<number, Statement<HistoryResult["workloads"][number], (string | number)[]>>();
+  private readonly pointsStmts = new Map<string, Statement<HistoryResult["points"][number], (string | number)[]>>();
+  private readonly eventsStmts = new Map<number, Statement<HistoryResult["events"][number], (string | number)[]>>();
+  private readonly discardTx: (before: number) => void;
+  private readonly sampleTx: (
+    session: string,
+    now: number,
+    at: number,
+    pending: { kind: AlertKind; detail: string }[],
+    m: Metrics,
+    cpuVal: number | null,
+  ) => void;
   private lastPrune: number | null = null;
 
   constructor(config: HistoryConfig, emit: (session: string, kind: AlertKind, detail: string) => void, ts?: () => number, mono: () => number = () => performance.now()) {
@@ -285,6 +297,58 @@ export class MetricHistory {
     this.pruneHost = this.db.query("DELETE FROM history_host WHERE at < ?");
     this.pruneAlert = this.db.query("DELETE FROM history_alert WHERE at < ?");
     this.oldestHost = this.db.query("SELECT MIN(at) AS at FROM history_host");
+    // The recursive query finds the distinct sessions by seeks on the primary key: a GROUP BY scans
+    // every host row (52 ms for 16 sessions over 7 days, against 0.05 ms). Alerts are few, and
+    // `history_alert_at` covers their range.
+    this.selectSessions = this.db.query<HistoryResult["sessions"][number], [number, number]>(`
+      SELECT id, MAX(at) AS at FROM (
+        WITH RECURSIVE s(session) AS (
+          SELECT MIN(session) FROM history_host
+          UNION ALL
+          SELECT (SELECT MIN(session) FROM history_host WHERE session > s.session) FROM s WHERE s.session IS NOT NULL
+        )
+        SELECT s.session AS id, (SELECT MAX(at) FROM history_host h WHERE h.session = s.session AND h.at >= ?) AS at FROM s WHERE s.session IS NOT NULL AND at IS NOT NULL
+        UNION ALL SELECT session AS id, MAX(at) AS at FROM history_alert WHERE at >= ? GROUP BY session
+      ) GROUP BY id ORDER BY at DESC, id LIMIT 100`);
+    this.discardTx = this.db.transaction((before: number) => {
+      this.pruneWorkload.run(before);
+      this.pruneHost.run(before);
+      this.pruneAlert.run(before);
+    });
+    this.sampleTx = this.db.transaction((
+      session: string,
+      now: number,
+      at: number,
+      pending: { kind: AlertKind; detail: string }[],
+      m: Metrics,
+      cpuVal: number | null,
+    ) => {
+      if (this.routes.has("history")) for (const p of pending) this.insertAlert.run(now, session, p.kind, p.detail);
+      const saved = this.insertHost.run(
+        session, at, cpuVal, percent(m.memUsedKiB, m.memTotalKiB), finiteOrNull(m.diskReadBps), finiteOrNull(m.diskWriteBps),
+        finiteOrNull(m.netRxBps), finiteOrNull(m.netTxBps), finiteOrNull(m.gpuPct), percent(m.gpuMemoryUsedMiB, m.gpuMemoryTotalMiB), finiteOrNull(m.gpuTemperatureC),
+      );
+      if (!saved.changes) return;
+      this.deleteWorkload.run(session, at);
+      // One reading per workload name: two `worker` pids at 80 and 40 are stored as 120. The rows of
+      // this bucket were deleted above, so a repeated frame replaces them and adds nothing.
+      const workload = new Map<string, { cpu: number; mem: number | null }>();
+      for (const p of m.top) {
+        const name = label(p.comm);
+        if (!name) continue;
+        // `history_workload.cpu` is NOT NULL: storing a missing reading would fail the whole sample.
+        const cpu = finiteOrNull(p.cpu);
+        if (cpu === null) continue;
+        const mem = finiteOrNull(p.mem);
+        const held = workload.get(name);
+        if (!held) workload.set(name, { cpu, mem });
+        else {
+          held.cpu = Number.isFinite(held.cpu + cpu) && Math.abs(held.cpu + cpu) < 1e308 ? held.cpu + cpu : held.cpu;
+          held.mem = held.mem === null || mem === null ? null : Math.abs(held.mem + mem) < 1e308 ? held.mem + mem : held.mem;
+        }
+      }
+      for (const [name, held] of workload) this.insertWorkload.run(session, at, name, held.cpu, held.mem);
+    });
     // Without the history route no alert is stored, so any in the file are from an earlier setting.
     if (!this.routes.has("history")) return;
     // Restore each session's incident from its stored alerts, or a restart would alert again on a
@@ -310,7 +374,20 @@ export class MetricHistory {
     }
   }
 
-  close(): void { this.db.close(); }
+  close(): void {
+    const fin = (s: { finalize(): void }) => { try { s.finalize(); } catch { /* already finalized */ } };
+    for (const s of [
+      this.insertAlert, this.insertHost, this.deleteWorkload, this.insertWorkload,
+      this.pruneWorkload, this.pruneHost, this.pruneAlert, this.oldestHost, this.selectSessions,
+    ]) fin(s);
+    for (const s of this.workloadsStmts.values()) fin(s);
+    for (const s of this.pointsStmts.values()) fin(s);
+    for (const s of this.eventsStmts.values()) fin(s);
+    this.workloadsStmts.clear();
+    this.pointsStmts.clear();
+    this.eventsStmts.clear();
+    this.db.close();
+  }
 
   /** Consistent snapshot of the whole database at `dest` (mode `0600`, must not exist), safe to copy off-host while the manager runs; a plain file copy of the live DB and its WAL is not. Before it returns, the written bytes are verified with the checks of `privateDatabase` and fsynced, so a power loss cannot leave a torn copy. The parent directory is fsynced where the filesystem allows it; a refusal logs a warning, and then only the file's name may be lost. A failure unlinks `dest`: a torn file would pass for a snapshot until the restore. See `docs/recovery.md`. */
   backup(dest: string): void {
@@ -362,7 +439,7 @@ export class MetricHistory {
   private incident(session: string, now: number): Incident {
     let state = this.incidents.get(session);
     const monoNow = this.mono();
-    if (!state) state = { uptime: 0, oom: null, active: new Set(), down: false, seenMono: monoNow, seenWall: now };
+    if (!state) state = { uptime: 0, oom: null, active: new Set(), down: false, seenMono: monoNow, seenWall: now, savedAt: null, savedHasCpu: false };
     // Insert again, so the cap below drops the session seen longest ago: a machine that is still
     // sampled must not lose its state to a flood of ids and alert again.
     this.incidents.delete(session);
@@ -430,34 +507,15 @@ export class MetricHistory {
     // The wall clock, since stamps must outlive a restart. A clock that steps back reaches an earlier
     // bucket again: `insertHost` keeps a row that already has a CPU value.
     const at = Math.floor(now / SAMPLE_MS) * SAMPLE_MS;
+    const cpuVal = finiteOrNull(m.cpuPct);
+    // When this 15 s bucket is already committed with non-null CPU (or with null CPU and this
+    // sample is also null) and no alerts are pending, `insertHost` makes zero changes and workload
+    // rows are untouched. Skip the `synchronous = FULL` write transaction entirely.
+    if (pending.length === 0 && state.savedAt === at && (state.savedHasCpu || cpuVal === null)) return;
     try {
-    this.write(this.db.transaction(() => {
-      if (this.routes.has("history")) for (const p of pending) this.insertAlert.run(now, session, p.kind, p.detail);
-      const saved = this.insertHost.run(
-        session, at, finiteOrNull(m.cpuPct), percent(m.memUsedKiB, m.memTotalKiB), finiteOrNull(m.diskReadBps), finiteOrNull(m.diskWriteBps),
-        finiteOrNull(m.netRxBps), finiteOrNull(m.netTxBps), finiteOrNull(m.gpuPct), percent(m.gpuMemoryUsedMiB, m.gpuMemoryTotalMiB), finiteOrNull(m.gpuTemperatureC),
-      );
-      if (!saved.changes) return;
-      this.deleteWorkload.run(session, at);
-      // One reading per workload name: two `worker` pids at 80 and 40 are stored as 120. The rows of
-      // this bucket were deleted above, so a repeated frame replaces them and adds nothing.
-      const workload = new Map<string, { cpu: number; mem: number | null }>();
-      for (const p of m.top) {
-        const name = label(p.comm);
-        if (!name) continue;
-        // `history_workload.cpu` is NOT NULL: storing a missing reading would fail the whole sample.
-        const cpu = finiteOrNull(p.cpu);
-        if (cpu === null) continue;
-        const mem = finiteOrNull(p.mem);
-        const held = workload.get(name);
-        if (!held) workload.set(name, { cpu, mem });
-        else {
-          held.cpu = Number.isFinite(held.cpu + cpu) && Math.abs(held.cpu + cpu) < 1e308 ? held.cpu + cpu : held.cpu;
-          held.mem = held.mem === null || mem === null ? null : Math.abs(held.mem + mem) < 1e308 ? held.mem + mem : held.mem;
-        }
-      }
-      for (const [name, held] of workload) this.insertWorkload.run(session, at, name, held.cpu, held.mem);
-    }));
+      this.write(() => this.sampleTx(session, now, at, pending, m, cpuVal));
+      state.savedAt = at;
+      state.savedHasCpu = cpuVal !== null;
     } catch (e) {
       state.uptime = prior.uptime;
       state.oom = prior.oom;
@@ -496,11 +554,13 @@ export class MetricHistory {
   /** One cutoff and one commit for all tables: a workload row without its reading fails the check at the next open, and
    *  the constructor reads a disconnect with no later reading as an outage still open. */
   private discard(before: number): void {
-    this.db.transaction(() => {
-      this.pruneWorkload.run(before);
-      this.pruneHost.run(before);
-      this.pruneAlert.run(before);
-    })();
+    this.discardTx(before);
+    for (const state of this.incidents.values()) {
+      if (state.savedAt !== null && state.savedAt < before) {
+        state.savedAt = null;
+        state.savedHasCpu = false;
+      }
+    }
   }
 
   /** `intervalS`: the telemetry interval. A bucket that is shorter than the way from one stored reading to the next stays empty, and the line breaks there. */
@@ -514,31 +574,50 @@ export class MetricHistory {
     const start = since;
     const columns = workload ? Object.values(WORK_FIELDS) : Object.values(HOST_FIELDS);
     if (!columns.includes(query.field)) throw new Error("invalid history metric");
-    const slots = ids.map(() => "?").join(",");
     const cutoff = now - RETENTION_MS;
-    // The recursive query finds the distinct sessions by seeks on the primary key: a GROUP BY scans
-    // every host row (52 ms for 16 sessions over 7 days, against 0.05 ms). Alerts are few, and
-    // `history_alert_at` covers their range.
-    const sessions = this.db.query<HistoryResult["sessions"][number], [number, number]>(`
-      SELECT id, MAX(at) AS at FROM (
-        WITH RECURSIVE s(session) AS (
-          SELECT MIN(session) FROM history_host
-          UNION ALL
-          SELECT (SELECT MIN(session) FROM history_host WHERE session > s.session) FROM s WHERE s.session IS NOT NULL
-        )
-        SELECT s.session AS id, (SELECT MAX(at) FROM history_host h WHERE h.session = s.session AND h.at >= ?) AS at FROM s WHERE s.session IS NOT NULL AND at IS NOT NULL
-        UNION ALL SELECT session AS id, MAX(at) AS at FROM history_alert WHERE at >= ? GROUP BY session
-      ) GROUP BY id ORDER BY at DESC, id LIMIT 100`).all(cutoff, cutoff);
-    const workloads = ids.length ? this.db.query<HistoryResult["workloads"][number], (string | number)[]>(`SELECT name FROM history_workload WHERE session IN (${slots}) AND at >= ? GROUP BY name ORDER BY COUNT(*) DESC, name LIMIT 50`).all(...ids, since) : [];
-    const points = ids.length ? this.db.query<HistoryResult["points"][number], (string | number)[]>(`
-      SELECT session AS id, CAST((at - ?) / ? AS INTEGER) AS bucket, COUNT(${query.field}) AS count, AVG(${query.field}) AS value, MAX(${query.field}) AS peak
-      FROM ${workload ? "history_workload" : "history_host"}
-      WHERE session IN (${slots}) AND at >= ? AND at <= ? ${workload ? "AND name = ?" : ""}
-      GROUP BY session, bucket ORDER BY session, bucket
-    `).all(start, step, ...ids, since, now, ...(workload ? [workload] : [])) : [];
-    const events = alerts && ids.length ? this.db.query<HistoryResult["events"][number], (string | number)[]>(`
-      SELECT at, session AS id, kind, detail FROM history_alert WHERE session IN (${slots}) AND at >= ? AND at <= ?
-      ORDER BY at DESC, seq DESC LIMIT 100`).all(...ids, since, now) : [];
+    const sessions = this.selectSessions.all(cutoff, cutoff);
+    const count = ids.length;
+    let workloads: HistoryResult["workloads"] = [];
+    let points: HistoryResult["points"] = [];
+    let events: HistoryResult["events"] = [];
+    if (count > 0) {
+      let wStmt = this.workloadsStmts.get(count);
+      if (!wStmt) {
+        const slots = ids.map(() => "?").join(",");
+        wStmt = this.db.query<HistoryResult["workloads"][number], (string | number)[]>(
+          `SELECT name FROM history_workload WHERE session IN (${slots}) AND at >= ? GROUP BY name ORDER BY COUNT(*) DESC, name LIMIT 50`,
+        );
+        this.workloadsStmts.set(count, wStmt);
+      }
+      workloads = wStmt.all(...ids, since);
+
+      const pKey = `${count}:${workload ? "w" : "h"}:${query.field}`;
+      let pStmt = this.pointsStmts.get(pKey);
+      if (!pStmt) {
+        const slots = ids.map(() => "?").join(",");
+        pStmt = this.db.query<HistoryResult["points"][number], (string | number)[]>(`
+          SELECT session AS id, CAST((at - ?) / ? AS INTEGER) AS bucket, COUNT(${query.field}) AS count, AVG(${query.field}) AS value, MAX(${query.field}) AS peak
+          FROM ${workload ? "history_workload" : "history_host"}
+          WHERE session IN (${slots}) AND at >= ? AND at <= ? ${workload ? "AND name = ?" : ""}
+          GROUP BY session, bucket ORDER BY session, bucket
+        `);
+        this.pointsStmts.set(pKey, pStmt);
+      }
+      points = pStmt.all(start, step, ...ids, since, now, ...(workload ? [workload] : []));
+
+      if (alerts) {
+        let eStmt = this.eventsStmts.get(count);
+        if (!eStmt) {
+          const slots = ids.map(() => "?").join(",");
+          eStmt = this.db.query<HistoryResult["events"][number], (string | number)[]>(`
+            SELECT at, session AS id, kind, detail FROM history_alert WHERE session IN (${slots}) AND at >= ? AND at <= ?
+            ORDER BY at DESC, seq DESC LIMIT 100
+          `);
+          this.eventsStmts.set(count, eStmt);
+        }
+        events = eStmt.all(...ids, since, now);
+      }
+    }
     return { sessions, workloads, points, events, start, step, buckets: Math.floor((now - start) / step) + 1 };
   }
 }

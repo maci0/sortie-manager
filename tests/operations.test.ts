@@ -166,3 +166,50 @@ test("the request id of a timeline read finds its line in the log", async () => 
     await server.stop(true);
   }
 });
+
+test("refreshTimeline re-enables Refresh without painting stale data when the selected machine changes mid-flight", async () => {
+  const { mountOperations } = await import("../web/operations.ts");
+  const { held, installDom, settle } = await import("./fixtures/fake-dom.ts");
+  const dom = installDom();
+  try {
+    dom.document.body.insertAdjacentHTML("beforeend", `<details id="log-search"></details><details id="job-timeline"></details>`);
+    let currentId = "20261211-122115";
+    const replies: ReturnType<typeof held<unknown>>[] = [];
+    const api = <T>() => {
+      const r = held<unknown>();
+      replies.push(r);
+      return r.promise as Promise<T>;
+    };
+    mountOperations(api, () => currentId, (iso) => iso);
+    const timeline = dom.get("job-timeline");
+    const refresh = dom.get("job-timeline-refresh");
+    const results = dom.get("job-timeline-results");
+    const status = dom.get("job-timeline-status");
+
+    // Case 1: resolve after switching machine.
+    timeline.open = true;
+    timeline.fire("toggle");
+    expect(refresh.disabled).toBe(true);
+    expect(refresh.textContent).toBe("Reading…");
+    currentId = "20261211-130000";
+    replies[0]?.resolve({ items: [{ time: "2026-12-11T12:21:15Z", action: "stale-action", exit_code: null }] });
+    await settle();
+    expect(refresh.disabled).toBe(false);
+    expect(refresh.textContent).toBe("Refresh");
+    expect(refresh.hasAttribute("aria-busy")).toBe(false);
+    expect(results.textContent).toBe("");
+
+    // Case 2: reject after switching machine.
+    refresh.click();
+    expect(refresh.disabled).toBe(true);
+    currentId = "20261211-140000";
+    replies[1]?.reject(new Error("boom"));
+    await settle();
+    expect(refresh.disabled).toBe(false);
+    expect(refresh.textContent).toBe("Refresh");
+    expect(refresh.hasAttribute("aria-busy")).toBe(false);
+    expect(status.classList.contains("bad")).toBe(false);
+  } finally {
+    dom.restore();
+  }
+});

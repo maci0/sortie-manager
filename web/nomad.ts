@@ -1,7 +1,7 @@
 import { graphemeSegmenter } from "../grapheme.ts";
 import { fillSelect, lamp, mountDialog, reading } from "./dialog.ts";
 import { byId, el, errMessage, remoteText, showDialogRestoringFocus } from "./dom.ts";
-import { everyMs, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
+import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 /** The first 8 graphemes. A cut by UTF-16 units can leave half a surrogate pair, and one by code points can
  * split a flag, a joined emoji or a letter with combining marks. A browser without a segmenter counts code points. */
@@ -234,6 +234,7 @@ export function mountNomad(
       }
       const r = await api<Answer>(`nomad?job=${encodeURIComponent(job)}`);
       if (!dialog.open || mine !== latest) return;
+      pollFailures = 0;
       // A successful poll also clears an earlier load failure.
       if (!logFailed && ((!action && !polling) || loadFailed)) {
         clearFailure();
@@ -261,6 +262,7 @@ export function mountNomad(
         status.textContent = notice;
         return;
       }
+      if (polling) pollFailures++;
       // Failing polls are announced once, a failed load that the user started every time. A submit or stop that went
       // through keeps its outcome beside the failure, or the job would seem never to have been sent.
       if (dialog.open && (!polling || !loadFailed)) {
@@ -285,14 +287,28 @@ export function mountNomad(
         if (document.activeElement === document.body && focused instanceof HTMLElement && dialog.contains(focused)) focused.focus({ preventScroll: true });
       }
       if (busyBtn && busyLabel !== undefined) { busyBtn.textContent = busyLabel; busyBtn.removeAttribute("aria-busy"); }
+      if (dialog.open && !document.hidden && mine === latest) armPoll(pollFailures ? Math.min(60_000, 5000 * 2 ** (pollFailures - 1)) : 5000);
     }
   }
   // Armed by `open`, disarmed at every close. The close listener must not be a `once` one: it would miss the second
   // close, and each reopening would leave a 5 s poll behind for good.
-  let stopPoll: (() => void) | undefined;
+  let pollTimer: ReturnType<BrowserTimers["setTimeout"]> | undefined;
+  let pollFailures = 0;
+  const disarmPoll = () => {
+    if (pollTimer !== undefined) timers.clearTimeout(pollTimer);
+    pollTimer = undefined;
+  };
+  const armPoll = (delayMs: number) => {
+    disarmPoll();
+    if (!dialog.open || document.hidden) return;
+    pollTimer = timers.setTimeout(() => {
+      pollTimer = undefined;
+      if (dialog.open && !document.hidden) poll();
+    }, delayMs);
+  };
   const stopPolling = () => {
-    stopPoll?.();
-    stopPoll = undefined;
+    disarmPoll();
+    pollFailures = 0;
     document.removeEventListener("visibilitychange", onVisible);
     resetLog();
     logs.hidden = true;
@@ -300,13 +316,15 @@ export function mountNomad(
     noticeBad = false;
   };
   const poll = () => void update(undefined, true);
-  const onVisible = () => { if (!document.hidden && dialog.open) poll(); };
+  const onVisible = () => {
+    if (document.hidden) disarmPoll();
+    else if (dialog.open) { pollFailures = 0; poll(); }
+  };
   dialog.addEventListener("close", stopPolling);
   const open = (opener?: HTMLElement | null) => {
     showDialogRestoringFocus(dialog, opener);
+    pollFailures = 0;
     void update();
-    // Nobody reads a dialog in a hidden tab: the tick skips its fetch, and a return to the tab loads at once.
-    if (stopPoll === undefined) stopPoll = everyMs(timers, () => { if (!document.hidden) poll(); }, 5000);
     document.addEventListener("visibilitychange", onVisible);
   };
   // Shows the snapshot that was held back while the select had the focus.

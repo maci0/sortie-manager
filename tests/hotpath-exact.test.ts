@@ -63,15 +63,15 @@ test("the hot loops of the ribbon and the charts keep their form, and a settled 
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu.match(/new Vector2\(.*\)/g)).toEqual(["new Vector2(1, 0)", "new Vector2()", "new Vector2()"]);
   expect(gpu).toContain("const t = new Vector2();");
-  expect(gpu).toContain("t.set(b.x - a.x, b.y - a.y);");
+  expect(gpu).toContain("t.set(b.x - a.x, by - ay);");
   expect(gpu).toContain("prevT.copy(t.normalize())");
   expect(gpu).toContain("t.copy(prevT)");
   // The share is taken first: a height times a sample past about 1e307 is Infinity, and the point leaves the canvas.
   const trace = readFileSync("web/viz/trace.ts", "utf8");
   expect(trace).toContain("plot.y + plot.h * (1 - Math.min(Math.max(v, 0), scale) / scale)");
   // All rows are measured before the first figure is written, or each would lay the page out again.
-  expect(trace.indexOf("plotOf(chart, rows[i], base)")).toBeLessThan(trace.indexOf("label(chart, row, plot, base, stepS);"));
+  expect(trace.indexOf("plotOf(chart, rows[i], base, text)")).toBeLessThan(trace.indexOf("label(chart, row, entry.plot, entry.rect, base, stepS, text);"));
   // A settled map asks for no frames: never in a reduced-motion or hover-paused picture, nor in one without a route.
-  expect(gpu).toContain("if (!(climbing || flowing || sinceData < GROW_MS || sincePick < PICK_MS)) sleep();");
+  expect(gpu).toContain("if (!(climbing || flowing || sinceData < GROW_MS || sincePick < PICK_MS) || (paused && !busy && !climbing)) sleep();");
   expect(gpu).toContain("if (awake || reducedMotion() ||");
 });

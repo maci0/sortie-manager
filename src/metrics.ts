@@ -36,8 +36,9 @@ const SCRAPE_TIMEOUT_S = 5;
  */
 export function scrapeScript(id: string): string {
   requireSessionId(id);
+  const tcpAwk = `LC_ALL=C awk -v h="$(printf ':%04X' "$p" 2>/dev/null)" -v me="$(id -u 2>/dev/null)" '$4=="0A"&&substr($2,length($2)-4)==h{if($8==me||$8==0)m=1;else o=1} END{exit (me!=""&&o&&!m)}'`;
   // Keep the last setting in sed's hold space, including an empty override.
-  return `p=$(sed -n -e '/^OTEL_EXPORTER_PROMETHEUS_PORT=/{' -e 's/^[^=]*=//' -e 's/\r$//' -e 's/[[:blank:]]//g' -e h -e '}' -e '$ {' -e x -e p -e '}' ~/.sortie/${id}/env 2>/dev/null); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | LC_ALL=C awk -v h="$(printf ':%04X' "$p" 2>/dev/null)" -v me="$(id -u 2>/dev/null)" '$4=="0A"&&substr($2,length($2)-4)==h{if($8==me||$8==0)m=1;else o=1} END{exit (me!=""&&o&&!m)}'; if [ $? -eq 1 ]; then echo "scrape: port $p belongs to another user" >&2; exit 1; fi; o=$(if command -v curl >/dev/null 2>&1; then exec curl -fsS --noproxy '*' --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"; elif command -v wget >/dev/null 2>&1; then f=$(mktemp "\${TMPDIR:-/tmp}/scrape.XXXXXXXX" 2>/dev/null) || f=$(mktemp 2>/dev/null) || exit 1; trap 'rm -f "$f"' 0; http_proxy= wget -q -O "$f" -T ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" && [ "$(wc -c < "$f")" -le ${MAX_PAGE_BYTES} ] && cat "$f"; else echo "scrape: curl or wget required" >&2; exit 127; fi) || exit $?; r=$(printf '%s\\n' "$o" | sed -n 's/^target_info{.*gauntlet_run_id="\\([^"]*\\)".*/\\1/p' | head -n 1); f=$(LC_ALL=C ls ~/.local/state/gauntlet/runs/*/"$r.jsonl" 2>/dev/null | head -n 1); if [ -n "$f" ] && ${otherSessionsRun(id)}; then echo "scrape: port $p serves the gauntlet of another session" >&2; exit 1; fi; printf '%s\\n' "$o"`;
+  return `p=$(sed -n -e '/^OTEL_EXPORTER_PROMETHEUS_PORT=/{' -e 's/^[^=]*=//' -e 's/\r$//' -e 's/[[:blank:]]//g' -e h -e '}' -e '$ {' -e x -e p -e '}' ~/.sortie/${id}/env 2>/dev/null); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; if [ -r /proc/net/tcp6 ]; then ${tcpAwk} /proc/net/tcp /proc/net/tcp6 2>/dev/null; elif [ -r /proc/net/tcp ]; then ${tcpAwk} /proc/net/tcp 2>/dev/null; else true; fi; if [ $? -eq 1 ]; then echo "scrape: port $p belongs to another user" >&2; exit 1; fi; o=$(if command -v curl >/dev/null 2>&1; then exec curl -fsS --noproxy '*' --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"; elif command -v wget >/dev/null 2>&1; then f=$(mktemp "\${TMPDIR:-/tmp}/scrape.XXXXXXXX" 2>/dev/null) || f=$(mktemp 2>/dev/null) || exit 1; trap 'rm -f "$f"' 0; http_proxy= wget -q -O "$f" -T ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" && [ "$(wc -c < "$f")" -le ${MAX_PAGE_BYTES} ] && cat "$f"; else echo "scrape: curl or wget required" >&2; exit 127; fi) || exit $?; r=$(printf '%s\\n' "$o" | sed -n '/^target_info{.*gauntlet_run_id="\\([^"]*\\)".*/{s/^target_info{.*gauntlet_run_id="\\([^"]*\\)".*/\\1/p;q;}'); f=$(LC_ALL=C ls ~/.local/state/gauntlet/runs/*/"$r.jsonl" 2>/dev/null | head -n 1); if [ -n "$f" ] && ${otherSessionsRun(id)}; then echo "scrape: port $p serves the gauntlet of another session" >&2; exit 1; fi; printf '%s\\n' "$o"`;
 }
 
 const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);
@@ -99,7 +100,7 @@ function promTs(ts: string): string {
  * line to parseSample. It accepts what SAMPLE accepts, less a repeated label name.
  * `extraPrefix` is the injected labels, joined (`machine="…",`), or "".
  */
-function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<string>): { series: string; value: string; ts: string } | null {
+function fastSeries(line: string, extraPrefix: string, extraNoComma: string, conflict: ReadonlySet<string>): { series: string; value: string; ts: string } | null {
   NAME_AT.lastIndex = 0;
   const name = NAME_AT.exec(line)?.[0];
   if (!name) return null;
@@ -108,7 +109,8 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
   const skipSep = (): void => { while (line[pos] === " " || line[pos] === "\t") pos++; };
   if (line[pos] === "{") {
     pos++;
-    const seen = new Set<string>();
+    const seenList: string[] = [];
+    let seenSet: Set<string> | undefined;
     let renderedSeen: Set<string> | undefined;
     for (;;) {
       skipSep();
@@ -126,8 +128,14 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
       const valEnd = line.indexOf('"', valStart);
       if (valEnd < 0) return null;
       const val = line.slice(valStart, valEnd);
-      if (seen.has(key) || key === "__name__" || NEEDS_REESCAPE.test(val) || mayHoldCredential(val) || isCredentialLabel(key)) return null;
-      seen.add(key);
+      const dup = seenSet ? seenSet.has(key) : seenList.includes(key);
+      if (dup || key === "__name__" || NEEDS_REESCAPE.test(val) || mayHoldCredential(val) || isCredentialLabel(key)) return null;
+      if (seenSet) {
+        seenSet.add(key);
+      } else {
+        seenList.push(key);
+        if (seenList.length === 8) seenSet = new Set(seenList);
+      }
       // A sample with both `machine` and its rename target `exported_machine` would render the
       // label twice, and Prometheus then refuses the page: leave it to the slow path, which drops
       // it. `seen` holds raw names, so the rendered names have their own set. Only a rename can
@@ -158,7 +166,7 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
   const [, value, ts = ""] = VALUE_AT.exec(line) ?? [];
   if (value === undefined || !inRange(value)) return null;
   // Braces even with no labels at all, as the slow path renders them.
-  const series = `${name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraPrefix.replace(/,$/, "")}}`;
+  const series = `${name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraNoComma}}`;
   return { series, value, ts: promTs(ts) };
 }
 
@@ -186,6 +194,7 @@ function parseSample(line: string): Sample | null {
 type Family = { help?: string; type?: string; samples: string[]; seen?: Set<string> };
 export type Page = Map<string, Family>;
 
+const normText = (v: string): string => replaceLoneSurrogates(v).normalize("NFC");
 const escapeLabel = (v: string) => escLabel(replaceLoneSurrogates(redact(v).normalize("NFC")));
 
 // A label with one of these between the underscores of its name holds a credential. Its value alone
@@ -196,7 +205,7 @@ const isCredentialLabel = (name: string): boolean => !/type$/i.test(name) && CRE
 
 // escapeLabel for a label of the page itself.
 const escapeOwnLabel = (name: string, rawValue: string): string => {
-  const clean = replaceLoneSurrogates(unescapeLabel(rawValue)).normalize("NFC");
+  const clean = normText(unescapeLabel(rawValue));
   // Replaced whole: redacting `name="value"` as text would keep the part after a space or quote.
   const value = isCredentialLabel(name) ? "[redacted]" : clean;
   return escapeLabel(value);
@@ -215,6 +224,9 @@ const unescapeLabel = (v: string): string => {
     .replaceAll("\u0000", "\\");
 };
 
+const familyOwner = (nm: string, current: string): string =>
+  current && (nm === current || (nm.startsWith(current) && FAMILY_SUFFIXES.includes(nm.slice(current.length)))) ? current : nm;
+
 /**
  * Merge one machine's page into `into`. Drop invalid exposition lines and rename existing
  * labels that conflict with `labels` to `exported_<name>`, following Prometheus target-label
@@ -223,7 +235,8 @@ const unescapeLabel = (v: string): string => {
 export function addPage(into: Page, text: string, labels: Record<string, string>, skipPrefix?: string): void {
   // Name order: the page must not depend on the caller's key order.
   const extra = Object.entries(labels).sort(([a], [b]) => codepoint(a, b)).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
-  const extraPrefix = extra.length ? `${extra.join(",")},` : "";
+  const extraNoComma = extra.join(",");
+  const extraPrefix = extraNoComma ? `${extraNoComma},` : "";
   const conflict = new Set(Object.keys(labels));
   // A tail without "\n" is a torn last line and is dropped.
   let current = "";
@@ -251,7 +264,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
         // first scraped, so the page does not depend on the order the scrapes finished in. HELP
         // folds to NFC first, as label values do.
         if (kind === "HELP") {
-          const help = replaceLoneSurrogates(rest).normalize("NFC");
+          const help = normText(rest);
           if (f.help === undefined || help < f.help) f.help = help;
         } else if (TYPES.has(rest)) {
           if (f.type === undefined || rest < f.type) f.type = rest;
@@ -260,11 +273,11 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
         continue;
       }
     }
-    const fast = fastSeries(line, extraPrefix, conflict);
+    const fast = fastSeries(line, extraPrefix, extraNoComma, conflict);
     if (fast) {
       const braceAt = fast.series.indexOf("{");
       const nm = braceAt >= 0 ? fast.series.slice(0, braceAt) : fast.series;
-      const owner = current && (nm === current || FAMILY_SUFFIXES.some((x) => nm === current + x)) ? current : nm;
+      const owner = familyOwner(nm, current);
       if (skipPrefix && (nm.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
       const f = fam(owner);
       f.seen ??= new Set();
@@ -275,19 +288,19 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     }
     const s = parseSample(line);
     if (!s || !inRange(s.value)) continue;
-    const owner = current && (s.name === current || FAMILY_SUFFIXES.some((x) => s.name === current + x)) ? current : s.name;
+    const owner = familyOwner(s.name, current);
     if (skipPrefix && (s.name.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
+    // A renamed label can collide with one the sample already carries (`machine` next to
+    // `exported_machine`). Check before escaping values: Prometheus refuses a repeated label.
+    const renderedNames = s.labels.map(([k]) => (Object.hasOwn(labels, k) ? `exported_${k}` : k));
+    if (renderedNames.length > 1 && new Set(renderedNames).size !== renderedNames.length) continue;
     // Label values fold to NFC: Prometheus keys series by exact label bytes, so one agent name
     // spelled NFC and NFD would be two series.
-    const own = s.labels.map(([k, v]) => `${Object.hasOwn(labels, k) ? `exported_${k}` : k}="${escapeOwnLabel(k, v)}"`);
-    // A renamed label can collide with one the sample already carries (`machine` next to
-    // `exported_machine`). Prometheus refuses a page with a repeated label: drop the sample.
-    const ownNames = new Set(s.labels.map(([k]) => (Object.hasOwn(labels, k) ? `exported_${k}` : k)));
-    if (ownNames.size !== own.length) continue;
+    const own = s.labels.map(([k, v], i) => `${defined(renderedNames[i])}="${escapeOwnLabel(k, v)}"`);
     const f = fam(owner);
     // One sample per series, that is per rendered name and labels: Prometheus refuses a page
     // with a duplicate.
-    const series = `${s.name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraPrefix.replace(/,$/, "")}}`;
+    const series = `${s.name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraNoComma}}`;
     f.seen ??= new Set();
     if (f.seen.has(series)) continue;
     f.seen.add(series);
@@ -386,21 +399,38 @@ export function render(page: Page): string {
  *  which is what a page decoded from UTF-8 has in its place. */
 export function counterSum(text: string, name: string, where: Record<string, string>): number | null {
   let sum: number | null = null;
-  const pairs = Object.entries(where).map((pair): [string, string] => [pair[0], replaceLoneSurrogates(pair[1]).normalize("NFC")]);
-  // One forward pass. Only a line that opens with the name and then `{` or a space is parsed.
+  const whereEntries = Object.entries(where);
+  const whereMap = whereEntries.length ? new Map(whereEntries.map(([k, v]) => [k, normText(v)])) : null;
+  // One forward pass. Only a line that opens with the name and then `{`, a space, or a tab is parsed.
   const n = name.length;
   for (let pos = 0; pos < text.length; ) {
     const nl = text.indexOf("\n", pos);
     const end0 = nl < 0 ? text.length : nl;
     const end = end0 > pos && text[end0 - 1] === "\r" ? end0 - 1 : end0;
-    if (text.startsWith(name, pos) && (text[pos + n] === "{" || text[pos + n] === " ")) {
+    const sep = text[pos + n];
+    if (text.startsWith(name, pos) && (sep === "{" || sep === " " || sep === "\t")) {
       const s = parseSample(text.slice(pos, end));
-      if (s && s.name === name && pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && replaceLoneSurrogates(unescapeLabel(lv)).normalize("NFC") === v))) {
-        const v = Number(s.value);
-        // A counter is never negative or infinite: a page saying so has no usable total.
-        if (!Number.isFinite(v) || v < 0) return null;
-        sum = (sum ?? 0) + v;
-        if (!Number.isFinite(sum)) return null;
+      if (s && s.name === name) {
+        let matched = true;
+        if (whereMap) {
+          let hits = 0;
+          for (let i = 0; i < s.labels.length; i++) {
+            const [lk, lv] = defined(s.labels[i]);
+            const want = whereMap.get(lk);
+            if (want === undefined) continue;
+            if (normText(unescapeLabel(lv)) !== want) { matched = false; break; }
+            hits++;
+            if (hits === whereMap.size) break;
+          }
+          if (matched && hits !== whereMap.size) matched = false;
+        }
+        if (matched) {
+          const v = Number(s.value);
+          // A counter is never negative or infinite: a page saying so has no usable total.
+          if (!Number.isFinite(v) || v < 0) return null;
+          sum = (sum ?? 0) + v;
+          if (!Number.isFinite(sum)) return null;
+        }
       }
     }
     if (nl < 0) break;

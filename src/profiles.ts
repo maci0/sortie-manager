@@ -10,7 +10,7 @@ import { bounded } from "./concurrency.ts";
 import { hasLoneSurrogate } from "./text.ts";
 
 /** Profile name shape: 1 to 40 lowercase letters, digits and hyphens, starting with a letter or digit. */
-export const PROFILE_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const PROFILE_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** Names of Windows devices, reserved in every directory with any extension. */
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const MAX_SCRIPT_BYTES = 256 * 1024;
@@ -108,6 +108,18 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
   return found.filter((p): p is CustomProfile => p !== null);
 }
 
+async function fsyncHandle(handle: Awaited<ReturnType<typeof open>>, what: string, fields: Record<string, string>, now?: () => number): Promise<void> {
+  try {
+    await handle.sync();
+  } catch (e) {
+    logLine("warn", `${what} fsync unsupported`, { ...ridField(), ...fields, ...errFields(e) }, undefined, now);
+  } finally {
+    await handle.close().catch((e: unknown) => {
+      logLine("warn", `${what} handle close failed`, { ...ridField(), ...fields, ...errFields(e) }, undefined, now);
+    });
+  }
+}
+
 /** Fsyncs a directory, so a rename inside it survives a power loss. Some filesystems (network mounts) refuse that: the rename stands without the guarantee, and the log says so. */
 async function fsyncDir(dir: string, now?: () => number): Promise<void> {
   let handle: Awaited<ReturnType<typeof open>>;
@@ -117,15 +129,7 @@ async function fsyncDir(dir: string, now?: () => number): Promise<void> {
     logLine("warn", "profile directory fsync skipped: cannot open directory", { ...ridField(), dir, ...errFields(e) }, undefined, now);
     return;
   }
-  try {
-    await handle.sync();
-  } catch (e) {
-    logLine("warn", "profile directory fsync unsupported", { ...ridField(), dir, ...errFields(e) }, undefined, now);
-  } finally {
-    await handle.close().catch((e: unknown) => {
-      logLine("warn", "profile directory handle close failed", { ...ridField(), dir, ...errFields(e) }, undefined, now);
-    });
-  }
+  await fsyncHandle(handle, "profile directory", { dir }, now);
 }
 
 /** Epoch-ms stamp and same-stamp sequence number in the trash file name `f` of profile `name` (`_000001` form, legacy `-2` form, 0 when bare). An unparseable stamp is -1. */
@@ -182,13 +186,13 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // LF only: a CRLF shebang line fails to exec on the Linux machines profiles run on.
   const lf = script.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
   // The stored form counts, as in `listProfiles`: every CRLF pair is one byte shorter there.
-  if (Buffer.byteLength(lf) > MAX_SCRIPT_BYTES) throw new ProfileError(`script is larger than ${MAX_SCRIPT_BYTES} bytes`);
+  const lfBytes = new TextEncoder().encode(lf);
+  if (lfBytes.byteLength > MAX_SCRIPT_BYTES) throw new ProfileError(`script is larger than ${MAX_SCRIPT_BYTES} bytes`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   // The same script again (a retry after a lost response, a double click) changes nothing: no
   // new inode, no trash copy. Compared as bytes, since text decoded with U+FFFD could make two
   // different scripts equal. A prior that cannot be read is `null`, which the block below
   // refuses to overwrite.
-  const lfBytes = new TextEncoder().encode(lf);
   const priorBytes = await profileExists(path, name).then((there) => (there ? Bun.file(path).bytes() : undefined)).catch((e: unknown) => {
     if (e instanceof ProfileError) throw e;
     return errnoCode(e) === "ENOENT" ? undefined : null;
@@ -223,15 +227,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
         logLine("warn", "profile preservation copy fsync skipped: cannot open copy", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
         return null;
       });
-      if (handle) {
-        try { await handle.sync(); } catch (e) {
-          logLine("warn", "profile preservation copy fsync unsupported", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
-        } finally {
-          await handle.close().catch((e: unknown) => {
-            logLine("warn", "profile preservation copy handle close failed", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
-          });
-        }
-      }
+      if (handle) await fsyncHandle(handle, "profile preservation copy", { file: `${name}${EXT}` }, now);
       await fsyncDir(trash, now);
       await pruneTrash(trash, name, now).catch((e: unknown) => {
         logLine("warn", "profile trash prune failed", { ...ridField(), file: name, ...errFields(e) }, undefined, now);

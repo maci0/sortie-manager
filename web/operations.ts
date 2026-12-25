@@ -105,7 +105,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
         timelineStatus.textContent = `Could not load job timeline: ${errText(e)}. Press Refresh to try again.`;
       }
     } finally {
-      if (current()) {
+      if (version === timelineVersion) {
         timelineBtn.disabled = false;
         timelineBtn.textContent = "Refresh";
         timelineBtn.removeAttribute("aria-busy");
@@ -124,7 +124,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     if (timeline.open) void refreshTimeline();
     else timelineVersion++;
   });
-  defined(document.getElementById("job-timeline-refresh")).addEventListener("click", () => void refreshTimeline());
+  timelineBtn.addEventListener("click", () => void refreshTimeline());
   if (logs.open) void search();
   if (timeline.open) void refreshTimeline();
 }

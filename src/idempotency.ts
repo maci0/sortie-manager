@@ -85,6 +85,18 @@ export class DedupLedger<T> {
     return true;
   }
 
+  private startRun(run: () => Promise<T>, target: Entry<T>, settle: (v: T) => void, fail: (e: unknown) => void): Promise<T> {
+    let promise: Promise<T>;
+    try {
+      promise = run();
+    } catch (e) {
+      promise = Promise.reject(e);
+    }
+    target.promise = promise;
+    void promise.then(settle, fail);
+    return promise;
+  }
+
   /** Runs `run` once per key and hash; a duplicate within the window, at the same time or later, joins it. */
   async once(key: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
     const t = this.now();
@@ -111,14 +123,7 @@ export class DedupLedger<T> {
     void entryPromise.catch(() => {});
     const entry: Entry<T> = { hash, at: Math.min(t, this.now()), promise: entryPromise };
     this.entries.set(key, entry);
-    let promise: Promise<T>;
-    try {
-      promise = run();
-    } catch (e) {
-      promise = Promise.reject(e);
-    }
-    entry.promise = promise;
-    void promise.then(settleEntry, failEntry);
+    const promise = this.startRun(run, entry, settleEntry, failEntry);
     // A failed run frees its key at once, so a retry may run.
     const cleanup = () => {
       entry.settled = true;
@@ -184,14 +189,7 @@ export class DedupLedger<T> {
     const key = clientKey ?? opKey;
     const clientEntry: Entry<T> = clientKey ? { hash, at: opEntry.at, promise: entryPromise } : opEntry;
     if (clientKey) this.entries.set(clientKey, clientEntry);
-    let promise: Promise<T>;
-    try {
-      promise = run();
-    } catch (e) {
-      promise = Promise.reject(e);
-    }
-    opEntry.promise = promise;
-    void promise.then(settleEntry, failEntry);
+    const promise = this.startRun(run, opEntry, settleEntry, failEntry);
     void promise.then(
       () => {
         opEntry.settled = true;

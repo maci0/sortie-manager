@@ -71,9 +71,9 @@ const nomadFetch = (id: string, path: string): string =>
  */
 const TAILSCALE_STATUS = [
   "echo @@tailscale;",
-  // Bare `ps` where there is no `-o`, as in PSLIST above. `grep -v '@@'` drops the login shell
+  // Bare `ps` where there is no `-o`, as in PSLIST above. `!/@@/` drops the login shell
   // running this very script, whose text names tailscaled.
-  "tsd=$(ps -eo args 2>/dev/null | grep '[t]ailscaled' | grep -v '@@' | head -n 1); [ -n \"$tsd\" ] || tsd=$(ps 2>/dev/null | grep '[t]ailscaled' | grep -v '@@' | head -n 1);",
+  `tsd=$(ps -eo args 2>/dev/null | LC_ALL=C awk '/[t]ailscaled/ && !/@@/ {print; exit}'); [ -n "$tsd" ] || tsd=$(ps 2>/dev/null | LC_ALL=C awk '/[t]ailscaled/ && !/@@/ {print; exit}');`,
   'if [ -n "$tsd" ]; then',
   // Any process on the machine can carry an args line that looks like tailscaled. So the client beside the
   // daemon runs only when ps names an absolute daemon path and that client file is owned by this user or
@@ -95,14 +95,15 @@ const TAILSCALE_STATUS = [
  * MICROAGENT_CONFIG in its session's directory and every agent inherits it. A process without it counts as this session's.
  */
 const notOtherSessions = (id: string): string =>
-  `while IFS= read -r l; do p=\${l#"\${l%%[0-9]*}"}; case $(tr '\\000' '\\n' 2>/dev/null < /proc/\${p%% *}/environ | grep '^MICROAGENT_CONFIG=') in *"/.sortie/${id}/"*) ;; *"/.sortie/"*) continue;; esac; printf '%s\\n' "$l"; done`;
+  `while IFS= read -r l; do p=\${l#"\${l%%[0-9]*}"}; _env=/proc/\${p%% *}/environ; if [ -r "$_env" ]; then case $(tr '\\000' '\\n' 2>/dev/null < "$_env" | sed -n '/^MICROAGENT_CONFIG=/{p;q;}') in *"/.sortie/${id}/"*) ;; *"/.sortie/"*) continue;; esac; fi; printf '%s\\n' "$l"; done`;
 
 function scriptRunLog(id: string): string {
   const d = `~/.sortie/${id}`;
   return [
     // Without an exit status or tmux session (sortie's `gone`: a reboot, say) nothing runs. Quoted: zsh expands a leading `=`.
     `echo @@exit; cat ${d}/exit-code 2>/dev/null || ! command -v tmux >/dev/null 2>&1 || tmux has-session -t '=sortie-${id}' 2>/dev/null || echo @@gone;`,
-    `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1 | LC_ALL=C cut -c1-${RESULT_LINE_BYTES};`,
+    // Check the last 200 lines first so a huge run.log is not scanned from byte 0 on every refresh.
+    `echo @@result; (tail -n 200 ${d}/run.log 2>/dev/null | grep '^{' || grep '^{' ${d}/run.log 2>/dev/null) | tail -n 1 | LC_ALL=C cut -c1-${RESULT_LINE_BYTES};`,
     // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
     // ends a line the job is still writing. A progress bar rewrites its line after a carriage return,
     // for hours: only the last state is sent, or the line outgrows the output cap and takes `@@end` with it.
@@ -141,8 +142,8 @@ export function probeScript(profile: string, id: string): string | null {
     case "nomad":
       body = [
         `echo @@health; ${nomadFetch(id, "/v1/agent/health?type=client")};`,
-        // `dd bs=1 count=N`, since not every head has `-c`.
-        `echo @@agent; ${nomadFetch(id, "/v1/agent/self")} | dd bs=1 count=${NOMAD_SELF_BYTES} 2>/dev/null; echo;`,
+        // POSIX byte cap via awk (head -c is non-POSIX, and dd bs=1 costs 2 syscalls per byte).
+        `echo @@agent; ${nomadFetch(id, "/v1/agent/self")} | LC_ALL=C awk -v c=${NOMAD_SELF_BYTES} 'BEGIN{r=c}{l=length($0);if(l>=r){printf "%s",substr($0,1,r);exit}print;r-=l+1;if(r<=0)exit}'; echo;`,
         scriptRunLog(id),
       ].join(" ");
       break;
@@ -176,8 +177,11 @@ const record = (v: unknown): Record<string, unknown> | null =>
 
 const jsonRecord = (text: string): Record<string, unknown> | null => record(JSON.parse(text));
 
+/** Cleaned and redacted remote text. */
+const clean = (text: string): string => redact(replaceLoneSurrogates(text));
+
 /** Remote text that should have been JSON, as a card shows it: cleaned and redacted, then cut. */
-const rawText = (text: string): string => headChars(redact(replaceLoneSurrogates(text)), 300);
+const rawText = (text: string): string => headChars(clean(text), 300);
 
 /** Takes the answer as received: redacting JSON text first breaks it at fields such as `TokenTTL`. */
 function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
@@ -187,10 +191,10 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
     const parsed = jsonRecord(agentJSON);
     if (!parsed) throw new Error("agent JSON is not an object");
     const a = parsed as NomadSelf;
-    const c = (typeof a.stats?.client === "object" && a.stats.client !== null ? a.stats.client : {}) as Record<string, unknown>;
+    const c = record(a.stats?.client) ?? {};
     // Only strings render; any other type says n/a. Cleaned and redacted after the parse: in the
     // JSON text a `\uXXXX` escape hides a lone surrogate or the shape of a credential.
-    const s = (v: unknown): string => (typeof v === "string" && v ? redact(replaceLoneSurrogates(v)) : "n/a");
+    const s = (v: unknown): string => (typeof v === "string" && v ? clean(v) : "n/a");
     cards.push({
       kind: "kv",
       title: "Nomad client",
@@ -215,7 +219,7 @@ type TailscalePeer = { HostName?: string; Online?: boolean; Active?: boolean; Cu
 
 /** How packets reach a peer: a peer relay ahead of a direct address, DERP when neither is set. */
 function peerPath(p: TailscalePeer): [kind: string, label: string] {
-  const str = (v: unknown): string => (typeof v === "string" ? redact(replaceLoneSurrogates(v)) : "");
+  const str = (v: unknown): string => (typeof v === "string" ? clean(v) : "");
   const peerRelay = str(p.PeerRelay);
   const curAddr = str(p.CurAddr);
   const relay = str(p.Relay);
@@ -239,11 +243,11 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
       return { kind: "lines", title: "Tailscale paths", lines: [`not connected: ${rawText(doc.BackendState)}`] };
     }
     // A null or non-object peer is one bad entry, not a reason to drop the card.
-    const peerMap = typeof doc.Peer === "object" && doc.Peer !== null ? (doc.Peer as Record<string, unknown>) : {};
-    const peers = Object.values(peerMap).filter((p): p is TailscalePeer => typeof p === "object" && p !== null && !Array.isArray(p));
+    const peerMap = record(doc.Peer) ?? {};
+    const peers = Object.values(peerMap).filter((p): p is TailscalePeer => record(p) !== null);
     if (!peers.length) return { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
     const entries = peers.map(p => ({
-      name: typeof p.HostName === "string" && p.HostName ? redact(replaceLoneSurrogates(p.HostName)) : "n/a",
+      name: typeof p.HostName === "string" && p.HostName ? clean(p.HostName) : "n/a",
       path: peerPath(p),
     })).sort((a, b) => codepoint(a.name, b.name));
     return {
@@ -294,7 +298,7 @@ function resultValue(key: string, v: unknown): string {
   const name = number ? key.replace(/tokens|keys/gi, "") : key;
   const hideable = typeof v === "string" || number;
   if (hideable && redact(`${name}: x`) !== `${redact(name)}: x`) return "[redacted]";
-  return typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v);
+  return typeof v === "string" ? clean(v) : String(v);
 }
 
 /** Takes the line as received (see nomadCards): redacted text is not JSON once a field is named like a credential. */
@@ -304,7 +308,6 @@ function resultCard(line: string | undefined): Card | null {
     const r = record(JSON.parse(line, exactInteger));
     if (!r) return null;
     // After the parse, as in nomadCards: `token\u003d…` shows its shape only then.
-    const clean = (text: string): string => redact(replaceLoneSurrogates(text));
     const row = (k: string, v: unknown, unit?: unknown): [string, string][] =>
       v === null || ["string", "number", "bigint", "boolean"].includes(typeof v)
         ? [[clean(k), resultValue(k, v) + (typeof unit === "string" ? ` ${clean(unit)}` : "")]]

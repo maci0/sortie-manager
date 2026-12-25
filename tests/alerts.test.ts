@@ -339,3 +339,33 @@ test("only a machine sortie knows to be gone refuses an action; a finished one i
   // sortie could not ask, or says a word this version does not know: let the user try, but do not poll it.
   for (const machine of ["unknown", "hibernated"]) expect([machine, isGone(machine), isUp(machine)]).toEqual([machine, false, false]);
 });
+
+test("reduced-motion media query is cached per matchMedia reference and refreshes on swap", () => {
+  let callsA = 0;
+  let callsB = 0;
+  const domA = installDom({ window: {}, localStorage: { getItem: () => null }, matchMedia: () => { callsA++; return { matches: false }; } });
+  try {
+    domA.document.body.insertAdjacentHTML("beforeend", `<button id="activity-toggle"><span class="activity-newest"></span><span class="activity-unseen"></span></button>
+      <input id="activity-notify"><ol id="activity-list"></ol><div id="toasts"></div>`);
+    const timersA = fakeTimers();
+    const a = new Activity(() => {}, () => 0, timersA);
+    a.toast("one");
+    a.toast("two");
+    expect(callsA).toBe(1);
+    timersA.advance(20_000);
+    expect(domA.get("toasts").querySelectorAll("p")).toHaveLength(0);
+  } finally { domA.restore(); }
+
+  const domB = installDom({ window: {}, localStorage: { getItem: () => null }, matchMedia: () => { callsB++; return { matches: true }; } });
+  try {
+    domB.document.body.insertAdjacentHTML("beforeend", `<button id="activity-toggle"><span class="activity-newest"></span><span class="activity-unseen"></span></button>
+      <input id="activity-notify"><ol id="activity-list"></ol><div id="toasts"></div>`);
+    const timersB = fakeTimers();
+    const b = new Activity(() => {}, () => 0, timersB);
+    b.toast("stay");
+    b.toast("still");
+    expect(callsB).toBe(1);
+    timersB.advance(60_000);
+    expect(domB.get("toasts").querySelectorAll("p")).toHaveLength(2);
+  } finally { domB.restore(); }
+});

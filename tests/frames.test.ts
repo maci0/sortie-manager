@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { splitFrames } from "../src/frames.ts";
+import { FrameSplitter, splitFrames } from "../src/frames.ts";
 
 // The collector, the probes and the gauntlet journal share splitFrames. Frames and rest
 // are compared whole: `frames[0]` being defined misses a leaked terminator, a dropped last
@@ -73,4 +73,24 @@ test("splitFrames yields the same frames wherever the input is cut", () => {
     expect([...head.frames, ...joined.frames], `cut ${cut}`).toEqual(full.frames);
     expect(joined.rest, `cut ${cut} rest`).toBe(full.rest);
   }
+});
+
+test("FrameSplitter matches splitFrames across arbitrary cuts, CRLF splits, and lone CRs", () => {
+  const whole = "@@a\r\n1\r2\r\nprefix @@end\r\n@@end\r\n@@b\r\n3\n@@end\n@@tail";
+  const full = splitFrames(whole);
+  for (let cut = 0; cut <= whole.length; cut++) {
+    const sp = new FrameSplitter();
+    const got = [...sp.push(whole.slice(0, cut)), ...sp.push(whole.slice(cut))];
+    expect(got, `cut ${cut}`).toEqual(full.frames);
+    expect(sp.rest, `cut ${cut} rest`).toBe(full.rest);
+  }
+  const byteSp = new FrameSplitter();
+  const byteFrames = [];
+  for (const ch of whole) byteFrames.push(...byteSp.push(ch));
+  expect(byteFrames).toEqual(full.frames);
+  expect(byteSp.rest).toBe(full.rest);
+  const capped = new FrameSplitter(8);
+  expect(capped.push("a\rb".repeat(20))).toEqual([]);
+  expect(capped.rest.length).toBe(8);
+  expect(capped.push("\n@@end\n")).toHaveLength(1);
 });

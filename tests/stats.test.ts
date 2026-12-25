@@ -566,7 +566,7 @@ test("the df of the collector tries the next form until one prints a data row", 
   // The parser reads a bare `6%` and decimal numbers, so the login locale of the
   // machine must not change the output of df or awk.
   expect(leg).toContain('LC_ALL=C df "$@"');
-  expect(leg).toContain(String.raw`env LC_ALL=C timeout 3 df \"\$@\"`);
+  expect(leg).toContain(String.raw`export LC_ALL=C; exec timeout 3 df \"\$@\"`);
   expect(script).toContain("LC_ALL=C awk '");
   const dir = mkdtempSync(join(tmpdir(), "dfstub-"));
   writeFileSync(join(dir, "df"), '#!/bin/sh\ncase "$*" in\n  *"-kPT"*) printf \'Filesystem Type 1024-blocks Used Available Capacity Mounted on\\n\'; exit 0 ;;\n  *"-kP"*) exit 1 ;;\n  *) printf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vdc 1000 500 500 50%% /\\n\' ;;\nesac\n', { mode: 0o755 });
@@ -761,7 +761,12 @@ test("fractional values of whole counts are missing", () => {
   expect([whole.procsRunning, whole.procsTotal, whole.oomKills, whole.tcpInUse]).toEqual([6, 450, 3, 19]);
   // The IPv4 file leaves out a listener on [::] and all it accepts.
   const both = (v6: string) => one(fr("0 0 0 6/450 1", `@@sockstat\nTCP: inuse 19 orphan 0\n@@sockstat6\n${v6}`)).tcpInUse;
-  expect([both("TCP6: inuse 12\nUDP6: inuse 5\n"), both(""), both("TCP6: inuse 1.5\n")]).toEqual([31, 19, null]);
+  expect([both("TCP6: inuse 12\nUDP6: inuse 5\n"), both(""), both("UDP6: inuse 5\n"), both("TCP6: inuse 1.5\n")]).toEqual([31, 19, 19, null]);
+  // Malformed netdev counters drop the interface rather than fabricating 0.
+  for (const bad of ["abc", "0x10", "1e309", "NaN"]) {
+    const net = one(fr("0 0 0 1/1 1", `@@netdev\neth0: ${bad} 0 0 0 0 0 0 0 500 0 0 0\n`)).net;
+    expect(net.size, bad).toBe(0);
+  }
 });
 
 test("fractional counts of context switches and TCP retransmits are missing", () => {

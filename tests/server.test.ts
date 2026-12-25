@@ -2834,3 +2834,96 @@ test("a failed journal or kill answers with a bounded last line", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("watchHistory resumes a parked watch collector with detail, while unwatched summary=watch stays in watch mode", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "watch-history-resume");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const modeLog = join(dir, "modes");
+  const cmdLog = join(dir, "cmds");
+  const wrapper = join(dir, "fake-sortie-watch");
+  writeFileSync(wrapper, `#!/bin/sh
+if [ "\${1:-}" = ssh ]; then
+  shift 3
+  script="$1"
+  case "$script" in
+    *"read -r mode"*)
+      printf 'watch\n' >> '${modeLog}'
+      printf '@@uptime\n10.0 0.0\n@@loadavg\n0.1 0.1 0.1 1/10 1\n@@ready\n@@end\n'
+      while IFS= read -r line; do
+        printf '%s\n' "$line" >> '${cmdLog}'
+        [ "$line" = detail ] && exec sleep 60
+        printf '@@uptime\n11.0 0.0\n@@loadavg\n0.1 0.1 0.1 1/10 1\n@@ready\n@@end\n'
+      done
+      exit 0
+      ;;
+    *)
+      printf 'full\n' >> '${modeLog}'
+      exec sleep 60
+      ;;
+  esac
+fi
+exec '${fake}' "$@"
+`, { mode: 0o755 });
+  const watchedId = "20261211-122115";
+  const unwatchedId = "20261211-122116";
+  const hCfg = {
+    ...cfg,
+    sortie: wrapper,
+    history: { file: join(dir, "history.sqlite"), watch: [watchedId], routes: new Set<"history">(["history"]) },
+  };
+  const hServer = startServer(hCfg, parseSchema(schemaDoc.data), token, new Registry());
+  const hPort = defined(hServer.port);
+  const obase = `http://127.0.0.1:${hPort}`;
+  const openStats = (id: string, query: string) => new Promise<WebSocket>((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${hPort}/ws/stats?id=${id}${query}`, { headers: { ...authed, origin: obase } } as unknown as string[]);
+    ws.onopen = () => resolve(ws);
+    ws.onerror = () => reject(new Error("stats socket errored"));
+  });
+  let wsUnwatched: WebSocket | undefined;
+  let wsWatched: WebSocket | undefined;
+  try {
+    // Wait for startup watchHistory collector to start in full mode.
+    await until(() => existsSync(modeLog) && readFileSync(modeLog, "utf8").trim() === "full");
+
+    // Unwatched session opened with summary=watch stays in watch mode even with history enabled.
+    const sock = await openStats(unwatchedId, "&summary=watch");
+    wsUnwatched = sock;
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("watch sample timed out")), 10_000);
+      sock.onmessage = (ev) => {
+        if (JSON.parse(String(ev.data)).t === "m") { clearTimeout(timer); resolve(); }
+      };
+    });
+    expect(readFileSync(modeLog, "utf8")).toContain("watch");
+    wsUnwatched.close();
+    wsUnwatched = undefined;
+    await new Promise((r) => setTimeout(r, 150));
+
+    // A full-mode socket arriving on the parked watch collector resumes it with "detail".
+    wsWatched = await openStats(unwatchedId, "");
+    await until(() => existsSync(cmdLog) && readFileSync(cmdLog, "utf8").includes("detail"));
+    expect(readFileSync(cmdLog, "utf8")).toContain("detail");
+    wsWatched.close();
+    wsWatched = undefined;
+  } finally {
+    wsUnwatched?.close();
+    wsWatched?.close();
+    try { hServer.stopAll(); } catch { /* already stopped */ }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("font route serves pinned font with cache headers and rejects unknown /fonts/*.woff2 with 404", async () => {
+  const ok = await fetch(`${base}/fonts/b612-latin-400-normal.woff2`, { headers: authed });
+  expect(ok.status).toBe(200);
+  expect(ok.headers.get("content-type")).toBe("font/woff2");
+  expect(ok.headers.get("cache-control")).toContain("max-age=86400");
+  const etag = ok.headers.get("etag");
+  await ok.arrayBuffer();
+  const reval = await fetch(`${base}/fonts/b612-latin-400-normal.woff2`, { headers: { ...authed, "if-none-match": etag ?? "" } });
+  expect(reval.status).toBe(304);
+  const miss = await fetch(`${base}/fonts/nope-missing.woff2`, { headers: authed });
+  expect(miss.status).toBe(404);
+});
+

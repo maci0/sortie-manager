@@ -33,7 +33,7 @@ const LOW_PX = 132;
 
 /** The map as it stands: what was drawn, from what, and for whom. */
 let drawn: {
-  host: HTMLElement; panel: HTMLElement; from: string; L: Layout; view: () => TopologyView | null;
+  host: HTMLElement; panel: HTMLElement; from: DrawnKey; L: Layout; view: () => TopologyView | null;
   tips: Map<string, string>; names: Map<string, string>; selected: string | null; select: (id: string, focus: boolean) => void;
 } | undefined;
 let wired: HTMLElement | undefined;
@@ -139,33 +139,61 @@ function wire(host: HTMLElement, panel: HTMLElement): void {
   onPaper(host, () => again?.(), "15rem");
 }
 
+/** Sorted UTF-16 views of a set of labels for O(log N) prefix and suffix collision checks. */
+type LabelIndex = { asc: string[]; rev: string[] };
+const byUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const reverseUnits = (s: string): string => {
+  let out = "";
+  for (let i = s.length - 1; i >= 0; i--) out += s[i];
+  return out;
+};
+const buildLabelIndex = (values: Iterable<string>): LabelIndex => {
+  const unique = values instanceof Set ? values : new Set(values);
+  const asc = [...unique].sort(byUnit);
+  const rev = asc.map(reverseUnits).sort(byUnit);
+  return { asc, rev };
+};
+const hasOtherWithPrefix = (sorted: string[], prefix: string, self: string): boolean => {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (defined(sorted[mid]) < prefix) lo = mid + 1;
+    else hi = mid;
+  }
+  const first = sorted[lo];
+  if (first === undefined || !first.startsWith(prefix)) return false;
+  if (first !== self) return true;
+  const second = sorted[lo + 1];
+  return second !== undefined && second.startsWith(prefix);
+};
+
 /** `label` for a place `room` wide, in letters `px` high: its end where another name begins alike, so worker-07 does not read as "worker-…" beside worker-08. */
-function apart(label: string, all: Iterable<string>, room: number, px: number): string {
+function apart(label: string, index: LabelIndex, room: number, px: number): string {
   if (widthOf(label, px) <= room) return label;
   const letters = graphemeSegmenter ? Array.from(graphemeSegmenter.segment(label), (s) => s.segment) : Array.from(label);
   /** As many letters from one end as fit beside the dots. */
   const cut = (from: string[]) => { let n = 0; for (let left = room - widthOf("…", px); n < from.length && (left -= widthOf(defined(from[n]), px)) >= 0;) n++; return n; };
   const fit = cut([...letters].reverse());
   if (fit < 2) return label; // the rest is cut by the sheet
-  const others = [...all].filter((o) => o !== label);
   const head = letters.slice(0, cut(letters)).join("");
-  if (!others.some((o) => o.startsWith(head))) return label;
+  if (!hasOtherWithPrefix(index.asc, head, label)) return label;
   const tail = letters.slice(-fit).join("");
   const part = /^[^-_./ ]*[-_./ ]+(.+)$/.exec(tail)?.[1];
-  return `…${part && !others.some((o) => o.endsWith(part)) ? part : tail}`;
+  return `…${part && !hasOtherWithPrefix(index.rev, reverseUnits(part), reverseUnits(label)) ? part : tail}`;
 }
 /** Height of the letters of a machine's name, by lines of text, as in `branches.css`. */
 const NAME_PX = [0, 12, 13, 15];
 
 /** The name over a station, and its machines by state. */
-function heading(s: Station, L: Layout, name: string, names: string[], captions: string[], short: string): HTMLElement {
+function heading(s: Station, L: Layout, name: string, nameIndex: LabelIndex, captions: string[], short: string): HTMLElement {
   const roomy = L.climb >= 36 * L.text;
   const room = s.width - L.hub * 2 - 9;
   const px = (label: string, small: string) => (label.length * L.char + small.length * CHAR_PX) * L.text;
   const line = captions.find((c) => px("", c) <= room) ?? short;
   // On one line the name goes first: a count that would cut it is left out.
   const aside = !roomy && px(name, ` ${short}`) <= room;
-  const e = el("div", { className: `station${roomy ? "" : " low"}` }, el("strong", { lang: "und", dir: "auto" }, apart(name, names, room / L.text, L.lines > 2 ? 15 : 13)), ...(roomy ? [" ", node(line, "hint")] : aside ? [" ", node(short, "hint")] : []));
+  const e = el("div", { className: `station${roomy ? "" : " low"}` }, el("strong", { lang: "und", dir: "auto" }, apart(name, nameIndex, room / L.text, L.lines > 2 ? 15 : 13)), ...(roomy ? [" ", node(line, "hint")] : aside ? [" ", node(short, "hint")] : []));
   Object.assign(e.style, { left: `${s.x + L.hub + 5}px`, top: `${s.y - L.climb}px`, width: `${Math.max(0, room)}px`, height: `${Math.max(0, L.climb - 4)}px` });
   // Under this there is room for no letter: the machines' tips name the station.
   if (s.width < 34 * L.text || L.climb < 12 * L.text) e.classList.add("visually-hidden");
@@ -179,6 +207,28 @@ function show(view: TopologyView | null, graph: Graph, L: Layout): void {
 }
 
 const node = (text: string, className: string): HTMLElement => el("span", { className }, text);
+
+/** Snapshot of everything a map DOM rebuild depends on (everything except `graph.activity`). */
+type DrawnKey = {
+  mode: string; w: number; h: number; text: number; emptyFleet: string; selected: string | null;
+  machines: { id: string; label: string; detail: string; lamp: MachineNode["lamp"]; backend: string; rate: number | null | undefined; flight: number | null | undefined; age: string | undefined }[];
+  items: { profile: string; repo: string | null; machine: string }[];
+};
+const sameDrawnKey = (prev: DrawnKey, mode: string, w: number, h: number, text: number, emptyFleet: string, graph: Graph, items: Item[]): boolean => {
+  if (prev.mode !== mode || prev.w !== w || prev.h !== h || prev.text !== text || prev.emptyFleet !== emptyFleet || prev.selected !== graph.selected) return false;
+  if (prev.machines.length !== graph.machines.length || prev.items.length !== items.length) return false;
+  for (let i = 0; i < prev.machines.length; i++) {
+    const a = defined(prev.machines[i]);
+    const b = defined(graph.machines[i]);
+    if (a.id !== b.id || a.label !== b.label || a.detail !== b.detail || a.lamp !== b.lamp || a.backend !== b.backend || !Object.is(a.rate, b.rate) || a.flight !== b.flight || a.age !== b.age) return false;
+  }
+  for (let i = 0; i < prev.items.length; i++) {
+    const a = defined(prev.items[i]);
+    const b = defined(items[i]);
+    if (a.profile !== b.profile || a.repo !== b.repo || a.machine !== b.machine) return false;
+  }
+  return true;
+};
 
 export function lanes(graph: Graph, items: Item[], select: (id: string, focus: boolean) => void, redraw: () => void, emptyFleet: string, view: () => TopologyView | null = () => null): void {
   const picker = defined(document.querySelector<HTMLSelectElement>("#map-view"));
@@ -196,11 +246,15 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const text = textScale();
   // Telemetry ticks redraw with only `activity` changed, which no button shows. Rebuilding then
   // would drop a click held across the tick and focus the focused button again.
-  const from = JSON.stringify([mode, w, h, text, emptyFleet, graph.selected, graph.machines, items.map((i) => [i.profile, i.repo, i.machine])]);
-  if (drawn?.panel === panel && drawn.from === from) {
+  if (drawn?.panel === panel && sameDrawnKey(drawn.from, mode, w, h, text, emptyFleet, graph, items)) {
     show(view(), graph, drawn.L);
     return;
   }
+  const from: DrawnKey = {
+    mode, w, h, text, emptyFleet, selected: graph.selected,
+    machines: graph.machines.map((m) => ({ id: m.id, label: m.label, detail: m.detail, lamp: m.lamp, backend: m.backend, rate: m.rate, flight: m.flight, age: m.age })),
+    items: items.map((i) => ({ profile: i.profile, repo: i.repo, machine: i.machine })),
+  };
   const groups = new Map<string, MachineNode[]>();
   // Labels are compared in NFC, like the names of the groups: "cafe\u0301" from one machine and "café" from another
   // look the same, and without this neither would get the id that tells them apart.
@@ -219,6 +273,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     if (labels.has(label)) duplicates.add(label);
     labels.add(label);
   });
+  const labelIndex = buildLabelIndex(labels);
   // States from the worst down, everything else from the largest group down.
   const rows = [...groups].sort(([a, left], [b, right]) => mode === "state"
     ? LAMP_ORDER.indexOf(defined(left[0]).lamp) - LAMP_ORDER.indexOf(defined(right[0]).lamp) || codepoint(a, b)
@@ -229,6 +284,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const owners = mode === "repo" ? [...new Set(names.filter((n) => n.includes("/")).map((n) => n.slice(0, n.indexOf("/") + 1)))] : [];
   const owner = owners.length === 1 ? owners[0] ?? "" : "";
   const called = new Map(names.map((name) => [name, mode === "repo" ? ["", name.startsWith(owner) ? name.slice(owner.length) : name] as [string, string] : calling(name, names)]));
+  const shortNameIndex = buildLabelIndex([...called.values()].map(([, short]) => short));
   const groupsOf = rows.map(([name, machines]) => ({ name, machines, chars: defined(called.get(name))[1].length, ...(mode === "links" && { caption: linkOf(name).length + 14, short: linkOf(name).length }) }));
   const still = !gauntlet.size; // only gauntlet reports a rate
   const L = layout(groupsOf, w, h, text, mode === "links", still);
@@ -247,7 +303,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     const captions = mode === "links" ? [`${linkOf(s.name)} · ${counts.running}/${total}\u00a0running`, linkOf(s.name)]
       : mode === "state" ? [`${total} of ${items.length}`] : [way && `${way} · ${summary}`, summary, `${counts.running} of ${total} running`].filter(Boolean);
     const lane = el("div", { className: "lane", role: "group", "aria-label": [s.name, mode === "links" && !s.name.startsWith("ssh ") ? linkOf(s.name) : "", summary].filter(Boolean).join(", ") },
-      heading(s, L, name, [...called.values()].map(([, short]) => short), captions, mode === "links" ? linkOf(s.name) : counts.running === total || mode === "state" ? String(total) : `${counts.running}/${total}`));
+      heading(s, L, name, shortNameIndex, captions, mode === "links" ? linkOf(s.name) : counts.running === total || mode === "state" ? String(total) : `${counts.running}/${total}`));
     for (const m of s.machines) {
       const at = defined(L.machines.get(m.id));
       const machine = defined(states.get(m.id));
@@ -266,7 +322,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       // On one line the sheet hides the unit of a rate.
       const figure = rate !== null && m.lamp === "running" ? formatCount(rate) : reading.textContent ?? "";
       const room = L.pitch / text - 7 - (beside && figure ? widthOf(figure, 12) + 6 : 0);
-      if (L.lines) button.append(el("strong", { lang: "und", dir: "auto" }, apart(m.label, labels, room, defined(NAME_PX[L.lines]))));
+      if (L.lines) button.append(el("strong", { lang: "und", dir: "auto" }, apart(m.label, labelIndex, room, defined(NAME_PX[L.lines]))));
       if (figure && (L.lines > 1 || beside)) button.append(" ", reading);
       const more = [m.age, flight].filter(Boolean).join(" · ");
       if (L.lines > 2 && more) button.append(" ", node(more, "hint"));
@@ -287,7 +343,9 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   if (!rows.length) fragment.append(el("p", { className: "hint" }, emptyFleet || "No machine matches. Clear the filters to see the fleet."));
   note(best, L.lines < 2);
   // One row with all its text and no climbs: the map takes less of the window (`branches.css`).
-  panel.className = `lines-${L.lines}${still && items.length && layout(groupsOf, w, LOW_PX * text, text, mode === "links", true).lines === 3 ? " low" : ""}`;
+  const lowPx = LOW_PX * text;
+  const low = still && items.length > 0 && (h === lowPx ? L.lines === 3 : (h < lowPx || L.lines === 3) && layout(groupsOf, w, lowPx, text, mode === "links", true).lines === 3);
+  panel.className = `lines-${L.lines}${low ? " low" : ""}`;
   const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const inside = before && panel.contains(before) ? before : null;
   const kept = traced === null ? null : held(panel); // Escape took its name away

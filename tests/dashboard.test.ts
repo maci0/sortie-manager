@@ -5,7 +5,7 @@ import { countTicks, firstSteps, median, overview, sessionAges, type Context } f
 import { calling, figure, fullScale, spanOf, sparkline, stateBar, timeTicks } from "../web/instrument.ts";
 import { compareReading, profileFocus, renderTotals } from "../web/profile-views.ts";
 import { meanStep } from "../web/mean.ts";
-import { breakdown, head, compareCreated } from "../web/dashboard.ts";
+import { breakdown, head, compareCreated, compareInstants } from "../web/dashboard.ts";
 import { natural } from "../web/dom.ts";
 import { when } from "../web/time.ts";
 import { REAL_BROWSER_TIMERS } from "../web/timers.ts";
@@ -63,6 +63,9 @@ test("names sort by their numbers, and dates by time with unknown ones last", ()
   const dates = ["unknown", later, earlier];
   expect([...dates].sort(compareCreated)).toEqual([earlier, later, "unknown"]);
   expect([...dates].sort((a, b) => compareCreated(a, b, true))).toEqual([later, earlier, "unknown"]);
+  expect([...dates].sort(compareCreated)).toEqual([earlier, later, "unknown"]);
+  expect([null, 20, 10, null].toSorted((a, b) => compareInstants(a, b))).toEqual([10, 20, null, null]);
+  expect([null, 20, 10, null].toSorted((a, b) => compareInstants(a, b, true))).toEqual([20, 10, null, null]);
   expect(sessionAges(dates.map((created) => ({ created, machine: "running", profile: "shell" })), Date.parse(later))).toEqual([3600, 0]);
   // Without a finite clock there are no ages: a NaN among them would spoil the median and the sort.
   expect(sessionAges(dates.map((created) => ({ created, machine: "running", profile: "shell" })), Number.NaN)).toEqual([]);
@@ -184,16 +187,30 @@ test("a profile page paints every machine state in its own lamp color, all six a
 
 test("a mix of ten profiles shows no color but the states, and the row that folds the rest names what it holds", () => {
   // Red is a failed machine, so no profile may have it.
-  const nodes = dashboard("", Array.from({ length: 10 }, (_, i) => ({ machine: "running", profile: `p${i}` })).concat({ machine: "running", profile: "p0" }));
-  const parts = classed(nodes, "stack").flatMap((n) => walk(n).slice(1)).map((n) => n.className);
-  expect(parts.length).toBeGreaterThanOrEqual(10);
-  expect(parts.filter((c) => c !== "running")).toEqual([]);
-  const more = defined(nodes.find((n) => n.dataset["focusKey"] === "dash-more:Profiles"));
+  const items = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}`, backend: "grok", repo: "acme/docs", branch: null, created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null, machine: "running", profile: `p${i}` }))
+    .concat({ id: "s10", backend: "grok", repo: "acme/docs", branch: null, created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null, machine: "running", profile: "p0" });
+  const roots = withRecordingDom(() => overview(items, {
+    view: "", now: Date.parse("2026-12-12T01:00:00Z"), readAt: 0, interval: 2, nowMs: () => 0, monoMs: () => 0, timers: { ...REAL_BROWSER_TIMERS, setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout> }, runs: {}, api: () => Promise.reject(new Error("no server")),
+    duration: (s) => `${s}s`, since: (at) => at, setFilter() {}, changeView() {}, select() {}, shortName: (i) => i.id, hubOf: (i) => i.backend, tokRate: () => null, tok: String,
+    fleet: null, outcomes: () => "", linesChanged: () => "n/a",
+    sorters: { state: () => 0, rate: () => 0, oldest: () => 0 },
+  }) as unknown as FakeNode[]);
+  const before = roots.flatMap(walk);
+  expect(classed(before, "stack")).toHaveLength(6); // folded rows stay unbuilt until expanded
+  const more = defined(before.find((n) => n.dataset["focusKey"] === "dash-more:Profiles"));
   expect(more.textContent).toBe("and 4 more with 4 machines");
   expect(more.attrs["aria-expanded"]).toBe("false");
-  more.onclick?.();
+  const listId = defined(more.attrs["aria-controls"]);
+  expect(before.some((n) => n.attrs["id"] === listId || (n as { id?: string }).id === listId)).toBe(true);
+  withRecordingDom(() => more.onclick?.());
   expect(more.textContent).toBe("Fold to 6 rows");
-  more.onclick?.();
+  expect(more.attrs["aria-expanded"]).toBe("true");
+  expect(more.attrs["aria-controls"]).not.toBe(listId);
+  const after = roots.flatMap(walk);
+  const parts = classed(after, "stack").flatMap((n) => walk(n).slice(1)).map((n) => n.className);
+  expect(parts.length).toBeGreaterThanOrEqual(10);
+  expect(parts.filter((c) => c !== "running")).toEqual([]);
+  withRecordingDom(() => more.onclick?.());
 });
 
 test("groups of one size take one line, and only uneven ones are drawn as bars", () => {
@@ -519,4 +536,28 @@ test("a readings table keeps its sort and worker filter when the fleet changes, 
   second.filter.value = "Direct";
   expect(show(["running", "stopped", "running"]).state()).toEqual(kept);
   expect(show(["running"], "blender").state()).toEqual([undefined, "Sort by CPU", ""]);
+});
+
+test("released() wakes immediately after pointerup without waiting 100 ms", async () => {
+  const { installDom, settle } = await import("./fixtures/fake-dom.ts");
+  const { fakeTimers } = await import("./fixtures/fake-timers.ts");
+  const { released } = await import("../web/timers.ts");
+  const dom = installDom();
+  try {
+    const timers = fakeTimers();
+    const button = dom.document.createElement("button");
+    dom.document.body.append(button);
+    dom.document.pressed = button;
+    let done = false;
+    void released(timers).then(() => { done = true; });
+    await settle();
+    expect(done).toBe(false);
+    dom.document.pressed = null;
+    dom.document.fire("pointerup");
+    timers.advance(0);
+    await settle();
+    expect(done).toBe(true);
+  } finally {
+    dom.restore();
+  }
 });

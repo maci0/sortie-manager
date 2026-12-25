@@ -4,7 +4,7 @@ import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
 import { byId, dropPeriod, el, errMessage, keepFocus, keepItems, natural, refocus, svg } from "./dom.ts";
-import { compareCreated, LAMP_NAME, LAMP_ORDER, nameAndId, shortName } from "./dashboard.ts";
+import { compareInstants, LAMP_NAME, LAMP_ORDER, nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
@@ -175,7 +175,6 @@ function since(iso: string): string {
 const nowMs = () => serverClock.now(browserClocks.wall(), browserClocks.mono());
 /** Local rendering of a stamp's instant, or n/a when the stamp names no instant. */
 const localTime = (iso: string, seconds = false): string => when(parseInstantMs(iso) ?? Number.NaN, nowMs(), seconds);
-const age = (iso: string): string => { const s = since(iso); return s === na ? na : `${s} ago`; };
 
 /** The yes/no question. What has the focus now gets it back, as the dialog may still have to load. */
 async function ask(title: string, text: string, okLabel: string, danger = false): Promise<boolean> {
@@ -519,19 +518,32 @@ function foldFields(i: Item): (string | null)[] {
   return hit;
 }
 
+type ItemMemo = { createdMs: number | null; profileNfc: string; hub: string; traits: string[] };
+const itemMemos = new WeakMap<Item, ItemMemo>();
+function memoOf(i: Item): ItemMemo {
+  let hit = itemMemos.get(i);
+  if (!hit) {
+    const hub = hubOf(i);
+    hit = { createdMs: parseInstantMs(i.created), profileNfc: i.profile.normalize("NFC"), hub, traits: traits(i, hub) };
+    itemMemos.set(i, hit);
+  }
+  return hit;
+}
+
 /** The machines in the profile scope that match the text filter: a case-insensitive substring of a
  * field. Profiles compare in NFC, as in `groupOf` and in the options of `refreshFleet`: a sortie
  * config written on macOS can report the same name in NFD. */
 function queried(): Item[] {
   const q = fold(fleetQuery.trim());
-  const scope = view.value ? items.filter((i) => i.profile.normalize("NFC") === view.value.normalize("NFC")) : items;
+  const scopeProfile = view.value ? view.value.normalize("NFC") : "";
+  const scope = scopeProfile ? items.filter((i) => memoOf(i).profileNfc === scopeProfile) : items;
   return q ? scope.filter((i) => foldFields(i).some((f) => f?.includes(q))) : scope;
 }
 
 const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
   // By instant: as text, `12:21:15.500Z` sorts before `12:21:15Z`.
-  created: (a, b) => compareCreated(a.created, b.created, true),
-  oldest: (a, b) => compareCreated(a.created, b.created),
+  created: (a, b) => compareInstants(memoOf(a).createdMs, memoOf(b).createdMs, true),
+  oldest: (a, b) => compareInstants(memoOf(a).createdMs, memoOf(b).createdMs),
   name: (a, b) => natural(shortName(a), shortName(b)),
   state: (a, b) => lampRank(a) - lampRank(b) || SORTERS.created(a, b),
   rate: (a, b) => (tokRate(b.id) ?? -1) - (tokRate(a.id) ?? -1) || SORTERS.created(a, b),
@@ -542,15 +554,16 @@ const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
  * polls. `runs` counts only under the rate sort, the one that reads it. The profile view counts
  * too: Clear filters resets it without `changeView`. */
 let visibleMemo: { items: Item[]; runs: typeof runs; q: string; state: Lamp | null; sort: SortBy; view: string; out: Item[] } | null = null;
-function visibleItems(): Item[] {
+function computeVisible(all?: Item[]): Item[] {
   const keyRuns = sortBy === "rate" ? runs : null;
   if (visibleMemo && visibleMemo.items === items && visibleMemo.q === fleetQuery && visibleMemo.state === stateFilter && visibleMemo.sort === sortBy && visibleMemo.view === view.value && (sortBy !== "rate" || visibleMemo.runs === keyRuns)) return visibleMemo.out;
-  const out = queried()
+  const out = (all ?? queried())
     .filter((i) => !stateFilter || lampOf(i.machine) === stateFilter)
     .sort((a, b) => SORTERS[sortBy](a, b) || natural(a.id, b.id));
   visibleMemo = { items, runs: keyRuns as typeof runs, q: fleetQuery, state: stateFilter, sort: sortBy, view: view.value, out };
   return out;
 }
+const visibleItems = (): Item[] => computeVisible();
 
 function groupOf(i: Item): string {
   // NFC-folded: one group per repo/host regardless of the spelling each machine reported.
@@ -559,9 +572,9 @@ function groupOf(i: Item): string {
     case "repo":
       return (i.repo ?? "no repo").normalize("NFC");
     case "backend":
-      return hubOf(i).normalize("NFC");
+      return memoOf(i).hub.normalize("NFC");
     case "profile":
-      return i.profile.normalize("NFC");
+      return memoOf(i).profileNfc;
     case "state":
       return LAMP_NAME[lampOf(i.machine)];
     default:
@@ -595,22 +608,47 @@ function fleetWarn(text: string, bad = false) {
   $("fleet-warnings").classList.toggle("bad", bad);
 }
 
+/** Capped exponential backoff (1×, 2×, 4×) and in-flight coalescing for scheduled polls. */
+const BACKOFF_CAP_FACTOR = 4;
+type PollState = { active: number; failures: number; nextAt: number };
+const fleetPoll: PollState = { active: 0, failures: 0, nextAt: 0 };
+const gauntletPoll: PollState = { active: 0, failures: 0, nextAt: 0 };
+const probePoll: PollState = { active: 0, failures: 0, nextAt: 0 };
+const pollDue = (s: PollState) => s.active === 0 && browserClocks.mono() >= s.nextAt;
+const pollOk = (s: PollState) => { s.failures = 0; s.nextAt = 0; };
+const pollFail = (s: PollState, baseMs: number) => {
+  s.failures++;
+  s.nextAt = browserClocks.mono() + baseMs * Math.min(BACKOFF_CAP_FACTOR, 2 ** Math.min(s.failures - 1, 2));
+};
+
+/** Last rendered profile option list and fleet list snapshot, to avoid redundant DOM rebuilds. */
+let lastProfileKey = "";
+let lastFleetSnap = "";
+
 /** Fleet health and version, and the alarm; meta and the first fleet read land in either order, so each calls it. */
 function showFleetCount() {
   if (!fleetLoaded) return;
-  const count = (lamp: Lamp) => items.filter((i) => lampOf(i.machine) === lamp).length;
-  const [all, running, failed] = [items.length, count("running"), count("failed")];
+  let running = 0;
+  let failed = 0;
+  for (const i of items) {
+    const lamp = lampOf(i.machine);
+    if (lamp === "running") running++;
+    else if (lamp === "failed") failed++;
+  }
+  const all = items.length;
   const note = !all ? "No machines" : all > 1 && running === all ? `All ${all} running` : `${running} of ${all} running`;
   // The version is sortie's, as what it can do is what the page offers. A narrow header breaks before it only.
   fleetNote(`${note.replaceAll(" ", "\u00a0")}${meta ? `\u00a0· sortie\u00a0${meta.version}` : ""}`);
   const alarm = $("alarm");
   if (!failed && alarm === document.activeElement) $("machine-title").focus({ preventScroll: true });
   alarm.hidden = !failed;
-  alarm.replaceChildren(el("span", { className: "lamp failed", "aria-hidden": "true" }), `${failed} failed`);
+  const alarmText = `${failed} failed`;
+  if (alarm.textContent !== alarmText) alarm.replaceChildren(el("span", { className: "lamp failed", "aria-hidden": "true" }), alarmText);
 }
 
 async function refreshFleet(withStats = false) {
   const gen = ++fleetGen;
+  fleetPoll.active++;
   let was: Item | undefined;
   try {
     const body = await api<{ items: Item[]; warnings?: string[] }>("sessions");
@@ -621,6 +659,7 @@ async function refreshFleet(withStats = false) {
     await released(browserTimers);
     if (gen < fleetShown) return;
     fleetShown = gen;
+    pollOk(fleetPoll);
     was = current(); // read as the answer lands: the pick may have moved since the request
     items = fresh;
     dropStoppedRuns();
@@ -628,9 +667,14 @@ async function refreshFleet(withStats = false) {
     fleetWarn((body.warnings ?? []).join("; "));
     // NFC-folded (see `queried`): one option per profile, not per spelling.
     const active = view.value.normalize("NFC");
-    const profiles = new Set(items.map((i) => i.profile.normalize("NFC")));
+    const profiles = new Set(items.map((i) => memoOf(i).profileNfc));
     if (active) profiles.add(active);
-    view.replaceChildren(new Option("All profiles", ""), ...[...profiles].sort(natural).map((name) => new Option(name, name)));
+    const profileList = [...profiles].sort(natural);
+    const profileKey = profileList.join("\0");
+    if (profileKey !== lastProfileKey) {
+      lastProfileKey = profileKey;
+      view.replaceChildren(new Option("All profiles", ""), ...profileList.map((name) => new Option(name, name)));
+    }
     view.value = active;
     fleetLoaded = true;
     fleetFailed = false;
@@ -638,6 +682,7 @@ async function refreshFleet(withStats = false) {
     $("sync-time").textContent = `Updated ${when(fleetRead, fleetRead, true)}`;
   } catch (e) {
     if (gen < fleetShown) return; // not `!== fleetGen`: while every read hangs, a newer one is always under way
+    pollFail(fleetPoll, FLEET_POLL_MS);
     // After a failed boot no poll runs, so the list must not say that it is still reading.
     fleetFailed = bootFailed || !fleetLoaded;
     $("sync-time").textContent = "Refresh failed";
@@ -646,6 +691,8 @@ async function refreshFleet(withStats = false) {
     fleetNote(signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${when(fleetRead, nowMs())}` : "Fleet unavailable", true);
     fleetWarn(`${errMessage(e)}${signedOut || !fleetLoaded ? "" : ". Retrying automatically."}`, true); // an empty list says so itself
     return;
+  } finally {
+    fleetPoll.active--;
   }
   showFleetCount();
   const present = new Set(items.map((i) => i.id));
@@ -690,19 +737,31 @@ let lastTicked: string | null = null;
 /** The traits of every visible machine, and those rows that name and age do not tell apart, such as copies launched together. */
 let common: string[] = [];
 let twins = new Set<string>();
-const looks = (i: Item): string => `${shortName(i)} ${since(i.created)}`;
-function shareTraits(shown: Item[]) {
-  common = sharedTraits(shown.map((i) => traits(i, hubOf(i))));
+function sinceAt(ms: number | null, now: number): string {
+  return ms === null ? na : duration(Math.max(0, (now - ms) / 1000));
+}
+function shareTraits(shown: Item[], sinceMap: Map<Item, string>) {
+  common = sharedTraits(shown.map((i) => memoOf(i).traits));
   const seen = new Set<string>();
-  twins = new Set(shown.map(looks).filter((l) => seen.has(l) || !seen.add(l)));
-  $("fleet-common").textContent = $("fleet-common").title = sharedLine(common);
+  twins = new Set<string>();
+  for (const i of shown) {
+    const key = `${shortName(i)} ${sinceMap.get(i) ?? na}`;
+    if (seen.has(key)) twins.add(key);
+    else seen.add(key);
+  }
+  const line = sharedLine(common);
+  const elCommon = $("fleet-common");
+  if (elCommon.textContent !== line) elCommon.textContent = elCommon.title = line;
 }
 
-function fleetRow(i: Item): HTMLLIElement {
+function fleetRow(i: Item, sinceText: string, group: string): HTMLLIElement {
   const lamp = lampOf(i.machine);
   const rate = tokRate(i.id);
+  const memo = memoOf(i);
+  const name = shortName(i);
+  const look = `${name} ${sinceText}`;
   const box = el("input", { type: "checkbox", checked: checked.has(i.id) });
-  box.setAttribute("aria-label", `Select ${shortName(i)} ${i.id}`);
+  box.setAttribute("aria-label", `Select ${name} ${i.id}`);
   box.dataset.focusKey = `check:${i.id}`;
   // Shift-click ticks or unticks every row from the last clicked one to this one.
   box.addEventListener("click", (e) => {
@@ -719,25 +778,25 @@ function fleetRow(i: Item): HTMLLIElement {
     else syncBulk();
   });
   const b = el("button", { type: "button", className: "pick" });
-  b.setAttribute("aria-label", `${i.name || i.repo || i.id}, ${i.id}, ${i.machine}, ${rate !== null && lamp === "running" ? `${tok(rate)} tok/s, ` : ""}${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}${i.labels?.length ? `, labels ${i.labels.join(", ")}` : ""}`);
+  b.setAttribute("aria-label", `${i.name || i.repo || i.id}, ${i.id}, ${i.machine}, ${rate !== null && lamp === "running" ? `${tok(rate)} tok/s, ` : ""}${i.profile}, ${memo.hub}, started ${sinceText === na ? na : `${sinceText} ago`}${i.branch ? `, branch ${i.branch}` : ""}${i.labels?.length ? `, labels ${i.labels.join(", ")}` : ""}`);
   // No `title`: it would repeat the `aria-label` on hover (WCAG 4.1.2).
   b.dataset.id = i.id;
   b.dataset.focusKey = `pick:${i.id}`;
   if (i.id === selected) b.setAttribute("aria-current", "true");
   const state = el("span", { className: "visually-hidden" }, ` (${i.machine})`);
   // The spans can be cut, so each has its full text as `title`, like the row label in resources.ts.
-  const repoSpan = el("span", { className: "repo" }, shortName(i));
-  repoSpan.title = shortName(i);
+  const repoSpan = el("span", { className: "repo" }, name);
+  repoSpan.title = name;
   const rateSpan = el("span", { className: `rate ${lamp}` }, ...(rate !== null && lamp === "running" ? [el("b", {}, tok(rate)), " tok/s"] : [lamp === "running" && i.profile === "gauntlet" ? na : i.machine]));
   if (lamp !== "running") rateSpan.title = i.machine;
-  const profileSpan = el("span", { className: "profile" }, rowLine(traits(i, hubOf(i)), common, shortName(i), groupOf(i), twins.has(looks(i)) ? i.id : ""));
-  profileSpan.title = [i.repo, hubOf(i), i.branch, i.profile, i.id].filter(Boolean).join(" · ");
+  const profileSpan = el("span", { className: "profile" }, rowLine(memo.traits, common, name, group, twins.has(look) ? i.id : ""));
+  profileSpan.title = [i.repo, memo.hub, i.branch, i.profile, i.id].filter(Boolean).join(" · ");
   b.append(state,
     el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }),
     repoSpan,
     rateSpan,
     profileSpan,
-    el("span", { className: "age" }, since(i.created)),
+    el("span", { className: "age" }, sinceText),
   );
   b.addEventListener("click", (e) => { if (e.detail < 2) select(i.id, e.detail === 0); }); // a double click opens, not opens and closes
   return el("li", { className: "row" }, box, b);
@@ -756,53 +815,73 @@ function renderFleet() {
   for (const i of all) lampCounts.set(lampOf(i.machine), (lampCounts.get(lampOf(i.machine)) ?? 0) + 1);
   for (const chip of $("state-chips").querySelectorAll<HTMLButtonElement>("button")) {
     const n = lampCounts.get(chip.dataset.lamp ?? "") ?? 0;
-    defined(chip.querySelector(".n")).textContent = fleetLoaded ? String(n) : "n/a";
+    const countEl = defined(chip.querySelector(".n"));
+    if (countEl.textContent !== (fleetLoaded ? String(n) : "n/a")) countEl.textContent = fleetLoaded ? String(n) : "n/a";
     chip.classList.toggle("none", !n);
     chip.setAttribute("aria-pressed", String(chip.dataset.lamp === stateFilter));
   }
-  const shown = visibleItems();
-  shareTraits(shown);
+  const shown = computeVisible(all);
+  const now = nowMs();
+  const sinceMap = new Map<Item, string>();
+  for (const i of shown) sinceMap.set(i, sinceAt(memoOf(i).createdMs, now));
+  shareTraits(shown, sinceMap);
   $("alarm").setAttribute("aria-pressed", String(stateFilter === "failed"));
-  $("visible-count").textContent = fleetLoaded ? String(shown.length) : "";
-  const rows: HTMLElement[] = [];
-  if (groupBy === "none") rows.push(...shown.map(fleetRow));
-  else {
-    const byGroup = new Map<string, Item[]>();
-    for (const i of shown) {
-      const name = groupOf(i);
-      const ms = byGroup.get(name);
-      if (ms) ms.push(i);
-      else byGroup.set(name, [i]);
-    }
-    const names = [...byGroup.keys()].sort((a, b) => (groupBy === "state" ? LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === a) - LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === b) : natural(a, b)));
-    for (const name of names) {
-      const ms = byGroup.get(name) ?? [];
-      const failed = ms.filter((i) => lampOf(i.machine) === "failed").length;
-      const groupName = el("span", { className: "group-name" }, name);
-      groupName.title = name;
-      const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "visually-hidden" }, collapsed.has(name) ? "Collapsed: " : "Expanded: "), groupName, el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, el("span", { className: "lamp failed", "aria-hidden": "true" }), `${failed} failed`)] : []));
-      head.dataset.focusKey = `group:${name}`;
-      head.setAttribute("aria-expanded", String(!collapsed.has(name)));
-      head.addEventListener("click", () => {
-        if (!collapsed.delete(name)) collapsed.add(name);
-        renderFleet();
-      });
-      rows.push(el("li", { className: "group" }, head));
-      if (!collapsed.has(name)) rows.push(...ms.map(fleetRow));
-    }
+  const visCount = fleetLoaded ? String(shown.length) : "";
+  if ($("visible-count").textContent !== visCount) $("visible-count").textContent = visCount;
+  const emptyText = items.length ? "No machines match the current filters." : emptyFleetText();
+  const groupNames = new Map<Item, string>();
+  const snapParts: string[] = [groupBy, sortBy, selected ?? "", common.join("\x1f"), emptyText];
+  for (const i of shown) {
+    const g = groupBy === "none" ? "" : groupOf(i);
+    if (groupBy !== "none") groupNames.set(i, g);
+    const sinceText = sinceMap.get(i) ?? na;
+    const rate = tokRate(i.id);
+    snapParts.push(`${i.id}\x1f${i.machine}\x1f${rate ?? ""}\x1f${sinceText}\x1f${shortName(i)}\x1f${g}\x1f${checked.has(i.id) ? 1 : 0}\x1f${collapsed.has(g) ? 1 : 0}\x1f${i.branch ?? ""}\x1f${i.labels?.join(",") ?? ""}`);
   }
-  // Restore keyboard focus after each list rebuild: every control in it carries a focus key.
-  const listFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const fleetSnap = snapParts.join("\x1e");
   const hint = $("machine-hint");
   if (!items.length && hint.textContent === PICK_HINT) hint.textContent = "";
   else if (items.length && !selected && !hint.textContent) hint.textContent = PICK_HINT;
-  const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the current filters." : emptyFleetText());
   // With nothing to sort, group or tick, the summary's first steps are what to do.
   for (const tools of document.querySelectorAll<HTMLElement>(".fleet-tools, .fleet-head")) tools.hidden = fleetLoaded && !items.length;
   $("fleet-scope").hidden = !(fleetQuery || view.value || stateFilter);
-  $("filter-count").textContent = `${shown.length} of ${items.length}${stateFilter ? ` · ${LAMP_NAME[stateFilter]}` : ""}`;
-  $("fleet").replaceChildren(...(rows.length ? rows : [emptyNote]));
-  refocus(listFocus, $("fleet"), $("machine-title"));
+  const filterCount = `${shown.length} of ${items.length}${stateFilter ? ` · ${LAMP_NAME[stateFilter]}` : ""}`;
+  if ($("filter-count").textContent !== filterCount) $("filter-count").textContent = filterCount;
+  if (fleetSnap !== lastFleetSnap) {
+    lastFleetSnap = fleetSnap;
+    const rows: HTMLElement[] = [];
+    if (groupBy === "none") rows.push(...shown.map((i) => fleetRow(i, sinceMap.get(i) ?? na, "")));
+    else {
+      const byGroup = new Map<string, Item[]>();
+      for (const i of shown) {
+        const name = groupNames.get(i) ?? "";
+        const ms = byGroup.get(name);
+        if (ms) ms.push(i);
+        else byGroup.set(name, [i]);
+      }
+      const names = [...byGroup.keys()].sort((a, b) => (groupBy === "state" ? LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === a) - LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === b) : natural(a, b)));
+      for (const name of names) {
+        const ms = byGroup.get(name) ?? [];
+        const failed = ms.filter((i) => lampOf(i.machine) === "failed").length;
+        const groupName = el("span", { className: "group-name" }, name);
+        groupName.title = name;
+        const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "visually-hidden" }, collapsed.has(name) ? "Collapsed: " : "Expanded: "), groupName, el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, el("span", { className: "lamp failed", "aria-hidden": "true" }), `${failed} failed`)] : []));
+        head.dataset.focusKey = `group:${name}`;
+        head.setAttribute("aria-expanded", String(!collapsed.has(name)));
+        head.addEventListener("click", () => {
+          if (!collapsed.delete(name)) collapsed.add(name);
+          renderFleet();
+        });
+        rows.push(el("li", { className: "group" }, head));
+        if (!collapsed.has(name)) rows.push(...ms.map((i) => fleetRow(i, sinceMap.get(i) ?? na, name)));
+      }
+    }
+    // Restore keyboard focus after each list rebuild: every control in it carries a focus key.
+    const listFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const emptyNote = el("li", { className: "fleet-empty" }, emptyText);
+    $("fleet").replaceChildren(...(rows.length ? rows : [emptyNote]));
+    refocus(listFocus, $("fleet"), $("machine-title"));
+  }
   syncBulk();
   // Only when the count changed, as each poll comes through here, and only while the filter has the focus.
   if (document.activeElement === $("fleet-filter")) {
@@ -814,7 +893,12 @@ function renderFleet() {
   renderDashboard();
 }
 
+let filterRaf = 0;
+function cancelFilterRaf() {
+  if (filterRaf) { cancelAnimationFrame(filterRaf); filterRaf = 0; }
+}
 function setFilter(text: string) {
+  cancelFilterRaf();
   const filter = $<HTMLInputElement>("fleet-filter");
   filter.value = fleetQuery = text;
   renderFleet();
@@ -905,21 +989,33 @@ async function paintDashboard({ firstSteps, overview }: typeof import("./insight
   if (!shown.length) stopWorkload();
   // The dashboard does not wait for the wall, whose chunk can be slow or fail. The wall comes
   // after it, unless the dashboard has been hidden by then.
-  box.replaceChildren(...(shown.length ? overview(shown, {
+  const cards = shown.length ? overview(shown, {
     view: view.value, now: serverClock.now(browserClocks.wall(), browserClocks.mono()), duration, since,
     setFilter, select, shortName, hubOf, runs, fleet, readAt: runsAt, tokRate, tok, outcomes, linesChanged, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
     nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono()),
     monoMs: browserClocks.mono,
     timers: browserTimers,
-  }) : [items.length ? emptyDashboard() : firstSteps()]));
+  }) : [items.length ? emptyDashboard() : firstSteps()];
+  // Keep an already-mounted wall card attached so refreshes do not detach live previews or lose focus.
+  const existingWall = items.length ? box.querySelector<HTMLElement>(":scope > .wall-card") : null;
+  if (existingWall) {
+    while (box.firstChild && box.firstChild !== existingWall) box.removeChild(box.firstChild);
+    for (const c of cards) box.insertBefore(c, existingWall);
+  } else {
+    box.replaceChildren(...cards);
+  }
 
   void wallCardDeps().then((wall) => {
     if (box.hidden) {
       hideWall();
       return;
     }
-    if (items.length) box.append(wall);
-    else hideWall();
+    if (items.length) {
+      if (wall.parentElement !== box) box.append(wall);
+    } else {
+      wall.remove();
+      hideWall();
+    }
     // Only now: the wall holds focusable controls too, and without it the page is shorter, so focusing sooner scrolled it.
     if (document.activeElement === document.body) refocus(dashFocus, box, $("machine-title"));
   });
@@ -955,7 +1051,7 @@ function syncBulk() {
   const shown = unfolded();
   const all = $<HTMLInputElement>("check-all");
   let visibleChecked = 0;
-  for (const i of shown) if (checked.has(i.id)) visibleChecked++;
+  if (checked.size) for (const i of shown) if (checked.has(i.id)) visibleChecked++;
   all.checked = shown.length > 0 && visibleChecked === shown.length;
   all.indeterminate = visibleChecked > 0 && !all.checked;
   $("bulk").classList.toggle("has-selection", checked.size > 0);
@@ -966,16 +1062,26 @@ function syncBulk() {
   $("bulk-count").replaceChildren(`${visibleChecked} of ${shown.length} visible selected`, ...(hiddenChecked ? [el("strong", {}, `, plus ${hiddenChecked} hidden`)] : []));
   // The count belongs in the name: from the box alone a screen reader hears only "mixed" (WCAG 4.1.2).
   all.setAttribute("aria-label", checked.size ? `Select all visible machines, ${selection}` : "Select all visible machines");
-  const ticked = items.filter((i) => checked.has(i.id));
-  const gauntlet = ticked.filter((i) => i.profile === "gauntlet");
-  const runningGauntlet = gauntlet.filter((i) => !isGone(i.machine));
+  let tickedCount = 0;
+  let gauntletCount = 0;
+  let runningGauntletCount = 0;
+  if (checked.size) {
+    for (const i of items) {
+      if (!checked.has(i.id)) continue;
+      tickedCount++;
+      if (i.profile === "gauntlet") {
+        gauntletCount++;
+        if (!isGone(i.machine)) runningGauntletCount++;
+      }
+    }
+  }
   const pull = $<HTMLButtonElement>("bulk-pull");
   const check = $<HTMLButtonElement>("bulk-check");
   const update = $<HTMLButtonElement>("bulk-update");
   const release = $<HTMLButtonElement>("bulk-release");
   // `aria-disabled` keeps the button in the tab order, so that its reason (bulk-hint) can be
   // reached (WCAG 2.1.1). bulk() and bulkOnce() check again before they act.
-  for (const [btn, off] of [[pull, bulking || gauntlet.length === 0], [check, bulking || runningGauntlet.length === 0], [update, bulking || runningGauntlet.length === 0], [release, bulking || ticked.length === 0]] as const) {
+  for (const [btn, off] of [[pull, bulking || gauntletCount === 0], [check, bulking || runningGauntletCount === 0], [update, bulking || runningGauntletCount === 0], [release, bulking || tickedCount === 0]] as const) {
     btn.setAttribute("aria-disabled", String(off));
   }
   const cancel = $<HTMLButtonElement>("bulk-cancel");
@@ -992,9 +1098,9 @@ function syncBulk() {
   // touch and screen readers do not get a title (WCAG 3.3.1). bulk() and bulkOnce() say it in
   // #bulk-status too, when such a button is pressed.
   const wait = bulking ? "Wait for the running bulk action to finish." : "";
-  const needsRunning = runningGauntlet.length ? "" : "Check and Update need a ticked gauntlet machine that is not stopped or failed.";
-  const pullReason = wait || (gauntlet.length ? "" : ticked.length ? "Pull needs a ticked gauntlet machine." : "Tick machines first, then Pull.");
-  const releaseReason = wait || (ticked.length ? "" : "Tick machines first, then Release.");
+  const needsRunning = runningGauntletCount ? "" : "Check and Update need a ticked gauntlet machine that is not stopped or failed.";
+  const pullReason = wait || (gauntletCount ? "" : tickedCount ? "Pull needs a ticked gauntlet machine." : "Tick machines first, then Pull.");
+  const releaseReason = wait || (tickedCount ? "" : "Tick machines first, then Release.");
   // A reason that several buttons share (one bulk action running) is said once.
   const dynamic = [...new Set([wait, needsRunning, pullReason, releaseReason])].filter(Boolean).join(" ");
   $("bulk-hint").textContent = `Pull, Check and Update work on gauntlet machines (Check and Update not on stopped or failed ones); Release works on any ticked machine.${dynamic ? ` ${dynamic}` : ""}`;
@@ -1121,9 +1227,16 @@ function inFlight(id: string): number {
   return r && !("error" in r) ? r.inFlight : 0;
 }
 
-/** A machine that stopped has no rate, whatever its last journal said. */
+/** A machine that stopped has no rate, whatever its last journal said. Replaces `runs` so `visibleMemo` invalidates. */
 function dropStoppedRuns() {
-  for (const i of items) if (i.machine !== "running") delete runs[i.id];
+  let next: typeof runs | null = null;
+  for (const i of items) {
+    if (i.machine !== "running" && Object.hasOwn(runs, i.id)) {
+      next ??= { ...runs };
+      delete next[i.id];
+    }
+  }
+  if (next) runs = next;
 }
 
 /** Token counts and rates in the page's compact form. */
@@ -1144,6 +1257,7 @@ async function refreshGauntlet() {
   const ids = items.filter((i) => i.profile === "gauntlet" && i.machine === "running").map((i) => i.id);
   const gen = ++gauntletGen;
   if (!ids.length) {
+    pollOk(gauntletPoll);
     totalsNote("");
     const had = fleetTotals;
     fleetTotals = null; // no gauntlet runs: nothing to total
@@ -1153,22 +1267,35 @@ async function refreshGauntlet() {
     renderRunCard();
     return;
   }
+  gauntletPoll.active++;
   let r: { traces: Record<string, AgentTelemetry>; machines: Record<string, Run | { error: string }>; fleet: FleetStats & { live: number | null } };
   try {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
   } catch (e) {
     if (gen !== gauntletGen) return;
+    pollFail(gauntletPoll, GAUNTLET_POLL_MS);
+    const msg = errMessage(e);
     totalsNote(`Could not read gauntlet stats: ${errMessage(e)}. They are read again every minute; if this persists, check the manager logs.`, "bad");
-    for (const id of ids) runs[id] ??= { error: errMessage(e) }; // no answer is on its way
+    let next: typeof runs | null = null;
+    for (const id of ids) {
+      if (!Object.hasOwn(runs, id)) {
+        next ??= { ...runs };
+        next[id] = { error: msg }; // no answer is on its way
+      }
+    }
+    if (next) runs = next;
     if (selected) renderRunCard();
     if (fleetTotals === undefined) {
       fleetTotals = null;
       renderFleet();
     }
     return;
+  } finally {
+    gauntletPoll.active--;
   }
   await released(browserTimers);
   if (gen !== gauntletGen) return;
+  pollOk(gauntletPoll);
   runs = r.machines;
   runsAt = serverClock.now(browserClocks.wall(), browserClocks.mono());
   const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
@@ -1331,9 +1458,10 @@ function open(id: string, focusDetail: boolean) {
   renderRunCard();
   watchStats(id);
   paseo?.connection();
+  pollOk(probePoll);
   void probe(id, i.profile);
   if (stopProbePoll) stopProbePoll();
-  stopProbePoll = everyMs(browserTimers, () => { if (selected === id && !document.hidden) void probe(id, i.profile); }, PROBE_POLL_MS);
+  stopProbePoll = everyMs(browserTimers, () => { if (selected === id && !document.hidden && pollDue(probePoll)) void probe(id, i.profile); }, PROBE_POLL_MS);
 }
 
 /** Scrolls the list, not the page, to the row of the open machine. */
@@ -1513,6 +1641,7 @@ async function probe(id: string, profile: string) {
     return;
   }
   if (id === selected) page.asking(profile);
+  probePoll.active++;
   try {
     let cards: Card[];
     if (profile === "paseo") {
@@ -1529,10 +1658,16 @@ async function probe(id: string, profile: string) {
     }
     await released(browserTimers);
     if (id !== selected || gen !== probeGen) return;
+    pollOk(probePoll);
     if (cards.length) page.cards(cards);
     else page.note("This profile has nothing to show beyond telemetry. Open a shell to look around, or check its logs for output.");
   } catch (e) {
-    if (id === selected && gen === probeGen) page.note(`Could not read the ${profile} profile: ${errMessage(e)}. It retries every 30 seconds; close the machine and open it again to retry now.`, true);
+    if (id === selected && gen === probeGen) {
+      pollFail(probePoll, PROBE_POLL_MS);
+      page.note(`Could not read the ${profile} profile: ${errMessage(e)}. It retries every 30 seconds; close the machine and open it again to retry now.`, true);
+    }
+  } finally {
+    probePoll.active--;
   }
 }
 
@@ -1645,8 +1780,8 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       return;
     case "update":
       if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { if (selected === i.id) tell(`Update cancelled. Nothing sent to ${shortName(i)}. Press Update to install the latest gauntlet and microagent.`); return; }
-      // The key stays the same for a retry: after a lost socket the server replays the result, not the install.
-      void term("components", { mode: "update", idem: submitKey(updateSubmits, i.id, JSON.stringify({ mode: "update" })) }, i).then((code) => { if (code === 0) clearSubmitKey(updateSubmits, i.id); refreshFleet(); });
+      // The key stays the same for a retry: after a lost socket (`null`) the server may still be running or replaying it; any exit code releases the claim.
+      void term("components", { mode: "update", idem: submitKey(updateSubmits, i.id, JSON.stringify({ mode: "update" })) }, i).then((code) => { if (code !== null) clearSubmitKey(updateSubmits, i.id); refreshFleet(); });
       return;
     case "pull": {
       setActing(`Pulling work from ${shortName(i)}…`);
@@ -1938,7 +2073,13 @@ async function boot() {
   $("clear-filters").addEventListener("click", clearFilters);
   filter.addEventListener("input", () => {
     fleetQuery = filter.value;
-    renderFleet();
+    if (!filterRaf) filterRaf = requestAnimationFrame(() => { filterRaf = 0; renderFleet(); });
+  });
+  filter.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && filterRaf) {
+      cancelFilterRaf();
+      renderFleet();
+    }
   });
   for (const chip of $("state-chips").querySelectorAll<HTMLButtonElement>("button")) {
     chip.addEventListener("click", () => {
@@ -2005,6 +2146,7 @@ async function boot() {
       e.preventDefault();
       filter.select();
     } else if (e.key === "Escape" && t === filter) {
+      cancelFilterRaf();
       const hadQuery = Boolean(fleetQuery);
       filter.value = fleetQuery = "";
       renderFleet();
@@ -2104,12 +2246,13 @@ async function boot() {
   // Hidden pages do not poll, and read at once when they return. With Notify on they do poll: a
   // notification is for a page out of sight.
   everyMs(browserTimers, () => {
+    if (!pollDue(fleetPoll)) return;
     if (watching()) void refreshFleet().then(() => { opened ||= bookmarked(); });
   }, FLEET_POLL_MS);
   void guard(queueWatch().then((q) => q.read()), "fleet-action-status"); // launches that failed or go on since the page was last open
   void refreshGauntlet();
   everyMs(browserTimers, () => {
-    if (!document.hidden) void refreshGauntlet();
+    if (!document.hidden && pollDue(gauntletPoll)) void refreshGauntlet();
   }, GAUNTLET_POLL_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;

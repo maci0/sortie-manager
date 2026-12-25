@@ -41,11 +41,41 @@ export function everyMs(timers: BrowserTimers, fn: () => void, ms: number): () =
 
 /**
  * Resolves once nothing on the page is pressed. A list rebuilt between press and release has another element
- * under the pointer, and the browser then sends no click. It waits two seconds at most: a browser can leave
- * `:active` set after a context menu.
+ * under the pointer, and the browser then sends no click. Release events wake the check immediately (deferred
+ * by a task so `click` dispatches after `pointerup`); a single two-second safety timeout ends the wait if a
+ * browser leaves `:active` set after a context menu.
  */
 export async function released(timers: BrowserTimers): Promise<void> {
-  for (let tries = 20; tries-- && document.querySelector(":active");) await new Promise<void>((done) => { timers.setTimeout(done, 100); });
+  if (!document.querySelector(":active")) return;
+  await new Promise<void>((done) => {
+    let settled = false;
+    let checkTimer: ReturnType<typeof setTimeout> | undefined;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const docEvents = ["pointerup", "pointercancel", "keyup"] as const;
+    const hasDoc = typeof document.addEventListener === "function";
+    const hasWin = typeof window !== "undefined" && typeof window.addEventListener === "function";
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (checkTimer !== undefined) { timers.clearTimeout(checkTimer); checkTimer = undefined; }
+      if (deadlineTimer !== undefined) { timers.clearTimeout(deadlineTimer); deadlineTimer = undefined; }
+      if (hasDoc) for (const ev of docEvents) document.removeEventListener(ev, wake);
+      if (hasWin) window.removeEventListener("blur", wake);
+      done();
+    };
+    const check = () => {
+      checkTimer = undefined;
+      if (!settled && !document.querySelector(":active")) finish();
+    };
+    const wake = () => {
+      if (settled) return;
+      if (checkTimer !== undefined) timers.clearTimeout(checkTimer);
+      checkTimer = timers.setTimeout(check, 0);
+    };
+    if (hasDoc) for (const ev of docEvents) document.addEventListener(ev, wake);
+    if (hasWin) window.addEventListener("blur", wake);
+    deadlineTimer = timers.setTimeout(finish, 2000);
+  });
 }
 
 /**

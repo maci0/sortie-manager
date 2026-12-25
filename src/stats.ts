@@ -98,12 +98,12 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
   // Five seconds: without persistence mode the driver loads anew for each call. Plain `timeout`,
   // no `-s KILL`: some BusyBox builds reject the flag, which silently dropped the nvidia
   // reading. An nvidia-smi that ignores TERM stops the samples, and the stall watchdog
-  // (`collector.ts`) then ends the stream.
-  const nvidia = 'if [ "$gpu" -eq 1 ]; then if gpu_sample=$(timeout 5 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null); then printf "%s\\n" "$gpu_sample"; fi; fi;';
+  // (`collector.ts`) then ends the stream. Skip when every known NVIDIA PCI device is suspended.
+  const nvidia = 'if [ "$gpu" -eq 1 ]; then _run_nv=1; if [ -n "$_nv" ]; then _run_nv=0; for _d in $(printf "%s" "$_nv"); do if read -r _st < "$_d/power/runtime_status" 2>/dev/null && [ "$_st" = suspended ]; then continue; fi; _run_nv=1; break; done; fi; if [ "$_run_nv" -eq 1 ] && gpu_sample=$(timeout 5 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null); then printf "%s\\n" "$gpu_sample"; fi; fi;';
   // Shell builtins only. Skip suspended devices so a poll cannot wake an idle GPU.
   const gpu = [
     'echo @@gpu;', nvidia,
-    'if [ -d /sys/class/drm ]; then for card in /sys/class/drm/*; do',
+    'if [ "$_has_drm" -eq 1 ]; then for card in /sys/class/drm/*; do',
     'case "$card" in *-*) continue;; */card[0-9]*) ;; *) continue;; esac;',
     'dev=$card/device; [ -r "$dev/gpu_busy_percent" ] || continue;',
     // `|| [ -n "$v" ]` keeps a sysfs value without a trailing newline: POSIX `read`
@@ -126,13 +126,14 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
     '_to=0; if timeout 1 true >/dev/null 2>&1; then _to=1; fi;',
     "_nl=$(printf '\\nx'); _nl=${_nl%x};",
     // One reading into `_df`, with `_late=1` when it hung; the first line is the pid of `df`. It stays a child, which its shell reaps, unless it hangs.
-    `_dfr() { _late=0; if [ "$_to" -eq 0 ]; then _df=$(LC_ALL=C df "$@" 2>/dev/null); return; fi; _df=$(sh -c 'sh -c "echo \\$\\$; exec env LC_ALL=C timeout 3 df \\"\\$@\\"" df "$@" | { timeout 2 cat || kill -PIPE $$; }' df "$@" 2>/dev/null) || _late=1; _pid=\${_df%%"$_nl"*}; case "$_df" in *"$_nl"*) _df=\${_df#*"$_nl"};; *) _df=;; esac; };`,
+    `_dfr() { _late=0; if [ "$_to" -eq 0 ]; then _df=$(LC_ALL=C df "$@" 2>/dev/null); return; fi; _df=$(sh -c 'sh -c "echo \\$\\$; export LC_ALL=C; exec timeout 3 df \\"\\$@\\"" df "$@" | { timeout 2 cat || kill -PIPE $$; }' df "$@" 2>/dev/null) || _late=1; _pid=\${_df%%"$_nl"*}; case "$_df" in *"$_nl"*) _df=\${_df#*"$_nl"};; *) _df=;; esac; };`,
     '_rows() { case "$_df" in *"$_nl"*) ;; *) return 1;; esac; };',
     "_stuck=; _local=1;",
     // A container whose PID 1 reaps nothing keeps an ended df as a zombie, which `kill -0` still finds.
     `_dfs() { if [ -z "$_stuck" ] || ! kill -0 "$_stuck" 2>/dev/null || grep -qs '^State:[[:space:]]*Z' "/proc/$_stuck/status"; then _stuck=; _local=1; for _a in -kPT -kP -k; do _dfr "$_a" "$@"; [ "$_late" -eq 0 ] || break; _rows && break; done; [ "$_late" -eq 1 ] || return 0; _stuck=$_pid; fi;`,
     `for _a in -kPTl -kPl; do [ "$_local" -eq 1 ] || break; _dfr "$_a" "$@"; if [ "$_late" -eq 1 ]; then _stuck=$_pid; _local=0; elif _rows; then return 0; fi; done; _dfr -kP /; };`,
-    'gpu=0; if [ "$_to" -eq 1 ] && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
+    '_has_drm=0; if [ -d /sys/class/drm ]; then for card in /sys/class/drm/*; do case "$card" in *-*) continue;; */card[0-9]*) [ -r "$card/device/gpu_busy_percent" ] && _has_drm=1 && break;; esac; done 2>/dev/null; fi;',
+    '_nv=; gpu=0; if [ "$_to" -eq 1 ] && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; for _d in /sys/bus/pci/devices/*; do [ -r "$_d/vendor" ] || continue; read -r _v < "$_d/vendor" || [ -n "$_v" ] || continue; [ "$_v" = 0x10de ] && _nv="$_nv $_d"; done 2>/dev/null; fi;',
     ...(mode === "summary" || mode === "watch" ? [
       inputs(["/proc/uptime", "/proc/loadavg", "/proc/stat", "/proc/meminfo", "/proc/net/dev", "/proc/diskstats", "/proc/pressure/memory"]),
       `brief() { ${brief} };`,
@@ -156,6 +157,9 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
 }
 
 export type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
+
+/** Clean, NFC-fold, and redact remote text for display/storage. */
+const cleanText = (s: string): string => redact(replaceLoneSurrogates(s).normalize("NFC"));
 
 /**
  * The `info` section of one sample frame (`@@name` sections from `splitFrames`): kernel,
@@ -184,11 +188,11 @@ export function parseInfo(s: Sections): Info | null {
   const pageKiB = page?.[1] ? numField(page[1], NaN) : NaN;
   return {
     // Remote text: no lone surrogate may reach the wire.
-    kernel: redact(replaceLoneSurrogates([one("ostype"), one("osrelease"), one("arch")].filter(Boolean).join(" ")).normalize("NFC")),
-    hostname: redact(replaceLoneSurrogates(one("hostname")).normalize("NFC")),
+    kernel: cleanText([one("ostype"), one("osrelease"), one("arch")].filter(Boolean).join(" ")),
+    hostname: cleanText(one("hostname")),
     cpus,
-    cpuModel: model ? redact(replaceLoneSurrogates(model.replace(/^model name\s*:\s*/, "")).normalize("NFC")) : null,
-    os: os ? redact(replaceLoneSurrogates(os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "")).normalize("NFC")) : null,
+    cpuModel: model ? cleanText(model.replace(/^model name\s*:\s*/, "")) : null,
+    os: os ? cleanText(os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "")) : null,
     pageKiB: Number.isSafeInteger(pageKiB) ? pageKiB || null : null,
   };
 }
@@ -281,16 +285,27 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
     });
     if (rows.length >= TOP_PROCESSES) floor = defined(rows[rows.length - 1]).cpu;
   }
+  // Clean/NFC/redact only the surviving top rows instead of every PID in /proc.
+  for (const row of rows) {
+    if (row.comm) row.comm = cleanText(row.comm);
+  }
   return rows;
 }
 
 function cpuTimes(fields: string[]): CpuTimes | null {
   // user nice system idle iowait irq softirq steal (guest time is already inside user/nice)
   // Non-numeric or overflowing fields count as 0: a malformed counter must not poison rates with NaN or Infinity.
-  const [user = 0, nice = 0, system = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0] = fields.map((x) => numField(x));
+  const user = numField(fields[0]);
+  const nice = numField(fields[1]);
+  const system = numField(fields[2]);
+  const idle = numField(fields[3]);
+  const iowait = numField(fields[4]);
+  const irq = numField(fields[5]);
+  const softirq = numField(fields[6]);
+  const steal = numField(fields[7]);
   // A negative field is malformed, so the reading is missing: busy = total - idle could exceed
   // total and show as 100%.
-  if ([user, nice, system, idle, iowait, irq, softirq, steal].some((v) => v < 0)) return null;
+  if (user < 0 || nice < 0 || system < 0 || idle < 0 || iowait < 0 || irq < 0 || softirq < 0 || steal < 0) return null;
   const total = user + nice + system + idle + iowait + irq + softirq + steal;
   // Eight finite fields near 1e308 sum to Infinity.
   if (!Number.isFinite(total)) return null;
@@ -413,7 +428,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   for (const line of s.get("netdev") ?? []) {
     const m = line.match(/^\s*([^:\s]+):\s*(.*)$/);
     if (!m?.[1] || !m[2] || m[1] === "lo") continue;
-    const f = m[2].trim().split(/\s+/).map((x) => numField(x));
+    const f = m[2].trim().split(/\s+/).map((x) => numField(x, NaN));
     // A malformed counter, or a line cut before field 11, makes the interface missing in this
     // sample: tx=0 from a cut line would give the next sample a false rate. Only the fields read
     // below decide, so a bad packet count does not drop the interface.
@@ -441,9 +456,14 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     if (NVME_PATH.test(name) && drive && drive.read + drive.written > 0) sample.disk.delete(name);
   }
   // As for meminfo: "inuse 19.9" is malformed, not 19, and an overflowing count is missing, not 0.
-  const tcp = (file: string) => numField(s.get(file)?.find((l) => /^TCP6?:/.test(l))?.match(/inuse (\d+)(?=\s|$)/)?.[1], NaN);
-  // The IPv6 file holds a listener on [::] and all it accepts, over IPv4 too. A kernel without IPv6 has no such file.
-  const tcpInUse = tcp("sockstat") + (s.get("sockstat6")?.length ? tcp("sockstat6") : 0);
+  const tcp = (file: string, missing: number): number => {
+    const line = s.get(file)?.find((l) => /^TCP6?:/.test(l));
+    if (line === undefined) return missing;
+    return numField(line.match(/inuse (\d+)(?=\s|$)/)?.[1], NaN);
+  };
+  // The IPv6 file holds a listener on [::] and all it accepts, over IPv4 too. A missing file or
+  // one with no TCP6: line (e.g., UDP6 only) contributes 0; a malformed TCP6: line stays NaN.
+  const tcpInUse = tcp("sockstat", NaN) + tcp("sockstat6", 0);
   if (Number.isFinite(tcpInUse)) sample.tcpInUse = tcpInUse;
   // /proc/net/snmp gives a line of names and a line of values per protocol.
   const [names, values] = (s.get("snmp") ?? []).map((l) => l.split(" "));
@@ -490,7 +510,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const availKiB = Math.max(0, numField(avail, NaN)); // negative once root has written into its reserve
     if (!Number.isSafeInteger(sizeKiB) || !Number.isSafeInteger(usedKiB) || !Number.isSafeInteger(availKiB) || sizeKiB < 0 || usedKiB < 0 || usedKiB > sizeKiB) continue;
     // Mount and type are shown on the page and in alerts, so redact them.
-    sample.fs.push({ mount: redact(replaceLoneSurrogates(mount).normalize("NFC")), type: redact(replaceLoneSurrogates(type).normalize("NFC")), sizeKiB: usedKiB + availKiB, usedKiB });
+    sample.fs.push({ mount: cleanText(mount), type: cleanText(type), sizeKiB: usedKiB + availKiB, usedKiB });
   }
   const pids = s.get("pids");
   if (pids) {
@@ -521,7 +541,8 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       // fields read as 0. A line that ends with rss keeps its row, with an empty comm.
       if (pos >= line.length) continue;
       pos = sp < 0 ? line.length : sp + 1;
-      const comm = pos >= line.length ? "" : redact(replaceLoneSurrogates(line.slice(pos)).normalize("NFC"));
+      // Deferred to `busiest()` so NFC/redaction runs only on the TOP_PROCESSES surviving rows.
+      const comm = pos >= line.length ? "" : line.slice(pos);
       // Pid and starttime identify the process to the kill endpoint. Drop a row it would refuse:
       // its button could never end anything. Bad ticks or RSS do not drop the row; `busiest`
       // deals with them.
@@ -584,15 +605,22 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
   const cpuDelta = (a: CpuTimes | null | undefined, b: CpuTimes | null | undefined) =>
     a && b && a.total > b.total ? { busy: a.busy - b.busy, total: a.total - b.total, iowait: a.iowait - b.iowait, steal: a.steal - b.steal } : null;
   const d = cpuDelta(cur.cpu, prev?.cpu);
-  const ifaces = [...cur.net].map(([name, v]) => ({
-    name,
-    rxBps: rate(v.rx, prev?.net.get(name)?.rx, dt),
-    txBps: rate(v.tx, prev?.net.get(name)?.tx, dt),
-  }));
-  const outside = ifaces.filter((i) => !STACKED_IFACE.test(i.name));
-  const counted = outside.length ? outside : ifaces;
+  const ifaces: Metrics["ifaces"] = [];
+  const outside: Metrics["ifaces"] = [];
   // An interface that is new in this sample has no rate yet: a container that starts must not hide the others' errors.
-  const bad = [...cur.net].flatMap(([name, v]) => { const before = prev?.net.get(name); return before ? [rate(v.bad, before.bad, dt)] : []; });
+  const bad: (number | null)[] = [];
+  for (const [name, v] of cur.net) {
+    const before = prev?.net.get(name);
+    const iface = {
+      name,
+      rxBps: rate(v.rx, before?.rx, dt),
+      txBps: rate(v.tx, before?.tx, dt),
+    };
+    ifaces.push(iface);
+    if (!STACKED_IFACE.test(name)) outside.push(iface);
+    if (before) bad.push(rate(v.bad, before.bad, dt));
+  }
+  const counted = outside.length ? outside : ifaces;
   const disks = [...cur.disk].map(([name, v]) => ({
     r: rate(v.read, prev?.disk.get(name)?.read, dt),
     w: rate(v.written, prev?.disk.get(name)?.written, dt),

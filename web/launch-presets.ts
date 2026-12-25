@@ -265,7 +265,7 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
   const presetImport = $<HTMLInputElement>("preset-import");
   presetImport.tabIndex = -1;
   $("preset-import-button").addEventListener("click", () => presetImport.click());
-  $<HTMLInputElement>("preset-import").addEventListener("change", (e) => {
+  presetImport.addEventListener("change", (e) => {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";

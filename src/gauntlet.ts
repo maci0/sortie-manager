@@ -63,10 +63,9 @@ export function journalScript(id: string): string {
     // mtime, which a clock step on the machine or a touched or copied file puts out of order. `LC_ALL=C` keeps a locale
     // from sorting the separators in another way. `sort -r`, since BusyBox `ls` has no `-r` on common musl builds and
     // no journal would be read. `ls` prints nothing for a pattern without a match, so the pattern never passes as a file name.
-    `echo @@journal; LC_ALL=C ls ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | LC_ALL=C sort -r | head -n ${MAX_RUNS} | while IFS= read -r f; do ${otherSessionsRun(id)} && continue;`,
-    // One event more than is kept shows that the journal was cut, without a second scan.
-    // `head -n 1`, since common BusyBox builds of grep reject `-m`.
-    `grep '"ev":"run_start"' "$f" | head -n 1; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1};`,
+    `echo @@journal; LC_ALL=C ls ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | LC_ALL=C sort -r | head -n ${MAX_RUNS} | while IFS= read -r f; do _rs=$(sed -n '/"ev":"run_start"/{p;q;}' "$f"); d=$_rs; [ -n "$d" ] || { d=$(cd ~/.sortie && grep -l ${RUN_NOTE} */*/.gauntlet.lock 2>/dev/null); d=\${d:+"/.sortie/"$d}; }; case $d in *"/.sortie/${id}"[/\\"]*) ;; *"/.sortie/"*) continue;; esac;`,
+    // Print the run_start captured above instead of scanning `$f` again. One event more than is kept shows that the journal was cut.
+    `[ -z "$_rs" ] || printf '%s\\n' "$_rs"; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1};`,
     // In a subshell: zsh ends the script over a pattern that matches no file. A Grok VM checks out at /workspace.
     `echo @@lock; (grep -h ${RUN_NOTE} ~/.sortie/${id}/*/.gauntlet.lock /workspace/.gauntlet.lock 2>/dev/null | while IFS= read -r n; do p=\${n#*"(pid "}; kill -0 "\${p%%,*}" 2>/dev/null || n=${DEAD}; printf '%s\\n' "$n"; done); break; done;`,
     "echo @@end",
@@ -130,6 +129,9 @@ function intCount(v: unknown): number {
   return Math.floor(count(v));
 }
 
+/** NFC, grapheme-capped, lone-surrogate-replaced and redacted agent key. */
+const cleanAgentKey = (name: string): string => redact(replaceLoneSurrogates(headGraphemes(name, MAX_AGENT_CHARS).normalize("NFC")));
+
 /** Null when the probe answered no frame. */
 export function parseJournal(output: string): RunStats | { error: string } | null {
   const s = splitFrames(output).frames[0];
@@ -164,6 +166,9 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   };
   // A retried attempt starts again without an end, so only a review's latest start can be open.
   const open = new Map<string, number>();
+  // Per-call memos: runs typically repeat a handful of dir and agent strings across thousands of events.
+  const dirMemo = new Map<string, string>();
+  const agentMemo = new Map<string, string>();
   /** Tokens by span of RATE_WINDOW_S, newest first. */
   const spans = Array.from({ length: TREND_SPANS }, () => 0);
   /** Seconds since the first review that ended, and since the first the journal lists. */
@@ -186,7 +191,15 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     // Path and review name in NFC: a start in one spelling and its end in another (macOS writes NFD) would not
     // match, and the review would stay in flight. A lone surrogate (a `\ud800` escape in the journal) becomes
     // U+FFFD first, as in `agentKey`, so both spellings give one key.
-    const keyDir = typeof e.dir === "string" ? replaceLoneSurrogates(e.dir).normalize("NFC") : "";
+    let keyDir = "";
+    if (typeof e.dir === "string") {
+      let cached = dirMemo.get(e.dir);
+      if (cached === undefined) {
+        cached = replaceLoneSurrogates(e.dir).normalize("NFC");
+        dirMemo.set(e.dir, cached);
+      }
+      keyDir = cached;
+    }
     const keyReview = typeof e.review === "string" ? replaceLoneSurrogates(e.review).normalize("NFC") : "";
     // The lane tells two passes of one review apart: `-r sec,sec --jobs 2` runs both at once.
     const key = `${keyDir}|${finiteNum(e.loop)}|${finiteNum(e.lane)}|${keyReview}`;
@@ -228,9 +241,13 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       // short text. Redacted like all displayed remote text: the workload writes the journal, and the page shows
       // these keys as they come, a name shaped like a credential (`Bearer …`, `token=…`) included.
       const rawAgent = typeof e.agent === "string" && e.agent ? e.agent : "unknown";
-      const agentKey = redact(replaceLoneSurrogates(headGraphemes(rawAgent, MAX_AGENT_CHARS).normalize("NFC")));
-      st.byAgent[agentKey] ??= { reviews: 0, tokens: 0 };
-      const a = st.byAgent[agentKey];
+      let cachedAgent = agentMemo.get(rawAgent);
+      if (cachedAgent === undefined) {
+        cachedAgent = cleanAgentKey(rawAgent);
+        agentMemo.set(rawAgent, cachedAgent);
+      }
+      const agentKey = cachedAgent;
+      const a = (st.byAgent[agentKey] ??= { reviews: 0, tokens: 0 });
       a.reviews++;
       a.tokens += t;
       const atMs = parseInstantMs(e.ts);
@@ -342,6 +359,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     byAgent: Object.create(null) as Record<string, AgentCounts>,
     truncated: false,
   };
+  const agentMemo = new Map<string, string>();
   for (const r of runs) {
     f.truncated ||= r.truncated;
     // `intCount`, so a malformed record cannot make a total negative or fractional. `tokPerS` is a rate and keeps its fraction.
@@ -352,9 +370,13 @@ export function aggregate(runs: RunStats[]): FleetStats {
     if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + Math.max(0, Math.floor(r.linesRemoved));
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {
       // The same rules as for `agentKey` in `parseJournal`.
-      const agentKey = redact(replaceLoneSurrogates(headGraphemes(agent, MAX_AGENT_CHARS).normalize("NFC")));
-      f.byAgent[agentKey] ??= { reviews: 0, tokens: 0 };
-      const t = f.byAgent[agentKey];
+      let cachedAgent = agentMemo.get(agent);
+      if (cachedAgent === undefined) {
+        cachedAgent = cleanAgentKey(agent);
+        agentMemo.set(agent, cachedAgent);
+      }
+      const agentKey = cachedAgent;
+      const t = (f.byAgent[agentKey] ??= { reviews: 0, tokens: 0 });
       t.reviews += intCount(a?.reviews);
       t.tokens += intCount(a?.tokens);
     }

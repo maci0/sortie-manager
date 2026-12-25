@@ -109,33 +109,41 @@ export async function collectOutput(
   // cancelled at the end, or it would hold its stream and text for the grandchild's lifetime.
   const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
   const makeReader = (stream: ReadableStream<Uint8Array> | null, cap: number) => {
-    const state = { text: "", kept: 0 };
-    const decoder = new TextDecoder("utf-8"); // explicit: sortie/ssh output is UTF-8; invalid bytes become U+FFFD
-    // Raw bytes, at most `cap`, for the cut at the cap: a sequence can span chunks, and
-    // cutting only the chunk that reaches the cap would turn such a sequence into U+FFFD.
+    let kept = 0;
+    let ended = false;
+    let decoded: string | null = null;
+    // Raw bytes, at most `cap`: decoding once at EOF or cap avoids holding both the raw
+    // chunks and a growing UTF-16 string in memory during large reads. A sequence spanning
+    // chunks decodes whole, and a sequence cut by the cap drops whole instead of emitting U+FFFD.
     const keptChunks: Uint8Array[] = [];
+    const decode = (flush: boolean): string => {
+      if (decoded !== null) return decoded;
+      if (keptChunks.length === 0) return "";
+      const joined = keptChunks.length === 1 ? defined(keptChunks[0]) : new Uint8Array(Bun.concatArrayBuffers(keptChunks));
+      const decoder = new TextDecoder("utf-8"); // explicit: sortie/ssh output is UTF-8; invalid bytes become U+FFFD
+      if (kept >= cap) {
+        const n = completePrefixLen(joined, joined.byteLength);
+        return decoder.decode(joined.subarray(0, n));
+      }
+      return decoder.decode(joined, { stream: !flush });
+    };
+    const finalize = (): void => {
+      if (decoded !== null) return;
+      decoded = decode(true);
+      keptChunks.length = 0;
+    };
     const run = async (): Promise<void> => {
-      if (!stream) return;
+      if (!stream) { ended = true; finalize(); return; }
       const reader = stream.getReader();
       readers.push(reader);
       try {
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          if (state.kept < cap) {
-            const take = Math.min(value.byteLength, cap - state.kept);
-            const hitsCap = state.kept + take >= cap;
-            keptChunks.push(value.subarray(0, take));
-            if (hitsCap) {
-              // Decode the kept bytes again from the start: the streaming decoder may hold
-              // the first bytes of a sequence the cap cuts, and would flush them as U+FFFD.
-              const joined = new Uint8Array(Bun.concatArrayBuffers(keptChunks));
-              const n = completePrefixLen(joined, joined.byteLength);
-              state.text = new TextDecoder("utf-8").decode(joined.subarray(0, n));
-            } else {
-              state.text += decoder.decode(value.subarray(0, take), { stream: true });
-            }
-            state.kept += take;
+          if (kept < cap) {
+            const take = Math.min(value.byteLength, cap - kept);
+            keptChunks.push(take < value.byteLength ? value.slice(0, take) : value.subarray(0, take));
+            kept += take;
           }
           // Past the cap the stream is still drained, so the child never blocks on a full pipe.
         }
@@ -147,10 +155,11 @@ export async function collectOutput(
         releaseReader(reader);
       }
       // Flush a genuinely truncated tail (child died mid-sequence) as U+FFFD; at the cap
-      // the held bytes are the cut sequence dropped above, so they never flush.
-      if (state.kept < cap) state.text += decoder.decode();
+      // the cut sequence is dropped above, so it never flushes.
+      ended = true;
+      finalize();
     };
-    return { run, text: () => state.text };
+    return { run, text: () => (decoded !== null ? decoded : decode(ended)) };
   };
 
   const outR = makeReader(proc.stdout, opts.maxBytes);
