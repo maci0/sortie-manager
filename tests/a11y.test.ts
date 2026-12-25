@@ -451,8 +451,8 @@ test("a11y round 10: bulk meter valuetext, history reflow, topology focus inside
   // Focusable topology host has overflow:hidden: outward ring clips, inside ring shows (WCAG 2.4.7).
   expect(css).toContain('.topology[tabindex="0"]:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }');
   // Toasts pause on keyboard focus as well as hover (WCAG 2.1.1, 2.2.1).
-  expect(alerts).toContain('t.addEventListener("focusin", pause)');
-  expect(alerts).toContain('t.addEventListener("focusout", resume)');
+  // Run in tests/alerts.test.ts.
+  expect(alerts).toContain("hovered || focused");
 });
 
 test("a11y round 10: title help to describedby, select-all step, scroll rings, terminal exit", () => {

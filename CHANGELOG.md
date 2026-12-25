@@ -49,6 +49,16 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Printing includes every group of the default map and all rows of a readings table.
 - [Fixed] In a high-contrast theme with a light background, the k0s diagram and the small trend charts keep their dark plate, on which their text can be read.
 - [Fixed] The review counts of a gauntlet machine in the readings table add up: skipped and other reviews are listed.
+- [Fixed] **Force release** is offered only when sortie refused the release. It also came up when the answer was lost, where the release may have been running, and skipped sortie's check for work that was not pushed. The question now says what is dropped.
+- [Fixed] A machine whose agent has finished, and one that sortie could not ask, can be opened, read and updated as long as it answers. Only running machines could; `stopped`, `failed` and `refused` ones still say why an action is not possible.
+- [Fixed] A launch that ends while you look at another machine leaves that machine open and says what was launched. A form filled in meanwhile is kept.
+- [Fixed] **Refresh** reads the run state of the open machine again. It stayed as it was when the machine was opened.
+- [Fixed] A notice that comes up while the tab is hidden waits until you are back, and every fleet change sends a desktop notification. Later ones replaced the first without a sound.
+- [Fixed] The **Paseo** buttons wait for the state of the forward, which showed **Start** for one that was running. A failed start or stop stays on screen until the next one.
+- [Fixed] Enter that ends the input of a Chinese, Japanese or Korean word no longer launches, saves or runs the dialog.
+- [Fixed] **Clone** of a machine of a provider plugin says that the provider's name is missing.
+- [Fixed] After a release, and when a notice is closed with the keyboard, the focus stays on the page.
+- [Fixed] Messages: "pick the machine again" closed the machine it was about, a cancelled release said that a stopped machine "keeps running", and an update listed its machines twice.
 - [Changed] **Full** graphics draw old telemetry samples as bright as new ones, as **Plain** does. They faded to a quarter.
 
 ## [0.17.0] - 2026-12-24

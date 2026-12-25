@@ -58,7 +58,6 @@ export function toastLines(events: FleetEvent[]): { text: string; severity: "fai
 
 type Logged = { at: Date | null; event: FleetEvent };
 
-/** Owns #activity and #toasts; `select` is called with an id still in the fleet. */
 const DISK_FULL_PCT = 90;
 const MEMORY_PRESSURE_PCT = 10;
 export type Health = { fs: { mount: string; sizeKiB: number; usedKiB: number }[]; psiMemory: number | null; oomKills: number | null };
@@ -91,6 +90,7 @@ export function troubles(m: Health, prevOomKills: number | null, carry?: Readonl
 type ToastTimers = BrowserTimers;
 const REAL_TOAST_TIMERS: ToastTimers = REAL_BROWSER_TIMERS;
 
+/** Owns #activity and #toasts; `select` is called with an id still in the fleet. */
 export class Activity {
   private readonly select: (id: string) => void;
   private readonly atMs: () => number;
@@ -102,6 +102,8 @@ export class Activity {
   private readonly list = byId<HTMLOListElement>("activity-list");
   private readonly notify = byId<HTMLInputElement>("activity-notify");
   private readonly toastTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+  /** Starts the clock of each toast on screen; a shown page calls them all. */
+  private readonly toastStarts = new Map<HTMLElement, () => void>();
 
   constructor(
     select: (id: string) => void,
@@ -130,6 +132,7 @@ export class Activity {
     }
     this.notify.checked = supported && stored === "on" && Notification.permission === "granted";
     this.notify.addEventListener("change", () => void this.setNotify(this.notify.checked));
+    document.addEventListener("visibilitychange", () => { for (const start of this.toastStarts.values()) start(); });
     this.renderHead();
   }
 
@@ -151,7 +154,7 @@ export class Activity {
     for (const line of lines) this.toast(line.text, line.severity);
     if (lines.length && this.notify.checked && Notification.permission === "granted") {
       try {
-        new Notification(TITLE, { body: lines.map((l) => l.text).join("\n"), tag: "sortie-manager-fleet" });
+        new Notification(TITLE, { body: lines.map((l) => l.text).join("\n") });
       } catch (e) {
         console.warn("sortie-manager: notification failed", e);
       }
@@ -208,13 +211,18 @@ export class Activity {
     if (timer !== undefined) { this.timers.clearTimeout(timer); this.toastTimers.delete(el); }
   }
 
+  private removeToast(el: HTMLElement) {
+    this.clearToastTimer(el);
+    this.toastStarts.delete(el);
+    el.remove();
+  }
+
   toast(text: string, severity: "failed" | "caution" | "plain" = "plain"): void {
     const box = byId("toasts");
     while (box.children.length >= TOASTS_MAX) {
       const gone = defined(box.firstElementChild);
       if (gone.contains(document.activeElement)) (gone.nextElementSibling as HTMLElement | null)?.focus();
-      this.clearToastTimer(gone as HTMLElement);
-      gone.remove();
+      this.removeToast(gone as HTMLElement);
     }
     const t = document.createElement("button");
     t.type = "button";
@@ -222,40 +230,34 @@ export class Activity {
     t.textContent = text;
     t.setAttribute("aria-label", `${text}. Dismiss notification.`);
     box.append(t);
-    // Hold long enough to read a line that names a machine and a state change; hovering
-    // or focusing the toast pauses the clock (desktop-note/toast parity with other feedback).
-    // Reduced motion: toastHold() is Infinity, so setTimeout never fires — the toast
-    // waits for an explicit dismiss (WCAG 2.2.1). setTimeout(Infinity) is clamped by
-    // browsers to a warning + 1ms, so guard the finite case explicitly.
-    const dismiss = () => { this.clearToastTimer(t); t.remove(); };
-    const hold = toastHold();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The clock runs while the page is seen and the toast is neither hovered nor focused.
+    // Under reduced motion it never starts (`setTimeout(Infinity)` would fire at once).
     let hovered = false;
     let focused = false;
-    if (Number.isFinite(hold)) { timer = this.timers.setTimeout(dismiss, hold); this.toastTimers.set(t, timer); }
-    const pause = (e: Event) => {
-      if (e.type === "mouseenter") hovered = true;
-      else if (e.type === "focusin") focused = true;
-      if (timer !== undefined) this.timers.clearTimeout(timer);
-      timer = undefined;
-      this.toastTimers.delete(t);
+    const start = () => {
+      this.clearToastTimer(t);
+      const hold = toastHold();
+      if (document.hidden || hovered || focused || !Number.isFinite(hold)) return;
+      this.toastTimers.set(t, this.timers.setTimeout(() => this.removeToast(t), hold));
     };
-    const resume = (e: Event) => {
-      if (e.type === "mouseleave") hovered = false;
-      else if (e.type === "focusout") focused = false;
-      if (hovered || focused) return;
-      if (timer !== undefined) this.timers.clearTimeout(timer);
-      timer = undefined;
-      const h = toastHold();
-      if (!Number.isFinite(h)) return;
-      timer = this.timers.setTimeout(dismiss, h);
-      this.toastTimers.set(t, timer);
-    };
-    t.addEventListener("click", dismiss);
-    t.addEventListener("mouseenter", pause);
-    t.addEventListener("mouseleave", resume);
-    t.addEventListener("focusin", pause);
-    t.addEventListener("focusout", resume);
+    let from: HTMLElement | null = null; // where the keyboard came from, to go back there
+    t.addEventListener("click", () => {
+      const next = (t.nextElementSibling ?? t.previousElementSibling ?? from) as HTMLElement | null;
+      const held = document.activeElement === t;
+      this.removeToast(t);
+      if (held) next?.focus({ preventScroll: true });
+    });
+    t.addEventListener("mouseenter", () => { hovered = true; start(); });
+    t.addEventListener("mouseleave", () => { hovered = false; start(); });
+    t.addEventListener("focusin", (e) => {
+      const last = e.relatedTarget as HTMLElement | null;
+      if (last && !box.contains(last)) from = last;
+      focused = true;
+      start();
+    });
+    t.addEventListener("focusout", () => { focused = false; start(); });
+    this.toastStarts.set(t, start);
+    start();
   }
 }
 

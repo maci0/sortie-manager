@@ -71,6 +71,12 @@ export class FakeElement {
 
   // Tree
   get children(): FakeElement[] { return this.childNodes.filter((c) => c instanceof FakeElement); }
+  get nextElementSibling(): FakeElement | null { return this.sibling(1); }
+  get previousElementSibling(): FakeElement | null { return this.sibling(-1); }
+  private sibling(step: number): FakeElement | null {
+    const all = this.parentElement?.children ?? [];
+    return all[all.indexOf(this) + step] ?? null;
+  }
   get isConnected(): boolean { return this === this.owner.body || (this.parentElement?.isConnected ?? false); }
   get textContent(): string { return this.childNodes.map((c) => typeof c === "string" ? c : c.textContent).join(""); }
   set textContent(text: string) { this.replaceChildren(...(text ? [text] : [])); }

@@ -1,5 +1,6 @@
 import { defined } from "../defined.ts";
 import { codepoint } from "../codepoint.ts";
+import { isUp } from "../machinestate.ts";
 import type { Card, Item, Run } from "./types.ts";
 import { runBulk } from "./bulk.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
@@ -384,7 +385,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     const cells = focus.metrics.map(() => el("td", { className: "num missing" }, "n/a"));
     const row = el("tr", {}, identity, info, ...cells);
     rows.set(i.id, row);
-    if ((cluster || profile === "blender") && i.machine !== "running") states.set(i.id, ["Not running"]);
+    if ((cluster || profile === "blender") && !isUp(i.machine)) states.set(i.id, ["Not running"]);
     body.append(row);
     const run = runs[i.id];
     function paint(reading: Reading) {
@@ -398,7 +399,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     }
     paint({});
     return { i, paint, cells };
-  }).filter(({ i }) => i.machine === "running");
+  }).filter(({ i }) => isUp(i.machine));
   if (!focus.metrics.length || !workers.length) {
     summary.remove();
     return { panel, reorder, update() {}, choice: () => kept };

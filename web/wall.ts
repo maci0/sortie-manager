@@ -1,3 +1,4 @@
+import { isUp } from "../machinestate.ts";
 import { el } from "./dom.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Item } from "./types.ts";
@@ -43,7 +44,7 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
     toggle.setAttribute("aria-busy", "true");
     toggle.textContent = "Connecting to live desktops…";
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
-    const running = (checked.size ? items().filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
+    const running = (checked.size ? items().filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => isUp(i.machine));
     for (const i of running.slice(0, WALL_MAX)) {
       // Thumbnails are view-only previews; the Open button beside each names it. The
       // stream (incl. noVNC's focusable canvas) must leave tab order and the AT tree

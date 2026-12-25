@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Activity, describe, diffFleet, needsAttention, toastLines, type FleetEntry, troubles } from "../web/alerts.ts";
+import { isGone, isUp } from "../machinestate.ts";
 import { installDom } from "./fixtures/fake-dom.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
@@ -228,4 +229,78 @@ test("ticking Notify where the browser denies notifications says why the box is 
     expect(box.checked).toBe(false);
     expect(dom.get("toasts").textContent).toContain("does not allow notifications");
   } finally { dom.restore(); }
+});
+
+function toastPage(hidden = false) {
+  const dom = installDom({ window: {}, localStorage: { getItem: () => null }, matchMedia: () => ({ matches: false }) });
+  dom.document.body.insertAdjacentHTML("beforeend", `<button id="activity-toggle"><span class="activity-newest"></span><span class="activity-unseen"></span></button>
+    <input id="activity-notify"><ol id="activity-list"></ol><button id="work"></button><div id="toasts"></div>`);
+  const page = Object.assign(dom.document, { hidden });
+  const timers = fakeTimers();
+  const activity = new Activity(() => {}, () => 0, timers);
+  return { dom, page, timers, activity, toasts: () => [...dom.get("toasts").querySelectorAll("button")] };
+}
+
+test("a toast raised in a hidden tab keeps its whole time for the return", () => {
+  const { dom, page, timers, activity, toasts } = toastPage(true);
+  try {
+    activity.toast("repo-a: running to failed", "failed");
+    timers.advance(600_000);
+    expect(toasts()).toHaveLength(1);
+    page.hidden = false;
+    dom.document.fire("visibilitychange");
+    timers.advance(19_999);
+    expect(toasts()).toHaveLength(1);
+    timers.advance(1);
+    expect(toasts()).toHaveLength(0);
+  } finally { dom.restore(); }
+});
+
+test("a toast waits while hovered or focused, and leaves with focus back where the keyboard came from", () => {
+  const { dom, timers, activity, toasts } = toastPage();
+  try {
+    const work = dom.get("work");
+    work.focus();
+    activity.toast("first");
+    activity.toast("second");
+    const [first, second] = toasts();
+    first?.focus();
+    second?.fire("mouseenter");
+    timers.advance(60_000);
+    expect(toasts()).toHaveLength(2);
+    // Pressing the focused one hands focus to the next, then to the control it came from.
+    first?.click();
+    expect(dom.document.activeElement).toBe(second as NonNullable<typeof second>);
+    second?.fire("mouseleave");
+    timers.advance(60_000);
+    expect(toasts()).toHaveLength(1);
+    work.focus();
+    second?.focus();
+    second?.click();
+    expect(toasts()).toHaveLength(0);
+    expect(dom.document.activeElement).toBe(work);
+  } finally { dom.restore(); }
+});
+
+test("each notification of a fleet change alerts, not only the first", () => {
+  // The browser replaces one that has the same tag in silence.
+  const sent: { body: string; tag?: string }[] = [];
+  class Notification { static permission = "granted"; constructor(_: string, options: { body: string; tag?: string }) { sent.push(options); } }
+  const dom = installDom({ window: { Notification }, Notification, localStorage: { getItem: () => "on" }, matchMedia: () => ({ matches: false }) });
+  try {
+    dom.document.body.insertAdjacentHTML("beforeend", `<button id="activity-toggle"><span class="activity-newest"></span><span class="activity-unseen"></span></button>
+      <input id="activity-notify"><ol id="activity-list"></ol><div id="toasts"></div>`);
+    const activity = new Activity(() => {}, () => 0, fakeTimers());
+    activity.update([m("a", "running"), m("b", "running")]);
+    activity.update([m("a", "failed"), m("b", "running")]);
+    activity.update([m("a", "failed"), m("b", "failed")]);
+    expect(sent).toEqual([{ body: "repo-a: running to failed" }, { body: "repo-b: running to failed" }]);
+  } finally { dom.restore(); }
+});
+
+test("only a machine sortie knows to be gone refuses an action; a finished one is still read", () => {
+  for (const machine of ["stopped", "failed", "refused"]) expect([machine, isGone(machine), isUp(machine)]).toEqual([machine, true, false]);
+  for (const machine of ["running", "finished"]) expect([machine, isGone(machine), isUp(machine)]).toEqual([machine, false, true]);
+  // sortie could not ask, or says a word this version does not know: let the user try, but do not poll it.
+  for (const machine of ["unknown", "hibernated"]) expect([machine, isGone(machine), isUp(machine)]).toEqual([machine, false, false]);
 });

@@ -1,5 +1,6 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
+import { isUp } from "../machinestate.ts";
 import panels from "./panels.css" with { type: "text" };
 import { adoptStyles, el, meter, natural, showDialogRestoringFocus } from "./dom.ts";
 import { lampOf } from "./viz/model.ts";
@@ -271,7 +272,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
     };
     void (async () => {
     rows = fleet().map((i) => ({ ...i, ...empty }));
-    const targets = rows.filter((row) => row.machine === "running");
+    const targets = rows.filter((row) => isUp(row.machine));
     let next = 0, finished = 0;
     const failedNames: string[] = [];
     const report = () => { status.classList.remove("bad"); status.textContent = targets.length ? `Resource probes finished: ${finished} of ${targets.length}` : "No running machines to sample. Start a machine, then Refresh samples."; };

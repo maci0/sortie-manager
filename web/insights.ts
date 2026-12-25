@@ -1,5 +1,6 @@
 import { defined } from "../defined.ts";
 import { codepoint } from "../codepoint.ts";
+import { isUp } from "../machinestate.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import { profilePanel, type Sampling } from "./profile-views.ts";
 import type { Item, Run } from "./types.ts";
@@ -308,7 +309,7 @@ export function overview(items: Item[], ctx: Context): HTMLElement[] {
         "Idle gauntlet machines",
         items.filter((i) => {
           const r = runs[i.id];
-          return i.machine === "running" && r !== undefined && !("error" in r) && r.started !== null && r.inFlight === 0 && tokRate(i.id) === 0;
+          return isUp(i.machine) && r !== undefined && !("error" in r) && r.started !== null && r.inFlight === 0 && tokRate(i.id) === 0;
         }),
         (i) => since(i.created),
         "No idle gauntlet machines detected.",

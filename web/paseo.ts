@@ -1,3 +1,4 @@
+import { isGone } from "../machinestate.ts";
 import { byId } from "./dom.ts";
 
 // One focus key for both buttons: pressing one leaves it disabled, and `keepFocus` moves focus to the other.
@@ -6,7 +7,7 @@ const markup = `<div class="row">
   <button type="button" id="paseo-connect" data-focus-key="paseo-forward" aria-describedby="paseo-connect-hint">Start Paseo forward</button>
   <button type="button" id="paseo-disconnect" data-focus-key="paseo-forward" disabled>Stop Paseo forward</button>
 </div>
-<p class="hint" id="paseo-connect-hint">The forward needs a running machine. Start the machine, then start the forward on a free loopback port.</p>
+<p class="hint" id="paseo-connect-hint">The forward needs a running machine and a free port on this host.</p>
 <p id="paseo-status" class="status-line" role="status"></p>`;
 
 type API = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -17,16 +18,20 @@ export function mountPaseo(
   invalidateProbe: () => void,
   setStatus: (id: string, message: string, tone?: "bad") => void,
   errMessage: (error: unknown) => string,
-): { connection: (port: number | null) => void; pending: (id: string) => boolean } {
+): { connection: (port?: number | null) => void; pending: (id: string) => boolean } {
   const $ = byId;
   $("paseo-controls").insertAdjacentHTML("beforeend", markup);
   const paseoPending = new Set<string>();
 
-  function connection(port: number | null, message = "") {
+  /** The machine and state the status line was last written for: a poll that finds the same neither repeats it nor wipes an outcome. */
+  let shown = "";
+  /** `port` is undefined until the state has been read: neither button may promise anything yet. */
+  function connection(port?: number | null, message = "") {
     const item = current();
-    const busy = item !== undefined && paseoPending.has(item.id);
-    const canStart = !busy && port === null && current()?.machine === "running";
-    const stopped = item !== undefined && item.machine !== "running" && port === null && !busy;
+    if (!item) return;
+    const busy = paseoPending.has(item.id);
+    const gone = isGone(item.machine);
+    const canStart = !busy && port === null && !gone;
     $<HTMLInputElement>("paseo-port").disabled = !canStart;
     const connectBtn = $<HTMLButtonElement>("paseo-connect");
     connectBtn.disabled = !canStart;
@@ -42,13 +47,16 @@ export function mountPaseo(
     if (stopping) disconnectBtn.setAttribute("aria-busy", "true"); else disconnectBtn.removeAttribute("aria-busy");
     // Reason stays in visible text (#paseo-connect-hint), not title: keyboard and
     // touch users never see title, and AT exposes it inconsistently (WCAG 4.1.2, 3.3.1).
-    disconnectBtn.disabled = busy || port === null;
-    setStatus("paseo-status", message || (stopped ? "Paseo forward unavailable: this machine is not running. Start it, then start the forward." : port === null ? "" : `Paseo on this host: 127.0.0.1:${port}`));
+    disconnectBtn.disabled = busy || !port;
+    const line = message || (port ? `Paseo on this host: 127.0.0.1:${port}` : gone ? `Paseo forward unavailable: this machine is ${item.machine}.` : "");
+    if (shown === `${item.id} ${line}`) return;
+    shown = `${item.id} ${line}`;
+    setStatus("paseo-status", line);
   }
 
   async function changePaseoForward(start: boolean) {
     const i = current();
-    if (i?.profile !== "paseo" || (start && i.machine !== "running") || paseoPending.has(i.id)) return;
+    if (i?.profile !== "paseo" || (start && isGone(i.machine)) || paseoPending.has(i.id)) return;
     const input = $<HTMLInputElement>("paseo-port");
     if (start && !input.checkValidity()) {
       // reportValidity()'s bubble is visual-only and invisible to AT; name the field in the
@@ -73,14 +81,14 @@ export function mountPaseo(
         ? { method: "POST", body: JSON.stringify({ localPort: input.valueAsNumber }) }
         : { method: "DELETE" });
       paseoPending.delete(i.id);
+      invalidateProbe(); // a poll that read the old state must not land over this one
       if (current()?.id === i.id) connection(result.localPort);
     } catch (e) {
       paseoPending.delete(i.id);
+      invalidateProbe();
       if (current()?.id === i.id) {
-        // The recovery probe only refreshes which button state to show; its own
-        // failure must not hide that the forward may still be live. Fall back to
-        // the disconnected state but keep both causes visible to the operator.
-        let localPort: number | null = null;
+        // The forward may be live after all. If its state cannot be read either, both buttons stay off until a poll reads it.
+        let localPort: number | null | undefined;
         let recovery: string | undefined;
         try {
           localPort = (await api<{ localPort: number | null }>(`sessions/${encodeURIComponent(i.id)}/paseo`)).localPort;
@@ -90,7 +98,7 @@ export function mountPaseo(
         }
         if (current()?.id === i.id && !paseoPending.has(i.id)) {
           connection(localPort);
-          setStatus("paseo-status", recovery ? `Could not change the Paseo forward: ${errMessage(e)} (status refresh also failed: ${recovery}; pick this machine again to re-check).` : `Could not change the Paseo forward: ${errMessage(e)}. Press ${localPort === null ? "Start Paseo forward" : "Stop Paseo forward"} to try again.`, "bad");
+          setStatus("paseo-status", recovery ? `Could not change the Paseo forward: ${errMessage(e)} (its state could not be read either: ${recovery}). It is read again every 30 seconds.` : `Could not change the Paseo forward: ${errMessage(e)}. Press ${localPort ? "Stop" : "Start"} Paseo forward to try again.`, "bad");
         }
       }
     }

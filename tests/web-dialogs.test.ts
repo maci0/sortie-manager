@@ -593,3 +593,40 @@ test("starting or stopping a Paseo forward moves focus to the button that undoes
   await net.answer({ localPort: null });
   expect(dom.document.activeElement.id).toBe(start.id);
 });
+
+test("the Paseo buttons wait for the state, and a poll neither repeats the line nor wipes a failure", async () => {
+  dom.document.body.insertAdjacentHTML("beforeend", `<div id="paseo-controls"></div>`);
+  const net = heldApi();
+  let item = { id: "20261211-122115", profile: "paseo", machine: "finished" };
+  const said: string[] = [];
+  const paseo = mountPaseo(net.api, () => item, () => {}, (_, message) => { said.push(message); }, errMessage);
+  const off = () => [dom.get("paseo-connect"), dom.get("paseo-disconnect")].map((b) => b.disabled);
+  Object.assign(dom.get("paseo-port"), { checkValidity: () => true });
+  paseo.connection();
+  expect(off()).toEqual([true, true]);
+  // A finished machine still runs.
+  paseo.connection(null);
+  expect(off()).toEqual([false, true]);
+  paseo.connection(6767);
+  paseo.connection(6767);
+  expect(off()).toEqual([true, false]);
+  expect(said.filter(Boolean)).toEqual(["Paseo on this host: 127.0.0.1:6767"]);
+
+  dom.get("paseo-disconnect").click();
+  await net.fail("busy");
+  await net.answer({ localPort: 6767 });
+  expect(said.at(-1)).toBe("Could not change the Paseo forward: busy. Press Stop Paseo forward to try again.");
+  const count = said.length;
+  paseo.connection(6767);
+  expect(said).toHaveLength(count);
+
+  // No answer about the state either: the forward may be live, so neither button is offered.
+  dom.get("paseo-disconnect").click();
+  await net.fail("busy");
+  await net.fail("offline");
+  expect(off()).toEqual([true, true]);
+  item = { ...item, machine: "stopped" };
+  paseo.connection(null);
+  expect(off()).toEqual([true, true]);
+  expect(said.at(-1)).toBe("Paseo forward unavailable: this machine is stopped.");
+});

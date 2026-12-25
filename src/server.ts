@@ -1,5 +1,6 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
+import { isGone, isUp } from "../machinestate.ts";
 import { CLI_HELP, installGlobalErrorCapture, packageVersion, parseCliArgs, readyFields } from "./cli.ts";
 import { expandSeparator, rawArgv } from "./argv.ts";
 import { LocalLaunchBudget } from "./launch-budget.ts";
@@ -824,7 +825,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       throw new Error(`sortie ls: ${ls.message}`);
     }
     const fleet = (ls.data as { items?: LsItem[] }).items ?? [];
-    const items = fleet.filter((i) => i.profile === "gauntlet" && i.machine === "running");
+    const items = fleet.filter((i) => i.profile === "gauntlet" && isUp(i.machine));
     const pages = await Promise.all(items.map((i) => scrape(i.id)));
     // Requests that overlap share one probe, and sshProbe's own line carries only the first one's rid:
     // name each dead machine under this rid too, or its scrape_up 0 pivots to nothing. No failure is cached.
@@ -1369,13 +1370,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (session?.profile !== "paseo") return bad("A Paseo session is required", 409);
       if (m === "DELETE") return json({ localPort: null });
       if (m === "GET") {
-        const result = session.machine === "running" ? await profileProbe(id, paseoProbe(id, true), true) : null;
+        const result = isUp(session.machine) ? await profileProbe(id, paseoProbe(id, true), true) : null;
         const out = result?.out ?? "";
         const split = out.indexOf("\n") + 1;
         const info = parsePaseoProbe(out.slice(0, split));
         // A null version is an answer (daemon absent), but a running machine whose
         // probe ran and answered unparseably is a failure the operator must see.
-        if (session.machine === "running" && result && !info) {
+        if (result && !info) {
           logLine("warn", "paseo probe unparseable", { rid, id, exitCode: result.code,
             detail: result.code === 0 ? "unparseable probe output" : "probe exited non-zero",
             stdoutTail: redactedTail(out.slice(0, split), 500) || null,
@@ -1392,7 +1393,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id), agents }, 200, req);
       }
-      if (session.machine !== "running") return bad("A running Paseo session is required", 409);
+      if (isGone(session.machine)) return bad("A running Paseo session is required", 409);
       const local = (await body(req) as { localPort?: unknown } | null)?.localPort;
       if (!validPort(local)) return bad("localPort must be an integer from 1 to 65535");
       // A retried start for the forward already live on this port replays without re-probing.

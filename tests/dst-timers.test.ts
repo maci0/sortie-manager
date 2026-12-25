@@ -119,7 +119,9 @@ test("Activity toasts dismiss off the injected queue, not real time", async () =
   const origNotification = g.Notification;
   g.document = {
     title: "",
+    hidden: false,
     activeElement: null,
+    addEventListener: () => {},
     createElement: () => mkEl(),
     getElementById: (id: string) => {
       if (id === "toasts") return toastsBox;

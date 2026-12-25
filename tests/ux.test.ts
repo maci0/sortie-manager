@@ -102,7 +102,7 @@ test("dialog-open failures reach the fleet status line, not a closed dialog", ()
 
 test("check and update are offered only on a running gauntlet machine", () => {
   expect(app).toContain("function syncGauntletActions(");
-  expect(app).toContain('i.profile === "gauntlet" && i.machine === "running"');
+  expect(app).toContain('i.profile === "gauntlet" && !isGone(i.machine)');
   expect(app).toContain("syncGauntletActions(i)");
 });
 
@@ -115,7 +115,7 @@ test("act blocks check and update on a machine that is not running", () => {
   // a switch arm below — exhaustiveness by construction, not a second list.
   const actFn = app.slice(app.indexOf("async function act("), app.indexOf("async function act(", app.indexOf("async function act(") + 1));
   expect(actFn).toContain("LIVE_ACTIONS.has(what)");
-  expect(actFn).toContain('i.machine !== "running"');
+  expect(actFn).toContain("isGone(i.machine)");
   expect(actFn).not.toContain("liveKinds");
   const table = app.slice(app.indexOf("const MACHINE_ACTIONS"), app.indexOf("type MachineAction"));
   for (const k of ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg", "check", "update"]) {
@@ -127,7 +127,7 @@ test("act blocks check and update on a machine that is not running", () => {
 
 test("closing the launch dialog keeps the half-typed spec", () => {
   expect(app).toContain("LAUNCH_DRAFT_KEY");
-  expect(app).toContain("function storeLaunchDraft()");
+  expect(app).toContain("storeSet(LAUNCH_DRAFT_KEY, launchDraft())");
   expect(app).toContain('addEventListener("close", storeLaunchDraft)');
 });
 
@@ -150,7 +150,9 @@ test("a closed telemetry socket says how to reopen even after an SSH retry", () 
   const close = app.slice(app.indexOf('ws.addEventListener("close"'));
   expect(close).toContain("if (ws !== statsWS) return;");
   expect(close).not.toContain('startsWith("Stream lost")');
-  expect(close).toContain("Telemetry stream closed; pick the machine again to reopen it");
+  // Picking the open machine again closes it, so the way back is two steps.
+  expect(close).toContain("Telemetry stream closed. Close the machine and open it again to reconnect");
+  expect(app).not.toMatch(/pick (the|this) machine again/i);
 });
 
 test("selecting a machine scrolls its detail into view only on the stacked small-viewport layout", () => {
@@ -223,10 +225,10 @@ test("provisioning names its loading state and never shows a bare Error:", () =>
 });
 
 test("a stopped Paseo machine names why the forward is unavailable", () => {
-  expect(paseoWeb).toContain("Paseo forward unavailable: this machine is not running");
+  expect(paseoWeb).toContain("Paseo forward unavailable: this machine is ${item.machine}.");
   // The reason lives in visible hint text, not a hover-only title (WCAG 4.1.2):
   // keyboard and touch users never see title.
-  expect(paseoWeb).toContain("The forward needs a running machine. Start the machine");
+  expect(paseoWeb).toContain("The forward needs a running machine and a free port on this host.");
   expect(paseoWeb).not.toContain("connectBtn.title");
 });
 
@@ -255,7 +257,7 @@ test("a cancelled bulk confirm leaves with the selection; results and progress s
   const source = /if \(!checked\.size && \/(.+)\/\.test\(\$\("bulk-status"\)\.textContent\)\) setStatus\("bulk-status", ""\);/.exec(sync)?.[1];
   expect(source).toBeDefined();
   const cleared = new RegExp(source ?? "");
-  expect("Release cancelled. 6 machines keep running. Press Release to release them.").toMatch(cleared);
+  expect("Release cancelled. 6 machines are kept. Press Release to release them.").toMatch(cleared);
   expect("Update cancelled. Nothing sent to 6 machines.").toMatch(cleared);
   for (const kept of ["Released 6 of 6", "Released 2 of 6. Cancelled with 4 not started", "releasing: 2 of 6", "Stopping after active requests: 2 of 6"]) expect(kept).not.toMatch(cleared);
   // The KPI sub text goes through the same item rule; the prose sub text does not.
@@ -278,7 +280,7 @@ test("boot failure and refused attach launches name the recovery instead of read
   // single release/update, prune, preset/profile delete, and the discard-edits doors.
   expect(app).toContain("`Release cancelled. ${targets.length} machine");
   expect(app).toContain("Update cancelled. Nothing sent to");
-  expect(app).toContain("`Release cancelled. ${shortName(i)} keeps running.");
+  expect(app).toContain("`Release cancelled. ${shortName(i)} is kept.");
   expect(app).toContain("Prune cancelled. Nothing pruned.");
   expect(app).toContain("`Delete cancelled. Preset ${name} is still listed.");
   expect(profiles).toContain("`Delete cancelled. The profile ${name} is kept.");
@@ -423,9 +425,8 @@ test("empty results, a busy single-machine action, and the Nomad submit name the
   expect(app).toContain('"Could not read the fleet. Retrying automatically…"');
   expect(prov).toContain("Press Retry loading jobs to try again.");
   expect(prov).not.toContain("Reopen this dialog to try again.");
-  expect(app).toContain('const ACTION_BUSY = "Another action is already running on this machine; wait for it to finish";');
-  expect(app).toContain('setStatus("action-status", ACTION_BUSY, "bad")');
-  expect(app).not.toContain('"an action is already running');
+  // Pull and Release are both disabled while either runs.
+  expect(app).toContain('[data-act="pull"], [data-act="release"]');
   expect(nomad).toContain('id="nomad-run">Submit job<');
   expect(nomad).not.toContain('id="nomad-run">Submit<');
 });
@@ -492,7 +493,7 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   expect(app).toContain("no restore copy of the presets being replaced could be kept. Nothing was changed");
   expect(app).not.toContain('"could not import presets:');
   expect(app).not.toContain('"could not delete the preset:');
-  expect(app).toContain(["(status check failed: $", "{status.machine_error}", "). The fleet state above is still listed; reload the page to re-check."].join(""));
+  expect(app).toContain(["(status check failed: $", "{status.machine_error}", "). The fleet state above is still listed; press Refresh to ask again."].join(""));
 });
 
 test("profile save/delete recovers from an empty name and shows its in-flight label", () => {
@@ -532,7 +533,7 @@ test("cancelling a Nomad submit or stop, and a blocked History load, name what d
 
 test("remaining fleet-page failures name the action and the retry, not a bare cause", () => {
   expect(app).toContain("Could not read gauntlet stats:");
-  expect(app).toContain("They retry automatically on the next fleet refresh; if this persists, check the manager logs.");
+  expect(app).toContain("They retry every minute; if this persists, check the manager logs.");
   expect(app).toContain("Could not launch:");
   expect(app).toContain("Press Launch machine to reopen the form, correct it and submit again.");
   expect(app).toContain("Could not prune old sessions:");
@@ -605,18 +606,17 @@ test("failed status, probe, kill, preflight-load and gauntlet reads name the nex
   // fails and retries on the 30s probe poll; ending a process that fails (recovery
   // is its x button, re-enabled in finally); the doctor chunk failing to load
   // (Run checks is the recovery, not the bare cause); gauntlet totals failing
-  // (next fleet refresh retries, never a manual pick).
+  // (their own poll retries, never a manual pick).
   expect(app).toContain("Could not read this machine's status:");
-  expect(app).toContain("pick the machine again to re-check");
+  expect(app).toContain("press Refresh to ask again");
   expect(app).not.toContain(["`status: $", "{e.message}`"].join(""));
   expect(app).toContain("Could not read the " + "${" + "profile} profile:");
-  expect(app).toContain("It retries automatically; pick the machine again to retry now");
+  expect(app).toContain("It retries every 30 seconds; close the machine and open it again to retry now");
   expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}) on " + "${" + "shortName(i)}:");
   expect(app).toContain('Press End ${comm}, pid ${pid} to try again');
   expect(app).toContain("Could not load preflight:");
   expect(app).toContain("Press Run checks to try again");
-  expect(app).toContain("Could not read gauntlet stats: $" + "{errMessage(e)}. They retry automatically on the next fleet refresh; if this persists, check the manager logs.");
-  expect(app).toContain("They retry automatically on the next fleet refresh");
+  expect(app).toContain("Could not read gauntlet stats: $" + "{errMessage(e)}. They retry every minute; if this persists, check the manager logs.");
   expect(prov).toContain("Press Cancel queued copies to try again");
   expect(artifacts).toContain("Download it to see the rest");
   expect(artifacts).toContain("Check your downloads if the save prompt does not appear");
@@ -779,18 +779,15 @@ test("dashboard empty state and busy guards name the wait instead of dead-ending
   expect(empty).toContain('view.value = "";');
   expect(app).toContain("emptyDashboard()");
   expect(app).not.toContain("Clear the fleet search (/) and the state chips to see the full fleet.");
-  expect(app).toContain('A launch is already running');
   expect(app).toContain('a bulk action is already running; wait for it to finish');
 });
 
-test("second Save as preset folds the name row, preset cancel returns focus, double Launch names the wait", () => {
+test("second Save as preset folds the name row, preset cancel returns focus", () => {
   // Moments: pressing Save as preset again in the Launch dialog (name row open)
   // re-showed the row, overwrote the typed name with the select value and kept
   // focus in the field, reading as a no-op instead of a fold; pressing the row's
   // Cancel hid the focused control and cleared the last outcome, stranding focus
-  // and naming nothing (every sibling cancel names what did not happen and the
-  // way back); pressing Launch again while a launch ran returned silently from
-  // the guard, while the bulk sibling names its wait in bulk-status.
+  // and naming nothing (every sibling cancel names what did not happen and the way back).
   const toggle = app.slice(app.indexOf('  $("preset-save").addEventListener'), app.indexOf('  $("preset-name-save")'));
   expect(toggle).toContain("if (!row.hidden) {");
   expect(toggle).toContain("row.hidden = true;");
@@ -798,8 +795,6 @@ test("second Save as preset folds the name row, preset cancel returns focus, dou
   const cancel = app.slice(app.indexOf('document.getElementById("preset-name-cancel")'), app.indexOf('  for (const el of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("#profiles-form'));
   expect(cancel).toContain('"Preset save cancelled. Nothing saved. Press Save as preset to save again."');
   expect(cancel).toContain('$<HTMLButtonElement>("preset-save").focus()');
-  const launch = app.slice(app.indexOf("async function launch("), app.indexOf("async function launchOnce"));
-  expect(launch).toContain('setStatus("launch-status", "A launch is already running. Wait for it to finish, then press Launch again.", "bad")');
 });
 
 test("shift-click range ticking is named in the hint and Escape filter-clear names itself", () => {
@@ -909,13 +904,15 @@ test("an action outlives the server's longest bound before the page calls it fai
 
 test("an action that ends after the pick moved names its machine and leaves the new pick alone", () => {
   const act = fnBody("async function act(");
-  expect(act).toContain("if (selected === i.id) deselect();");
+  expect(act).toMatch(/if \(selected === i\.id\) \{\s+deselect\(\);/);
   expect(act.match(/deselect\(\)/g)).toHaveLength(1);
   expect(act).toContain("`Released ${shortName(i)}`");
   expect(act).toContain("`Could not release ${shortName(i)}. Force it?`");
-  expect(act).toContain("`Could not force release ${shortName(i)}: ");
+  // The answer was lost, so the release may be running: forcing it now would skip sortie's check for unpushed work.
+  expect(act).toContain("if (answerLost(e) || !(await ask(`Could not release ");
+  expect(act).toContain("`No answer about releasing ${shortName(i)}: ");
   // A pull that failed silently could be followed by a release that loses its work.
-  expect(act).toContain("`Pulled ${r.refs.length} refs from ${shortName(i)}: ");
+  expect(act).toContain('`Pulled ${r.refs.length === 1 ? "1 ref" : `${r.refs.length} refs`} from ${shortName(i)}: ');
   expect(act.slice(act.indexOf('case "pull": {'), act.indexOf('case "release"'))).not.toContain("if (selected === i.id) setStatus(");
   expect(fnBody("async function endProcess(")).toContain("`Sent SIGTERM to ${comm} (pid ${pid}) on ${shortName(i)}`");
   // An answer older than one already shown is dropped, one merely overtaken by a newer question is not:
@@ -934,7 +931,7 @@ test("the machine page never shows another machine's cards, a stale lamp or a st
   expect(pick.indexOf("syncGauntletActions(i)")).toBeLessThan(pick.indexOf('$("machine-title").focus()'));
   expect(fnBody("function syncGauntletActions(")).toContain('$("machine-title").replaceChildren(');
   expect(fnBody("function renderFacts(")).toContain("syncGauntletActions(i)");
-  expect(fnBody("async function refreshFleet(")).toContain("if (was?.id === selected && was.machine !== current()?.machine) readStatus(selected);");
+  expect(fnBody("async function refreshFleet(")).toContain("if (withStats || (was?.id === selected && was.machine !== current()?.machine)) readStatus(selected);");
 });
 
 test("select() toggles, so a launch or a reload never re-selects the machine already picked", () => {
@@ -964,8 +961,7 @@ test("a new launch clears the line about the last one", () => {
 
 test("reopening Launch or cloning drops the last launch's name, copies and lifetime", () => {
   const open = fnBody("async function openLaunch(");
-  expect(open).toContain("const saved = draft[k] || last[k];");
-  expect(open).toContain('input.value = typeof saved === "string" ? saved : k === "count" ? "1" : "";');
+  expect(open).toContain('input.value = draft[k] || last[k] || (k === "count" ? "1" : "");');
   const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
   expect(clone).toContain('count: "1",');
   expect(clone).toContain('ttlSeconds: "",');
@@ -1058,13 +1054,13 @@ test("a probe keeps the reader's place in the profile cards and leaves focus tha
 });
 
 test("a closed launch form reopens with its backend, profile and Keep", () => {
-  expect(fnBody("function storeLaunchDraft(")).toContain('["backend", "profile", ...LAUNCH_DRAFT_FIELDS]');
+  expect(fnBody("function launchDraft(")).toContain('["backend", "profile", ...LAUNCH_DRAFT_FIELDS]');
   const open = fnBody("async function openLaunch(");
   expect(open).toContain('draft.backend || last.backend, "grok"');
   expect(open).toContain("const profile = draft.profile || last.profile;");
   expect(open).toContain('profile, "gauntlet"');
   // Keep the VM too: without it a cloud machine is removed when its profile ends.
-  expect(fnBody("function storeLaunchDraft(")).toContain('namedItem("keep") as HTMLInputElement).checked) d.keep = "on";');
+  expect(fnBody("function launchDraft(")).toContain('namedItem("keep") as HTMLInputElement).checked) d.keep = "on";');
   expect(open).toContain('if (draft.keep) (form.elements.namedItem("keep") as HTMLInputElement).checked = true;');
 });
 
@@ -1135,8 +1131,8 @@ test("a refused telemetry stream reads as one that could not open", () => {
   // An error event is always followed by close, whose text replaced it at once.
   const watch = fnBody("function watchStats(");
   expect(watch).toContain('ws.addEventListener("open", () => { opened = true; });');
-  expect(watch).toContain('disconnected(opened ? "Telemetry stream closed;');
-  expect(watch).toContain(': "Telemetry stream could not open; pick the machine again to retry");');
+  expect(watch).toContain('disconnected(opened ? "Telemetry stream closed.');
+  expect(watch).toContain(': "Telemetry stream could not open.');
   expect(watch).not.toContain('addEventListener("error"');
 });
 
@@ -1186,5 +1182,6 @@ test("machines without a name on two repositories of the same name can be told a
 
 test("Clone says that the user of an SSH machine is missing", () => {
   // `sortie ls` lists deploy@box:22 as box:22, and the copy then signed in as the local user.
-  expect(app).toContain('i.backend === "ssh" ? ". sortie does not list the SSH user: add user@ before the host if it needs one" : ""');
+  expect(app).toContain('i.backend === "ssh" ? ". sortie does not list the SSH user: add user@ before the host if it needs one"');
+  expect(app).toContain('i.backend === "provider" ? ". sortie does not list the provider: enter its name"');
 });

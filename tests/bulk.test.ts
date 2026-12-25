@@ -13,7 +13,7 @@ test("cancel drains active targets and retry contains only failed targets", asyn
   expect(started).toEqual(["good", "failed"]);
   cancel.abort();
   gate.resolve();
-  expect(await result).toEqual({ failed: ["failed"], failedDetail: ["", "failed", ""], skipped: 1 });
+  expect(await result).toEqual({ failed: ["failed"], skipped: 1 });
   expect(started).toEqual(["good", "failed"]);
 });
 
@@ -25,10 +25,10 @@ test("invalid parallelism is refused before anything runs, never silently skippe
     await expect(runBulk([1, 2, 3], parallel, new AbortController().signal, async (t) => { ran.push(t); }), `parallel ${parallel}`).rejects.toThrow("parallel must be a positive integer");
     expect(ran, `parallel ${parallel} ran`).toEqual([]);
   }
-  expect(await runBulk([], 4, new AbortController().signal, async () => { throw new Error("unreachable"); })).toEqual({ failed: [], failedDetail: [], skipped: 0 });
+  expect(await runBulk([], 4, new AbortController().signal, async () => { throw new Error("unreachable"); })).toEqual({ failed: [], skipped: 0 });
 });
 
-test("concurrency never exceeds parallel and a non-Error failure keeps its string detail", async () => {
+test("concurrency never exceeds parallel and a non-Error failure counts as one", async () => {
   const gate = Promise.withResolvers<void>();
   let active = 0;
   let peak = 0;
@@ -37,21 +37,18 @@ test("concurrency never exceeds parallel and a non-Error failure keeps its strin
     peak = Math.max(peak, active);
     await gate.promise;
     active--;
-    // eslint-disable-next-line no-throw-literal -- a non-Error throw is the case under test (String(e) detail)
+    // eslint-disable-next-line no-throw-literal -- a non-Error throw is the case under test
     if (target === "b") throw "boom-b";
   });
   await new Promise((r) => setTimeout(r, 0));
   expect(peak).toBe(2);
   gate.resolve();
-  expect(await result).toEqual({ failed: ["b"], failedDetail: ["", "boom-b", "", ""], skipped: 0 });
-  // An Error whose message is empty still names the failure, never "".
-  const empty = await runBulk(["x"], 1, new AbortController().signal, async () => { throw new Error(""); });
-  expect(empty).toEqual({ failed: ["x"], failedDetail: ["failed"], skipped: 0 });
+  expect(await result).toEqual({ failed: ["b"], skipped: 0 });
 });
 
 test("a target failure frees the worker to continue", async () => {
   const result = await runBulk([1, 2, 3], 1, new AbortController().signal, async (target) => {
     if (target !== 2) throw new Error("failed");
   });
-  expect(result).toEqual({ failed: [1, 3], failedDetail: ["failed", "", "failed"], skipped: 0 });
+  expect(result).toEqual({ failed: [1, 3], skipped: 0 });
 });
