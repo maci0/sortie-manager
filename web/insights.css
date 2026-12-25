@@ -306,16 +306,27 @@
 /* A phone with twice the text size: names keep their room, bars go under them. */
 @container (max-width: 18rem) {
   :where(.dashboard) .hero small { font-size: var(--step--1); }
+  :where(.dashboard) .facts > div { flex-wrap: wrap; }
+  :where(.dashboard) .facts dd { margin-left: auto; }
+  :where(.dashboard) .tally dl > div { grid-template-columns: minmax(0, 1fr); }
+  :where(.dashboard) .rate-chart .time-axis span:nth-last-child(even) { display: none; }
+  .dashboard .rate-head { grid-column: 1 / -1; }
   :where(.dashboard) .strips .time-axis { display: none; }
   :where(.dashboard) .agents li:not(.hint) { grid-template-columns: minmax(0, 1fr) auto; gap: 0 0.75rem; margin-bottom: 0.5rem; }
   :where(.dashboard) .agents .track { grid-area: 2 / 1 / auto / -1; }
-  :where(.dashboard) .dimensions .dash-row { flex-wrap: wrap; gap: 0 0.75rem; }
+  :where(.dashboard) .dash-row { flex-wrap: wrap; gap: 0 0.75rem; }
+  :where(.dashboard) .dash-row .name:has(~ .where) { flex: 1 1 0; }
+  :where(.dashboard) .dash-row .where { order: 1; flex: 1 1 100%; text-align: left; padding-left: 1.25rem; }
+  :where(.dashboard) .trouble .dash-row .num { min-width: 0; }
   :where(.dashboard) .dimensions .track { order: 1; flex: 1 1 100%; }
   .dashboard .strips { padding-bottom: 0; }
   :where(.dashboard) .strips .dash-row { grid-template-columns: 0.5rem minmax(0, 1fr) auto; }
   :where(.dashboard) .strip { grid-area: 2 / 2 / auto / -1; }
   :where(.dashboard) .line { grid-template-columns: minmax(0, 1fr); gap: 0; }
   :where(.dashboard) .line :is(.names, .missing), :where(.dashboard) .line > * { grid-area: auto; }
+}
+@container (max-width: 12rem) {
+  :where(.dashboard) .rate-chart .time-axis span:not(:last-child) { display: none; }
 }
 @media print {
   .dashboard [role="region"] { max-height: none !important; overflow: visible !important; }

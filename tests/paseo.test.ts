@@ -54,8 +54,11 @@ test("the Paseo probe finds its daemon below a linked home", async () => {
   symlinkSync(join(dir, "real"), home);
   // busybox and uutils choose the program by its name, so a copy of bun stands in for them.
   copyFileSync(process.execPath, exe);
-  const daemon = Bun.spawn([exe, "-e", "setInterval(() => {}, 1000)"], { env: { PASEO_LISTEN: "127.0.0.1:7680" }, stdout: "ignore", stderr: "ignore" });
+  const daemon = Bun.spawn([exe, "-e", "console.log('ready'); setInterval(() => {}, 1000)"], { env: { PASEO_LISTEN: "127.0.0.1:7680" }, stdout: "pipe", stderr: "ignore" });
   try {
+    const reader = daemon.stdout.getReader();
+    await reader.read();
+    reader.releaseLock();
     writeFileSync(join(home, ".sortie", id, "profile.pid"), `${daemon.pid}\n`);
     const probe = Bun.spawn(["sh", "-c", paseoProbe(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "inherit" });
     expect(await new Response(probe.stdout).text()).toBe(`${build} 7680\n`);

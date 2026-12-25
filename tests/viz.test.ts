@@ -323,6 +323,29 @@ test("a map without a finite size still has finite points", () => {
   }
 });
 
+test("a canvas longer than the GPU's limit is drawn with fewer pixels, for past it nothing is drawn", async () => {
+  const ratios = spyOn(WebGPURenderer.prototype, "setPixelRatio");
+  try {
+    await onStage(async ({ host, size, ratio, lost }) => {
+      const scope = await createGpuScope(host, lost);
+      ratio(2);
+      scope.render([busyChart([1, 2])], [scopeRow()], 2);
+      expect(ratios.mock.lastCall).toEqual([2]);
+      size(1048, 5506);
+      scope.render([busyChart([1, 2])], [scopeRow()], 2);
+      expect(Number(ratios.mock.lastCall?.[0]) * 5506).toBeCloseTo(8192, 6);
+      await scope.dispose();
+    });
+  } finally {
+    ratios.mockRestore();
+  }
+});
+
+test("with large text on a phone the station gives room before the machines lose their names", () => {
+  const groups = [{ name: "grok", chars: 4, machines: fleet([4]).g.machines }, { name: "build-01", chars: 8, machines: fleet([2]).g.machines }];
+  for (const w of [364, 340, 310]) expect(layout(groups, w, 640, 2).lines, String(w)).toBe(1);
+});
+
 test("canvasScale is at most 2, and 1 for a ratio that is not positive and finite", () => {
   const withDpr = (v: number) => {
     Object.defineProperty(globalThis, "window", { value: { devicePixelRatio: v }, configurable: true });
@@ -336,6 +359,8 @@ test("canvasScale is at most 2, and 1 for a ratio that is not positive and finit
     expect(withDpr(Number.POSITIVE_INFINITY)).toBe(1);
     expect(withDpr(0)).toBe(1);
     expect(withDpr(-2)).toBe(1);
+    // A canvas longer than the GPU draws loses sharpness, not its picture.
+    expect(withDpr(2) && [canvasScale(4096, 8192), canvasScale(5506, 8192) * 5506, canvasScale(20000, 8192) * 20000]).toEqual([2, expect.closeTo(8192, 6), expect.closeTo(8192, 6)]);
   } finally {
     if (prev === undefined) delete (globalThis as { window?: unknown }).window;
     else Object.defineProperty(globalThis, "window", { value: { devicePixelRatio: prev }, configurable: true });
@@ -663,6 +688,8 @@ type Stage = {
   frames: { scene: Object3D; camera: Camera }[];
   /** The animation loop of the map, or null while it sleeps. */
   loop: () => ((now: number) => void) | null;
+  /** Whether three's own loop asks for the next frame. */
+  spinning: () => boolean;
   ratio: (dpr: number) => void;
   window: (type: string) => void;
   /** Gives the host and every canvas another size. */
@@ -677,6 +704,7 @@ async function onStage(body: (s: Stage) => void | Promise<void>, over: Partial<{
   const { ctx, paints } = recorder();
   const frames: Stage["frames"] = [];
   let loop: ReturnType<Stage["loop"]> = null;
+  let spinning = false;
   let losses = 0;
   const listeners = new Map<string, Set<() => void>>();
   const on = (type: string, f: () => void) => { if (!listeners.has(type)) listeners.set(type, new Set()); defined(listeners.get(type)).add(f); };
@@ -708,15 +736,16 @@ async function onStage(body: (s: Stage) => void | Promise<void>, over: Partial<{
   };
   const saved = Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
   const spies = [
-    spyOn(WebGPURenderer.prototype, "init").mockImplementation(async function (this: WebGPURenderer) { return this; }),
-    spyOn(WebGPURenderer.prototype, "render").mockImplementation((scene, camera) => { over.render?.(); frames.push({ scene, camera }); }),
+    // Each `render()` of three starts a frame loop of its own, which only its private `stop()` ends.
+    spyOn(WebGPURenderer.prototype, "init").mockImplementation(async function (this: WebGPURenderer) { return Object.assign(this, { _animation: { stop: () => { spinning = false; } } }); }),
+    spyOn(WebGPURenderer.prototype, "render").mockImplementation((scene, camera) => { over.render?.(); spinning = true; frames.push({ scene, camera }); }),
     spyOn(WebGPURenderer.prototype, "setAnimationLoop").mockImplementation(async (cb) => { loop = cb as ReturnType<Stage["loop"]>; }),
     spyOn(WebGPURenderer.prototype, "dispose").mockImplementation(async () => {}),
   ];
   for (const [k, value] of Object.entries(stubs)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
   try {
     await body({
-      host: node() as Host, paints, frames, loop: () => loop, window: fire,
+      host: node() as Host, paints, frames, loop: () => loop, spinning: () => spinning, window: fire,
       ratio(dpr) { view.devicePixelRatio = dpr; fire("ratio"); },
       size(w, h) { for (const e of made) Object.assign(e, { w, h }); },
       lost: () => { losses++; }, losses: () => losses,
@@ -864,12 +893,20 @@ test("the Full map adds depth behind the picture, which stays the same wherever 
       const paint = solid.material as MeshBasicNodeMaterial;
       expect([paint.depthTest, paint.depthWrite, paint.transparent]).toEqual([true, true, false]);
     }
+    // One face lies along the top of a climb: two in one plane would show as stripes of both colors.
+    const solid = polygons(defined(meshes(defined(frames.at(-1)).scene)[0]));
+    const { climbs } = picture(at(), { selected: "m1-4" }, null);
+    expect(climbs.length).toBeGreaterThan(2);
+    for (const { p } of climbs) {
+      const [right, left] = [{ x: defined(p[4]), y: defined(p[5]) }, { x: defined(p[6]), y: defined(p[7]) }];
+      expect(solid.filter((s) => s.p.some((v) => near(v, right)) && s.p.some((v) => near(v, left)))).toHaveLength(1);
+    }
     await gpu.dispose();
   });
 });
 
 test("the GPU map presents every change at once and asks for frames only while something moves", async () => {
-  await onStage(async ({ host, frames, loop, losses, lost }) => {
+  await onStage(async ({ host, frames, loop, spinning, losses, lost }) => {
     const topo = await createGpuTopology(host, lost);
     let now = 1000;
     /** Runs the loop for `ms` on a screen of `hz`: the frames drawn. */
@@ -883,7 +920,7 @@ test("the GPU map presents every change at once and asks for frames only while s
     const calm = fleet([4, 2], { flight: 0 });
     // Sizing the canvas clears it: each rebuild must present before it returns, not on a later tick.
     expect(drawn(() => { topo.render(calm.g, calm.at()); })).toBe(1);
-    expect(loop()).toBeNull(); // the first picture stands still
+    expect([loop(), spinning()]).toEqual([null, false]); // the first picture stands still
     const L = calm.at();
     expect(drawn(() => { topo.render(calm.g, L); })).toBe(1);
     // A telemetry tick changes only the traffic of the open machine.
@@ -916,8 +953,9 @@ test("the GPU map presents every change at once and asks for frames only while s
     // New figures: the climbs grow, the reviews run for a few seconds and rest.
     const busy = fleet([4, 2], { flight: 2 });
     topo.render(busy.g, busy.at());
+    expect(spinning()).toBe(true);
     expect(run(4700)).toBeGreaterThan(100);
-    expect(loop()).toBeNull();
+    expect([loop(), spinning()]).toEqual([null, false]);
     expect(run(5000)).toBe(0);
     expect(losses()).toBe(0);
     await topo.dispose();
@@ -1127,6 +1165,12 @@ test("the figures beside a chart name its scale and its span, and are no text fo
     expect(ago[1]).toBeGreaterThan(none[1]);
     plain.render([{ ...busyChart(Array(150).fill(3)), key: "net", max: 2 ** 21 }], [row], 10);
     expect(read().map(([text]) => text)).toEqual(["2 MiB/s", "1 MiB/s", "0", "24.8 min ago", "now"]);
+    // Where both ends of the time have no room, only the newest is named.
+    const said = (at: HTMLElement) => [...defined(at.querySelector(".scope-axis")).children].slice(-2).map((e) => (e as HTMLElement).style.visibility ?? "");
+    expect(said(row)).toEqual(["", ""]);
+    const narrow = scopeRow(20, 130);
+    plain.render([busyChart(Array(60).fill(3))], [narrow], 2);
+    expect(said(narrow)).toEqual(["hidden", ""]);
     plain.dispose();
   });
 });

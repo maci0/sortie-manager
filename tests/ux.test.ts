@@ -970,17 +970,21 @@ test("what no click asked for never replaces the line of an action", () => {
   const read = fnBody("function readStatus(");
   expect(read).toContain("report(`Could not read this machine's status: ");
   // The page reads again when the machine's state changes: once that works, its own error goes, and no other line.
-  expect(read.match(/setStatus\(/g)).toHaveLength(1);
-  expect(read).toContain('if ($("action-status").textContent.startsWith("Could not read this machine\'s status")) setStatus("action-status", "");');
+  expect(read).not.toContain("setStatus(");
+  expect(read).toContain('settled("Could not read this machine\'s status");');
+  expect(fnBody("function settled(")).toContain('if ($("action-status").textContent.startsWith(start)) setStatus("action-status", "");');
   // Two reads of one machine overlap when its state changes: the older answer must not win.
   expect(read.match(/gen (!==|===) statusGen/g)).toHaveLength(2);
   expect(app).toContain('report("GPU lost. Using plain graphics.")');
   // Both views report one lost device, and the second told of it again; picking a renderer clears the line.
   expect(app).toContain("const lost = () => {\n        if (gen !== graphicsGen) return;");
-  expect(app).toContain('if ($("action-status").textContent.startsWith("GPU lost")) setStatus("action-status", "");');
+  expect(app).toContain('settled("GPU lost");');
+  // A map that is drawn after all takes back what said that it is not.
+  expect(fnBody("function publishViews(")).toContain('settled("Plain graphics failed");');
+  expect(fnBody("function drawTopology(")).toContain('settled("The map could not be drawn");');
   expect(app).toContain('report("Plain graphics failed to load, ');
   // Every redraw retries these two chunks, so their failure would come back over the line at each poll.
-  expect(fnBody("function drawTopology(")).toContain('}), "action-status", true);');
+  expect(fnBody("function drawTopology(")).toContain('if (!$("action-status").textContent) setStatus("action-status", `The map could not be drawn: ');
   expect(fnBody("function renderDashboard(")).toContain('"action-status", true);');
   expect(fnBody("async function guard(")).toContain("if (statusId && !(background && $(statusId).textContent)) setStatus(");
 });

@@ -54,6 +54,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] On a touch screen, the buttons of the first steps, the headings of groups, the fields of the log search, the port of Paseo and the rows under **Needs attention** are at least 44 pixels high.
 - [Fixed] When the browser asks for more contrast, the filled part of a meter stands out again. In a high-contrast theme with a light background, the k0s diagram and the small trend charts keep their dark plate, on which their text can be read.
 - [Fixed] A print is dark on white, charts and map included. It holds all rows of a table, all agents under **Tokens by agent**, the state marks and the filled part of meters, and leaves out filters, tick boxes, notices, terminals, buttons, the handles that resize the panels, and folded sections.
+- [Fixed] At twice the usual text size on a phone, the header, filter bar, machine rows, start-page cards and run figures stack instead of running off the side or into each other, and the skip link stays hidden when it wraps.
+- [Fixed] Notices count alongside open terminals when the map and the machine panel share the remaining height, so a notice no longer squeezes a machine's action buttons out of view on shorter screens.
 
 ### Page of a machine
 
@@ -82,6 +84,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The **Paseo** buttons wait for the state of the forward. They showed **Start** for one that was running. A forward can be stopped while `sortie ls` fails, and a failed start or stop stays on screen until the next one.
 - [Fixed] Text selected under **Session and host** stays selected while the page refreshes.
 - [Fixed] A long mount, filesystem type or interface name breaks instead of making its table scroll sideways, and the charts keep their height when the text is enlarged to 200% in a narrow window. They shrank to 3 pixels.
+- [Fixed] On a narrow live chart the oldest time mark hides before it can touch "now", and tall charts on a phone with large text stay within the graphics device's texture limit instead of turning black.
 
 ### Map
 
@@ -97,6 +100,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In **Full** graphics, pulses run only to a machine that reports its network rate. They ran to stopped and failed ones too.
 - [Fixed] **Full** graphics picked by hand load on a slow or data-saving connection too. The choice did nothing there. After the browser loses its GPU they are back on the next visit; the page stored **Plain** as your choice.
 - [Fixed] With a terminal open, the bottom bar of the map is whole. It was cut to a strip.
+- [Fixed] Machine and station names on the map are shortened by their real letter widths so distinguishing endings fit their cells. Restoring focus after a refresh keeps an Escape dismissal or pointer highlight in place. In **Full** graphics, a still map and telemetry scope stop requesting frames when idle, and a climb's top edge no longer flickers against its own side.
 
 ### Launch and queue
 

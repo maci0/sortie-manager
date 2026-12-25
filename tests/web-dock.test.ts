@@ -710,7 +710,7 @@ test("a desktop that ends while it is being typed into keeps keyboard focus in i
 test("the map's splitter announces the height shown and never moves against its key", () => {
   const { document } = dom;
   Object.assign(document, { createElementNS: (_ns: string, tag: string) => document.createElement(tag) });
-  document.body.insertAdjacentHTML("beforeend", `<a href="#fleet-filter"></a><div class="bar-actions"></div><div class="deck"><div class="fleet"></div><div class="map"><div id="lanes"></div></div><div id="machine-body"></div><div class="dock"></div></div>`);
+  document.body.insertAdjacentHTML("beforeend", `<a href="#fleet-filter"></a><div class="bar-actions"></div><div class="deck"><div class="fleet"></div><div class="map"><div id="lanes"></div></div><div id="machine-body"></div><div class="toasts"></div><div class="dock"></div></div>`);
   const deck = document.querySelector(".deck") as FakeElement;
   const map = document.querySelector(".map") as FakeElement;
   const set = new Map<string, string>();
@@ -720,15 +720,23 @@ test("the map's splitter announces the height shown and never moves against its 
   // 1280x900 with a terminal open and no machine picked: by default the map takes more than leaves 260 px below it.
   let room = 806.40625;
   let terminals = 348;
+  let notices = 0;
   let usual = "264.6";
   let reads = 0;
   deck.getBoundingClientRect = () => { reads++; return { left: 0, right: 0, width: 1280, height: room }; };
   (document.querySelector(".dock") as FakeElement).getBoundingClientRect = () => ({ left: 0, right: 0, height: terminals });
+  (document.querySelector(".toasts") as FakeElement).getBoundingClientRect = () => ({ left: 0, right: 0, height: notices });
   map.getBoundingClientRect = () => ({ left: 0, right: 0, width: 960, height: Number.parseFloat(set.get("--rows") || usual) });
   (document.querySelector(".fleet") as FakeElement).getBoundingClientRect = () => ({ left: 0, right: 0, width: Number.parseFloat(set.get("--columns") || "360"), height: room });
   mountPanes();
-  // The dock is in the deck: the map and the machine share what it leaves, and follow when it opens, folds or closes.
+  // The dock and notices are in the deck: the map and the machine share what they leave, and follow when either changes.
   for (const w of Watcher.all) if (w.on.has(document.querySelector(".dock"))) w.run();
+  expect(set.get("--dock")).toBe("348px");
+  notices = 70;
+  for (const w of Watcher.all) if (w.on.has(document.querySelector(".toasts"))) w.run();
+  expect(set.get("--dock")).toBe("418px");
+  notices = 0;
+  for (const w of Watcher.all) if (w.on.has(document.querySelector(".toasts"))) w.run();
   expect(set.get("--dock")).toBe("348px");
   const grip = deck.children.find((e) => e.getAttribute("aria-orientation") === "horizontal") as FakeElement;
   const at = () => ["aria-valuenow", "aria-valuemax", "aria-valuetext"].map((k) => grip.getAttribute(k));

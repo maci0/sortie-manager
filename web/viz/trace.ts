@@ -1,7 +1,7 @@
 /** Geometry of the telemetry charts, for both renderers. Time runs evenly from left to right; the newest sample stands at the scale. */
 import { defined } from "../../defined.ts";
 import { formatBytes } from "../bytes.ts";
-import { mix, textScale, type Point, type Shape } from "./flow.ts";
+import { mix, textScale, widthOf, type Point, type Shape } from "./flow.ts";
 import { chartScale, COLORS, HISTORY, scopeHeaderInset, type Chart } from "./model.ts";
 
 /** Samples across a chart: the least of these that holds all there are, so the first minute fills the plot. */
@@ -63,6 +63,8 @@ function label(chart: Chart, row: HTMLElement, plot: Plot, base: DOMRect, stepS:
     const at = FIGURES[i];
     const style = (e as HTMLElement).style;
     if (e.textContent !== texts[i]) e.textContent = defined(texts[i]);
+    // Both ends of the time need their room: a narrow plot names only the newest.
+    if (i === FIGURES.length) style.visibility = plot.w < widthOf(`${texts[i]}  now`, 12) * textScale() ? "hidden" : "";
     style.left = `${at === undefined && i === FIGURES.length ? x : x + plot.w + (at === undefined ? 0 : PAD_PX)}px`;
     style.top = `${at === undefined ? y + plot.h + 3 : y + plot.h * (1 - at)}px`;
   });

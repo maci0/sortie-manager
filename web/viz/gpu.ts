@@ -74,7 +74,7 @@ function pulsesPaused(host: HTMLElement): boolean {
 const flowUniform = (v: number) => uniform(v);
 type Flow = ReturnType<typeof flowUniform>;
 
-async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null } | null = null): Promise<{ r: WebGPURenderer; name: string; dispose: () => Promise<void>; fireLost: () => void }> {
+async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null } | null = null): Promise<{ r: WebGPURenderer; name: string; most: number; rest: () => void; dispose: () => Promise<void>; fireLost: () => void }> {
   // Alpha stays off: the hosts are opaque panels, and an alpha:true canvas composites premultiplied by
   // default, which would blend the soft edges of the lines a second time.
   const r = new WebGPURenderer({ antialias: true, alpha: false });
@@ -121,7 +121,11 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   // Forced colors do not reach a canvas: the names over it keep the same palette.
   canvasHost.style.setProperty("forced-color-adjust", "none");
   canvasHost.prepend(r.domElement);
-  const backend = r.backend as { isWebGPUBackend?: boolean; isWebGLBackend?: boolean };
+  const backend = r.backend as { isWebGPUBackend?: boolean; isWebGLBackend?: boolean; device?: GPUDevice; gl?: WebGL2RenderingContext };
+  /** The longest side of a canvas that this device draws. */
+  const most = backend.device?.limits.maxTextureDimension2D ?? (backend.gl ? Math.min(backend.gl.getParameter(backend.gl.MAX_TEXTURE_SIZE) as number, backend.gl.getParameter(backend.gl.MAX_RENDERBUFFER_SIZE) as number) : 8192);
+  /** Each `render()` starts three's own frame loop, which `setAnimationLoop(null)` leaves running: a still picture would wake the page at every frame. */
+  const rest = () => (r as unknown as { _animation?: { stop: () => void } | null })._animation?.stop();
   const name = backend.isWebGPUBackend === true ? "WebGPU" : backend.isWebGLBackend === true ? "WebGL2" : "GPU";
   // Views dispose through this, so a later loss report from the destroyed device stays silent.
   // Three's dispose is async and must be awaited: WebGPU destroys the device, and WebGL frees the context and drops
@@ -140,7 +144,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   // The caller can dispose the half-built view from here on: a later throw (geometry, observer) would otherwise
   // leave the renderer unreachable, its context counted against the browser's quota and its canvas in the host.
   if (partial) partial.dispose = dispose;
-  return { r, name, dispose, fireLost };
+  return { r, name, most, rest, dispose, fireLost };
 }
 
 /**
@@ -223,12 +227,13 @@ const points = (s: Shape): Point[] => Array.from({ length: s.p.length / 2 }, (_,
 /** Light from the upper left: how bright the side of a solid is that faces (`nx`, `ny`), y down. */
 const lightOn = (nx: number, ny: number): number => 0.22 + 0.5 * Math.max(0, -0.45 * nx - 0.89 * ny);
 
-/** The sides of `s`, from the front plane back to its depth. */
-function sides(sheet: Sheet, s: Shape): void {
+/** The sides of `s`, from the front plane back to its depth, but for side `skip`. */
+function sides(sheet: Sheet, s: Shape, skip = -1): void {
   if (!s.d) return;
   const p = points(s);
   const turn = p.reduce((sum, a, i) => { const b = defined(p[(i + 1) % p.length]); return sum + a.x * b.y - b.x * a.y; }, 0) < 0 ? -1 : 1;
   p.forEach((a, i) => {
+    if (i === skip) return;
     const b = defined(p[(i + 1) % p.length]);
     const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
     sheet.add(mix(s.c, lightOn((turn * (b.y - a.y)) / l, (-turn * (b.x - a.x)) / l)), [[a.x, a.y, 0], [b.x, b.y, 0], [b.x, b.y, -defined(s.d)], [a.x, a.y, -defined(s.d)]]);
@@ -300,7 +305,7 @@ export function createGpuScope(host: HTMLElement, onLost: () => void): Promise<S
 }
 
 async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null }): Promise<TopologyView> {
-  const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
+  const { r, name, most, rest, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
   const scene = new Scene();
   // Looks through the host as through a window: the plane z = 0 fills it pixel for pixel, (x, -y) at pixel (x, y),
   // wherever the eye is. What lies behind that plane has real depth and turns with the eye; the readings do not move.
@@ -386,7 +391,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     if (!graph || !L || !now) return;
     const g = graph;
     size = now;
-    const ratio = canvasScale();
+    const ratio = canvasScale(Math.max(now.w, now.h), most);
     r.setPixelRatio(ratio);
     linkScale.value = ratio;
     r.setSize(now.w, now.h, false);
@@ -399,7 +404,8 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
 
     const depths = new Sheet();
     ground(depths, L, climbs);
-    for (const s of [...climbs, ...tops, ...over]) sides(depths, s);
+    for (const s of climbs) sides(depths, s, 2); // its top edge lies there, in a color of its own
+    for (const s of [...tops, ...over]) sides(depths, s);
     const faces = new Sheet();
     for (const s of under) faces.shape(s);
     for (const s of climbs) faces.shape(s, [0, 0, 1, 1]);
@@ -451,6 +457,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     r.render(scene, camera);
     free(old);
     wake();
+    if (!awake) rest();
   }
 
   // A failed rebuild goes to potato like a failed frame. render() and onFocus() call it outside the loop's try:
@@ -495,6 +502,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     awake = false;
     lastFrame = 0;
     void r.setAnimationLoop(null);
+    rest();
   };
   const wake = () => {
     if (awake || reducedMotion() || !(flows() || (trafficDrawn && sinceData < FLOW_MS) || sinceData < GROW_MS || sincePick < PICK_MS)) return;
@@ -616,7 +624,7 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
 }
 
 async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null }): Promise<ScopeView> {
-  const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
+  const { r, name, most, rest, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
   r.domElement.style.pointerEvents = "none";
   const scene = new Scene();
   // Pixels, y down: the renderers share the geometry.
@@ -639,7 +647,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
     try {
       const size = hostSize(host);
       if (!size) return; // keep the old picture on a zero-size host
-      scale.value = canvasScale();
+      scale.value = canvasScale(Math.max(size.w, size.h), most);
       r.setPixelRatio(scale.value);
       r.setSize(size.w, size.h, false);
       camera.right = size.w;
@@ -662,6 +670,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       if (plates.geometry.index?.count) scene.add(plates);
       else plates.geometry.dispose();
       r.render(scene, camera);
+      rest();
       free(old);
     } catch (e) {
       console.warn("sortie-manager: GPU scope frame failed, using Canvas 2D", e);

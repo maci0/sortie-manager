@@ -26,6 +26,11 @@ const PAD_Y_PX = 8;
 /** Width of a letter in the small text beside or under a station's name. */
 export const CHAR_PX = 6.2;
 
+/** Widths of the letters of the page's font in hundredths of its size; 65 for the digits and all others of the alphabet. */
+const LETTERS = new Map(Object.entries({ 25: "'|,;", 35: ".:Iij!l ", 45: '"frt()-J[s', 55: "=]cza$*/?FLS\\_`ekvxy", 60: "+CEKPTYZbdghnopqu}", 78: "&HUN^w~OQ…", 95: "#%MmW@" }).flatMap(([w, all]) => [...all].map((c) => [c, Number(w)] as const)));
+/** The width of `label` in letters `px` high. A letter outside the alphabets of Europe counts as a square. */
+export const widthOf = (label: string, px: number): number => [...label].reduce((sum, c) => sum + (LETTERS.get(c) ?? (c < "\u1100" ? 65 : 100)), 0) * px / 100;
+
 /** A machine: `x`, `y` is the centre of its state mark on the airway, `left` the left edge of its cell. */
 export type Spot = Point & { left: number };
 /** One airway of a station: from `x`, where it leaves the station or its trunk, to `end`. */
@@ -137,8 +142,9 @@ export function layout(groups: Group[], wIn: number, hIn: number, text = 1, own 
   /** Width of the widest station with nothing cut. */
   const whole = (level: (typeof LEVELS)[number]) => level.hub * 2 + 10 + Math.max(0, ...groups.map((g) => (level.lines < 2
     ? (g.chars ?? 0) * level.char + ((g.short ?? 5) + 1) * CHAR_PX : Math.max((g.chars ?? 0) * level.char, (g.caption ?? 0) * CHAR_PX))));
-  for (const alone of own ? [true, false] : [false]) for (const level of alone ? LEVELS.slice(0, 3) : LEVELS) for (const px of [Math.min(level.station * 2, whole(level)), level.station]) {
-    if (!fit && px >= level.station) look(level, px * text, level.pitch * text, (level.climb + level.block) * text, alone);
+  // Before names go, the station gives up a third of its room: a narrow page with large text has no more room.
+  for (const alone of own ? [true, false] : [false]) for (const level of alone ? LEVELS.slice(0, 3) : LEVELS) for (const px of [Math.max(level.station, Math.min(level.station * 2, whole(level))), level.station, ...(level.lines === 1 && text > 1 ? [level.station * 0.65] : [])]) {
+    if (!fit) look(level, px * text, level.pitch * text, (level.climb + level.block) * text, alone);
   }
   const marks = defined(LEVELS[3]);
   // More stations than names have room for: cut the names, then the cells.

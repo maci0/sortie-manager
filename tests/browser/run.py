@@ -506,8 +506,36 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         assert page.locator("#machine-actions button:visible").evaluate_all(
             "buttons => buttons.every(b => b.offsetHeight >= 44 && b.scrollWidth <= b.clientWidth)")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+    # Twice the usual text size on a phone, from the browser's own setting: nothing is cut and nothing scrolls sideways.
+    sizes = page.context.new_cdp_session(page)
+    sizes.send("Page.setFontSizes", {"fontSizes": {"standard": 32, "fixed": 26}})
+    for width in (360, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"the page scrolls sideways at {width}px with large text"
+        cut = page.evaluate("""() => [...document.querySelectorAll("#open-launch, .bar-actions button, #clear-filters, #fleet .rate, #fleet .age, .activity-newest")]
+            .filter((e) => {
+                const r = e.getBoundingClientRect();
+                if (!r.width && !r.height) return false;
+                if (r.right > innerWidth || r.left < 0) return true;
+                if (getComputedStyle(e).display === "inline") return false;
+                if (e.hasAttribute("aria-current")) {
+                    const c = document.createRange();
+                    c.selectNodeContents(e);
+                    const cr = c.getBoundingClientRect();
+                    return cr.right > r.right + 1 || cr.left < r.left - 1;
+                }
+                return e.scrollWidth > e.clientWidth + 1;
+            }).map((e) => e.id || e.className || e.textContent)""")
+        assert not cut, f"cut at {width}px with large text: {cut}"
+    sizes.send("Page.setFontSizes", {"fontSizes": {"standard": 16, "fixed": 13}})
     page.locator("#back-to-summary").click()
     expect(page.locator("#fleet .pick")).to_be_in_viewport()
+    sizes.send("Page.setFontSizes", {"fontSizes": {"standard": 32, "fixed": 26}})
+    page.set_viewport_size({"width": 360, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "the start page scrolls sideways at 360px with large text"
+    sizes.send("Page.setFontSizes", {"fontSizes": {"standard": 16, "fixed": 13}})
+    sizes.detach()
+    page.set_viewport_size({"width": 390, "height": 844})
     page.locator("#fleet .pick").press("Enter")
     machine_toggle.click()
     page.locator("#back-to-summary").click()
@@ -1235,12 +1263,25 @@ def races(page: Page, base: str) -> None:
     # With a terminal open and a notice up, no control lies under the notice, and the list keeps its height and the open machine's row.
     def covered() -> list[str]:
         return page.evaluate("""() => {
-            const box = (e) => e.getBoundingClientRect();
-            const toasts = [...document.querySelectorAll(".toast")].map(box);
-            return [...document.querySelectorAll("button, select, input, summary, [role=separator], .xterm")].filter((e) => !e.closest(".toast") && e.checkVisibility() && box(e).width)
-                .filter((e) => toasts.some((t) => box(e).left < t.right - 1 && box(e).right > t.left + 1 && box(e).top < t.bottom - 1 && box(e).bottom > t.top + 1))
-                .filter((e) => { const r = box(e); const at = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return at && !e.contains(at) && !at.contains(e); })
-                .map((e) => e.id || e.textContent);
+            const visible = (e) => {
+                let { left, right, top, bottom } = e.getBoundingClientRect();
+                for (let p = e.parentElement; p; p = p.parentElement) {
+                    const s = getComputedStyle(p);
+                    if (/auto|scroll|hidden|clip/.test(s.overflowX + " " + s.overflowY)) {
+                        const r = p.getBoundingClientRect();
+                        left = Math.max(left, r.left); right = Math.min(right, r.right);
+                        top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom);
+                    }
+                }
+                return { left, right, top, bottom };
+            };
+            const toasts = [...document.querySelectorAll(".toast")].map((e) => e.getBoundingClientRect());
+            return [...document.querySelectorAll("button, select, input, summary, [role=separator], .xterm")].filter((e) => !e.closest(".toast") && e.checkVisibility())
+                .map((e) => [e, visible(e)])
+                .filter(([, r]) => r.right - r.left > 1 && r.bottom - r.top > 1)
+                .filter(([, r]) => toasts.some((t) => r.left < t.right - 1 && r.right > t.left + 1 && r.top < t.bottom - 1 && r.bottom > t.top + 1))
+                .filter(([e, r]) => { const at = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return at && !e.contains(at) && !at.contains(e); })
+                .map(([e]) => e.id || e.textContent);
         }""")
 
     expect(page.locator(".dock.open:not(.folded)")).to_be_visible()

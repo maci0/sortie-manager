@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { refocus } from "../web/dom.ts";
 import { lanes } from "../web/lanes.ts";
 import type { Item } from "../web/types.ts";
-import type { Layout, TopologyView } from "../web/viz/flow.ts";
+import { type Layout, type TopologyView, widthOf } from "../web/viz/flow.ts";
 import { lampOf, type Graph } from "../web/viz/model.ts";
 
 type Fire = Record<string, unknown>;
@@ -158,6 +158,26 @@ test("focus stays on its machine through a rebuild, and goes to the machine's he
   });
 });
 
+test("focus that comes back after a poll takes neither Escape's choice nor the pointer's machine", () => {
+  onMap(({ draw, tiles, over, panel, traced, ids }) => {
+    const all = [item("a"), item("b")];
+    let rate = 1;
+    const poll = () => { draw(all, graphOf(all, { rate: ++rate })); };
+    poll();
+    defined(tiles()["b"]).focus();
+    expect(traced.at(-1)).toBe("b");
+    poll();
+    expect(traced.at(-1)).toBe("b");
+    defined(tiles()["b"]).fire("keydown", { key: "Escape" });
+    poll();
+    expect([traced.at(-1), defined(ids["topo-tip"]).hidden, FakeElement.focused]).toEqual([null, true, defined(tiles()["b"])]);
+    defined(tiles()["a"]).fire("pointermove", over("a"));
+    poll();
+    expect([traced.at(-1), defined(ids["topo-tip"]).textContent]).toEqual(["a", expect.stringContaining("a · ")]);
+    panel.fire("pointerleave");
+  });
+});
+
 test("refocus: the element itself, else its successor by key, else the one named for that", () => {
   onMap(() => {
     const box = new FakeElement("div", true), gone = new FakeElement("h2", true);
@@ -294,7 +314,7 @@ test("stations whose names begin alike show the ends, and a rate without its uni
     draw(Array.from({ length: 17 }, (_, i) => item(`m${i}`, { repo: defined(repos[i % 3]) })));
     const heads = panel.all().filter((e) => e.className.startsWith("station")).map((e) => defined(e.kids[0] as FakeElement).textContent);
     expect(new Set(heads).size).toBe(3);
-    expect(heads).toEqual(["…service-console", "…service-gateway", "…customer-service-worker"]); // without the one owner: the list says it
+    expect(heads).toEqual(["…customer-service-console", "…customer-service-gateway", "…customer-service-worker"]); // without the one owner: the list says it
     draw([item("a"), item("b", { repo: "acme/site" }), item("c", { repo: "other/docs" }), item("d", { repo: null })]);
     expect(panel.all().filter((e) => e.className.startsWith("station")).map((e) => defined(e.kids[0] as FakeElement).textContent)).toEqual(["acme/docs", "acme/site", "no repo", "other/docs"]);
     picker.value = "profile";
@@ -303,7 +323,7 @@ test("stations whose names begin alike show the ends, and a rate without its uni
     const L = defined(drawn.at(-1));
     expect(L.lines).toBe(1);
     expect(L.pitch).toBeGreaterThan(92);
-    expect(defined(tiles()["worker-12"]).textContent).toBe("worker-12 415 tok/s");
+    expect(defined(tiles()["worker-12"]).textContent).toBe("…12 415 tok/s"); // the whole name is 60 px wide beside its rate, 2 more than its cell has
   });
 });
 
@@ -366,7 +386,7 @@ test("a machine shows its rate while it runs, else the state it is in, whatever 
 });
 
 test("names cut to their cell stay apart: the end of a name shows where others begin like it", () => {
-  onMap(({ draw, tiles }) => {
+  onMap(({ draw, tiles, drawn }) => {
     const shown = (labels: string[]) => {
       const all = labels.map((_, i) => item(`m${i}`));
       draw(all, { ...graphOf(all), machines: graphOf(all).machines.map((m, i) => ({ ...m, label: defined(labels[i]) })) });
@@ -382,6 +402,14 @@ test("names cut to their cell stay apart: the end of a name shows where others b
     // The part after a break says nothing where all share it.
     const same = shown(pad(44, (i) => `render-worker-${i}-eu`));
     expect(new Set(same).size).toBe(44);
+    // What is shown of a name fits its cell, or the sheet would cut the very letters that tell two apart.
+    for (const [name, digits] of [["worker-", 3], ["gpu-node-", 2], ["MMWW-", 2], ["illi-", 3]] as const) for (let n = 8; n < 60; n += 4) {
+      const texts = shown(Array.from({ length: n }, (_, i) => name + String(i).padStart(digits, "0")));
+      const L = defined(drawn.at(-1));
+      if (!L.lines) continue;
+      expect(new Set(texts).size, `${name} ${n}`).toBe(n);
+      expect(Math.max(...texts.map((t) => widthOf(defined(t), defined([0, 12, 13, 15][L.lines])))), `${name} ${n}`).toBeLessThanOrEqual(L.pitch);
+    }
     // A name like no other keeps its beginning, which the sheet cuts; whole letters only.
     const mixed = shown([...pad(28, (i) => `render-worker-${i}`), "reconcile-the-monorepo", "render-worker-\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}"]);
     expect(mixed[28]).toBe("reconcile-the-monorepo");

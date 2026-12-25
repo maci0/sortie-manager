@@ -8,7 +8,7 @@ import type { Item } from "./types.ts";
 import { LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { adoptStyles, el, natural, refocus } from "./dom.ts";
 import { calling } from "./instrument.ts";
-import { CHAR_PX, ceiling, fastest, layout, onPaper, pickMachine, scaleLines, stepMachine, stepRow, SWEEP, textScale, type Layout, type Station, type TopologyView } from "./viz/flow.ts";
+import { CHAR_PX, ceiling, fastest, layout, onPaper, pickMachine, scaleLines, stepMachine, stepRow, SWEEP, textScale, type Layout, type Station, type TopologyView, widthOf } from "./viz/flow.ts";
 import type { Graph, MachineNode } from "./viz/model.ts";
 import { formatCount } from "./bytes.ts";
 
@@ -139,19 +139,23 @@ function wire(host: HTMLElement, panel: HTMLElement): void {
   onPaper(host, () => again?.(), "15rem");
 }
 
-/** `label` for a place of `most` letters: its end where another name begins alike, so worker-07 does not read as "worker-…" beside worker-08. */
-function apart(label: string, all: Iterable<string>, most: number): string {
+/** `label` for a place `room` wide, in letters `px` high: its end where another name begins alike, so worker-07 does not read as "worker-…" beside worker-08. */
+function apart(label: string, all: Iterable<string>, room: number, px: number): string {
+  if (widthOf(label, px) <= room) return label;
   const letters = graphemeSegmenter ? Array.from(graphemeSegmenter.segment(label), (s) => s.segment) : Array.from(label);
-  if (letters.length <= most || most < 3) return label; // the rest is cut by the sheet
+  /** As many letters from one end as fit beside the dots. */
+  const cut = (from: string[]) => { let n = 0; for (let left = room - widthOf("…", px); n < from.length && (left -= widthOf(defined(from[n]), px)) >= 0;) n++; return n; };
+  const fit = cut([...letters].reverse());
+  if (fit < 2) return label; // the rest is cut by the sheet
   const others = [...all].filter((o) => o !== label);
-  const head = letters.slice(0, most - 1).join("");
+  const head = letters.slice(0, cut(letters)).join("");
   if (!others.some((o) => o.startsWith(head))) return label;
-  const tail = letters.slice(1 - most).join("");
+  const tail = letters.slice(-fit).join("");
   const part = /^[^-_./ ]*[-_./ ]+(.+)$/.exec(tail)?.[1];
   return `…${part && !others.some((o) => o.endsWith(part)) ? part : tail}`;
 }
-/** Least width of a letter of a machine's name, by lines of text. */
-const NAME_PX = [0, 6.6, 7.6, 8.6];
+/** Height of the letters of a machine's name, by lines of text, as in `branches.css`. */
+const NAME_PX = [0, 12, 13, 15];
 
 /** The name over a station, and its machines by state. */
 function heading(s: Station, L: Layout, name: string, names: string[], captions: string[], short: string): HTMLElement {
@@ -161,7 +165,7 @@ function heading(s: Station, L: Layout, name: string, names: string[], captions:
   const line = captions.find((c) => px("", c) <= room) ?? short;
   // On one line the name goes first: a count that would cut it is left out.
   const aside = !roomy && px(name, ` ${short}`) <= room;
-  const e = el("div", { className: `station${roomy ? "" : " low"}` }, el("strong", { lang: "und", dir: "auto" }, apart(name, names, Math.floor(room / L.char / L.text))), ...(roomy ? [" ", node(line, "hint")] : aside ? [" ", node(short, "hint")] : []));
+  const e = el("div", { className: `station${roomy ? "" : " low"}` }, el("strong", { lang: "und", dir: "auto" }, apart(name, names, room / L.text, L.lines > 2 ? 15 : 13)), ...(roomy ? [" ", node(line, "hint")] : aside ? [" ", node(short, "hint")] : []));
   Object.assign(e.style, { left: `${s.x + L.hub + 5}px`, top: `${s.y - L.climb}px`, width: `${Math.max(0, room)}px`, height: `${Math.max(0, L.climb - 4)}px` });
   // Under this there is room for no letter: the machines' tips name the station.
   if (s.width < 34 * L.text || L.climb < 12 * L.text) e.classList.add("visually-hidden");
@@ -261,8 +265,8 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       const beside = L.lines === 1 && L.pitch >= 92 * text;
       // On one line the sheet hides the unit of a rate.
       const figure = rate !== null && m.lamp === "running" ? formatCount(rate) : reading.textContent ?? "";
-      const room = L.pitch / text - 6 - (beside && figure ? figure.length * defined(NAME_PX[1]) + 6 : 0);
-      if (L.lines) button.append(el("strong", { lang: "und", dir: "auto" }, apart(m.label, labels, Math.floor(room / defined(NAME_PX[L.lines])))));
+      const room = L.pitch / text - 7 - (beside && figure ? widthOf(figure, 12) + 6 : 0);
+      if (L.lines) button.append(el("strong", { lang: "und", dir: "auto" }, apart(m.label, labels, room, defined(NAME_PX[L.lines]))));
       if (figure && (L.lines > 1 || beside)) button.append(" ", reading);
       const more = [m.age, flight].filter(Boolean).join(" · ");
       if (L.lines > 2 && more) button.append(" ", node(more, "hint"));
@@ -289,11 +293,12 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const kept = traced === null ? null : held(panel); // Escape took its name away
   panel.replaceChildren(fragment);
   drawn = { host, panel, from, L, view, tips, names: named, selected: graph.selected, select };
+  // A machine that left the fleet takes the focused button along: the page's reading order goes on at the heading below.
+  // Before the trace is set: focus that comes back traces its machine, over Escape and over the pointer.
+  refocus(inside, panel, document.getElementById("machine-title") ?? undefined);
   traced = under(L, host, pointer) ?? (kept !== null && L.machines.has(kept) ? kept : null);
   show(view(), graph, L);
   sign();
-  // A machine that left the fleet takes the focused button along: the page's reading order goes on at the heading below.
-  refocus(inside, panel, document.getElementById("machine-title") ?? undefined);
 }
 
 /** The machine that Tab enters the map on: the one that has the focus, else the selected one, else the first. */

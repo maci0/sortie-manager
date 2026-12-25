@@ -209,6 +209,11 @@ function report(text: string) {
   else setStatus("action-status", text, "bad");
 }
 
+/** Clears the report that begins with `start` once it is no longer true; another message stays. */
+function settled(start: string) {
+  if ($("action-status").textContent.startsWith(start)) setStatus("action-status", "");
+}
+
 /** Set by boot's meta fetch, `undefined` until then. The fleet does not wait for it: it needs meta only for the version. */
 let meta: Meta | undefined;
 let items: Item[] = [];
@@ -274,6 +279,7 @@ function publishViews(topoHost: HTMLElement, scopeHost: HTMLElement) {
   hideCanvases(topoHost);
   hideCanvases(scopeHost);
   $("renderer").textContent = topo?.renderer ?? "";
+  settled("Plain graphics failed");
   drawTopology();
   drawScope();
 }
@@ -438,9 +444,13 @@ function drawTopology() {
       throw e;
     },
   );
-  void guard(lanesPromise.then((lanes) => {
+  void lanesPromise.then((lanes) => {
     if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology, items.length ? "" : fleetLoaded ? "Machines you launch appear here." : emptyFleetText(), () => topo);
-  }), "action-status", true);
+    settled("The map could not be drawn");
+  }).catch((e: unknown) => {
+    console.error("sortie-manager: the map could not be drawn", e);
+    if (!$("action-status").textContent) setStatus("action-status", `The map could not be drawn: ${errMessage(e)}. The next refresh tries again.`, "bad");
+  });
 }
 
 function drawScope() {
@@ -1257,7 +1267,7 @@ function readStatus(id: string) {
       if (id !== selected || gen !== statusGen) return;
       lastStatus = s;
       renderFacts(s);
-      if ($("action-status").textContent.startsWith("Could not read this machine's status")) setStatus("action-status", "");
+      settled("Could not read this machine's status");
     },
     (e: Error) => {
       if (id !== selected || gen !== statusGen) return;
@@ -1914,7 +1924,7 @@ async function boot() {
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) {
     r.addEventListener("change", () => {
       setMode(r.value);
-      if ($("action-status").textContent.startsWith("GPU lost")) setStatus("action-status", "");
+      settled("GPU lost");
       void mountGraphics(true).catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
     });
   }

@@ -112,11 +112,12 @@ const MAX_CANVAS_SCALE = 2;
 
 /**
  * Device pixels per CSS pixel for the canvases of both renderers and of the history chart. A
- * `devicePixelRatio` that is not finite or not above zero counts as 1.
+ * `devicePixelRatio` that is not finite or not above zero counts as 1. A canvas whose longer side is `side` CSS
+ * pixels gets no more than `most` device pixels there: a GPU draws nothing past its limit.
  */
-export function canvasScale(): number {
+export function canvasScale(side: number = 1, most: number = Infinity): number {
   const dpr = window.devicePixelRatio;
-  return Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, MAX_CANVAS_SCALE) : 1;
+  return Math.min(Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, MAX_CANVAS_SCALE) : 1, most / side);
 }
 
 /**

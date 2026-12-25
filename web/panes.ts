@@ -10,12 +10,13 @@ export function mountPanes(): void {
   const actions = defined(document.querySelector<HTMLElement>(".bar-actions"));
   const fleet = defined(document.querySelector<HTMLElement>(".fleet"));
   const dock = defined(document.querySelector<HTMLElement>(".dock"));
+  const toasts = document.querySelector<HTMLElement>(".toasts");
   const compact = matchMedia("(max-width: 60rem), (max-height: 42rem)");
   const tools = el("div", { role: "group", "aria-label": "Layout" });
   actions.after(tools);
   deck.style.position = "relative";
-  /** The terminals stand under the map and the machine, beside the list. */
-  const dockHeight = () => compact.matches ? 0 : dock.getBoundingClientRect().height;
+  /** The notices and terminals stand under the map and the machine, beside the list. */
+  const dockHeight = () => compact.matches ? 0 : dock.getBoundingClientRect().height + (toasts?.getBoundingClientRect().height ?? 0);
   const share = () => { deck.style.setProperty("--dock", `${dockHeight()}px`); };
 
   function pane(target: HTMLElement, name: string, side: boolean) {
@@ -120,6 +121,7 @@ export function mountPanes(): void {
     const sizes = new ResizeObserver(() => { share(); relayout(); });
     sizes.observe(deck);
     sizes.observe(dock);
+    if (toasts) sizes.observe(toasts);
     // The map's default height differs where nothing climbs (`#lanes.low`).
     if (!side) new MutationObserver(relayout).observe(defined(document.getElementById("lanes")), { attributeFilter: ["class"] });
     compact.addEventListener("change", relayout);
