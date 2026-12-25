@@ -148,7 +148,7 @@ test("a Nomad poll that fails while an outcome is shown says so once, and the ne
   n.last().answer.resolve({ evaluation: "e1" });
   await settle();
   await n.answer("Placed");
-  const outcome = "Submitted web to Nomad (evaluation e1). Press Refresh to see its allocations.";
+  const outcome = "Submitted web to Nomad (evaluation e1).";
   expect(text("nomad-status")).toBe(outcome);
   await n.tick();
   await n.fail("HTTP 502");
@@ -490,6 +490,21 @@ test("a retried artifact listing keeps keyboard focus in the dialog", async () =
   }
 });
 
+test("a refused artifact says what to do instead of pressing the same button again", async () => {
+  const g = globalThis as { fetch: unknown };
+  const real = g.fetch;
+  const listing = Response.json({ entries: [{ path: "out/model.bin", size: 9e6 }, { path: "b", size: 1 }], truncated: true });
+  const said = async (r: Response, button?: string) => { g.fetch = async () => r; if (button) dom.get(button).click(); else openArtifacts("20261211-122115", null, fakeTimers()); await new Promise((done) => setTimeout(done)); return (dom.get("artifacts").querySelector("[role=status]") as FakeElement).textContent; };
+  const refusal = (status: number, message: string) => Response.json({ error: { message } }, { status });
+  try {
+    expect(await said(listing)).toBe("Only the first 2 artifacts are listed. sortie artifacts pull fetches them all.");
+    dom.get("artifact-file").value = "out/model.bin";
+    expect(await said(refusal(415, "Preview requires a UTF-8 text file"), "artifact-read")).toBe("Could not preview model.bin: Preview requires a UTF-8 text file. Download it instead.");
+    expect(await said(refusal(413, "Artifact exceeds 4 MiB. Use sortie artifacts pull for larger files."), "artifact-download")).toBe("Could not download model.bin: Artifact exceeds 4 MiB. Use sortie artifacts pull for larger files.");
+    expect(await said(refusal(502, "ssh refused"), "artifact-read")).toBe("Could not preview model.bin: ssh refused. Press Preview text to try again.");
+  } finally { g.fetch = real; }
+});
+
 function doctorDialog() {
   dom.document.body.insertAdjacentHTML("beforeend", `<dialog id="doctor">
     <select id="doctor-backend"><option value="ssh">ssh</option><option value="grok">grok</option></select>
@@ -566,6 +581,58 @@ test("a failed history load prints one period after the server's message", async
   mountHistory(net.api)();
   await net.fail("History is off.");
   expect((dom.document.querySelector("[role=status]") as FakeElement).textContent).toBe("Could not load history: History is off. Press Refresh to try again.");
+});
+
+test("the history dialog keeps its rows in place, names the highest reading as the peak and writes rates in units", async () => {
+  dom.restore();
+  dom = installDom({ ResizeObserver: class { observe() {} disconnect() {} } });
+  const net = heldApi();
+  mountHistory(net.api)();
+  const [a, b] = ["20261211-122115", "20261211-130000"];
+  const answer = (ids: string[], points: { id: string; bucket: number; value: number; peak: number }[] = []) =>
+    net.answer({ sessions: ids.map((id) => ({ id })), workloads: [], events: [], start: 0, step: 30_000, buckets: 121, points });
+  const [sessions, , , metric] = dom.document.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement, FakeElement];
+  const status = () => (dom.document.querySelector("[role=status]") as FakeElement).textContent;
+  const rows = () => sessions.options.map((o) => o.value);
+  await answer([a, b]);
+  await answer([a, b]);
+  expect(rows()).toEqual([a, b]);
+  const [first, second] = sessions.options as [FakeElement, FakeElement];
+
+  // The other machine reported last meanwhile. A pick must not move the rows under the pointer, nor build new ones.
+  first.selected = false;
+  second.selected = true;
+  metric.value = "diskRead";
+  sessions.fire("change");
+  await answer([b, a], [{ id: b, bucket: 1, value: 30 * 1048576, peak: 80 * 1048576 }, { id: b, bucket: 2, value: 50 * 1048576, peak: 60 * 1048576 }]);
+  expect(sessions.options).toEqual([first, second]);
+  expect(sessions.selectedOptions).toEqual([second]);
+  expect(status()).toEndWith("Disk read, scale 0 to 50 MiB/s");
+  expect((dom.document.querySelector(".history-list") as FakeElement).textContent).toContain(`${b} · average 40 MiB/s · peak 80 MiB/s`);
+
+  second.selected = false;
+  sessions.fire("change");
+  await answer([b, a]);
+  expect(status()).toBe("Select a session to see its readings.");
+});
+
+test("Read log shows the end of the log, and closing Nomad forgets the last outcome", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("first", ["app"]);
+  const log = Object.assign(dom.get("nomad-log-text"), { scrollHeight: 900, scrollTop: 0 });
+  dom.get("nomad-read-log").click();
+  n.last().answer.resolve({ text: "last line\n", truncated: true });
+  await settle();
+  expect(log.textContent).toBe("[Earlier output left out]\nlast line\n");
+  expect(log.scrollTop).toBe(900);
+
+  dom.get("nomad-run").click();
+  await n.confirm(false);
+  expect(text("nomad-status")).toStartWith("Submit cancelled.");
+  (dom.get("nomad") as unknown as HTMLDialogElement).close();
+  n.open();
+  expect(text("nomad-status")).toBe("Reading Nomad jobs…");
 });
 
 test("starting or stopping a Paseo forward moves focus to the button that undoes it", async () => {

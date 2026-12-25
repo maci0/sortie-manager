@@ -312,6 +312,30 @@ test("history grid anchors at the range start, so a stepped clock cannot push a 
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a history bucket gives its highest reading, and is no shorter than the telemetry interval", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-peak-"));
+  const store = new MetricHistory(defined(historyConfig(join(dir, "metrics.db"), undefined, undefined)), () => {});
+  try {
+    const m = metrics();
+    store.sample(a, t, { ...m, cpuPct: 10 });
+    store.sample(a, t + 60_000, { ...m, cpuPct: 90 });
+    const day = store.read(query({ range: "24h" }), t + 61_000).points;
+    expect(day.map(({ value, peak }) => [value, peak])).toEqual([[50, 90]]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+  // Readings a little more than one interval apart, for an hour: no bucket between two of them stays empty.
+  for (const interval of [2, 15, 30, 40, 60, 300]) {
+    const at = mkdtempSync(join(tmpdir(), "manager-history-grid-"));
+    const hour = new MetricHistory(defined(historyConfig(join(at, "metrics.db"), undefined, undefined)), () => {});
+    try {
+      const pace = Math.max(interval, 15) * 1000 + 200;
+      for (let ms = 0; ms <= 3_600_000; ms += pace) hour.sample(a, t + ms, metrics());
+      const { points, step } = hour.read(query(), t + 3_600_000, interval);
+      const gaps = points.slice(1).filter((p, i) => p.bucket - defined(points[i]).bucket !== 1);
+      expect([interval, step, gaps]).toEqual([interval, { 2: 30_000, 15: 30_000, 30: 45_000, 40: 45_000, 60: 75_000, 300: 315_000 }[interval] as number, []]);
+    } finally { hour.close(); rmSync(at, { recursive: true, force: true }); }
+  }
+});
+
 test("alert destinations receive deduplicated incidents and recover on fresh samples", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-alerts-"));
   const logged: HistoryResult["events"][number]["kind"][] = [];

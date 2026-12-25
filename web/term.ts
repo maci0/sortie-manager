@@ -315,6 +315,7 @@ export class Dock {
     let keyDown = false;
     field?.addEventListener("keydown", () => { keyDown = true; });
     field?.addEventListener("keyup", () => { keyDown = false; });
+    field?.addEventListener("blur", () => { keyDown = false; }); // the key went up elsewhere
     field?.addEventListener("input", (e) => {
       const { data, inputType } = e as InputEvent;
       if (data && inputType === "insertText" && !keyDown) term.input(data);

@@ -13,7 +13,7 @@ The database saves one reading per session per 15-second slot. A fresh CPU readi
 
 ## Compare machines and workloads
 
-Open **History** in the fleet actions, select up to eight session IDs and choose the last hour, day or seven days. Past sessions stay selectable while their data is retained. Choose a metric to compare aligned averages per time bucket. Gaps show buckets without readings. Series summaries give the average and peak of the displayed bucket averages.
+Open **History** in the fleet actions, select up to eight session IDs and choose the last hour, day or seven days. Past sessions stay selectable while their data is retained. Choose a metric to compare aligned averages per time bucket. Gaps show buckets without readings. Series summaries give the average and the highest single reading.
 
 The host view includes CPU, memory, disk reads and writes, network in and out, GPU busy, GPU memory share and temperature. The live GPU card also shows VRAM used and total in MiB and the hottest GPU in °C. Both use the bounded NVIDIA query from the live collector. VRAM totals include devices with valid used and total readings. Missing fields remain unknown.
 

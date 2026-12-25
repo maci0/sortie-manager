@@ -35,6 +35,7 @@ class Client extends EventTarget {
   pasted: string[] = [];
   constructor() { super(); Client.last = this; }
   disconnect() { this.ended = true; }
+  focus() {}
   clipboardPasteFrom(text: string) { this.pasted.push(text); }
   tell(type: string, detail: unknown = {}) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 }
@@ -253,6 +254,11 @@ test("text that comes without a key reaches the program once", () => {
   expect(typed()).toEqual(["✅"]);
   input("insertText", "dictated words");
   expect(typed()).toEqual(["✅", "dictated words"]);
+  // The key that opened an emoji picker goes up over there.
+  field.fire("keydown");
+  field.fire("blur");
+  input("insertText", "😀");
+  expect(typed()).toEqual(["✅", "dictated words", "😀"]);
 });
 
 test("the shown tab scrolls into a full strip", () => {
@@ -375,14 +381,15 @@ test("a terminal the server refuses says why, and only an update it started is s
 });
 
 async function desktop(thumbnail = false) {
+  const timers = fakeTimers();
   const pane = dom.document.createElement("div");
   pane.tabIndex = -1;
   dom.document.body.append(pane);
-  showDesktop(pane as unknown as HTMLElement, "20261211-122115", thumbnail, fakeTimers());
+  showDesktop(pane as unknown as HTMLElement, "20261211-122115", thumbnail, timers);
   await settle();
   await new Promise((r) => setTimeout(r));
   const button = (label: string) => pane.querySelectorAll("button").find((b) => b.textContent === label) as FakeElement;
-  return { pane, button, note: () => pane.querySelector(".desktop-note")?.textContent, said: () => pane.querySelector("[role=alert]")?.textContent };
+  return { pane, button, timers, note: () => pane.querySelector(".desktop-note")?.textContent, said: () => pane.querySelector("[role=alert]")?.textContent };
 }
 
 test("a refused desktop shows the server's reason", async () => {
@@ -424,6 +431,80 @@ test("a VNC server that wants a password ends the attempt and says why", async (
   client.tell("disconnect", { clean: true });
   expect(d.note()).toBe("No desktop: the VNC server asks for a password, which this page cannot send. Press Reconnect to try again.");
   expect(d.button("Reconnect").disabled).toBe(false);
+});
+
+test("a VNC server that asks to confirm its key ends the attempt and says why", async () => {
+  const d = await desktop();
+  Client.last.tell("serververification", { type: "RSA" });
+  expect(Client.last.ended).toBe(true);
+  Client.last.tell("disconnect", { clean: true });
+  expect(d.note()).toBe("No desktop: the VNC server asks to confirm its key, which this page cannot do. Press Reconnect to try again.");
+});
+
+test("a VNC server that accepts and then says nothing is given up after a minute", async () => {
+  const d = await desktop();
+  Socket.all.at(-1)?.fire("open");
+  d.timers.advance(59_999);
+  expect(Client.last.ended).toBe(false);
+  d.timers.advance(1);
+  expect(Client.last.ended).toBe(true);
+  Client.last.tell("disconnect", { clean: true });
+  expect(d.note()).toBe("No desktop: the machine's VNC server did not answer. Press Reconnect to try again.");
+  // One that shows its desktop in time stays.
+  d.button("Reconnect").click();
+  await new Promise((r) => setTimeout(r));
+  Client.last.tell("connect");
+  d.timers.advance(120_000);
+  expect(Client.last.ended).toBe(false);
+});
+
+test("a VNC server that did answer is not said to be silent", async () => {
+  const d = await desktop();
+  Socket.all.at(-1)?.fire("open");
+  Socket.all.at(-1)?.fire("message");
+  Client.last.tell("disconnect", { clean: false });
+  expect(d.note()).toBe("No desktop: the VNC server uses a login or a version this page does not support. Press Reconnect to try again.");
+});
+
+test("the keyboard gets into the desktop with a button and out with Ctrl+Alt+Shift", async () => {
+  const d = await desktop();
+  const keyboard = d.button("Keyboard");
+  expect(keyboard.disabled).toBe(true);
+  Client.last.tell("connect");
+  const canvas = dom.document.createElement("canvas");
+  canvas.tabIndex = -1;
+  d.pane.querySelector(".desktop-screen")?.append(canvas);
+  Client.last.focus = () => canvas.focus();
+  keyboard.focus();
+  keyboard.click();
+  expect(dom.document.activeElement).toBe(canvas);
+  expect(d.said()).toBe("Typing goes to the desktop. Press Ctrl+Alt+Shift to come back here.");
+  const none = { ctrlKey: false, altKey: false, shiftKey: false };
+  const all = { ctrlKey: true, altKey: true, shiftKey: true };
+  // A shortcut of the remote desktop that holds the three as well is not the way out.
+  canvas.fire("keydown", { key: "Shift", ...all });
+  canvas.fire("keydown", { key: "R", ...all });
+  canvas.fire("keyup", { key: "R", ...all });
+  canvas.fire("keyup", { key: "Shift", ...none });
+  d.timers.advance(1);
+  expect(dom.document.activeElement).toBe(canvas);
+  canvas.fire("keydown", { key: "Shift", ...all });
+  canvas.fire("keyup", { key: "Shift", ...all, shiftKey: false });
+  d.timers.advance(1);
+  expect(dom.document.activeElement).toBe(canvas); // the others are still down
+  canvas.fire("keyup", { key: "Control", ...none });
+  d.timers.advance(1);
+  expect(dom.document.activeElement).toBe(keyboard);
+});
+
+test("Send clipboard says when there is no text in it", async () => {
+  const d = await desktop();
+  Client.last.tell("connect");
+  d.button("Send clipboard").click();
+  clipboard.resolve("");
+  await settle();
+  expect(Client.last.pasted).toEqual([]);
+  expect(d.said()).toBe("The clipboard holds no text. Nothing was sent.");
 });
 
 test("a VNC server that refuses the handshake shows its reason", async () => {

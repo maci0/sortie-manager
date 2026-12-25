@@ -553,7 +553,7 @@ test("error text drops one final period and keeps an ellipsis", () => {
   expect(errMessage("Down.")).toBe("Down");
   expect(prov).toContain("=> dropPeriod(");
   expect(ops).toContain("dropPeriod(e.message)");
-  expect(artifacts).toContain('${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}. ${');
+  expect(artifacts).toContain('${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}.${');
   expect(nomad).toContain("status.textContent = `Could not read this allocation log:");
 });
 

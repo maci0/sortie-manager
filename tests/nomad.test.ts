@@ -172,14 +172,17 @@ describe("Nomad job inspection", () => {
       ] } });
   });
 
-  test("scopes logs to the job and task and caps redacted output", async () => {
+  test("scopes logs to the job and task and shows the redacted end of a long one", async () => {
     let cancelled = false;
-    let body = `TOKEN=hidden\n${cfg.token}\n${"unfinished".repeat(4096)}`;
+    // Longer than what is read even though only its end was asked for: it grew meanwhile.
+    let body = `${"line of output\n".repeat(3000)}TOKEN=hidden\n${cfg.token}\nfinished\n${"unfinished".repeat(3000)}`;
     const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith("/allocations")) return Response.json(list);
       expect(url.pathname).toBe(`/v1/client/fs/logs/${allocation}`);
       expect(url.searchParams.get("follow")).toBe("false");
+      expect(url.searchParams.get("origin")).toBe("end");
+      expect(url.searchParams.get("offset")).toBe("32768");
       expect(url.searchParams.get("task")).toBe(task);
       expect(url.searchParams.get("type")).toBe("stderr");
       const stream = new ReadableStream<Uint8Array>({
@@ -194,17 +197,43 @@ describe("Nomad job inspection", () => {
       expect(nomadLog(new URLSearchParams({ allocation, task, stream: "other" }))).toBeNull();
       expect(await nomad(cfg, job, { allocation, task: "foreign", stream: "stderr" })).toBeNull();
       expect(get).toHaveBeenCalledTimes(1);
-      expect(await nomad(cfg, job, { allocation, task, stream: "stderr" }))
-        .toEqual({ text: "TOKEN=[redacted]\n[redacted]\n", truncated: true });
-      // A log of one long line keeps its words, but not the last one: the cut may have split a credential.
-      body = `{"level":"info", "msg":"${"tick ".repeat(3500)}`;
+      const end = await nomad(cfg, job, { allocation, task, stream: "stderr" }) as { text: string; truncated: boolean };
+      expect(end.truncated).toBe(true);
+      expect(end.text).toMatch(/^(line of output\n)+TOKEN=\[redacted\]\n\[redacted\]\nfinished\n$/);
+      expect(end.text.length).toBeGreaterThan(16_300);
+      expect(end.text.length).toBeLessThanOrEqual(16_384);
+      // A log of one long line keeps its words, but not those a cut may have split: they can be a credential.
+      body = `split${"tick ".repeat(13_200)}split`;
       const line = await nomad(cfg, job, { allocation, task, stream: "stderr" }) as { text: string; truncated: boolean };
       expect(line).toMatchObject({ truncated: true });
-      expect(line.text).toMatch(/^\{"level":"info", "msg":"(tick )+$/);
+      expect(line.text).toMatch(/^(tick )+$/);
       expect(line.text.length).toBeGreaterThan(16_000);
       // The oversized reply's unread tail is cancelled, not left to pin its socket.
       expect(cancelled).toBe(true);
       expect(get).toHaveBeenCalledTimes(5);
+    } finally { get.mockRestore(); }
+  });
+
+  test("the end of a log never starts inside a credential that began before it", async () => {
+    let body = "";
+    const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) =>
+      new URL(String(input)).pathname.endsWith("/allocations") ? Response.json(list) : new Response(body), { preconnect: fetch.preconnect }));
+    const read = async (text: string) => {
+      body = text.slice(-32_768); // what Nomad answers for this offset
+      return await nomad(cfg, job, { allocation, task, stream: "stdout" }) as { text: string; truncated: boolean };
+    };
+    try {
+      // Its BEGIN line is not in what was read, so nothing marks these lines as a key. Most of the rest is masked, which draws them near.
+      const key = `${"c2VjcmV0a2V5bWF0ZXJpYWw=\n".repeat(150)}-----END PRIVATE KEY-----\n`;
+      const masked = await read(`-----BEGIN PRIVATE KEY-----\n${key}${`PASSWORD=${"x".repeat(80)}\n`.repeat(325)}`);
+      expect(masked.truncated).toBe(true);
+      expect(masked.text).not.toContain("c2VjcmV0");
+      expect(masked.text).toMatch(/^(PASSWORD=\[redacted\]\n)+$/);
+      // Text of several bytes per character is cut between two lines as well.
+      const wide = await read("größer\n".repeat(6000));
+      expect(wide.text).toMatch(/^(größer\n)+$/);
+      expect(Buffer.byteLength(wide.text)).toBeLessThanOrEqual(16_384);
+      expect(await read("short\n")).toEqual({ text: "short\n", truncated: false });
     } finally { get.mockRestore(); }
   });
 

@@ -286,7 +286,7 @@ export function parseHistoryQuery(q: URLSearchParams): HistoryQuery | null {
 export type HistoryResult = {
   sessions: { id: string; at: number }[];
   workloads: { name: string }[];
-  points: { id: string; bucket: number; value: number | null }[];
+  points: { id: string; bucket: number; value: number | null; peak: number | null }[];
   events: { at: number; id: string; kind: AlertKind; detail: string }[];
   start: number;
   step: number;
@@ -634,11 +634,12 @@ export class MetricHistory {
     })();
   }
 
-  read(query: HistoryQuery, now: number): HistoryResult {
+  /** `intervalS`: the telemetry interval. A bucket that is shorter than the way from one stored reading to the next stays empty, and the line breaks there. */
+  read(query: HistoryQuery, now: number, intervalS = 0): HistoryResult {
     this.prune(now);
     const { ids, range, workload, alerts } = query;
     const since = now - range;
-    const step = Math.max(SAMPLE_MS, range / 120);
+    const step = Math.max((Math.floor(intervalS * 1000 / SAMPLE_MS) + 1) * SAMPLE_MS, range / 120);
     // Anchor the grid at `since`, not at the host epoch: an epoch-aligned `start` can run
     // almost a whole step past `since` (same-time-yesterday splits across a fall-back, or a
     // mid-step wall-clock step back), leaving the first bucket empty while `since` itself is
@@ -666,7 +667,7 @@ export class MetricHistory {
       ) GROUP BY id ORDER BY at DESC, id LIMIT 100`).all(cutoff, cutoff);
     const workloads = ids.length ? this.db.query<HistoryResult["workloads"][number], (string | number)[]>(`SELECT name FROM history_workload WHERE session IN (${slots}) AND at >= ? GROUP BY name ORDER BY COUNT(*) DESC, name LIMIT 50`).all(...ids, since) : [];
     const points = ids.length ? this.db.query<HistoryResult["points"][number], (string | number)[]>(`
-      SELECT session AS id, CAST((at - ?) / ? AS INTEGER) AS bucket, AVG(${query.field}) AS value
+      SELECT session AS id, CAST((at - ?) / ? AS INTEGER) AS bucket, AVG(${query.field}) AS value, MAX(${query.field}) AS peak
       FROM ${workload ? "history_workload" : "history_host"}
       WHERE session IN (${slots}) AND at >= ? AND at <= ? ${workload ? "AND name = ?" : ""}
       GROUP BY session, bucket ORDER BY session, bucket

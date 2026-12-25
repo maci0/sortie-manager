@@ -1229,7 +1229,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (m === "GET" && route === "history" && history) {
       const query = parseHistoryQuery(url.searchParams);
       if (!query) return bad("invalid history filters");
-      try { return json(history.read(query, ts()), 200, req); }
+      try { return json(history.read(query, ts(), cfg.intervalS), 200, req); }
       catch (error) {
         logLine("warn", "telemetry history read failed", { rid, ...errFields(error) }, undefined, ts);
         return json({ error: { kind: "history", message: "Telemetry history is unavailable" } }, 503);

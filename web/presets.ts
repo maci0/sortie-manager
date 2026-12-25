@@ -128,7 +128,7 @@ function pickForm(f: PresetForm): PresetForm {
 
 /** Insert or replace `name` with `form` and return the list sorted by name. Names store as NFC. */
 export function savePreset(all: Preset[], name: string, form: PresetForm): Preset[] {
-  if (!validName(name)) throw new Error(`a preset name is 1 to ${MAX_PRESET_NAME} characters, no leading or trailing spaces`);
+  if (!validName(name)) throw new Error(hasInvisible(name) ? "the name holds an invisible character" : `a preset name is 1 to ${MAX_PRESET_NAME} characters, no leading or trailing spaces`);
   const stored = presetName(name);
   const rest = all.filter((p) => presetName(p.name) !== stored);
   if (rest.length >= MAX_PRESETS) throw new Error(`at most ${MAX_PRESETS} presets`);

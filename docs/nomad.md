@@ -48,7 +48,7 @@ Open **Nomad**, choose a job and click **Submit job**. The evaluation ID confirm
 
 A worker can publish the Sortie session ID as Nomad client metadata `sortie_session_id`. The manager matches the allocation's node UUID to that metadata and shows the session only when its ID appears as a Nomad session in `sortie ls`. Tag each client with the session that started it. Untagged and external workers still show their node IDs.
 
-Under **Allocation logs**, choose a task and stdout or stderr, then click **Read log**. The manager reads up to the first 16 KiB of the stream without following it, discards the partial final line if the read hits the cap and redacts recognized credential patterns and the configured ACL token. Treat job output as sensitive and keep raw secrets out of it.
+Under **Allocation logs**, choose a task and stdout or stderr, then click **Read log**. The manager shows the last 16 KiB of the stream without following it, starts at a whole line and redacts recognized credential patterns and the configured ACL token. Treat job output as sensitive and keep raw secrets out of it.
 
 **Stop job** keeps the VM available. Release idle machines separately with Sortie.
 

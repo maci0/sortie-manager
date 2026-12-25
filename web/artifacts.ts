@@ -63,7 +63,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
         console.warn("sortie-manager: artifact error body unreadable", e);
         return null;
       }) as { error?: { message?: string } } | null;
-      throw new Error(body?.error?.message ?? `Artifact request failed (HTTP ${res.status})`);
+      throw Object.assign(new Error(body?.error?.message ?? `Artifact request failed (HTTP ${res.status})`), { status: res.status });
     }
     return res;
   }
@@ -87,7 +87,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
         if (closed.signal.aborted) return;
         files.replaceChildren(...result.entries.map(file =>
           new Option(`${file.path} (${file.size.toLocaleString()} bytes)`, file.path)));
-        status.textContent = result.truncated ? "Listing limit reached. Only the first artifacts are shown. Download or preview one to see it." : result.entries.length ? "" : "No artifacts available for this session yet. Files appear here once the run writes them.";
+        status.textContent = result.truncated ? `Only the first ${result.entries.length.toLocaleString()} artifacts are listed. sortie artifacts pull fetches them all.` : result.entries.length ? "" : "No artifacts available for this session yet. Files appear here once the run writes them.";
       } else if (mode === "preview") {
         const result: Preview = await res.json();
         if (closed.signal.aborted) return;
@@ -115,8 +115,11 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
       // value: nothing else on that path names what actually failed.
       if (!(e instanceof Error)) console.warn(`sortie-manager: artifact ${mode} failed (non-Error)`, e);
       if (closed.signal.aborted) return;
+      const refused = (e as { status?: unknown } | null)?.status;
+      // Too large, or no text: the same press gets the same answer, and the message for a large file names the way.
+      const next = mode === "list" ? " Press Retry listing to try again." : refused === 415 ? " Download it instead." : refused === 413 ? "" : ` Press ${mode === "preview" ? "Preview text" : "Download"} to try again.`;
       status.classList.add("bad");
-      status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts: ${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}. ${mode === "list" ? "Press Retry listing to try again." : "Press the same button to try again, or close and reopen."}`;
+      status.textContent = `Could not ${mode === "list" ? "list artifacts" : `${mode} ${path.split("/").at(-1) ?? "it"}`}: ${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}.${next}`;
     } finally {
       deadline.disarm();
       busy = false;

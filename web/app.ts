@@ -2582,7 +2582,7 @@ function trashLost(live: Preset[], next: Preset[]): boolean {
 }
 
 function savePresetAs() {
-  const { savePreset } = launchPresets;
+  const { savePreset, presetName } = launchPresets;
   const nameEl = $<HTMLInputElement>("preset-name");
   const name = nameEl.value.trim();
   if (refuseCorruptPresets() || refuseCorruptTrash()) { nameEl.setAttribute("aria-invalid", "true"); describeByStatus(nameEl, "launch-status"); nameEl.focus(); return; }
@@ -2608,7 +2608,7 @@ function savePresetAs() {
   const ids = (nameEl.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "launch-status");
   if (ids.length) nameEl.setAttribute("aria-describedby", ids.join(" "));
   else nameEl.removeAttribute("aria-describedby");
-  fillPresets(name);
+  fillPresets(presetName(name)); // as it is stored, or the list would show None
   $("preset-save").focus(); // fillPresets hid the name row that held it
   setStatus("launch-status", `Saved preset ${name}`, "good");
 }

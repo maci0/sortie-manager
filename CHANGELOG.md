@@ -59,6 +59,15 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **Clone** of a machine of a provider plugin says that the provider's name is missing.
 - [Fixed] After a release, and when a notice is closed with the keyboard, the focus stays on the page.
 - [Fixed] Messages: "pick the machine again" closed the machine it was about, a cancelled release said that a stopped machine "keeps running", and an update listed its machines twice.
+- [Added] The desktop can be used with the keyboard alone: **Keyboard** hands it the keys, Ctrl+Alt+Shift takes them back.
+- [Fixed] A desktop whose VNC server asks to confirm its key, or accepts and then says nothing, ends with a message. It stayed at "Connecting…". A server whose login this page does not support is no longer said not to answer.
+- [Fixed] **Send clipboard** says when the clipboard holds no text.
+- [Fixed] **Read log** of a Nomad task shows the end of the log. It showed the first 16 KiB, which never change once a log is longer.
+- [Fixed] Metric history: a peak is the highest reading. It was the highest average of a few minutes, and a short spike vanished in the seven-day view.
+- [Fixed] Metric history: with a telemetry interval of more than 30 seconds, the lines of the last hour are joined. They fell apart into single points.
+- [Fixed] Metric history: disk and network rates have units (`48 MiB/s`, not `5.03e+7`), and the sessions keep their place in the list while you pick.
+- [Fixed] A preset is selected after it is saved however its accents are encoded, and a name with an invisible character is refused for that reason.
+- [Fixed] An artifact that is too large or is not text says what to do instead of "press the same button".
 - [Changed] **Full** graphics draw old telemetry samples as bright as new ones, as **Plain** does. They faded to a quarter.
 
 ## [0.17.0] - 2026-12-24

@@ -211,7 +211,19 @@ const byIndexDesc = (a: unknown, b: unknown): number => {
 // replay, so ties break on the codepoint-sorted id, never on the API's row order.
 const byAllocDesc = (a: { CreateIndex: number; ID: string }, b: { CreateIndex: number; ID: string }): number =>
   byIndexDesc(a.CreateIndex, b.CreateIndex) || codepoint(a.ID, b.ID);
+/** The end of a log that is shown, and what is read of it. */
 const logLimit = 16_384;
+const LOG_READ = 2 * logLimit;
+/** Not shown of a longer log: here a private key, or a value cut off from its name, can look like plain text. */
+const LOG_EDGE = logLimit / 2;
+
+/** `s` from its next whole line on, or in a text of one line from its next word: a cut may have split what stood there. */
+function nextLine(s: string): string {
+  const at = s.indexOf("\n");
+  if (at >= 0) return s.slice(at + 1);
+  const word = s.search(/[\s"']/);
+  return word < 0 ? "" : s.slice(word + 1);
+}
 
 export function nomadLog(query: URLSearchParams): Log | null {
   const allocation = query.get("allocation") ?? "";
@@ -284,7 +296,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
           if (value.length > limit - size) {
             data += decoder.decode(value.subarray(0, limit - size), { stream: true });
             await reader.cancel();
-            return { data, truncated: true };
+            return { data, size: limit, truncated: true };
           }
           size += value.length;
           data += decoder.decode(value, { stream: true });
@@ -300,7 +312,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
       } finally {
         releaseReader(reader);
       }
-      return { data: data + decoder.decode(), truncated: false };
+      return { data: data + decoder.decode(), size, truncated: false };
     } finally {
       timers.clearTimeout(deadline);
     }
@@ -321,13 +333,16 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   if (action !== "status") {
     const allocation = list?.find(a => a.ID === action.allocation);
     if (!allocation?.TaskStates || !Object.hasOwn(allocation.TaskStates, action.task)) return null;
-    const query = new URLSearchParams({ task: action.task, type: action.stream, origin: "start", plain: "true", follow: "false" });
-    const { data, truncated } = await read(`client/fs/logs/${action.allocation}?${query}`, logLimit);
-    // The cut can fall inside a credential, which redaction then does not know: the last line goes, or in a log of one line its last word.
-    const whole = data.lastIndexOf("\n") + 1 || Math.max(...[" ", "\t", '"', "'"].map((end) => data.lastIndexOf(end))) + 1;
-    const redacted = clean(truncated ? data.slice(0, whole) : data);
-    const text = truncateUtf8(redacted, logLimit);
-    return { text, truncated: truncated || text !== redacted };
+    const query = new URLSearchParams({ task: action.task, type: action.stream, origin: "end", offset: String(LOG_READ), plain: "true", follow: "false" });
+    // It can grow while it is read. Cut there, its last line goes, or of one line the last word: a credential may have been split.
+    const { data: all, size, truncated } = await read(`client/fs/logs/${action.allocation}?${query}`, 2 * LOG_READ);
+    const data = truncated ? all.slice(0, all.lastIndexOf("\n") + 1 || all.search(/[\s"'][^\s"']*$/) + 1) : all;
+    let text = clean(data);
+    const longer = size >= LOG_READ;
+    if (longer) text = nextLine(text.slice(clean(data.slice(0, LOG_EDGE)).length));
+    const bytes = Buffer.from(text);
+    if (bytes.length > logLimit) text = nextLine(bytes.subarray(-logLimit).toString());
+    return { text, truncated: longer || bytes.length > logLimit };
   }
   const evaluations = optional("evaluations", () => call<Evaluation[] | null>(`${path}/evaluations`));
   const rows = (list ?? []).filter(a => typeof a.ID === "string" && uuid.test(a.ID))

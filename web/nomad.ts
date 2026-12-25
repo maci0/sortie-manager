@@ -140,8 +140,10 @@ export function mountNomad(
     const query = new URLSearchParams({ job: select.value, allocation, task: name, stream: stream.value });
     try {
       const r = await api<{ text: string; truncated: boolean }>(`nomad?${query}`);
-      if (request === logRequest && dialog.open) logText.textContent =
-        (r.text || "No complete log output available.") + (r.truncated ? "\n[Output truncated]" : "");
+      if (request === logRequest && dialog.open) {
+        logText.textContent = (r.truncated ? "[Earlier output left out]\n" : "") + (r.text || "No log output.");
+        logText.scrollTop = logText.scrollHeight;
+      }
     } catch (e) {
       if (request === logRequest && dialog.open) {
         logText.textContent = "";
@@ -201,7 +203,7 @@ export function mountNomad(
         // registering twice; a null outcome is forgotten server-side, so the
         // retry re-runs there.
         const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}`, payload) }, body: payload });
-        notice = action === "run" ? `Submitted ${job} to Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.` : `Stopped ${job} in Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.`;
+        notice = action === "run" ? `Submitted ${job} to Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}.` : `Stopped ${job} in Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}.`;
         landed = true;
         noticeBad = false;
         clearFailure();
@@ -295,6 +297,8 @@ export function mountNomad(
     document.removeEventListener("visibilitychange", onVisible);
     resetLog();
     logs.hidden = true;
+    notice = ""; // the next opening starts clean
+    noticeBad = false;
   };
   const poll = () => void update(undefined, true);
   const onVisible = () => { if (!document.hidden && dialog.open) poll(); };

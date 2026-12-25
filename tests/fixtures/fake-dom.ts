@@ -149,6 +149,7 @@ export class FakeElement {
   get selectedOptions(): FakeElement[] { return this.options.filter((o) => o.chosen); }
   get length(): number { return this.options.length; }
   get selected(): boolean { return this.chosen; }
+  get text(): string { return this.textContent; }
   set selected(on: boolean) { this.chosen = on; }
   get value(): string {
     if (this.tagName === "SELECT") return (this.options.findLast((o) => o.chosen) ?? this.options[0])?.value ?? "";
@@ -246,7 +247,7 @@ export function installDom(extra: Record<string, unknown> = {}): { document: Fak
     HTMLButtonElement: tagged("BUTTON"),
     HTMLInputElement: tagged("INPUT"),
     CSS: { escape: (s: string) => s },
-    Option: function (text: string, value: string) { const o = document.createElement("option"); o.textContent = text; o.value = value; return o; },
+    Option: function (text: string, value: string, _default = false, selected = false) { const o = document.createElement("option"); o.textContent = text; o.value = value; o.selected = selected; return o; },
     ...extra,
   };
   const g = globalThis as Record<string, unknown>;

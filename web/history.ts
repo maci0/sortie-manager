@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { formatBytes } from "./bytes.ts";
 import { meanStep } from "./mean.ts";
 import { dateOf } from "./time.ts";
 import panels from "./panels.css" with { type: "text" };
@@ -10,7 +11,8 @@ adoptStyles(panels);
 type Result = {
   sessions: { id: string }[];
   workloads: { name: string }[];
-  points: { id: string; bucket: number; value: number | null }[];
+  /** `value` is the average of the bucket, `peak` its highest reading. */
+  points: { id: string; bucket: number; value: number | null; peak: number | null }[];
   events: { at: number; id: string; kind: "disk-full" | "memory-pressure" | "oom" | "disconnect"; detail: string }[];
   start: number;
   step: number;
@@ -18,11 +20,13 @@ type Result = {
 };
 
 const hostMetrics = {
-  cpu: "CPU busy %", memory: "Memory used %", diskRead: "Disk read B/s", diskWrite: "Disk write B/s",
-  networkIn: "Network in B/s", networkOut: "Network out B/s", gpu: "GPU busy %",
+  cpu: "CPU busy %", memory: "Memory used %", diskRead: "Disk read", diskWrite: "Disk write",
+  networkIn: "Network in", networkOut: "Network out", gpu: "GPU busy %",
   gpuMemory: "GPU memory used %", gpuTemperature: "Hottest GPU °C",
 };
 const workloadMetrics = { workloadCpu: "Process-group CPU % of one core", workloadMemory: "Process-group RSS % of RAM" };
+const byteRates = new Set(["diskRead", "diskWrite", "networkIn", "networkOut"]);
+const reading = (metric: string, v: number): string => byteRates.has(metric) ? formatBytes(v, "/s") : Number(v.toPrecision(3)).toLocaleString();
 // Series colors come from web/series.ts (SERIES, derived from COLORS).
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
@@ -32,7 +36,10 @@ function make<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTM
 }
 
 function options(field: HTMLSelectElement, choices: [string, string][], selected: readonly string[]): void {
-  field.replaceChildren(...choices.map(([value, text]) => new Option(text, value, false, selected.includes(value))));
+  const shown = [...field.options];
+  if (shown.length === choices.length && shown.every((o, i) => o.value === choices[i]?.[0])) {
+    for (const o of shown) o.selected = selected.includes(o.value);
+  } else field.replaceChildren(...choices.map(([value, text]) => new Option(text, value, false, selected.includes(value))));
 }
 
 function label(text: string, field: HTMLElement): HTMLLabelElement {
@@ -201,7 +208,10 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
         result = await data();
         if (generation !== revision) return;
       }
-      const choices = [...new Set([...ids, ...result.sessions.map(({ id }) => id)])];
+      // The server lists the latest reading first, so its order changes from load to load: rows must not move under the pointer.
+      const listed = new Set([...result.sessions.map(({ id }) => id), ...ids]);
+      const kept = [...sessions.options].map((o) => o.value);
+      const choices = kept.length === listed.size && kept.every((id) => listed.has(id)) ? kept : [...listed];
       options(sessions, choices.map((id) => [id, id]), ids);
       const group = workload.value;
       const groups = [...new Set([...result.workloads.map(({ name }) => name), ...(group ? [group] : [])])];
@@ -219,24 +229,24 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       // An unnameable stored instant reads as no time (`dateOf` null), never "Invalid Date".
       const time = (at: number) => dateOf(at)?.toLocaleString(undefined, { timeZoneName: "short" }) ?? "n/a";
       status.textContent = points.length
-        ? `${time(result.start)} to ${time(result.start + (result.buckets - 1) * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0–${max.toPrecision(3)}`
-        : choices.length ? "No readings for the selected sessions, metric and range. Pick another session, metric or range, then Refresh." : "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then Refresh.";
+        ? `${time(result.start)} to ${time(result.start + (result.buckets - 1) * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0 to ${reading(metric.value, max)}`
+        : !choices.length ? "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then Refresh." : !ids.length ? "Select a session to see its readings." : "No readings for the selected sessions, metric and range. Pick another session, metric or range, then Refresh.";
       // One pass over points groups them per id: filtering per id was O(ids x points)
       // (and a second spread-max scanned again). Mean, count and peak fold in the same
       // walk, fed only finite values exactly as the filter above kept them.
       const byId = new Map<string, { count: number; mean: number; peak: number }>();
-      for (const { id: pid, value } of points) {
+      for (const { id: pid, value, peak } of points) {
         const v = defined(value);
         const agg = byId.get(pid) ?? { count: 0, mean: 0, peak: -Infinity };
         agg.mean = meanStep(agg.mean, agg.count + 1, v);
         agg.count++;
-        if (v > agg.peak) agg.peak = v;
+        agg.peak = Math.max(agg.peak, peak !== null && Number.isFinite(peak) ? peak : v);
         byId.set(pid, agg);
       }
       summary.replaceChildren(...ids.map((id, i) => {
         const agg = byId.get(id);
-        const meanText = agg && Number.isFinite(agg.mean) ? agg.mean.toPrecision(3) : "n/a";
-        return make("li", agg ? `Series ${i + 1} · ${id} · average ${meanText} · peak ${agg.peak.toPrecision(3)}` : `Series ${i + 1} · ${id} · n/a`);
+        const meanText = agg && Number.isFinite(agg.mean) ? reading(metric.value, agg.mean) : "n/a";
+        return make("li", agg ? `Series ${i + 1} · ${id} · average ${meanText} · peak ${reading(metric.value, agg.peak)}` : `Series ${i + 1} · ${id} · n/a`);
       }));
       events.replaceChildren(...result.events.map(({ at, id, detail }) => make("li", `${time(at)} · ${id} · ${detail}`)));
       if (!result.events.length) {

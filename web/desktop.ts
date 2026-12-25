@@ -12,6 +12,8 @@ const THUMB_QUALITY = 1;
 const THUMB_COMPRESSION = 9;
 /** Served by the server from the noVNC package. A variable keeps it out of the page bundle, where noVNC's top-level await fails. */
 const NOVNC_URL = "/novnc/core/rfb.js";
+/** For all of it: signing in over SSH, finding the server and its handshake. */
+const CONNECT_MS = 60_000;
 
 /**
  * Draws machine `id`'s desktop into `target`, scaled to fit. `thumbnail` is view-only and low quality.
@@ -98,6 +100,16 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
   refused.setAttribute("role", "alert");
   const bar = document.createElement("div");
   bar.className = "desktop-bar";
+  // noVNC takes its canvas out of the tab order and then keeps every key, Tab too: a button leads in, a chord leads out.
+  const keyboard = tool("Keyboard", (c) => { refused.textContent = "Typing goes to the desktop. Press Ctrl+Alt+Shift to come back here."; c.focus(); });
+  let leaving = false;
+  screen.addEventListener("keydown", (e) => { leaving = e.ctrlKey && e.altKey && e.shiftKey && ["Control", "Alt", "Shift"].includes(e.key); }, true);
+  screen.addEventListener("keyup", (e) => {
+    if (!leaving || e.ctrlKey || e.altKey || e.shiftKey) return;
+    leaving = false;
+    // After noVNC has passed on the last key going up: the machine would hold it down.
+    timers.setTimeout(() => { refused.textContent = ""; keyboard.focus({ preventScroll: true }); }, 0);
+  }, true);
   let connect = () => {};
   reconnect.addEventListener("click", () => {
     if (!disposed && !rfb) connect();
@@ -107,11 +119,13 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
       if (document.fullscreenEnabled === false) { refused.textContent = "Fullscreen is disabled in this browser. Use the browser window instead. Nothing was sent."; return; }
       target.requestFullscreen().catch((e: unknown) => { console.warn("sortie-manager: desktop fullscreen refused", e); refused.textContent = "The browser refused fullscreen. The desktop stays in its pane. Press Fullscreen to try again."; });
     }),
+    keyboard,
     tool("Ctrl+Alt+Del", (c) => c.sendCtrlAltDel()),
     tool("Send clipboard", (c) => {
       navigator.clipboard.readText().then(
         (text) => {
           if (rfb !== c) { refused.textContent = "The desktop disconnected before the clipboard was read. Nothing was sent. Press Reconnect, then Send clipboard."; return; }
+          if (!text) { refused.textContent = "The clipboard holds no text. Nothing was sent."; return; }
           c.clipboardPasteFrom(text);
           refused.textContent = "Clipboard text sent to the machine.";
         },
@@ -154,7 +168,9 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         const socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/desktop?id=${encodeURIComponent(id)}${thumbnail ? "&viewOnly=1" : ""}`);
         let connected = false;
         let opened = false;
+        let heard = false;
         socket.addEventListener("open", () => { opened = true; });
+        socket.addEventListener("message", () => { heard = true; }, { once: true });
         // noVNC's disconnect event has no reason. The server names one in its close frame.
         let why = "";
         let typing = false;
@@ -162,6 +178,8 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         socket.addEventListener("close", (e) => { why ||= e.reason; typing = screen.contains(document.activeElement); });
         const client = new Client(screen, socket, { shared: true });
         rfb = client;
+        // A server that accepts and then says nothing would leave "Connecting…" for good.
+        const deadline = timers.setTimeout(() => client.disconnect(), CONNECT_MS);
         client.scaleViewport = true;
         client.background = COLORS.night;
         client.viewOnly = thumbnail;
@@ -172,26 +190,32 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         client.addEventListener("connect", () => {
           if (mine !== attempt) return;
           connected = true;
+          timers.clearTimeout(deadline);
           // Clear the stale "Connecting to the desktop of …" text: described-by on the disabled tools
           // must not keep announcing a connection state that has passed (WCAG 4.1.2).
           note.textContent = "";
           note.hidden = true;
           setReconnect(false);
           setToolsEnabled(true);
-          // No focus steal: the desktop is one Tab away and its group is labeled (WCAG 2.4.3, 3.2.1).
+          // No focus steal: Keyboard hands the desktop the keys (WCAG 2.4.3, 3.2.1).
         });
         client.addEventListener("credentialsrequired", () => {
           why = "the VNC server asks for a password, which this page cannot send";
           client.disconnect();
         });
+        client.addEventListener("serververification", () => {
+          why = "the VNC server asks to confirm its key, which this page cannot do";
+          client.disconnect();
+        });
         client.addEventListener("securityfailure", (e) => { why ||= (e as CustomEvent<{ reason?: string }>).detail.reason ?? ""; });
         client.addEventListener("disconnect", () => {
+          timers.clearTimeout(deadline);
           if (mine !== attempt) return;
           if (rfb === client) rfb = null; // ended attempts stay available for Reconnect, and hold no reference here
           // The pane, not Reconnect: the next Space or Enter was meant for the desktop.
           if (typing) target.focus({ preventScroll: true });
           const cause = dropPeriod(why);
-          if (!connected) ended(`No desktop${thumbnail ? " preview" : ""}: ${cause || (opened ? "the machine's VNC server did not answer" : "sortie-manager did not accept the connection")}.${thumbnail ? "" : " Press Reconnect to try again."}`);
+          if (!connected) ended(`No desktop${thumbnail ? " preview" : ""}: ${cause || (heard ? "the VNC server uses a login or a version this page does not support" : opened ? "the machine's VNC server did not answer" : "sortie-manager did not accept the connection")}.${thumbnail ? "" : " Press Reconnect to try again."}`);
           else ended(thumbnail ? "Preview ended." : `Desktop disconnected${cause && `: ${cause}`}. Press Reconnect to reconnect.`);
         });
       },
