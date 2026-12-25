@@ -6,7 +6,7 @@
  * `meanStep`, `web/mean.ts` — fed by remote counters), the HTTP `Date`
  * header parser (`parseHttpDateMs`/`dateOf`, `web/time.ts` — fed by every
  * reply header), and the selected-machine telemetry history
- * (`TelemetryHistory`/`gpuReadout`, `web/telemetry.ts` — fed by every
+ * (`TelemetryHistory`/`readouts`, `web/telemetry.ts` — fed by every
  * telemetry frame). Shapes come from the committed wire fixtures
  * (`tests/resources.test.ts`, `tests/telemetry.test.ts`,
  * `tests/time.test.ts`) — never captured production traffic. Invariants
@@ -21,7 +21,7 @@ import { expect, test } from "bun:test";
 import { formatBytes, formatCount } from "../web/bytes.ts";
 import { meanStep } from "../web/mean.ts";
 import { formatRate, resourceSample, sortResources, type Measure } from "../web/resources.ts";
-import { TelemetryHistory, gpuReadout, type TelemetrySample } from "../web/telemetry.ts";
+import { TelemetryHistory, readouts, type TelemetrySample } from "../web/telemetry.ts";
 import { dateOf, parseHttpDateMs } from "../web/time.ts";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { codepoint } from "../codepoint.ts";
@@ -367,6 +367,7 @@ function fuzzTelemetry(rand: () => number): TelemetrySample {
     memTotalKiB: maybe(0.2), memUsedKiB: maybe(0.2),
     netRxBps: maybe(), netTxBps: maybe(), diskReadBps: maybe(), diskWriteBps: maybe(),
     gpuPct: maybe(), gpuMemoryUsedMiB: maybe(), gpuMemoryTotalMiB: maybe(), gpuTemperatureC: maybe(),
+    memCachedKiB: maybe(), swapUsedKiB: maybe(), stealPct: maybe(), tcpInUse: rand() < 0.25 ? null : Math.floor(rand() * 1000),
   };
 }
 
@@ -418,11 +419,11 @@ test("fuzz: TelemetryHistory keeps points bounded, means finite-or-null, charts 
         }
       }
     }
-    // gpuReadout never names a phantom reading.
-    const out = gpuReadout(fuzzTelemetry(rand));
-    expect(out.includes("NaN"), `${where} gpuReadout NaN`).toBe(false);
-    expect(out.includes("Infinity"), `${where} gpuReadout Infinity`).toBe(false);
-    expect(out.includes("undefined"), `${where} gpuReadout undefined`).toBe(false);
+    // No readout names a phantom reading.
+    const out = Object.values(readouts(fuzzTelemetry(rand))).flat().join("");
+    expect(out.includes("NaN"), `${where} readouts NaN`).toBe(false);
+    expect(out.includes("Infinity"), `${where} readouts Infinity`).toBe(false);
+    expect(out.includes("undefined"), `${where} readouts undefined`).toBe(false);
   }
   // The MAX-mean defect through the real history: two MAX cpu readings mean MAX.
   const hist = new TelemetryHistory();

@@ -616,6 +616,28 @@ test("the history dialog keeps its rows in place, names the highest reading as t
   expect(status()).toBe("Select a session to see its readings.");
 });
 
+test("the history dialog names machines and draws percentages against 100", async () => {
+  dom.restore();
+  dom = installDom({ ResizeObserver: class { observe() {} disconnect() {} } });
+  const net = heldApi();
+  const [id, old] = ["20261211-122115", "20261211-130000"];
+  mountHistory(net.api, (x) => x === id ? `ledger (${id})` : x)();
+  const answer = (value: number) => net.answer({ sessions: [{ id }, { id: old }], workloads: [], events: [{ at: 0, id, kind: "oom", detail: "out of memory" }], start: 0, step: 30_000, buckets: 121, points: [{ id, bucket: 1, value, peak: value }] });
+  await answer(40);
+  await answer(40);
+  const [sessions, , , metric] = dom.document.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement, FakeElement];
+  const status = () => (dom.document.querySelector("[role=status]") as FakeElement).textContent;
+  expect(sessions.options.map((o) => o.textContent)).toEqual([`ledger (${id})`, old]);
+  expect(status()).toEndWith("CPU busy %, scale 0 to 100");
+  const [summary, events] = dom.document.querySelectorAll(".history-list") as [FakeElement, FakeElement];
+  expect(summary.textContent).toContain(`Series 1 · ledger (${id}) · average 40 · peak 40`);
+  expect(events.textContent).toContain(`ledger (${id}) · out of memory`);
+  metric.value = "gpuTemperature";
+  sessions.fire("change");
+  await answer(61);
+  expect(status()).toEndWith("scale 0 to 61");
+});
+
 test("Read log shows the end of the log, and closing Nomad forgets the last outcome", async () => {
   const n = nomadDialog();
   n.open();

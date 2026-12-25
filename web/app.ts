@@ -14,7 +14,8 @@ import { lampOf, layout, pickMachine, stepMachine, type Graph, type Lamp, type S
 import type { Preset, PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
-import { formatBytes, formatCount } from "./bytes.ts";
+import { formatBytes, formatCount, formatKiB as kib, formatPct as pct } from "./bytes.ts";
+import { duration } from "../duration.ts";
 import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
 import { everyMs, REAL_BROWSER_TIMERS, released, withDeadline, type BrowserTimers } from "./timers.ts";
 import type { Card, Item, Run } from "./types.ts";
@@ -243,20 +244,9 @@ function reportLoadTiming(): void {
 reportLoadTiming();
 
 const na = "n/a";
-/** KiB starting at the KiB unit, so a huge malformed counter never forms `v * 1024` (Infinity past ~1e308, which read n/a). Zero stays "0 B": 0 KiB is 0 bytes either way. */
-const kib = (v: number | null) => (v === null || !Number.isFinite(v) ? na : v === 0 ? formatBytes(0) : formatBytes(v, "", 1));
-const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? na : `${v.toFixed(0)}%`);
 /** Lines changed: each side is its own measurement, so an unmeasured side reads n/a, never 0. */
 const linesChanged = (s: { linesAdded: number | null; linesRemoved: number | null }): string =>
   s.linesAdded === null && s.linesRemoved === null ? na : `+${s.linesAdded ?? na} / -${s.linesRemoved ?? na}`;
-function duration(s: number): string {
-  if (!Number.isFinite(s) || s < 0) return na;
-  s = Math.floor(s);
-  const d = Math.floor(s / 86400);
-  const h = Math.floor((s % 86400) / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
-}
 function since(iso: string): string {
   // Only a zone-bearing stamp names an instant. A naive one must not be read in this browser's
   // zone (it would shift by hours, and a fall-back hour is ambiguous); it shows as n/a.
@@ -699,6 +689,8 @@ let activity: Activity;
 
 // Trailing slashes name no segment: "org/repo/" shows "repo", never the empty pop "".
 const shortName = (i: Item) => i.name || (i.repo ? (i.repo.split("/").filter(Boolean).pop() ?? i.repo) : i.id);
+/** The name with the session ID, for texts where a name alone could mean two machines. */
+const nameAndId = (i: Item) => (shortName(i) === i.id ? i.id : `${shortName(i)} (${i.id})`);
 const hubOf = (i: Item) => (i.host ? `${i.backend} ${i.host}` : i.backend);
 const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
 /** Case-fold for matching: lone surrogates clean to U+FFFD first, like stored text (`truncateUtf8`
@@ -1227,7 +1219,7 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
     setStatus("bulk-status", verb === "release" ? "Select at least one machine to release" : verb === "pull" ? "Select a gauntlet machine to pull work from" : "Select a running gauntlet machine", "bad");
     return;
   }
-  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Sessions: ${targets.map((i) => i.id).join(", ")}.`, "Release", true))) { setStatus("bulk-status", `Release cancelled. ${targets.length} machine${targets.length === 1 ? " is" : "s are"} kept. Press Release to release ${targets.length === 1 ? "it" : "them"}.`); return; }
+  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Machines: ${targets.map(nameAndId).join(", ")}.`, "Release", true))) { setStatus("bulk-status", `Release cancelled. ${targets.length} machine${targets.length === 1 ? " is" : "s are"} kept. Press Release to release ${targets.length === 1 ? "it" : "them"}.`); return; }
   if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { setStatus("bulk-status", `Update cancelled. Nothing sent to ${targets.length} machine${targets.length === 1 ? "" : "s"}. Press Update to install the latest gauntlet and microagent.`); return; }
   // Import before asking would fail atomically; after the confirm, a failed chunk
   // must still name itself, or the generic catch below reads as a fleet failure.
@@ -1669,8 +1661,7 @@ function watchStats(id: string) {
 }
 
 function clearLiveTelemetry() {
-  for (const key of ["cpu", "mem", "net", "disk"]) $(`v-${key}`).textContent = na;
-  if (telemetryView) telemetryView.gpu.textContent = na;
+  for (const value of $("scope").querySelectorAll(".scope-value")) value.textContent = na;
   for (const key of ["cores", "pressure"]) $(key).replaceChildren();
   for (const key of ["filesystems", "processes", "ifaces"]) tbody(key).replaceChildren();
 }
@@ -1790,11 +1781,7 @@ function renderMetrics(m: Metrics, counted = false) {
   const status = $("telemetry-state");
   const live = meta ? `live, every ${meta.intervalS}s` : "live";
   if (status.textContent !== live) status.textContent = live;
-  telemetryView.gpu.textContent = telemetryMod.gpuReadout(m);
-  $("v-cpu").textContent = `${pct(m.cpuPct)} busy, ${pct(m.iowaitPct)} iowait, ${pct(m.stealPct)} steal`;
-  $("v-mem").textContent = `${kib(m.memUsedKiB)} of ${kib(m.memTotalKiB)}, cache ${kib(m.memCachedKiB)}, swap ${kib(m.swapUsedKiB)}`;
-  $("v-net").textContent = `in ${formatBytes(m.netRxBps, "/s")}, out ${formatBytes(m.netTxBps, "/s")}, TCP ${m.tcpInUse ?? na}`;
-  $("v-disk").textContent = `read ${formatBytes(m.diskReadBps, "/s")}, write ${formatBytes(m.diskWriteBps, "/s")}`;
+  telemetryView.show(m);
   $("cores").replaceChildren(
     ...m.corePct.map((c, i) => {
       const box = el("div", { className: `core${c === null ? " missing" : ""}`, role: "meter", "aria-label": `core ${i} CPU`, "aria-valuemin": "0", "aria-valuemax": "100" });
@@ -1836,7 +1823,7 @@ function renderMetrics(m: Metrics, counted = false) {
     ),
   ));
   fillRows("processes", m.top.map((p) =>
-    el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), num(Number.isFinite(p.cpu) ? `${p.cpu}%` : na), num(p.mem === null || !Number.isFinite(p.mem) ? na : `${p.mem}%`), num(p.elapsedS === null ? na : duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm))),
+    el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), num(Number.isFinite(p.cpu) ? `${p.cpu}%` : na), num(p.mem === null || !Number.isFinite(p.mem) ? na : `${p.mem}%`), num(duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm))),
   ));
   fillRows("ifaces", m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), num(formatBytes(f.rxBps, "/s")), num(formatBytes(f.txBps, "/s")))));
   refocus(statsFocus, $("machine"));
@@ -2040,7 +2027,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
     case "artifacts":
       try {
         const { openArtifacts } = await import("./artifacts.ts");
-        if (current()?.id === i.id) openArtifacts(i.id, opener, browserTimers);
+        if (current()?.id === i.id) openArtifacts(i.id, opener, browserTimers, nameAndId(i));
       } catch (e) {
         if (current()?.id === i.id) setStatus("action-status", `Could not open artifacts: ${errMessage(e)}. Press Artifacts to try again.`, "bad");
       }
@@ -2799,7 +2786,7 @@ async function boot() {
         button.onclick = async () => {
           button.disabled = true;
           try {
-            openHistory ??= (await import("./history.ts")).mountHistory(api);
+            openHistory ??= (await import("./history.ts")).mountHistory(api, (id) => { const i = items.find((x) => x.id === id); return i ? nameAndId(i) : id; });
             openHistory(button);
           } catch (error) {
             activity.toast(`Could not open History: ${errMessage(error)}. Press History to try again.`, "failed");

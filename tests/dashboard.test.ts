@@ -228,6 +228,28 @@ test("the lanes panel is rebuilt only when what it shows changes, not on every t
     picker.value = "repo";
     expect(draw(graph())).toBe(5);
     expect(draw(graph(), items.map((i) => ({ ...i, repo: "acme/site" })))).toBe(6);
+    // Finished and unknown share a lamp, and the tile names which it is.
+    expect(draw(graph(), items.map((i) => ({ ...i, repo: "acme/site", machine: "unknown" })))).toBe(7);
+  });
+});
+
+test("a tile names the machine's own state, not all that its lamp can mean", () => {
+  const states: Item["machine"][] = ["running", "finished", "unknown", "refused", "stopped"];
+  const items = states.map((machine): Item => ({ id: machine, machine, profile: "shell", backend: "grok", repo: null, branch: null, created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null }));
+  const graph: Graph = { selected: null, activity: 0, machines: items.map((i) => ({ id: i.id, label: "m", detail: i.profile, lamp: lampOf(i.machine), backend: "grok", rate: null })) };
+  withRecordingDom(() => {
+    const picker = { value: "backend", options: [{}], onchange: () => {} };
+    let drawn: FakeNode[] = [];
+    const panel = { hidden: false, style: {}, querySelectorAll: () => [], replaceChildren(...nodes: FakeNode[]) { drawn = nodes.flatMap(walk); } };
+    Object.assign(document, { activeElement: null, querySelector: () => picker, getElementById: (id: string) => id === "lanes" ? panel : {} });
+    const tiles = (mode: string) => {
+      picker.value = mode;
+      lanes(graph, items, () => {}, () => {}, "");
+      return Object.fromEntries(drawn.filter((n) => n.dataset["machine"]).map((n) => [n.dataset["machine"], words(n)]));
+    };
+    expect(tiles("backend")).toEqual({ running: " mrunning", finished: " mfinished · finished", unknown: " munknown · unknown", refused: " mrefused · refused", stopped: " mstopped · stopped" });
+    // A lane named after the state says it once; one that holds two states says it per tile.
+    expect(tiles("state")).toEqual({ running: " mrunning", finished: " mfinished · finished", unknown: " munknown · unknown", refused: " mrefused · refused", stopped: " mstopped" });
   });
 });
 

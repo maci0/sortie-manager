@@ -30,8 +30,8 @@ export function fillRows(id: string, rows: HTMLElement[]): void {
   table.querySelector("tbody")?.replaceChildren(...(rows.length ? rows : [el("tr", {}, el("td", { className: "hint", colSpan: table.querySelectorAll("th").length }, "n/a"))]));
 }
 
-/** Whether every line is a `ps` row: pid, seconds, command. */
-export const isProcessList = (lines: string[]): boolean => lines.every((l) => /^\s*\d+\s+\d+\s/.test(l));
+/** Whether the lines are the process columns of `processCard` (`src/probes.ts`). */
+export const isProcessList = (lines: string[]): boolean => /^ *PID +AGE +COMMAND$/.test(lines[0] ?? "");
 
 /** The element with id `id`, typed as `T` (the cast is unverifiable: the page markup is the contract). Throws when absent — every caller names an id its own markup just inserted. */
 export function byId<T extends HTMLElement = HTMLElement>(id: string): T {

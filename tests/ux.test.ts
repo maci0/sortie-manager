@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { defined } from "../defined.ts";
 import { dd, dropPeriod, errMessage, fillRows, isProcessList, num } from "../web/dom.ts";
+import { formatKiB } from "../web/bytes.ts";
 
 // Goal: pin the friction fixes from the UX pass so a rebuild cannot silently
 // reintroduce them. Static source pins (the harness has no DOM), in the style
@@ -22,7 +23,8 @@ test("byte sizes name PiB past TiB and huge KiB counters never overflow through 
   const bytesSrc = readFileSync("web/bytes.ts", "utf8");
   expect(bytesSrc).toContain('"PiB"');
   expect(app).toContain("formatBytes");
-  expect(app).toContain("formatBytes(v, \"\", 1)");
+  expect(formatKiB(1e308)).toEndWith(" EiB");
+  expect([formatKiB(0), formatKiB(1), formatKiB(null)]).toEqual(["0 B", "1.0 KiB", "n/a"]);
   expect(app).not.toContain("formatBytes(v * 1024)");
   expect(bytesSrc).not.toContain("value * 1024");
 });
@@ -837,8 +839,8 @@ test("an empty machine table reads n/a across its own header columns, and rows r
 });
 
 test("only process listings keep their lines whole; logs and git status still wrap", () => {
-  expect(isProcessList(["  412 93 gauntlet run --push", "10733 5 claude -p"])).toBe(true);
-  for (const lines of [["(no output)"], [" M web/app.ts"], ["412 93 gauntlet run", "done"], ["2026-12-23 10:00:01 started"]]) expect(isProcessList(lines), lines.join()).toBe(false);
+  expect(isProcessList(["  PID  AGE  COMMAND", "10733   0m  claude -p"])).toBe(true);
+  for (const lines of [["(no output)"], ["none found"], [], [" M web/app.ts"], ["412 93 gauntlet run", "done"], ["2026-12-23 10:00:01 started"]]) expect(isProcessList(lines), lines.join()).toBe(false);
   expect(app).toContain('if (isProcessList(lines)) pre.style.whiteSpace = "pre";');
   expect(readFileSync("web/style.css", "utf8")).toMatch(/\.card pre \{[^}]*white-space: pre-wrap;/);
   // An unwrapped line that runs past the card shows that it continues.

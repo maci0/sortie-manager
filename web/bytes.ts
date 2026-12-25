@@ -43,6 +43,10 @@ export function formatBytes(value: number | null, suffix = "", startUnit = 0): s
   return `${shown} ${BYTE_UNITS[index]}${suffix}`;
 }
 
+/** KiB starting at the KiB unit, so a huge malformed counter never forms `v * 1024` (Infinity past ~1e308, which read n/a). Zero stays "0 B": 0 KiB is 0 bytes either way. */
+export const formatKiB = (v: number | null): string => (v === 0 ? formatBytes(0) : formatBytes(v, "", 1));
+export const formatPct = (v: number | null): string => (v === null || !Number.isFinite(v) ? "n/a" : `${v.toFixed(0)}%`);
+
 /**
  * Decimal compact count (`999`, `1.5k`, `2.5M`, `1.0B`, `1.0T`) for token
  * totals/rates: the same promotion rule in base 1000. Fleet totals pass 1e9

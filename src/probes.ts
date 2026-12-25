@@ -6,6 +6,8 @@
  * 127.0.0.1:4646 (profile_nomad.sh).
  */
 import { codepoint } from "../codepoint.ts";
+import { defined } from "../defined.ts";
+import { duration } from "../duration.ts";
 import { splitFrames } from "./frames.ts";
 import { requireSessionId } from "./session.ts";
 import { headChars, headGraphemes, replaceLoneSurrogates } from "./text.ts";
@@ -49,7 +51,7 @@ const PSLIST =
   // and `substr` counts characters under a multibyte gawk but bytes under
   // mawk/BusyBox, so the args column start (and the byte cap the server
   // re-cuts by grapheme) would otherwise depend on the remote awk+locale.
-  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, c ? c : index($0,$4)); next} !c {c=index($0,\"COMMAND\")}'; }; ";
+  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, \"-\", substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, \"-\", substr($0, c ? c : index($0,$4)); next} !c {c=index($0,\"COMMAND\")}'; }; ";
 /**
  * Loopback HTTP fetch for the kubelet/nomad cards, by capability probe: curl where present,
  * else wget (BusyBox/musl images ship wget without curl; without the fallback the card would
@@ -354,6 +356,16 @@ function resultCard(line: string | undefined): Card | null {
   }
 }
 
+/** `pslist` rows as aligned columns under a header. A row in any other form leaves the list as it came. */
+function processCard(title: string, lines: string[]): Card {
+  const rows = lines.map((l) => /^\s*(\d+)\s+(\d+|-)\s+(.*)$/.exec(l));
+  if (!lines.length || rows.includes(null)) return { kind: "lines", title, lines: lines.length ? lines : ["none found"] };
+  const table = [["PID", "AGE", "COMMAND"], ...rows.map((r) => [defined(r?.[1]), r?.[2] === "-" ? "n/a" : duration(Number(r?.[2])), defined(r?.[3])])];
+  const width = (column: number) => Math.max(...table.map((row) => defined(row[column]).length));
+  const [pid, age] = [width(0), width(1)];
+  return { kind: "lines", title, lines: table.map(([p = "", a = "", command = ""]) => `${p.padStart(pid)}  ${a.padStart(age)}  ${command}`) };
+}
+
 /** Cards for one profile's probe output (`probeScript`): remote text is surrogate-cleaned and credential-redacted before any line reaches a card. No complete `@@` frame reads as one "the probe printed no complete answer" card, never as empty data. */
 export function parseProbe(profile: string, output: string): Card[] {
   const s = splitFrames(output).frames[0];
@@ -387,11 +399,11 @@ export function parseProbe(profile: string, output: string): Card[] {
     case "gauntlet":
       cards.push({ kind: "lines", title: "Commits on the machine", lines: get("commits") });
       cards.push({ kind: "lines", title: "Uncommitted work", lines: get("worktree").length ? get("worktree") : [s.has("noworktree") ? "n/a" : "clean"] });
-      cards.push({ kind: "lines", title: "Agents", lines: get("processes") });
+      cards.push(processCard("Agents", get("processes")));
       break;
     case "k0s":
       cards.push({ kind: "kv", title: "Worker", rows: [["Kubelet health", get("kubelet").join(" ") || "n/a"], ["Data dir entries", s.has("nodatadir") ? "n/a" : String(get("datadir").length)]] });
-      cards.push({ kind: "lines", title: "Processes", lines: get("processes") });
+      cards.push(processCard("Processes", get("processes")));
       {
         const ts = tailscaleCard(s.get("tailscale")?.[0]);
         if (ts) cards.push(ts);

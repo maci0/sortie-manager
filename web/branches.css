@@ -13,6 +13,9 @@
 .fleet-list .group ~ .row > * { scroll-margin-top: 2.25rem; }
 /* Room for the plot under a readout of any height: at 200% text it wraps past the row's least height. */
 .scope-row { padding-bottom: 2.5rem; }
+/* The first value has the color of the first line, the second that of the second line (TRACE, TRACE2 in viz/model.ts). The rest is not drawn. */
+.scope-value:not(.missing) .line-2 { color: var(--text); }
+.scope-value .line-3 { color: var(--dim); }
 .fleet-list:focus-visible, .activity-list button:focus-visible, .commits .sha:focus-visible { outline-offset: -2px; }
 /* Beside a terminal in a low window a resized map leaves the machine no more height than its header needs. */
 @media (max-height: 48rem) {
@@ -31,6 +34,7 @@
   .bar-actions .icon { display: block; margin: 0 auto 0.25rem; }
   #open-launch span { display: none; }
   .brand { flex: 1; }
+  #processes tr > :first-child { padding-right: 0.5rem; }
 }
 @media (max-width: 23rem) {
   .bar { gap: 0.25rem; padding-inline: 0.5rem; }
@@ -217,6 +221,8 @@
 /* Paper does not scroll: what scrolls on the screen is printed whole, one panel after the other. */
 @media print {
   html, body { height: auto; }
+  .deck [role="separator"] { display: none; }
+  .lamp, .core, .bar-meter, .stack { print-color-adjust: exact; }
   body, .deck, .fleet { display: block; overflow: visible; }
   .fleet { margin-bottom: 0.75rem; }
   .machine, .fleet-list, .card pre, .commits, .legend, .agent-tokens, .activity-list { max-height: none; overflow: visible; }

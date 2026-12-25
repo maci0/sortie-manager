@@ -66,7 +66,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const mode = picker.value === "auto" ? auto : picker.value;
   // Telemetry ticks redraw with only `activity` changed, which no tile shows. Rebuilding then
   // would drop a click held across the tick and focus the focused tile again.
-  const from = JSON.stringify([mode, emptyFleet, graph.selected, graph.machines, items.map((i) => [i.profile, i.repo])]);
+  const from = JSON.stringify([mode, emptyFleet, graph.selected, graph.machines, items.map((i) => [i.profile, i.repo, i.machine])]);
   if (drawn?.panel === panel && drawn.from === from) return;
   const groups = new Map<string, MachineNode[]>();
   let peak = 0;
@@ -75,8 +75,10 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   // check must compare the folded form or it strips the disambiguating id from neither tile.
   const labels = new Set<string>();
   const duplicates = new Set<string>();
+  const states = new Map<string, string>();
   graph.machines.forEach((m, index) => {
     const i = defined(items[index]);
+    states.set(m.id, i.machine);
     if (typeof m.rate === "number" && Number.isFinite(m.rate) && m.rate > peak) peak = m.rate;
     const name = (mode === "state" ? titleOf(m.lamp) : mode === "backend" ? m.backend :
       mode === "repo" ? i.repo || "No repository" : i.profile).normalize("NFC");
@@ -124,12 +126,13 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     const extra: HTMLButtonElement[] = [];
     for (const m of machines) {
       const detail = duplicates.has(m.label.normalize("NFC")) ? m.id : backend ? "" : mode === "profile" ? m.backend : m.detail;
-      const title = [...new Set([m.label, m.backend, m.detail, titleOf(m.lamp), m.id])].join(" · ");
+      const machine = defined(states.get(m.id));
+      const title = [...new Set([m.label, m.backend, m.detail, machine, m.id])].join(" · ");
       const button = el("button", { type: "button", className: "mini", "aria-label": title,
         "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}`, "aria-hidden": "true" }), " ",
         m.label);
-      // The dot tells the state by color alone, so a state other than running is spelled out.
-      const state = mode === "state" || m.lamp === "running" ? "" : LAMP_NAME[m.lamp];
+      // The dot tells the state by color alone, so a state other than running is spelled out, unless the lane is named after it.
+      const state = m.lamp === "running" || (mode === "state" && machine === LAMP_NAME[m.lamp]) ? "" : machine;
       if (detail || state) button.append(el("br"));
       if (detail) button.append(el("span", { className: typeof m.rate === "number" && detail === m.detail ? "hint live" : "hint" }, detail));
       if (state) button.append(el("span", { className: "hint" }, detail ? ` · ${state}` : state));

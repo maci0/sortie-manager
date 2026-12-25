@@ -68,6 +68,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Metric history: disk and network rates have units (`48 MiB/s`, not `5.03e+7`), and the sessions keep their place in the list while you pick.
 - [Fixed] A preset is selected after it is saved however its accents are encoded, and a name with an invisible character is refused for that reason.
 - [Fixed] An artifact that is too large or is not text says what to do instead of "press the same button".
+- [Changed] The numbers beside a telemetry chart have the colors of its lines, so it can be told which line is which.
+- [Changed] The process lists of the gauntlet and k0s profiles have a header, ages as `1h 30m` instead of seconds, and "none found" when there is none. Where `ps` tells no age it reads `n/a`; it read `0`.
+- [Changed] Metric history draws percentages against 100, as the machine page does, and names the machines beside their session IDs. So do **Artifacts** and the question before a bulk release.
+- [Fixed] A tile on the map says `finished`, `unknown` or `refused`, as the list does. It said "finished or unknown", or `failed` for a refused one.
+- [Fixed] In the machine list, the second line of a machine without a token rate was cut far too early.
+- [Fixed] With a terminal open, the bottom bar of the map is whole again instead of cut to a strip.
+- [Fixed] Prints no longer hold the handles that resize the panels, and show the state dots and the filled part of meters.
 - [Changed] **Full** graphics draw old telemetry samples as bright as new ones, as **Plain** does. They faded to a quarter.
 
 ## [0.17.0] - 2026-12-24

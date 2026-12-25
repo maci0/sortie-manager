@@ -3,6 +3,7 @@ import { troubles, type Health } from "./alerts.ts";
 import { autoscale, COLORS, HISTORY, type Chart, type Series } from "./viz/model.ts";
 import { pctOf } from "../pct.ts";
 import { meanStep } from "./mean.ts";
+import { formatBytes, formatKiB, formatPct } from "./bytes.ts";
 
 const NET_FLOOR_BPS = 64 * 1024;
 const DISK_FLOOR_BPS = 1024 * 1024;
@@ -15,6 +16,10 @@ export type TelemetrySample = {
   iowaitPct: number | null;
   memTotalKiB: number | null;
   memUsedKiB: number | null;
+  memCachedKiB: number | null;
+  swapUsedKiB: number | null;
+  stealPct: number | null;
+  tcpInUse: number | null;
   netRxBps: number | null;
   netTxBps: number | null;
   diskReadBps: number | null;
@@ -25,7 +30,18 @@ export type TelemetrySample = {
   gpuTemperatureC?: number | null;
 };
 
-export function gpuReadout(m: TelemetrySample): string {
+/** The current values beside each chart. The first is written in the color of the first line, the second in that of the second line, the rest is not drawn. */
+export function readouts(m: TelemetrySample): Record<"cpu" | "mem" | "net" | "disk" | "gpu", string[]> {
+  return {
+    cpu: [`${formatPct(m.cpuPct)} busy`, `, ${formatPct(m.iowaitPct)} iowait`, `, ${formatPct(m.stealPct)} steal`],
+    mem: [`${formatKiB(m.memUsedKiB)} of ${formatKiB(m.memTotalKiB)}`, "", `, cache ${formatKiB(m.memCachedKiB)}, swap ${formatKiB(m.swapUsedKiB)}`],
+    net: [`in ${formatBytes(m.netRxBps, "/s")}`, `, out ${formatBytes(m.netTxBps, "/s")}`, `, TCP ${m.tcpInUse ?? "n/a"}`],
+    disk: [`read ${formatBytes(m.diskReadBps, "/s")}`, `, write ${formatBytes(m.diskWriteBps, "/s")}`],
+    gpu: gpuReadout(m),
+  };
+}
+
+function gpuReadout(m: TelemetrySample): string[] {
   // Non-finite readings are missing, never literal "NaN%"/"Infinity °C" text: the
   // JSON wire can only carry finite numbers, but a nullish-only check let a
   // computed NaN (for example, an overflowing upstream average) through verbatim.
@@ -33,7 +49,7 @@ export function gpuReadout(m: TelemetrySample): string {
   const memory = m.gpuMemoryUsedMiB === null || m.gpuMemoryUsedMiB === undefined || m.gpuMemoryTotalMiB === null || m.gpuMemoryTotalMiB === undefined || !Number.isFinite(m.gpuMemoryUsedMiB) || !Number.isFinite(m.gpuMemoryTotalMiB) ? "n/a" : `${Math.round(m.gpuMemoryUsedMiB)}/${Math.round(m.gpuMemoryTotalMiB)} MiB`; // sysfs counts bytes
   const heat = m.gpuTemperatureC === null || m.gpuTemperatureC === undefined || !Number.isFinite(m.gpuTemperatureC) ? "n/a" : `${m.gpuTemperatureC} °C`;
   // No reading at all is one n/a, not three.
-  return [busy, memory, heat].every((v) => v === "n/a") ? "n/a" : `${busy} · VRAM ${memory} · ${heat}`;
+  return [busy, memory, heat].every((v) => v === "n/a") ? ["n/a"] : [busy, ` · VRAM ${memory}`, ` · ${heat}`];
 }
 
 type Point = { at: number; values: Record<"cpu" | "iowait" | "mem" | "rx" | "tx" | "rd" | "wr" | "gpu" | "vram", number | null> };
@@ -178,7 +194,7 @@ export function markMissing(values: Iterable<{ textContent: string | null; class
   for (const v of values) v.classList.toggle("missing", !/\d/.test(v.textContent ?? ""));
 }
 
-export function mountTelemetry(scope: HTMLElement): { gpu: HTMLElement; history: HTMLElement } {
+export function mountTelemetry(scope: HTMLElement): { show(m: TelemetrySample): void; history: HTMLElement } {
   const gpuRow = document.createElement("div");
   gpuRow.className = "scope-row";
   gpuRow.dataset.chart = "gpu";
@@ -197,5 +213,16 @@ export function mountTelemetry(scope: HTMLElement): { gpu: HTMLElement; history:
   const history = document.createElement("p");
   history.className = "hint";
   scope.after(history);
-  return { gpu, history };
+  const show = (m: TelemetrySample) => {
+    for (const [chart, parts] of Object.entries(readouts(m))) {
+      const value = scope.querySelector(`[data-chart="${chart}"] .scope-value`);
+      value?.replaceChildren(...parts.map((text, i) => {
+        const part = document.createElement("span");
+        part.className = `line-${i + 1}`;
+        part.textContent = text;
+        return part;
+      }));
+    }
+  };
+  return { show, history };
 }

@@ -25,6 +25,8 @@ const hostMetrics = {
   gpuMemory: "GPU memory used %", gpuTemperature: "Hottest GPU °C",
 };
 const workloadMetrics = { workloadCpu: "Process-group CPU % of one core", workloadMemory: "Process-group RSS % of RAM" };
+/** Drawn against the full 0 to 100, as on the machine page: a scale up to the highest reading would draw 40% busy as if it were the limit. */
+const percents = new Set(["cpu", "memory", "gpu", "gpuMemory"]);
 const byteRates = new Set(["diskRead", "diskWrite", "networkIn", "networkOut"]);
 const reading = (metric: string, v: number): string => byteRates.has(metric) ? formatBytes(v, "/s") : Number(v.toPrecision(3)).toLocaleString();
 // Series colors come from web/series.ts (SERIES, derived from COLORS).
@@ -37,7 +39,7 @@ function make<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTM
 
 function options(field: HTMLSelectElement, choices: [string, string][], selected: readonly string[]): void {
   const shown = [...field.options];
-  if (shown.length === choices.length && shown.every((o, i) => o.value === choices[i]?.[0])) {
+  if (shown.length === choices.length && shown.every((o, i) => o.value === choices[i]?.[0] && o.text === choices[i]?.[1])) {
     for (const o of shown) o.selected = selected.includes(o.value);
   } else field.replaceChildren(...choices.map(([value, text]) => new Option(text, value, false, selected.includes(value))));
 }
@@ -108,7 +110,7 @@ export function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], m
   }
 }
 
-export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HTMLElement | null) => void {
+export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: string) => string = (id) => id): (opener?: HTMLElement | null) => void {
   const dialog = make("dialog");
   const heading = make("h2", "Telemetry history");
   heading.id = "history-title";
@@ -212,7 +214,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       const listed = new Set([...result.sessions.map(({ id }) => id), ...ids]);
       const kept = [...sessions.options].map((o) => o.value);
       const choices = kept.length === listed.size && kept.every((id) => listed.has(id)) ? kept : [...listed];
-      options(sessions, choices.map((id) => [id, id]), ids);
+      options(sessions, choices.map((id) => [id, nameOf(id)]), ids);
       const group = workload.value;
       const groups = [...new Set([...result.workloads.map(({ name }) => name), ...(group ? [group] : [])])];
       options(workload, [["", "Whole machine"], ...groups.map((name): [string, string] => [name, name])], [group]);
@@ -222,7 +224,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       // Loop max, not Math.max(...spread): spread can overflow the argument limit (and
       // allocates a values array) on a large point set; points are bounded server-side
       // today (<=8 ids x ~120 buckets), but the display must not depend on that bound.
-      let max = 1;
+      let max = percents.has(metric.value) ? 100 : 1;
       for (const { value } of points) if (value !== null && value > max) max = value;
       // `timeZoneName: "short"` keeps the fall-back repeated hour readable (1:30 AM EDT vs EST),
       // as `localTime` in app.ts already does; a bare `toLocaleString()` renders both instants alike.
@@ -246,9 +248,9 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       summary.replaceChildren(...ids.map((id, i) => {
         const agg = byId.get(id);
         const meanText = agg && Number.isFinite(agg.mean) ? reading(metric.value, agg.mean) : "n/a";
-        return make("li", agg ? `Series ${i + 1} · ${id} · average ${meanText} · peak ${reading(metric.value, agg.peak)}` : `Series ${i + 1} · ${id} · n/a`);
+        return make("li", `Series ${i + 1} · ${nameOf(id)} · ${agg ? `average ${meanText} · peak ${reading(metric.value, agg.peak)}` : "n/a"}`);
       }));
-      events.replaceChildren(...result.events.map(({ at, id, detail }) => make("li", `${time(at)} · ${id} · ${detail}`)));
+      events.replaceChildren(...result.events.map(({ at, id, detail }) => make("li", `${time(at)} · ${nameOf(id)} · ${detail}`)));
       if (!result.events.length) {
         const empty = make("li", "No alerts in this selection.");
         empty.className = "hint";

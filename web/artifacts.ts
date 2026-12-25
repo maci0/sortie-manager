@@ -20,7 +20,7 @@ type Artifact = { path: string; size: number };
 type List = { entries: Artifact[]; truncated: boolean };
 type Preview = { text: string; truncated: boolean };
 
-export function openArtifacts(id: string, opener?: HTMLElement | null, timers: BrowserTimers = REAL_BROWSER_TIMERS): void {
+export function openArtifacts(id: string, opener?: HTMLElement | null, timers: BrowserTimers = REAL_BROWSER_TIMERS, title: string = id): void {
   if (!document.getElementById("artifacts")) document.body.insertAdjacentHTML("beforeend", markup);
   const dialog = defined(document.querySelector<HTMLDialogElement>("#artifacts"));
   if (dialog.open) return;
@@ -132,7 +132,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
       }
     }
   }
-  defined(dialog.querySelector<HTMLElement>("#artifact-session")).textContent = id;
+  defined(dialog.querySelector<HTMLElement>("#artifact-session")).textContent = title;
   files.replaceChildren();
   preview.textContent = "";
   controls(); // before focus is placed: controls left enabled by the last machine's listing took it, then lost it to the read below

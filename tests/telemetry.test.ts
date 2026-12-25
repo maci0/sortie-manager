@@ -2,14 +2,16 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { splitFrames } from "../src/frames.ts";
 import { parseSample, toMetrics } from "../src/stats.ts";
-import { gpuReadout, markMissing, TelemetryHistory, type TelemetrySample } from "../web/telemetry.ts";
+import { markMissing, readouts, TelemetryHistory, type TelemetrySample } from "../web/telemetry.ts";
 import { pctOf } from "../pct.ts";
 import { HISTORY } from "../web/viz/model.ts";
 
 const sample: TelemetrySample = {
   uptimeS: 10, cpuPct: 20, iowaitPct: null, memTotalKiB: 200, memUsedKiB: 100,
   netRxBps: 1024, netTxBps: 0, diskReadBps: null, diskWriteBps: 0, gpuPct: null,
+  memCachedKiB: 40, swapUsedKiB: 0, stealPct: 1, tcpInUse: null,
 };
+const gpuText = (m: TelemetrySample): string => readouts(m).gpu.join("");
 const health = { fs: [], psiMemory: null, oomKills: 0 };
 
 test("history preserves zero, excludes missing readings and marks observation gaps", () => {
@@ -36,7 +38,7 @@ test("GB10 keeps utilization and temperature when VRAM is unavailable", () => {
   expect(metrics).toMatchObject({
     gpuPct: 0, gpuMemoryUsedMiB: null, gpuMemoryTotalMiB: null, gpuTemperatureC: 50,
   });
-  expect(gpuReadout(metrics)).toBe("0% busy · VRAM n/a · 50 °C");
+  expect(gpuText(metrics)).toBe("0% busy · VRAM n/a · 50 °C");
   const history = new TelemetryHistory();
   history.select("gb10");
   history.record(metrics, health);
@@ -122,9 +124,9 @@ test("pctOf is the one percent rule: null for missing/non-finite operands, clamp
   expect(pctOf(-1e308, 1)).toBe(0);
 });
 
-test("gpuReadout names non-finite readings n/a, and VRAM share clamps to the 0-100 axis", () => {
-  expect(gpuReadout({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: Number.POSITIVE_INFINITY })).toBe("n/a");
-  expect(gpuReadout({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: 50 })).toBe("n/a · VRAM n/a · 50 °C");
+test("the GPU readout names non-finite readings n/a, and VRAM share clamps to the 0-100 axis", () => {
+  expect(gpuText({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: Number.POSITIVE_INFINITY })).toBe("n/a");
+  expect(gpuText({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: 50 })).toBe("n/a · VRAM n/a · 50 °C");
   const history = new TelemetryHistory();
   history.select("a");
   history.record({ ...sample, gpuMemoryUsedMiB: 150, gpuMemoryTotalMiB: 100 }, health);
@@ -136,7 +138,7 @@ test("gpuReadout names non-finite readings n/a, and VRAM share clamps to the 0-1
 test("VRAM read in bytes shows whole MiB", () => {
   // Two cards of one machine, as amdgpu's sysfs files report them.
   const [frame] = splitFrames("@@uptime\n10 10\n@@loadavg\n0 0 0 1/1\n@@gpu\nsysfs,10,3675631616,25753026560,53000\nsysfs,0,20963328,2147483648,58000\n@@end\n").frames;
-  expect(gpuReadout(toMetrics(defined(parseSample(defined(frame), null, null)), null))).toBe("10% busy · VRAM 3525/26608 MiB · 58 °C");
+  expect(gpuText(toMetrics(defined(parseSample(defined(frame), null, null)), null))).toBe("10% busy · VRAM 3525/26608 MiB · 58 °C");
 });
 
 test("readouts without a single number are marked missing, and unmarked once one arrives", () => {
@@ -152,4 +154,16 @@ test("readouts without a single number are marked missing, and unmarked once one
   none.textContent = "12% busy";
   markMissing([none]);
   expect(none.on.has("missing")).toBe(false);
+});
+
+test("each readout starts with the value of the first line, then that of the second", () => {
+  const parts = readouts({ ...sample, gpuPct: 7, gpuMemoryUsedMiB: 1, gpuMemoryTotalMiB: 2 });
+  expect(parts).toEqual({
+    cpu: ["20% busy", ", n/a iowait", ", 1% steal"], mem: ["100 KiB of 200 KiB", "", ", cache 40 KiB, swap 0 B"],
+    net: ["in 1.0 KiB/s", ", out 0 B/s", ", TCP n/a"], disk: ["read n/a", ", write 0 B/s"], gpu: ["7% busy", " · VRAM 1/2 MiB", " · n/a"],
+  });
+  // The text names the lines the chart draws, in the order it draws them. Memory draws one.
+  const lines = Object.fromEntries(new TelemetryHistory().charts().map(({ key, series }) => [key, series.map(({ label }) => label)]));
+  for (const key of ["cpu", "net", "disk"] as const) for (const [i, label] of defined(lines[key]).entries()) expect(parts[key][i]).toContain(label);
+  expect(lines["mem"]).toHaveLength(1);
 });

@@ -120,6 +120,12 @@ test("a process line cut by the remote byte cut is re-cut without a split cluste
   expect(marksText).toBe("e\u0301".repeat(200));
 });
 
+test("process lists name their columns and write ages, and an empty one says so", () => {
+  const agents = (rows: string) => parseProbe("gauntlet", `@@processes\n${rows}@@end\n`).find((c) => c.title === "Agents");
+  expect(agents("  7191  5400 gauntlet -j 6 --push\n 30912   130 microagent  -p\n")).toMatchObject({ lines: ["  PID     AGE  COMMAND", " 7191  1h 30m  gauntlet -j 6 --push", "30912      2m  microagent  -p"] });
+  expect(agents("")).toMatchObject({ lines: ["none found"] });
+});
+
 test("an incomplete answer is named, not rendered as empty cards", () => {
   expect(parseProbe("bench", "@@exit\n0\n")).toEqual([{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }]);
 });
@@ -127,7 +133,7 @@ test("an incomplete answer is named, not rendered as empty cards", () => {
 test("process lines never show a credential flag's value", () => {
   const out = "@@commits\n@@worktree\n@@processes\n 442 11762 node serve --auth-token 18477c531a0a0d7b --port 26053 --pty-auth-token=5a52c22e --api-key k1\n@@end\n";
   const agents = parseProbe("gauntlet", out).find((c) => c.title === "Agents");
-  expect(agents).toEqual({ kind: "lines", title: "Agents", lines: [" 442 11762 node serve --auth-token [redacted] --port 26053 --pty-auth-token=[redacted] --api-key [redacted]"] });
+  expect(agents).toEqual({ kind: "lines", title: "Agents", lines: ["PID     AGE  COMMAND", "442  3h 16m  node serve --auth-token [redacted] --port 26053 --pty-auth-token=[redacted] --api-key [redacted]"] });
 });
 
 test("the gauntlet probe lists agents by command name, with bounded command lines", () => {
@@ -203,7 +209,7 @@ test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox 
 test("process panels still list agents where ps has no etimes (BusyBox/musl ps)", async () => {
   // BusyBox ps (a musl/Alpine machine's ps) rejects the procps `etimes` keyword
   // and exits non-zero; its listing arrives headered as pid+args only. The probe
-  // must fall back to that shape (elapsed 0) instead of answering an empty
+  // must fall back to that shape (no age) instead of answering an empty
   // Processes panel, and must not let the empty first leg's awk exit 0 mask the
   // fallback (POSIX sh has no pipefail). A stub ps that rejects etimes but
   // lists pid+args, run under sh, pins both.
@@ -252,7 +258,7 @@ test("process panels still list agents where ps has no etimes (BusyBox/musl ps)"
 test("process panels still list agents where ps rejects -o entirely (bare-ps BusyBox)", async () => {
   // BusyBox `ps` on common builds rejects every `-o` form (not just `etimes`):
   // the pid+args leg then also answers empty, so PSLIST needs the bare-`ps` leg
-  // (`PID USER TIME COMMAND`, elapsed 0) or every process panel is empty forever
+  // (`PID USER TIME COMMAND`, no age) or every process panel is empty forever
   // on such a machine. A stub ps that refuses any option but lists bare columns
   // pins that third leg under sh, for all three process panels.
   const sh = Bun.which("sh");
@@ -280,8 +286,8 @@ test("process panels still list agents where ps rejects -o entirely (bare-ps Bus
     const gauntlet = defined(probeScript("gauntlet", "20261211-122115"));
     const g = await run(gauntlet.slice(gauntlet.indexOf("echo @@processes"), gauntlet.indexOf("echo @@exit")));
     expect(g.code).toBe(0);
-    expect(g.out).toContain("123 0 /bin/gauntlet -j 6");
-    expect(g.out).toContain("124 0 /usr/bin/microagent review");
+    expect(g.out).toContain("123 - /bin/gauntlet -j 6");
+    expect(g.out).toContain("124 - /usr/bin/microagent review");
     expect(g.out).not.toContain("/bin/true");
     const k0s = defined(probeScript("k0s", "20261211-122115"));
     const k = await run(k0s.slice(k0s.indexOf("echo @@processes"), k0s.indexOf("echo @@kubelet")));
@@ -756,7 +762,7 @@ test("the k0s probe does not list its own shell or take it for a tailscaled", as
   const ps = `cat <<'ROWS'\n  PID ELAPSED COMMAND\n  700    5000 /usr/bin/kubelet --node-ip=10.0.0.2\n  900       0 bash -c ${script}\nROWS`;
   const cards = await runProbe("k0s", { bin: { ps, tailscale: "echo called" } });
   const rows = cardOf(cards, "Processes");
-  expect(rows?.kind === "lines" ? rows.lines.map((l) => l.trim()) : null).toEqual(["700    5000 /usr/bin/kubelet --node-ip=10.0.0.2"]);
+  expect(rows).toMatchObject({ lines: ["PID     AGE  COMMAND", "700  1h 23m  /usr/bin/kubelet --node-ip=10.0.0.2"] });
   expect(cardOf(cards, "Tailscale paths")).toBeUndefined();
 });
 
@@ -791,7 +797,8 @@ test("process panels read BusyBox ps built without -o, whose columns are PID USE
     "ROWS",
   ].join("\n");
   const rows = cardOf(await runProbe("gauntlet", { bin: { ps } }), "Agents");
-  expect(rows?.kind === "lines" ? rows.lines.map((l) => l.replace(/\s+/g, " ")) : null).toEqual(["123 0 /bin/gauntlet -j 6", "124 0 /usr/bin/microagent review", "123456 0 /bin/gauntlet -j 7"]);
+  // That ps tells no age: n/a, not a process of zero minutes.
+  expect(rows).toMatchObject({ lines: ["   PID  AGE  COMMAND", "   123  n/a  /bin/gauntlet -j 6", "   124  n/a  /usr/bin/microagent review", "123456  n/a  /bin/gauntlet -j 7"] });
 });
 
 /** A checkout with one commit, for the gauntlet probe to run in, and the environment that keeps git off the host's configuration. */
@@ -912,8 +919,8 @@ test.skipIf(process.platform !== "linux")("the agent list leaves out the agents 
   const agents = [agent("20261211-122115"), agent("20261211-150000"), agent()] as const;
   try {
     const ps = agents.map((a) => `echo "  ${a.pid}     5 /usr/bin/microagent review"`).join("\n");
-    const shown = [agents[0], agents[2]].map((a) => `  ${a.pid}     5 /usr/bin/microagent review`);
-    expect(cardOf(await runProbe("gauntlet", { bin: { ps } }), "Agents")).toEqual({ kind: "lines", title: "Agents", lines: shown });
+    const card = cardOf(await runProbe("gauntlet", { bin: { ps } }), "Agents");
+    expect(card?.kind === "lines" ? card.lines.slice(1).map((l) => l.trim().split(" ")[0]) : null).toEqual([agents[0], agents[2]].map((a) => String(a.pid)));
   } finally {
     for (const a of agents) a.kill();
   }
