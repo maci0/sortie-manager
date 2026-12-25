@@ -1,6 +1,6 @@
 import { graphemeSegmenter } from "../grapheme.ts";
 import { fillSelect, lamp, mountDialog, reading } from "./dialog.ts";
-import { byId, el, errMessage, remoteText, showDialogRestoringFocus } from "./dom.ts";
+import { beginBusy, byId, el, errMessage, remoteText, showDialogRestoringFocus } from "./dom.ts";
 import { backoffMs, pollTimer, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 /** The first 8 graphemes. A cut by UTF-16 units can leave half a surrogate pair, and one by code points can
@@ -160,9 +160,7 @@ export function mountNomad(
     const request = ++logRequest;
     const [allocation, name] = task.value.split("/");
     if (!allocation || !name) return;
-    readLog.disabled = true;
-    readLog.setAttribute("aria-busy", "true");
-    readLog.textContent = "Reading…";
+    const endBusy = beginBusy(readLog, "Reading…", readLogIdle);
     clearLog();
     logText.textContent = "Reading allocation log…";
     const query = new URLSearchParams({ job: select.value, allocation, task: name, stream: stream.value });
@@ -182,7 +180,7 @@ export function mountNomad(
       }
     } finally {
       // A read that was overtaken leaves the button to the newer one, or to `dropLog`.
-      if (request === logRequest) idleReadLog();
+      if (request === logRequest) { endBusy(); idleReadLog(); }
     }
   };
   task.onchange = stream.onchange = dropLog;
@@ -205,11 +203,7 @@ export function mountNomad(
     else busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true;
     // The pressed button says what it is doing. A poll changes no label, as it writes no status.
     const busyBtn = action === "run" ? runBtn : action === "stop" ? stopBtn : polling ? undefined : refreshBtn;
-    const busyLabel = busyBtn?.textContent;
-    if (busyBtn) {
-      busyBtn.setAttribute("aria-busy", "true");
-      busyBtn.textContent = action === "run" ? "Submitting…" : action === "stop" ? "Stopping…" : "Reading…";
-    }
+    const endBtnBusy = busyBtn ? beginBusy(busyBtn, action === "run" ? "Submitting…" : action === "stop" ? "Stopping…" : "Reading…") : undefined;
     // Only a load that the user started announces its progress. A poll that did so every 5 s would talk over the
     // allocations that a screen reader is reading (WCAG 4.1.3).
     if (!polling) clearFailure();
@@ -281,12 +275,12 @@ export function mountNomad(
       resetLog();
       logs.hidden = true;
     } finally {
+      endBtnBusy?.();
       if (polling) pollFlight = false;
       else {
         busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = false;
         if (document.activeElement === document.body && focused instanceof HTMLElement && dialog.contains(focused)) focused.focus({ preventScroll: true });
       }
-      if (busyBtn && busyLabel !== undefined) { busyBtn.textContent = busyLabel; busyBtn.removeAttribute("aria-busy"); }
       if (dialog.open && !document.hidden && mine === latest) armPoll(pollFailures ? backoffMs(5000, pollFailures, 60_000) : 5000);
     }
   }

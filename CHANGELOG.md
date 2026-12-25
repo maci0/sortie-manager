@@ -4,6 +4,15 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+
+- [Changed] Root shared leaves: `instant.ts` replaces `ISO_INSTANT` regex + unconditional `.trim()` + slices with a zero-regex, zero-allocation `charCodeAt` `parseInstantMs()` (`4.0×` faster at 100K, exact parity on 20K fuzz cases); `invisible.ts` adds an ASCII fast path in `hasInvisible()` (`6.0×` faster at 100K), skips `EMOJI_SELECTOR` unless `U+FE0E`/`U+FE0F` is present, and iterates by `codePointAt`.
+- [Changed] `src/stats.ts`: `collectorScript` runs one POSIX `awk` per section group via `ARGV` + `getline < fn` + `close(fn)` inside `BEGIN { ... exit }` (`13 → 1` forks/tick on `PROC_FILES`, `7 → 1` on `INFO_FILES`/`brief`, `-92.3%` forks; no `FNR`/`FILENAME`, never reads SSH stdin, verified under `sh`, `dash`, `bash`, and `gawk --posix`); `parseProcs` is extracted with inline ASCII integer parsing and single-probe `& mask` hashing (`2.5×` faster `parseSample` at 100K first / `2.0×` with `prev`, `0` collisions); `cleanText` skips NFC/surrogate calls on ASCII.
+- [Changed] `src/metrics.ts`, `src/text.ts`, `src/gauntlet.ts`, and `src/redact.ts`: in-place line scanning, canonical label fast path, and `hasHigh` UTF-16 sort fast path in `src/metrics.ts` (`addPage` `2.0×`, `render` `2.3×`, `counterSum` `1.35×` at 100K); O(1) `len > cap` and ASCII prefix fast paths in `src/text.ts` (`truncateUtf8` `5.2×` at cap 100K, `utf8ByteLengthCapped` `1.6×`, keeping native SIMD `isWellFormed`/`toWellFormed`); `isAscii`/`nfcClean` and zero-closure `memoGet` in `src/gauntlet.ts`; lazy `AUTH_HINT` and `SECRET_BLOCK`/`SECRET_URL_PASSWORD` guards in `src/redact.ts`.
+- [Changed] `src/history.ts`: `pruneWorkload` subquery adds `INDEXED BY history_host_at` to use the existing covering index instead of scanning `history_host` (`142×` faster with rows, `1,510×` faster on 0-row cutoff; schema unchanged at v1); adds `cachedQuery()` and unified `close()` cleanup; adds `isPrintableAscii` fast path in `foldedLabel`.
+- [Changed] `src/server.ts`, `src/spawn.ts`, `src/collector.ts`, and `src/idempotency.ts`: extracts `writePipe`, `pumpStream`, and `awaitExit` (`src/spawn.ts`), `rejectCapped`, `encodeJson`, `applyEncoding`, `serveAsset`, `failureThrottle`, `foreignOriginOrSite`, and `opHash` (`src/server.ts`), and `DedupLedger.runEntry()` (`src/idempotency.ts`).
+- [Changed] Browser performance, idle power, and deduplication: `web/dashboard.ts` replaces the thrashing 2,048-entry `Map` cache in `compareCreated()` with a mutation-safe `WeakMap` (`32×` faster on 10K warm items); `web/app.ts` defers fleet/chart/telemetry DOM rebuilds while `document.hidden` (flushing on `visibilitychange`) and adds `lazyDialog`/`dialogStatus`; `web/dom.ts` adds `beginBusy()`, `web/instrument.ts` adds `bindSliderKeys()`, `web/{history,insights,nomad,operations,paseo,profiles,provisioning,resources}.ts` adopt shared helpers, and `web/insights.css` merges duplicate forced-colors SVG rules.
+
 ## [0.18.4] - 2026-12-25
 
 ### Fixed

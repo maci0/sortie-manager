@@ -97,6 +97,45 @@ export class DedupLedger<T> {
     return promise;
   }
 
+  private async runEntry(key: string, hash: string, t: number, run: () => Promise<T>, opKey?: string): Promise<DedupResult<T>> {
+    this.cap();
+    // The key is taken before `run` starts, with a promise of its own: a duplicate that
+    // arrives while `run` is still in its synchronous part (`run` calls the ledger) joins that
+    // promise and does not run again.
+    const { promise: entryPromise, resolve: settleEntry, reject: failEntry } = Promise.withResolvers<T>();
+    // Nobody may have joined: a failure must not count as an unhandled rejection.
+    void entryPromise.catch(() => {});
+    const at = Math.min(t, this.now());
+    const hasOp = opKey !== undefined;
+    const opEntry: Entry<T> = hasOp ? { hash, at, promise: entryPromise, claim: true, token: {} } : { hash, at, promise: entryPromise };
+    const clientEntry: Entry<T> = hasOp && key !== opKey ? { hash, at, promise: entryPromise } : opEntry;
+    this.entries.set(opKey ?? key, opEntry);
+    if (clientEntry !== opEntry) this.entries.set(key, clientEntry);
+    const promise = this.startRun(run, opEntry, settleEntry, failEntry);
+    void promise.then(
+      () => {
+        opEntry.settled = true;
+        clientEntry.settled = true;
+        if (hasOp) {
+          // Gone, so a later deliberate call runs again and only `clientKey` replays. Left in
+          // place it would hold room `cap` cannot reclaim, and live replays would be evicted for
+          // it. The replay window starts now: a run longer than the TTL would settle already
+          // expired, and a retry after a lost response would run it again.
+          if (this.entries.get(opKey) === opEntry) this.entries.delete(opKey);
+          clientEntry.at = this.now();
+        }
+      },
+      () => {
+        // A failed run frees its key at once, so a retry may run.
+        opEntry.settled = true;
+        clientEntry.settled = true;
+        if (hasOp && this.entries.get(opKey) === opEntry) this.entries.delete(opKey);
+        if (this.entries.get(key) === clientEntry) this.entries.delete(key);
+      },
+    );
+    return { kind: "ran", value: await promise };
+  }
+
   /** Runs `run` once per key and hash; a duplicate within the window, at the same time or later, joins it. */
   async once(key: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
     const t = this.now();
@@ -114,28 +153,7 @@ export class DedupLedger<T> {
       if (hit.claim) this.entries.delete(key);
       else return { kind: "ran", value: await defined(hit.promise) };
     }
-    this.cap();
-    // The key is taken before `run` starts, with a promise of its own: a duplicate that
-    // arrives while `run` is still in its synchronous part (`run` calls the ledger) joins that
-    // promise and does not run again.
-    const { promise: entryPromise, resolve: settleEntry, reject: failEntry } = Promise.withResolvers<T>();
-    // Nobody may have joined: a failure must not count as an unhandled rejection.
-    void entryPromise.catch(() => {});
-    const entry: Entry<T> = { hash, at: Math.min(t, this.now()), promise: entryPromise };
-    this.entries.set(key, entry);
-    const promise = this.startRun(run, entry, settleEntry, failEntry);
-    // A failed run frees its key at once, so a retry may run.
-    const cleanup = () => {
-      entry.settled = true;
-      if (this.entries.get(key) === entry) this.entries.delete(key);
-    };
-    void promise.then(
-      () => {
-        entry.settled = true;
-      },
-      cleanup,
-    );
-    return { kind: "ran", value: await promise };
+    return this.runEntry(key, hash, t, run);
   }
 
   /** Whether an unexpired claim for `key` and `hash` stands, without making one: the launch
@@ -180,36 +198,7 @@ export class DedupLedger<T> {
     }
     // A terminal's claim on this key alone (its operation already ended) has no outcome to replay.
     if (own) return { kind: "mismatch" };
-    this.cap();
-    const token = {};
-    const { promise: entryPromise, resolve: settleEntry, reject: failEntry } = Promise.withResolvers<T>();
-    void entryPromise.catch(() => {});
-    const opEntry: Entry<T> = { hash, at: Math.min(t, this.now()), promise: entryPromise, claim: true, token };
-    this.entries.set(opKey, opEntry);
-    const key = clientKey ?? opKey;
-    const clientEntry: Entry<T> = clientKey ? { hash, at: opEntry.at, promise: entryPromise } : opEntry;
-    if (clientKey) this.entries.set(clientKey, clientEntry);
-    const promise = this.startRun(run, opEntry, settleEntry, failEntry);
-    void promise.then(
-      () => {
-        opEntry.settled = true;
-        clientEntry.settled = true;
-        // Gone, so a later deliberate call runs again and only `clientKey` replays. Left in
-        // place it would hold room `cap` cannot reclaim, and live replays would be evicted for
-        // it.
-        if (this.entries.get(opKey) === opEntry) this.entries.delete(opKey);
-        // The replay window starts now: a run longer than the TTL would settle already
-        // expired, and a retry after a lost response would run it again.
-        clientEntry.at = this.now();
-      },
-      () => {
-        opEntry.settled = true;
-        clientEntry.settled = true;
-        if (this.entries.get(opKey) === opEntry) this.entries.delete(opKey);
-        if (this.entries.get(key) === clientEntry) this.entries.delete(key);
-      },
-    );
-    return { kind: "ran", value: await promise };
+    return this.runEntry(clientKey ?? opKey, hash, t, run, opKey);
   }
 
   /**

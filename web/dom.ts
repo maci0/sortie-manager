@@ -182,6 +182,18 @@ export function remoteText<E extends HTMLElement>(e: E, label?: string): E {
   return e;
 }
 
+/** Marks `btn` disabled and `aria-busy` with a temporary label; returns a restore function. */
+export function beginBusy(btn: HTMLButtonElement, busyLabel: string, idleLabel: string = btn.textContent): () => void {
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  btn.textContent = busyLabel;
+  return () => {
+    btn.disabled = false;
+    btn.removeAttribute("aria-busy");
+    btn.textContent = idleLabel;
+  };
+}
+
 /** Install a lazy view's styles once when its module loads. */
 const adopted = new Set<string>();
 export function adoptStyles(css: string): void {

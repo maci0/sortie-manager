@@ -10,7 +10,7 @@ import { childEnv } from "./childenv.ts";
 import { FrameSplitter } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
-import { drainStderr, GROUP_SPAWN, killGroup, STDERR_KEEP } from "./spawn.ts";
+import { awaitExit, drainStderr, GROUP_SPAWN, killGroup, STDERR_KEEP, writePipe } from "./spawn.ts";
 import type { StreamKind } from "./registry.ts";
 import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample, type StatsMode } from "./stats.ts";
@@ -209,18 +209,10 @@ export class Collector {
     }
     this.armStallFn?.();
     const proc = this.proc;
-    const onErr = (e: unknown) => {
+    writePipe(defined(proc.stdin), detail ? "detail\n" : "next\n", (e) => {
       logLine("warn", "telemetry stream resume failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
       if (this.proc === proc) killGroup(proc);
-    };
-    try {
-      const wrote = defined(proc.stdin).write(detail ? "detail\n" : "next\n");
-      if (typeof wrote !== "number") void wrote.catch(onErr);
-      const flushed = defined(proc.stdin).flush();
-      if (typeof flushed !== "number") void flushed.catch(onErr);
-    } catch (e) {
-      onErr(e);
-    }
+    });
   }
 
   start(mode: StatsMode = this.mode): void {
@@ -335,12 +327,9 @@ export class Collector {
       // `exited` can reject (a wait failure; see collectOutput in spawn.ts). Go on with the
       // exit code the runtime left, or -1: skipping the exit path would leave `this.proc`
       // set, so no restart, no `down` and no retry would ever follow.
-      let code = proc.exitCode ?? -1;
-      try {
-        code = await proc.exited;
-      } catch (e) {
+      const code = await awaitExit(proc, (e) => {
         if (this.proc === proc) logLine("error", "telemetry stream exited promise rejected", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
-      }
+      });
       // The child is gone but a grandchild can hold its stderr pipe: cancel
       // this stream's reader (a successor keeps its own `stderrStop`).
       if (this.proc === proc) { this.stderrStop?.(); this.stderrStop = null; }

@@ -334,8 +334,7 @@
 }
 @media (forced-colors: active) {
   /* These spell their figures in the page's own colors, so they keep its background too. */
-  .dashboard .run-card svg, .dashboard [role="region"] > svg { forced-color-adjust: none; background: var(--panel); }
-  :where(.dashboard) .plot svg { forced-color-adjust: none; background: var(--panel); }
+  .dashboard .run-card svg, .dashboard [role="region"] > svg, :where(.dashboard) .plot svg { forced-color-adjust: none; background: var(--panel); }
   :where(.dashboard) .rate-chart, :where(.dashboard) .track, :where(.dashboard) .strip > span, :where(.dashboard) .kpi-scale { forced-color-adjust: none; }
   .dashboard .grid th button::after { forced-color-adjust: none; background: CanvasText; }
   .dashboard .card h3 { color: CanvasText; }

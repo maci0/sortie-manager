@@ -232,11 +232,11 @@ export function redact(text: string): string {
   const hasEquals = line.includes("=");
   const hasDash = line.includes("-");
   const hasFlagPrefix = hasDash || line.includes("/:_");
-  const hasAuth = AUTH_HINT.test(line);
+  const hasAuth = (hasQuote || hasColon || hasEquals) && AUTH_HINT.test(line);
   if (line.includes("-----BEGIN ")) line = line.replace(SECRET_PRIVATE_KEY, "[redacted]"); // first: `KEY=-----BEGIN …` is a named value of one word to the others
-  if (hasColon && line.includes("\n")) line = line.replace(SECRET_BLOCK, (_m, head: string, indent: string) => `${head}${indent}  [redacted]`);
+  if (hasColon && line.includes("\n") && (line.includes("|") || line.includes(">"))) line = line.replace(SECRET_BLOCK, (_m, head: string, indent: string) => `${head}${indent}  [redacted]`);
   if (hasDoubleQuote && hasColon) line = line.replace(SECRET_JSON, (_m, head: string, tail: string | undefined) => `${head}[redacted]${tail ?? ""}`);
-  if (line.includes("://") && line.includes("@")) line = line.replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`);
+  if (hasColon && line.includes("://") && line.includes("@")) line = line.replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`);
   if (hasAuth && hasQuote) line = line.replace(SECRET_QUOTED_HEADER, headOnly);
   if (hasFlagPrefix && hasQuote) line = line.replace(SECRET_QUOTED_FLAG, headOnly);
   if (hasQuote && hasEquals && (line.includes("[") || line.includes(","))) line = line.replace(SECRET_QUOTED_ASSIGN, (_m, quote: string, head: string) => `${quote}${head}[redacted]`);

@@ -475,7 +475,7 @@ test("error text drops one final period and keeps an ellipsis", () => {
   for (const text of ["no period", "still going...", "still going…", "sortie 0.29"]) expect(dropPeriod(text)).toBe(text);
   expect(errMessage(new Error("Wait before retrying."))).toBe("Wait before retrying");
   expect(errMessage("Down.")).toBe("Down");
-  expect(prov).toContain("=> dropPeriod(");
+  expect(prov).toContain("const errText = errMessage;");
   expect(ops).toContain("dropPeriod(e.message)");
   expect(artifacts).toContain('${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}.${');
   expect(nomad).toContain("status.textContent = `Could not read this allocation log:");
@@ -504,7 +504,7 @@ test("a failure in a dialog is red, and the actions of a dialog stand below the 
 });
 
 test("Refresh samples says that it samples, and which machines failed", () => {
-  expect(resources).toContain('refreshBtn.textContent = "Sampling…"');
+  expect(resources).toContain('beginBusy(refreshBtn, "Sampling…", refreshLabel)');
   expect(resources).toContain("Could not sample ");
   expect(resources).toContain("Press Refresh samples to try again");
 });
@@ -539,7 +539,7 @@ test("what came of a cancelled queue stays over the next polls", () => {
   // The line is written again every second, so the outcome is kept in `notice`.
   expect(prov).toContain('let notice = "";');
   expect(prov).toContain("say(notice || (jobs.length");
-  expect(prov).toContain('button.textContent = "Cancelling…"');
+  expect(prov).toContain('beginBusy(button, "Cancelling…", "Cancel queued copies")');
   expect(prov).toContain("`Cancelled ${cancelled} queued ${cancelled === 1 ? \"copy\" : \"copies\"}.");
   expect(prov).toContain("No copy was waiting any more, so nothing was cancelled.");
   expect(prov).toContain("Press Cancel queued copies to try again");
@@ -605,16 +605,16 @@ test("an empty wall is checked again with one press", () => {
 });
 
 test("a pressed button says what it is doing", () => {
+  const domSrc = readFileSync("web/dom.ts", "utf8");
+  expect(domSrc.slice(domSrc.indexOf("export function beginBusy("))).toContain('btn.setAttribute("aria-busy", "true")');
   expect(doctor).toContain('runBtn.textContent = "Checking…"');
   expect(wall).toContain('toggle.textContent = "Connecting to live desktops…"');
-  expect(ops).toContain('searchBtn.textContent = "Searching…";');
-  expect(ops).toContain('timelineBtn.textContent = "Reading…";');
-  expect(history).toContain('refresh.textContent = "Reading…"');
-  expect(history).toContain('refresh.setAttribute("aria-busy", "true")');
-  expect(nomad).toContain('readLog.textContent = "Reading…"');
-  expect(nomad).toContain('readLog.setAttribute("aria-busy", "true")');
+  expect(ops).toContain('beginBusy(searchBtn, "Searching…", "Search")');
+  expect(ops).toContain('beginBusy(timelineBtn, "Reading…", "Refresh")');
+  expect(history).toContain('beginBusy(refresh, "Reading…", "Refresh")');
+  expect(nomad).toContain('beginBusy(readLog, "Reading…", readLogIdle)');
   // Another task or stream takes its first label back.
-  expect(nomad).toContain("if (request === logRequest) idleReadLog();");
+  expect(nomad).toContain("if (request === logRequest) { endBusy(); idleReadLog(); }");
   expect(artifacts).toContain('"Downloading…"');
   expect(artifacts).toContain('b.setAttribute("aria-busy", "true")');
   expect(nomad).toContain('action === "run" ? "Submitting…"');

@@ -39,10 +39,12 @@ export function mountPaseo(
     const disconnectBtn = $<HTMLButtonElement>("paseo-disconnect");
     const starting = busy && message.startsWith("Starting Paseo forward");
     const stopping = busy && message.startsWith("Stopping Paseo forward");
-    connectBtn.textContent = starting ? "Starting…" : "Start Paseo forward";
-    if (starting) connectBtn.setAttribute("aria-busy", "true"); else connectBtn.removeAttribute("aria-busy");
-    disconnectBtn.textContent = stopping ? "Stopping…" : "Stop Paseo forward";
-    if (stopping) disconnectBtn.setAttribute("aria-busy", "true"); else disconnectBtn.removeAttribute("aria-busy");
+    const markBusy = (btn: HTMLButtonElement, active: boolean, label: string) => {
+      btn.textContent = label;
+      if (active) btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
+    };
+    markBusy(connectBtn, starting, starting ? "Starting…" : "Start Paseo forward");
+    markBusy(disconnectBtn, stopping, stopping ? "Stopping…" : "Stop Paseo forward");
     // What the forward needs stands in `#paseo-connect-hint`, not in a tip: keyboard and touch never show one, and
     // screen readers do not all read it (WCAG 4.1.2, 3.3.1).
     disconnectBtn.disabled = busy || !port;
@@ -50,6 +52,13 @@ export function mountPaseo(
     if (shown === `${item.id} ${line}`) return;
     shown = `${item.id} ${line}`;
     setStatus("paseo-status", line);
+  }
+
+  function setDescribedBy(el: HTMLElement, id: string, add: boolean) {
+    const ids = new Set((el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean));
+    if (add) ids.add(id); else ids.delete(id);
+    if (ids.size) el.setAttribute("aria-describedby", [...ids].join(" "));
+    else el.removeAttribute("aria-describedby");
   }
 
   async function changePaseoForward(start: boolean) {
@@ -62,15 +71,12 @@ export function mountPaseo(
       const why = input.validity.valueMissing ? "is required" : input.validity.rangeOverflow ? `must be at most ${input.max || "65535"}` : input.validity.rangeUnderflow ? `must be at least ${input.min || "1"}` : "needs a whole number";
       setStatus("paseo-status", `Local Paseo port ${why}. Fix it, then start the forward again.`, "bad");
       input.setAttribute("aria-invalid", "true");
-      const ids = new Set((input.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean));
-      ids.add("paseo-status");
-      input.setAttribute("aria-describedby", [...ids].join(" "));
+      setDescribedBy(input, "paseo-status", true);
       input.focus();
       return;
     }
     input.removeAttribute("aria-invalid");
-    const kept = (input.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "paseo-status");
-    if (kept.length) input.setAttribute("aria-describedby", kept.join(" "));
+    setDescribedBy(input, "paseo-status", false);
     paseoPending.add(i.id);
     invalidateProbe();
     connection(null, start ? "Starting Paseo forward…" : "Stopping Paseo forward…");

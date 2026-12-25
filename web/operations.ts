@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import styles from "./machine.css" with { type: "text" };
-import { adoptStyles, dropPeriod, el, remoteText } from "./dom.ts";
+import { adoptStyles, beginBusy, dropPeriod, el, remoteText } from "./dom.ts";
 adoptStyles(styles);
 
 const timelineMarkup = `<ol id="job-timeline-results" class="records"></ol>
@@ -54,10 +54,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     logResults.replaceChildren();
     logStatus.classList.remove("bad");
     logStatus.textContent = "Searching…";
-    // The button says that it is working.
-    searchBtn.disabled = true;
-    searchBtn.textContent = "Searching…";
-    searchBtn.setAttribute("aria-busy", "true");
+    const endBusy = beginBusy(searchBtn, "Searching…", "Search");
     try {
       const { items, more } = await api<{ items: LogEntry[]; more: boolean }>(`logs?${params}`);
       if (version !== searchVersion) return;
@@ -72,11 +69,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
         logStatus.textContent = `Could not search manager logs: ${errText(e)}. Adjust the filters and search again.`;
       }
     } finally {
-      if (version === searchVersion) {
-        searchBtn.disabled = false;
-        searchBtn.textContent = "Search";
-        searchBtn.removeAttribute("aria-busy");
-      }
+      if (version === searchVersion) endBusy();
     }
   }
 
@@ -91,9 +84,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     const current = () => timeline.open && selected() === id && version === timelineVersion;
     timelineStatus.textContent = "Reading job timeline…";
     timelineResults.replaceChildren();
-    timelineBtn.disabled = true;
-    timelineBtn.textContent = "Reading…";
-    timelineBtn.setAttribute("aria-busy", "true");
+    const endBusy = beginBusy(timelineBtn, "Reading…", "Refresh");
     try {
       const { items } = await api<{ items: TimelineEvent[] }>(`sessions/${encodeURIComponent(id)}/timeline`);
       if (!current()) return;
@@ -105,11 +96,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
         timelineStatus.textContent = `Could not load job timeline: ${errText(e)}. Press Refresh to try again.`;
       }
     } finally {
-      if (version === timelineVersion) {
-        timelineBtn.disabled = false;
-        timelineBtn.textContent = "Refresh";
-        timelineBtn.removeAttribute("aria-busy");
-      }
+      if (version === timelineVersion) endBusy();
     }
   }
 

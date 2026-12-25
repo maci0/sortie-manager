@@ -20,28 +20,26 @@ const TOP_PROCESSES = 8;
 const SLOW_EVERY = 5;
 /** Read each sample, in section order; the PSI files come last because a kernel with PSI off fails the read. */
 const PROC_FILES = ["uptime", "loadavg", "stat", "meminfo", "vmstat", "net/dev", "diskstats", "net/sockstat", "net/sockstat6", "net/snmp", "pressure/cpu", "pressure/memory", "pressure/io"].map((f) => `/proc/${f}`);
-/** Names each file's section (`net/dev` is `netdev`, `pressure/cpu` is `psi_cpu`) and keeps only the lines parsed below. `fn` is the file's path, from the shell loop in `collectorScript`. */
-const PROC_FILTER = [
-  'BEGIN{s=fn; sub("^/proc/(net/)?","",s); sub("^pressure/","psi_",s); sub("^dev$","netdev",s); print "@@" s}',
-  's=="stat"&&!/^(cpu|ctxt )/{next}',
-  's=="meminfo"&&!/^(MemTotal|MemAvailable|Cached|SwapTotal|SwapFree):/{next}',
-  's=="vmstat"&&!/^oom_kill /{next}',
-  's=="snmp"&&!/^Tcp:/{next}',
-  "{print}",
-].join(" ");
+/** Names each file's section (`net/dev` is `netdev`, `pressure/cpu` is `psi_cpu`) and keeps only the lines parsed below. */
+const PROC_HEADER = 'sub("^/proc/(net/)?","",s);sub("^pressure/","psi_",s);sub("^dev$","netdev",s);';
+const PROC_BODY = [
+  'if(s=="stat"&&!/^(cpu|ctxt )/)continue;',
+  'if(s=="meminfo"&&!/^(MemTotal|MemAvailable|Cached|SwapTotal|SwapFree):/)continue;',
+  'if(s=="vmstat"&&!/^oom_kill /)continue;',
+  'if(s=="snmp"&&!/^Tcp:/)continue;',
+].join("");
 const MS_PER_S = 1000;
 /** Clock ticks per second in /proc/<pid>/stat: fixed at 100 by the kernel ABI on every architecture. */
 const USER_HZ = 100;
 /** Read once per connection, in place of uname, hostname, nproc and grep. `arch` exists from Linux 6.1. */
 const INFO_FILES = ["/proc/sys/kernel/ostype", "/proc/sys/kernel/osrelease", "/proc/sys/kernel/arch", "/proc/sys/kernel/hostname", "/proc/cpuinfo", "/etc/os-release", "/proc/self/smaps"];
-/** Sections named by file name; keeps the per-CPU lines that `parseInfo` counts, the first `model name` and `KernelPageSize`, and `PRETTY_NAME`. `fn` as in PROC_FILTER. */
-const INFO_FILTER = [
-  'BEGIN{s=fn; sub(".*/","",s); print "@@" s}',
-  's=="cpuinfo"&&!/^processor/&&!/^CPU implementer/&&!(/^model name/&&!m++){next}',
-  's=="os-release"&&!/^PRETTY_NAME=/{next}',
-  's=="smaps"{if(/^KernelPageSize/){print; exit} next}',
-  "{print}",
-].join(" ");
+/** Sections named by file name; keeps the per-CPU lines that `parseInfo` counts, the first `model name` and `KernelPageSize`, and `PRETTY_NAME`. */
+const INFO_HEADER = 'sub(".*/","",s);m=0;';
+const INFO_BODY = [
+  'if(s=="cpuinfo"&&!/^processor/&&!/^CPU implementer/&&!(/^model name/&&!m++))continue;',
+  'if(s=="os-release"&&!/^PRETTY_NAME=/)continue;',
+  'if(s=="smaps"){if(/^KernelPageSize/){print;break}continue}',
+].join("");
 /** /proc/<pid>/stat to `pid utime stime starttime rss comm`; comm sits in parentheses and may itself hold spaces and parentheses. */
 const PID_FILTER = '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); c=$0; sub(/^[0-9]+ \\(/,"",c); sub(/\\) [^)]*$/,"",c); print $1, f[12], f[13], f[20], f[22], c}';
 const SECTOR_BYTES = 512; // /proc/diskstats always counts 512-byte sectors
@@ -74,13 +72,14 @@ export type StatsMode = "full" | "summary" | "watch";
 export function collectorScript(intervalS: number, mode: StatsMode = "full"): string {
   // Spliced into `sleep N`. Past the safe range the number is no longer the one the caller wrote.
   if (!Number.isSafeInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
-  // One awk per file, so each file gets its section header, also an empty one. The
-  // file is an operand, not `< "$f"`: bash opens a redirected `/proc/self/smaps`
-  // before awk runs, and awk then reads nothing. With no readable file no awk runs,
-  // so none reads the ssh stdin: it would take the `next` lines of watch mode, and
-  // block the detailed loop forever on a stdin the server holds open.
-  const perFile = (filter: string) => `for f in "$@"; do [ -r "$f" ] && awk -v fn="$f" '${filter}' "$f" 2>/dev/null; done;`;
-  const sample = perFile(PROC_FILTER);
+  // One awk over all readable files, so each gets its section header, also an empty one.
+  // Files open via `getline < fn` inside BEGIN, never `< "$f"` (bash opens a redirected
+  // `/proc/self/smaps` before awk runs, leaving it empty) and `exit` ends BEGIN before
+  // awk ever reads argv or ssh stdin (which would eat watch-mode `next` lines or block).
+  // `rc < 0` skips files that vanished or turned unreadable; `rc == 0` keeps empty headers.
+  const perFile = (header: string, body: string) =>
+    `awk 'BEGIN{for(i=1;i<ARGC;i++){fn=ARGV[i];rc=(getline<fn);if(rc<0){close(fn);continue}s=fn;${header}print "@@" s;if(rc>0){do{${body}print}while((getline<fn)>0)}close(fn)}exit}' "$@" 2>/dev/null;`;
+  const sample = perFile(PROC_HEADER, PROC_BODY);
   // `df` stays a program: filesystem usage comes from statfs(2), which no /proc file reports.
   // `-T` (print the type) is not in every df, so `-kP` and then `-k` follow, without a type
   // column. A leg counts only when its output holds a data row, whatever its exit status: a df
@@ -119,7 +118,7 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
   const tick = `echo @@end; sleep ${intervalS};`;
   const inputs = (files: string[]) => `set --; for f in ${files.join(" ")}; do [ -r $f ] && set -- "$@" $f; done;`;
   // Snapshots need only aggregate rates, memory with its pressure, and capacity. Defer host inventory until detail.
-  const brief = perFile('BEGIN{s=fn;sub("^/proc/(net/)?","",s);sub("^dev$","netdev",s);sub("^pressure/","psi_",s);print "@@" s} s=="stat"&&$1!="cpu"{next} s=="meminfo"&&!/^Mem(Total|Available):/{next} {print}');
+  const brief = perFile('sub("^/proc/(net/)?","",s);sub("^dev$","netdev",s);sub("^pressure/","psi_",s);', 'if(s=="stat"&&$1!="cpu")continue;if(s=="meminfo"&&!/^Mem(Total|Available):/)continue;');
   return [
     `read_gpu() { ${gpu} };`,
     // Run once to test it: the `timeout` of a BusyBox before 1.30 takes its seconds as `-t 2`.
@@ -143,7 +142,7 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
         ? 'echo @@ready; echo @@end; read -r mode || exit 0; [ "$mode" = next ] || break; done;'
         : tick,
     ] : []),
-    `echo @@info; ${inputs(INFO_FILES)} ${perFile(INFO_FILTER)} echo @@end;`,
+    `echo @@info; ${inputs(INFO_FILES)} ${perFile(INFO_HEADER, INFO_BODY)} echo @@end;`,
     inputs(PROC_FILES),
     "n=0; while :; do",
     sample,
@@ -158,8 +157,13 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
 
 export type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
 
+function isAscii(s: string): boolean {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 0x7f) return false;
+  return true;
+}
+
 /** Clean, NFC-fold, and redact remote text for display/storage. */
-const cleanText = (s: string): string => redact(replaceLoneSurrogates(s).normalize("NFC"));
+const cleanText = (s: string): string => redact(isAscii(s) ? s : replaceLoneSurrogates(s).normalize("NFC"));
 
 /**
  * The `info` section of one sample frame (`@@name` sections from `splitFrames`): kernel,
@@ -258,14 +262,6 @@ function pidSlot(index: Int32Array, pids: Int32Array, pid: number): number {
   }
 }
 
-/** Insert a new `pid` -> `row` mapping into `index`. Caller ensures `pid` is absent and load factor <= 0.5. */
-function putPidIndex(index: Int32Array, pid: number, row: number): void {
-  const mask = index.length - 1;
-  let h = (Math.imul(pid, 2654435761) >>> 0) & mask;
-  while ((index[h] ?? 0) !== 0) h = (h + 1) & mask;
-  index[h] = row + 1;
-}
-
 /**
  * One-decimal rounding. `v * 10` overflows for a finite `v` above ~1.8e307, and JSON would then
  * carry null where a number is typed: such a value is kept unrounded. Non-finite or non-positive
@@ -297,25 +293,35 @@ function busiest(cur: ProcsTable, prev: Sample["procs"], memTotalKiB: number | u
   if (!prev || !(cur.at > prev.at)) return [];
   const rows: Sample["top"] = [];
   const keptIdx: number[] = [];
+  const prevIndex = prev.index;
+  const prevPids = prev.pids;
+  const prevStarts = prev.starts;
+  const prevTicks = prev.ticks;
+  const prevNow = prev.now;
+  const curPids = cur.pids;
+  const curTicks = cur.ticks;
+  const curStarts = cur.starts;
+  const curRss = cur.rssPages;
+  const dt = cur.at - prev.at;
   let floor = -Infinity; // cpu of the last kept row once the list is full: cheaper rows never enter
   for (let i = 0; i < cur.count; i++) {
-    const pid = cur.pids[i] ?? 0;
-    const ticks = cur.ticks[i] ?? NaN;
-    const start = cur.starts[i] ?? NaN;
-    const prevIdx = pidSlot(prev.index, prev.pids, pid);
+    const pid = curPids[i] ?? 0;
+    const ticks = curTicks[i] ?? NaN;
+    const start = curStarts[i] ?? NaN;
+    const prevIdx = pidSlot(prevIndex, prevPids, pid);
     // Same pid with another start time is a new process: all its ticks fall inside the window.
-    const base = prevIdx >= 0 && prev.starts[prevIdx] === start ? (prev.ticks[prevIdx] ?? NaN) : start / USER_HZ >= prev.now ? 0 : null;
+    const base = prevIdx >= 0 && prevStarts[prevIdx] === start ? (prevTicks[prevIdx] ?? NaN) : start / USER_HZ >= prevNow ? 0 : null;
     // A negative or fractional tick count on either side is malformed: skip the row for this
     // window (a -1e6 base showed as 1,000,010%). It stays in `procs`, so the next pair of good
     // readings has a rate again.
     if (base === null || !Number.isFinite(ticks) || ticks < 0 || !Number.isInteger(ticks) || !Number.isFinite(base) || base < 0 || !Number.isInteger(base) || ticks < base) continue;
     // Capped at 100% per core. The cap comes before round1, which would make an infinite share
     // (a huge tick delta in a tiny window) 0.
-    const cpuPct = ((ticks - base) / USER_HZ / (cur.at - prev.at)) * 100;
+    const cpuPct = ((ticks - base) / USER_HZ / dt) * 100;
     const cpu = round1(Math.min(cpuPct, cpuCap));
     if (rows.length >= TOP_PROCESSES && !(cpu > floor)) continue; // cannot displace the weakest kept row
     // Divide first: rss * page can overflow where the share is finite.
-    const rssPages = cur.rssPages[i] ?? NaN;
+    const rssPages = curRss[i] ?? NaN;
     const memPct = pageKiB !== null && memTotalKiB && Number.isFinite(rssPages) && rssPages >= 0 ? (rssPages / memTotalKiB) * pageKiB * 100 : null;
     // A resident set cannot exceed RAM: an overflow reads as 100 too.
     const mem = memPct === null ? null : round1(Math.min(100, memPct));
@@ -383,6 +389,88 @@ function digitField(line: string, pos: number, end: number): number {
     if (v > Number.MAX_SAFE_INTEGER) { digits = false; break; }
   }
   return digits ? v : numField(line.slice(pos, end));
+}
+
+/** Scan `/proc/<pid>/stat` lines into parallel typed arrays with a single-probe open-addressing PID index. */
+function parseProcs(pids: string[], uptime: number): ProcsTable {
+  const pidsLen = pids.length;
+  const maxRows = Math.max(16, pidsLen);
+  let tableSize = 32;
+  while (tableSize < maxRows * 2) tableSize <<= 1;
+  const mask = tableSize - 1;
+  const procPids = new Int32Array(maxRows);
+  const procTicks = new Float64Array(maxRows);
+  const procStarts = new Float64Array(maxRows);
+  const procRss = new Float64Array(maxRows);
+  const procLineIdx = new Int32Array(maxRows);
+  const procCommStart = new Int32Array(maxRows);
+  const procIndex = new Int32Array(tableSize);
+  let count = 0;
+  let newest = 0;
+  for (let lineIdx = 0; lineIdx < pidsLen; lineIdx++) {
+    const line = defined(pids[lineIdx]);
+    const len = line.length;
+    let pos = 0;
+    let pid = 0;
+    let t1 = 0;
+    let t2 = 0;
+    let start = 0;
+    let rssPages = 0;
+    let c = 0;
+    let s0 = 0;
+    // Fast path: 5 plain ASCII unsigned integer fields separated by single spaces.
+    while (pos < len && (c = line.charCodeAt(pos)) >= 48 && c <= 57) { pid = pid * 10 + (c - 48); pos++; }
+    const ok1 = pos > s0 && pos - s0 <= 15 && pos < len && c === 32;
+    if (ok1) { pos++; s0 = pos; while (pos < len && (c = line.charCodeAt(pos)) >= 48 && c <= 57) { t1 = t1 * 10 + (c - 48); pos++; } }
+    const ok2 = ok1 && pos > s0 && pos - s0 <= 15 && pos < len && c === 32;
+    if (ok2) { pos++; s0 = pos; while (pos < len && (c = line.charCodeAt(pos)) >= 48 && c <= 57) { t2 = t2 * 10 + (c - 48); pos++; } }
+    const ok3 = ok2 && pos > s0 && pos - s0 <= 15 && pos < len && c === 32;
+    if (ok3) { pos++; s0 = pos; while (pos < len && (c = line.charCodeAt(pos)) >= 48 && c <= 57) { start = start * 10 + (c - 48); pos++; } }
+    const ok4 = ok3 && pos > s0 && pos - s0 <= 15 && pos < len && c === 32;
+    if (ok4) { pos++; s0 = pos; while (pos < len && (c = line.charCodeAt(pos)) >= 48 && c <= 57) { rssPages = rssPages * 10 + (c - 48); pos++; } }
+    let ticks = t1 + t2;
+    const fast = ok4 && pos > s0 && pos - s0 <= 15 && (pos === len || c === 32);
+    if (fast) {
+      if (pos < len) pos++;
+    } else {
+      let p = 0;
+      let sp = line.indexOf(" ", p);
+      let end = sp < 0 ? len : sp;
+      pid = digitField(line, p, end);
+      p = sp < 0 ? len : sp + 1;
+      sp = line.indexOf(" ", p); end = sp < 0 ? len : sp;
+      const ft1 = digitField(line, p, end);
+      p = sp < 0 ? len : sp + 1;
+      sp = line.indexOf(" ", p); end = sp < 0 ? len : sp;
+      ticks = ft1 + digitField(line, p, end);
+      p = sp < 0 ? len : sp + 1;
+      sp = line.indexOf(" ", p); end = sp < 0 ? len : sp;
+      start = digitField(line, p, end);
+      p = sp < 0 ? len : sp + 1;
+      sp = line.indexOf(" ", p); end = sp < 0 ? len : sp;
+      rssPages = digitField(line, p, end);
+      if (p >= len) continue;
+      pos = sp < 0 ? len : sp + 1;
+      if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(start) || start < 0) continue;
+    }
+    if (pid < 2 || pid > PID_MAX) continue;
+    let h = (Math.imul(pid, 2654435761) >>> 0) & mask;
+    let entry: number;
+    while ((entry = procIndex[h] ?? 0) !== 0) {
+      if (procPids[entry - 1] === pid) break;
+      h = (h + 1) & mask;
+    }
+    const slot = entry !== 0 ? entry - 1 : count++;
+    procPids[slot] = pid;
+    procTicks[slot] = ticks;
+    procStarts[slot] = start;
+    procRss[slot] = rssPages;
+    procLineIdx[slot] = lineIdx;
+    procCommStart[slot] = pos;
+    if (entry === 0) procIndex[h] = slot + 1;
+    if (start > newest) newest = start;
+  }
+  return { at: uptime, now: Math.max(uptime, newest / USER_HZ), count, pids: procPids, ticks: procTicks, starts: procStarts, rssPages: procRss, lineIdx: procLineIdx, commStart: procCommStart, lines: pids, index: procIndex };
 }
 
 /** `prev` supplies the filesystems and processes on the samples that skip them; `pageKiB` is `Info.pageKiB`. */
@@ -554,62 +642,8 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   }
   const pids = s.get("pids");
   if (pids) {
-    // Scan each line in place into parallel typed arrays: avoiding per-row objects and eager
-    // `comm` slices keeps large process walks cheap when only TOP_PROCESSES rows survive.
-    const maxRows = Math.max(16, pids.length);
-    let tableSize = 32;
-    while (tableSize < maxRows * 2) tableSize <<= 1;
-    const procPids = new Int32Array(maxRows);
-    const procTicks = new Float64Array(maxRows);
-    const procStarts = new Float64Array(maxRows);
-    const procRss = new Float64Array(maxRows);
-    const procLineIdx = new Int32Array(maxRows);
-    const procCommStart = new Int32Array(maxRows);
-    const procIndex = new Int32Array(tableSize);
-    let count = 0;
-    let newest = 0;
-    for (let lineIdx = 0; lineIdx < pids.length; lineIdx++) {
-      const line = defined(pids[lineIdx]);
-      // Five fields, each from `pos` to the next space. An empty field (adjacent spaces) reads as
-      // 0 and does not shift the later ones.
-      let pos = 0;
-      let sp = line.indexOf(" ", pos);
-      let end = sp < 0 ? line.length : sp;
-      const pid = digitField(line, pos, end);
-      pos = sp < 0 ? line.length : sp + 1;
-      sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
-      const t1 = digitField(line, pos, end);
-      pos = sp < 0 ? line.length : sp + 1;
-      sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
-      const ticks = t1 + digitField(line, pos, end);
-      pos = sp < 0 ? line.length : sp + 1;
-      sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
-      const start = digitField(line, pos, end);
-      pos = sp < 0 ? line.length : sp + 1;
-      sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
-      const rssPages = digitField(line, pos, end);
-      // `pos` is still the start of rss. A line cut before it is torn and dropped: its missing
-      // fields read as 0. A line that ends with rss keeps its row, with an empty comm.
-      if (pos >= line.length) continue;
-      pos = sp < 0 ? line.length : sp + 1;
-      // Pid and starttime identify the process to the kill endpoint. Drop a row it would refuse:
-      // its button could never end anything. Bad ticks or RSS do not drop the row; `busiest`
-      // deals with them.
-      if (!Number.isSafeInteger(pid) || pid < 2 || pid > PID_MAX) continue;
-      if (!Number.isSafeInteger(start) || start < 0) continue;
-      const existing = pidSlot(procIndex, procPids, pid);
-      const slot = existing >= 0 ? existing : count++;
-      procPids[slot] = pid;
-      procTicks[slot] = ticks;
-      procStarts[slot] = start;
-      procRss[slot] = rssPages;
-      procLineIdx[slot] = lineIdx;
-      procCommStart[slot] = pos;
-      if (existing < 0) putPidIndex(procIndex, pid, slot);
-      if (start > newest) newest = start;
-    }
     // The walk lists the processes that make it, which started just now.
-    sample.procs = { at: sample.uptime, now: Math.max(sample.uptime, newest / USER_HZ), count, pids: procPids, ticks: procTicks, starts: procStarts, rssPages: procRss, lineIdx: procLineIdx, commStart: procCommStart, lines: pids, index: procIndex };
+    sample.procs = parseProcs(pids, sample.uptime);
     // The CPU cap is 100% for each core in this sample; without per-core lines there is none.
     sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB && Number.isFinite(pageKiB) ? pageKiB : null, sample.cores.length ? sample.cores.length * 100 : Number.POSITIVE_INFINITY);
   }

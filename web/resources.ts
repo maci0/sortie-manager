@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import { isUp } from "../machinestate.ts";
 import { runBulk } from "./bulk.ts";
 import { lamp, mountDialog, reading } from "./dialog.ts";
-import { el, errMessage, meter, natural, share, showDialogRestoringFocus } from "./dom.ts";
+import { beginBusy, el, errMessage, meter, natural, share, showDialogRestoringFocus } from "./dom.ts";
 import { lampOf } from "./viz/model.ts";
 import { formatBytes } from "./bytes.ts";
 import { MEMORY_PRESSURE_PCT } from "../pct.ts";
@@ -195,10 +195,8 @@ export function resourceOverview(fleet: () => Machine[], total: () => number, in
     frame = 0;
     const cancel = new AbortController();
     controller = cancel;
-    refreshBtn.disabled = true;
-    refreshBtn.setAttribute("aria-busy", "true");
-    refreshBtn.textContent = "Sampling…";
-    const done = () => { if (gen !== scanGen) return; refreshBtn.disabled = false; refreshBtn.removeAttribute("aria-busy"); refreshBtn.textContent = refreshLabel; };
+    const restoreBtn = beginBusy(refreshBtn, "Sampling…", refreshLabel);
+    const done = () => { if (gen === scanGen) restoreBtn(); };
     // For a failure outside the catch of each machine: without this the button would stay disabled at "Sampling…"
     // and nothing would say why.
     const failScan = (e: unknown) => {

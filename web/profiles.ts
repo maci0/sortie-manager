@@ -1,5 +1,5 @@
 import { bindDialogKey, describeByStatus, mountDialog } from "./dialog.ts";
-import { byId, el, errMessage, showDialogRestoringFocus } from "./dom.ts";
+import { beginBusy, byId, el, errMessage, showDialogRestoringFocus } from "./dom.ts";
 
 export type Custom = { name: string; path: string; script: string };
 export type ProfileList = { builtin: string[]; custom: Custom[] };
@@ -156,12 +156,9 @@ export function mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubm
     busy = true;
     syncUnsaved();
     const busyBtn = remove ? delBtn : saveBtn;
-    const busyLabel = busyBtn.textContent;
-    busyBtn.setAttribute("aria-busy", "true");
-    busyBtn.textContent = remove ? "Deleting…" : "Saving…";
+    const endBusy = beginBusy(busyBtn, remove ? "Deleting…" : "Saving…");
     const unbusy = () => {
-      busyBtn.removeAttribute("aria-busy");
-      busyBtn.textContent = busyLabel;
+      endBusy();
       busy = false;
       syncUnsaved();
     };

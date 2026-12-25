@@ -66,6 +66,13 @@ test("names sort by their numbers, and dates by time with unknown ones last", ()
   expect([...dates].sort(compareCreated)).toEqual([earlier, later, "unknown"]);
   expect([null, 20, 10, null].toSorted((a, b) => compareInstants(a, b))).toEqual([10, 20, null, null]);
   expect([null, 20, 10, null].toSorted((a, b) => compareInstants(a, b, true))).toEqual([20, 10, null, null]);
+  const itemEarlier = { created: earlier };
+  const itemLater = { created: later };
+  const itemUnknown = { created: "unknown" };
+  expect([itemUnknown, itemLater, itemEarlier].toSorted(compareCreated)).toEqual([itemEarlier, itemLater, itemUnknown]);
+  expect([itemUnknown, itemLater, itemEarlier].toSorted((a, b) => compareCreated(a, b, true))).toEqual([itemLater, itemEarlier, itemUnknown]);
+  itemEarlier.created = "2026-12-12T02:00:00Z";
+  expect([itemUnknown, itemLater, itemEarlier].toSorted(compareCreated)).toEqual([itemLater, itemEarlier, itemUnknown]);
   expect(sessionAges(dates.map((created) => ({ created, machine: "running", profile: "shell" })), Date.parse(later))).toEqual([3600, 0]);
   // Without a finite clock there are no ages: a NaN among them would spoil the median and the sort.
   expect(sessionAges(dates.map((created) => ({ created, machine: "running", profile: "shell" })), Number.NaN)).toEqual([]);

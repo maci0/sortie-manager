@@ -237,7 +237,7 @@ test("a refused profile name and Paseo port are named in the page and get the fo
   const paseo = readFileSync("web/paseo.ts", "utf8");
   expect(paseo).not.toMatch(/\w\.reportValidity\(\)/);
   expect(paseo).toContain('input.setAttribute("aria-invalid", "true")');
-  expect(paseo).toContain('ids.add("paseo-status")');
+  expect(paseo).toContain('setDescribedBy(input, "paseo-status", true)');
   expect(paseo).toContain("input.focus()");
 });
 
@@ -487,7 +487,8 @@ test("a Nomad poll writes neither the status line nor rows that did not change",
 test("the keyboard moves the cursor of the chart of session starts, and the line beside it is read out", () => {
   // WCAG 2.1.1.
   expect(insights).toContain("chart.tabIndex = 0");
-  expect(insights).toContain('chart.addEventListener("keydown"');
+  expect(insights).toContain("bindSliderKeys(chart,");
+  expect(readFileSync("web/instrument.ts", "utf8")).toContain('target.addEventListener("keydown"');
   expect(insights).toContain('detail.setAttribute("role", "status")');
 });
 

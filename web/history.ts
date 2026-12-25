@@ -4,8 +4,8 @@ import { meanStep } from "./mean.ts";
 import { browserClocks, when } from "./time.ts";
 import { mountDialog } from "./dialog.ts";
 import styles from "./history.css" with { type: "text" };
-import { adoptStyles, dropPeriod, el, showDialogRestoringFocus } from "./dom.ts";
-import { figure, timeAxis, timeTicks } from "./instrument.ts";
+import { adoptStyles, beginBusy, el, errMessage, showDialogRestoringFocus } from "./dom.ts";
+import { bindSliderKeys, figure, timeAxis, timeTicks } from "./instrument.ts";
 import { COLORS, GRID_ALPHA, canvasScale, watchScale } from "./viz/model.ts";
 adoptStyles(styles);
 
@@ -251,13 +251,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
   playhead.addEventListener("pointermove", (e) => read(under(e)));
   playhead.addEventListener("pointerdown", (e) => keep(under(e)));
   playhead.addEventListener("pointerleave", () => read(rest()));
-  playhead.addEventListener("keydown", (e) => {
-    const page = Math.max(1, Math.round(last() / 10));
-    const to = { ArrowLeft: step - 1, ArrowDown: step - 1, ArrowRight: step + 1, ArrowUp: step + 1, PageDown: step - page, PageUp: step + page, Home: 0, End: last() }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    keep(Math.min(last(), Math.max(0, to)));
-  });
+  bindSliderKeys(playhead, { current: () => step, max: last, page: () => Math.max(1, Math.round(last() / 10)), onMove: keep });
 
   const observer = new ResizeObserver(() => paint?.());
   // Both watchers rest while the dialog is closed, and the opener below starts them again: a disconnected observer
@@ -301,11 +295,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
     let ids = chosen();
     status.className = "status-line";
     status.textContent = "Reading history…";
-    // The button changes too: with the status line alone, a click on a slow Refresh would seem to do nothing.
-    const refreshLabel = "Refresh";
-    refresh.disabled = true;
-    refresh.setAttribute("aria-busy", "true");
-    refresh.textContent = "Reading…";
+    const endBusy = beginBusy(refresh, "Reading…", "Refresh");
     const data = () => {
       const query = new URLSearchParams({ range: range.find(({ box }) => box.checked)?.box.value ?? "1h", metric: metric.value, alerts: "1" });
       if (ids.length) query.set("ids", ids.join(","));
@@ -393,14 +383,10 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       if (generation !== revision) return;
       clear();
       status.className = "status-line bad";
-      status.textContent = `Could not load history: ${dropPeriod(error instanceof Error ? error.message : String(error))}. Press Refresh to try again.`;
+      status.textContent = `Could not load history: ${errMessage(error)}. Press Refresh to try again.`;
     } finally {
       // A superseded load must not re-enable Refresh mid-flight for the newer one.
-      if (generation === revision) {
-        refresh.disabled = false;
-        refresh.removeAttribute("aria-busy");
-        refresh.textContent = refreshLabel;
-      }
+      if (generation === revision) endBusy();
     }
   }
 

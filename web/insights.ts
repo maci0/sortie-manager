@@ -9,7 +9,7 @@ import type { Item, Run } from "./types.ts";
 import { lampOf, type Lamp } from "./viz/model.ts";
 import { adoptStyles, byId, el, svg } from "./dom.ts";
 import { breakdown, head, DASH_ROWS, LAMP_ORDER, LAMP_NAME, type Breakdown } from "./dashboard.ts";
-import { calling, figure, fullScale, spanOf, sparkline, stateBar, timeAxis, timeTicks } from "./instrument.ts";
+import { bindSliderKeys, calling, figure, fullScale, spanOf, sparkline, stateBar, timeAxis, timeTicks } from "./instrument.ts";
 import { parseInstantMs, when } from "./time.ts";
 import styles from "./insights.css" with { type: "text" };
 
@@ -243,12 +243,7 @@ function rateChart(trend: readonly (number | null)[] | null, ran: number, { read
   plot.dataset.focusKey = "chart:rate";
   for (const [name, value] of Object.entries({ role: "slider", "aria-label": `Rate in ten-minute steps, ${range}, peak ${tok(peak)} tok/s`, "aria-valuemin": "0", "aria-valuemax": String(newest) })) plot.setAttribute(name, value);
   stand(on);
-  plot.addEventListener("keydown", (e) => {
-    const to = { ArrowRight: on + 1, ArrowUp: on + 1, ArrowLeft: on - 1, ArrowDown: on - 1, PageUp: on + 6, PageDown: on - 6, Home: 0, End: newest }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    keep(to);
-  });
+  bindSliderKeys(plot, { current: () => on, max: () => newest, page: () => 6, onMove: keep });
   // Read before the page drops the old chart, whose blur clears it.
   let resume = rateAt;
   plot.addEventListener("focus", () => { keep(newest - (rateAt ?? resume ?? 0)); resume = null; });
@@ -493,14 +488,12 @@ function sessions(items: Item[], ctx: Context): HTMLElement {
   chart.tabIndex = 0;
   chart.dataset.focusKey = "chart:starts";
   chart.setAttribute("aria-label", `${count} sessions started between ${label(defined(ages[0]))} and ${label(defined(ages[count - 1]))}. Median age ${middle}. Arrow keys move through the starts.`);
-  chart.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); showAt(fraction + 1 / 40); }
-    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); showAt(fraction - 1 / 40); }
-    else if (e.key === "Home") { e.preventDefault(); showAt(0); }
-    else if (e.key === "End") { e.preventDefault(); showAt(1); }
-    else if (e.key === "Escape") { leave(); cursorAt = null; return; }
-    else return;
-    cursorAt = fraction;
+  bindSliderKeys(chart, {
+    current: () => Math.round(fraction * 40),
+    max: () => 40,
+    page: () => 4,
+    onMove: (n) => { showAt(n / 40); cursorAt = fraction; },
+    onEscape: () => { leave(); cursorAt = null; },
   });
   // Read before the page drops the old chart, whose blur clears it.
   let resume = cursorAt;

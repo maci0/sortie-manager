@@ -18,8 +18,19 @@ const EMOJI_SELECTOR = /(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F]|(?<=[0-9#*]
  * `1\uFE0F\u20E3`): keyboards type it, and it shows.
  */
 export function hasInvisible(s: string): boolean {
-  for (const ch of s.replace(EMOJI_SELECTOR, "")) {
-    const cp = ch.codePointAt(0) ?? 0;
+  const len = s.length;
+  let i = 0;
+  for (; i < len; i++) {
+    const c = s.charCodeAt(i);
+    if (c <= 0x1f || c === 0x7f) return true;
+    if (c > 0x7f) break;
+  }
+  if (i === len) return false;
+  const cleaned = s.includes("\uFE0E") || s.includes("\uFE0F") ? s.replace(EMOJI_SELECTOR, "") : s;
+  const cLen = cleaned.length;
+  for (let j = cleaned === s ? i : 0; j < cLen; ) {
+    const cp = cleaned.codePointAt(j) ?? 0;
+    j += cp > 0xffff ? 2 : 1;
     if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f) || (cp >= 0xd800 && cp <= 0xdfff)) return true;
     if (
       (cp >= 0x200b && cp <= 0x200f && cp !== 0x200c && cp !== 0x200d) ||

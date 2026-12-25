@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { lamp, mountDialog, stateBar } from "./dialog.ts";
-import { dropPeriod, el, showDialogRestoringFocus } from "./dom.ts";
+import { beginBusy, el, errMessage, showDialogRestoringFocus } from "./dom.ts";
 import type { Copy, Job } from "./queue.ts";
 import { backoffMs, pollTimer, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
@@ -52,7 +52,7 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
   const retry = el("button", { type: "button", className: "mini", hidden: true }, "Retry");
   retry.addEventListener("click", () => { failures = 0; void refresh(); });
   status.after(retry);
-  const errText = (e: unknown) => dropPeriod(e instanceof Error && e.message ? e.message : String(e));
+  const errText = errMessage;
 
   // Rewriting the same text every second makes a screen reader repeat the live region.
   function say(text: string, bad: boolean) {
@@ -125,10 +125,7 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
     const button = event.target;
     if (!(button instanceof HTMLButtonElement) || !button.dataset.cancel) return;
     const job = button.dataset.cancel;
-    button.disabled = true;
-    button.textContent = "Cancelling…";
-    // On the button too: the next poll rewrites the status line.
-    button.setAttribute("aria-busy", "true");
+    const endBusy = beginBusy(button, "Cancelling…", "Cancel queued copies");
     notice = "Cancelling queued copies…";
     noticeBad = false;
     status.classList.remove("bad");
@@ -146,9 +143,7 @@ export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers
       noticeBad = true;
       status.classList.add("bad");
       status.textContent = notice;
-      button.disabled = false;
-      button.removeAttribute("aria-busy");
-      button.textContent = "Cancel queued copies";
+      endBusy();
       if (lostFocus()) button.focus({ preventScroll: true });
     }
   });

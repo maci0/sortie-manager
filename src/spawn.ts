@@ -39,6 +39,60 @@ export function endStdin(proc: { stdin: { end(): number | Promise<number> | void
   } catch { /* already closed */ }
 }
 
+/** Write `data` to a pipe stdin and flush, reporting sync throws or async rejections through `onError`. */
+export function writePipe(
+  stdin: { write(data: string | Uint8Array): number | Promise<number>; flush(): number | Promise<number> },
+  data: string | Uint8Array,
+  onError: (e: unknown) => void,
+): void {
+  try {
+    const wrote = stdin.write(data);
+    if (typeof wrote !== "number") void wrote.catch(onError);
+    const flushed = stdin.flush();
+    if (typeof flushed !== "number") void flushed.catch(onError);
+  } catch (e) {
+    onError(e);
+  }
+}
+
+/** Pump a ReadableStream to `onChunk` until EOF, `false`, cancel, or error; returns `cancel()` to tear down pending reads. */
+export function pumpStream(
+  stream: ReadableStream<Uint8Array>,
+  onChunk: (chunk: Uint8Array) => boolean | void | Promise<boolean | void>,
+  onError: (e: unknown) => void,
+): () => void {
+  const reader = stream.getReader();
+  void (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const r = onChunk(value);
+        if (r === false || (r !== undefined && r !== true && (await r) === false)) break;
+      }
+    } catch (e) {
+      onError(e);
+    } finally {
+      releaseReader(reader);
+    }
+  })();
+  return () => cancelReader(reader);
+}
+
+/** Wait for a child's `exited` promise, falling back to `proc.exitCode ?? -1` if it rejects. */
+export function awaitExit(
+  proc: { exited: Promise<number>; exitCode: number | null },
+  onReject: (e: unknown) => void,
+): Promise<number> {
+  return proc.exited.then(
+    (code) => code,
+    (e: unknown) => {
+      onReject(e);
+      return proc.exitCode ?? -1;
+    },
+  );
+}
+
 /**
  * Kill a spawned child's whole process group (it runs detached, as its own group
  * leader), so grandchildren it spawned die with it instead of outliving their

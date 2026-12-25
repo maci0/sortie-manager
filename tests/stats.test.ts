@@ -215,8 +215,8 @@ test("the collector has three modes: full is the default, summary and watch have
   // and the loop that reads `next` to watch alone.
   for (const brief of [summary, watch]) {
     expect(brief).toContain("brief() {");
-    // Three awks (brief, info, sample), one call per file, so the name goes in as `fn`.
-    expect(brief?.match(/awk -v fn="\$f"/g)?.length).toBe(3);
+    // Three single-process awks (brief, info, sample), each iterating ARGV with getline.
+    expect(brief?.match(/awk 'BEGIN\{for\(i=1;i<ARGC;i\+\+\)\{fn=ARGV\[i\];/g)?.length).toBe(3);
   }
   expect(full).not.toContain("brief() {");
   expect(full).toContain("while :; do");
@@ -233,19 +233,18 @@ test("the collector has three modes: full is the default, summary and watch have
 });
 
 test("the awks of the collector never read the ssh stdin when no input file is readable", async () => {
-  // Each awk gets its file as an operand, so without a readable file none runs. An
-  // awk without an operand would read the stdin of ssh: it would wait for ever, or
-  // eat the `next` lines of watch mode. The spelling is compared here, because the
-  // runs against the real /proc below always have files.
+  // Each awk opens files via `getline < fn` inside BEGIN and ends with `exit`, so
+  // even with no readable file it never reads the stdin of ssh: it would wait for
+  // ever, or eat the `next` lines of watch mode.
   for (const s of [collectorScript(1), collectorScript(1, "summary"), collectorScript(1, "watch")]) {
-    expect(s.match(/awk -v fn="\$f" '[^']*' "\$f"/g)?.length).toBe(s.includes("brief()") ? 3 : 2);
+    expect(s.match(/awk 'BEGIN\{for\(i=1;i<ARGC;i\+\+\)\{fn=ARGV\[i\];rc=\(getline<fn\);[^']*\}exit\}' "\$@"/g)?.length).toBe(s.includes("brief()") ? 3 : 2);
   }
   // The brief part under sh, with stdin held open and no readable file, must end at once.
   if (!Bun.which("sh")) throw new Error("test prerequisite missing from PATH: sh");
   const script = collectorScript(1, "summary");
   const at = script.indexOf("set --; for f in /proc/uptime");
   expect(at).toBeGreaterThanOrEqual(0);
-  const leg = script.slice(at, script.indexOf("2>/dev/null; done;", at) + "2>/dev/null; done;".length).replace("brief() { ", "").replace(/; \};$/, ";");
+  const leg = script.slice(at, script.indexOf("2>/dev/null;", at) + "2>/dev/null;".length).replace("brief() { ", "").replace(/; \};$/, ";");
   const bogus = leg
     .replace("/proc/uptime", "/nonexistent_uptime_x").replace("/proc/loadavg", "/nonexistent_loadavg_x")
     .replace("/proc/stat", "/nonexistent_stat_x").replace("/proc/meminfo", "/nonexistent_meminfo_x")
@@ -348,11 +347,11 @@ else for (const shell of ["bash", "zsh", "sh"]) {
 
 test("the collector names its sections without FNR and FILENAME", () => {
   // Read by one awk, all files would stand under the first section where these two are
-  // missing, and every sample would read empty. The loop passes the path of each file as `fn`.
+  // missing, and every sample would read empty. Each awk iterates ARGV[i] with getline.
   for (const s of [collectorScript(1), collectorScript(1, "summary"), collectorScript(1, "watch")]) {
     expect(s).not.toContain("FNR");
     expect(s).not.toContain("FILENAME");
-    expect(s).toContain('awk -v fn="$f"');
+    expect(s).toContain("BEGIN{for(i=1;i<ARGC;i++){fn=ARGV[i];");
   }
 });
 

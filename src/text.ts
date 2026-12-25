@@ -188,8 +188,14 @@ export function lastLines(s: string, lines: number): string {
  * bounded by `cap`, however long `s` is, and nothing is allocated.
  */
 export function utf8ByteLengthCapped(s: string, cap: number): number {
-  let bytes = 0;
-  for (let i = 0; i < s.length; i++) {
+  const len = s.length;
+  // Every UTF-16 code unit encodes to at least 1 UTF-8 byte (valid surrogate pairs are 2 units -> 4 bytes).
+  if (len > cap) return len;
+  let i = 0;
+  while (i < len && s.charCodeAt(i) < 0x80) i++;
+  if (i === len) return len;
+  let bytes = i;
+  for (; i < len; i++) {
     const c = s.charCodeAt(i);
     let need = 1;
     if (c >= 0x80) {
@@ -206,13 +212,22 @@ export function utf8ByteLengthCapped(s: string, cap: number): number {
 /** `s` cut to at most `maxBytes` of UTF-8, dropping an incomplete trailing sequence and any lone surrogates. */
 export function truncateUtf8(s: string, maxBytes: number): string {
   maxBytes = clampMax(maxBytes);
+  const len = s.length;
+  if (maxBytes === 0) return "";
   // Count code points until the byte budget runs out: keeping 2048 bytes of an 8 MB tail must
   // not encode all of it. A lone surrogate costs the 3 bytes of its U+FFFD replacement, and
   // `clean` below keeps the UTF-16 length, so `units` indexes both strings.
-  let bytes = 0;
   let units = 0;
+  const asciiLimit = len < maxBytes ? len : maxBytes;
+  while (units < asciiLimit && s.charCodeAt(units) < 0x80) units++;
+  if (units === len) return s;
+  // Two ASCII bytes never join into one grapheme cluster except CR+LF (GB3).
+  if (units === maxBytes && s.charCodeAt(units) < 0x80 && !(s.charCodeAt(units - 1) === 13 && s.charCodeAt(units) === 10)) {
+    return s.slice(0, units);
+  }
+  let bytes = units;
   let lone = false;
-  while (units < s.length) {
+  while (units < len) {
     const c = s.charCodeAt(units);
     let need = 1;
     let step = 1;
@@ -228,7 +243,7 @@ export function truncateUtf8(s: string, maxBytes: number): string {
     bytes += need;
     units += step;
   }
-  if (units === s.length) return lone ? replaceLoneSurrogates(s) : s;
+  if (units === len) return lone ? replaceLoneSurrogates(s) : s;
   // The cut can still land inside a grapheme (ZWJ sequence, combining marks, flag pair): drop
   // the partial last cluster, which would show as a different character.
   const clean = lone ? replaceLoneSurrogates(s) : s;

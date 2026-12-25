@@ -61,10 +61,6 @@ const VALUE = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/
 const inRange = (value: string): boolean => Number.isFinite(Number(value)) || value.endsWith("Inf") || value === "NaN";
 /** `s`: a line terminator inside the text would stop `.*` short of `$`, and the spaces before it would be tried at every split (REDoS). */
 const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/s;
-/** SAMPLE's metric name at `pos`; see fastSeries. */
-const NAME_AT = /[a-zA-Z_:][a-zA-Z0-9_:]*/y;
-/** A label name at `pos`; see fastSeries. */
-const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
 /**
  * Label values that fastSeries must not copy as they are but leave to parseSample and escapeLabel, as it does those that may hold
  * a credential: escapes and text that NFC can change. CR and NUL would go out as raw control bytes. ESC starts an escape sequence,
@@ -93,6 +89,54 @@ function promTs(ts: string): string {
   return ms <= TS_MAX_MS ? ` ${ms}` : "";
 }
 
+function isAscii(s: string): boolean {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 0x7f) return false;
+  return true;
+}
+
+function hasHighUnit(s: string): boolean {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) >= 0xd800) return true;
+  return false;
+}
+
+const isNameStart = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 58;
+const isNameCont = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95 || c === 58;
+const isLabelStart = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+const isLabelCont = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95;
+
+function rangeEquals(text: string, s1: number, e1: number, s2: number, e2: number): boolean {
+  const len = e1 - s1;
+  if (len !== e2 - s2) return false;
+  for (let i = 0; i < len; i++) {
+    if (text.charCodeAt(s1 + i) !== text.charCodeAt(s2 + i)) return false;
+  }
+  return true;
+}
+
+function rangeEqualsStr(text: string, start: number, end: number, target: string): boolean {
+  const len = end - start;
+  if (len !== target.length) return false;
+  for (let i = 0; i < len; i++) {
+    if (text.charCodeAt(start + i) !== target.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+/** Match a plain non-negative ASCII integer or decimal covering `text[pos..end)`. Returns 0 on mismatch, 1 for safe uint (<=15 digits), 2 for general decimal/float. */
+function matchPlainNumber(text: string, pos: number, end: number): number {
+  if (pos >= end) return 0;
+  let i = pos;
+  let c = text.charCodeAt(i);
+  if (c < 48 || c > 57) return 0;
+  while (i < end && (c = text.charCodeAt(i)) >= 48 && c <= 57) i++;
+  if (i === end) return i - pos <= 15 ? 1 : 2;
+  if (c !== 46) return 0;
+  i++;
+  if (i === end) return 2;
+  while (i < end && (c = text.charCodeAt(i)) >= 48 && c <= 57) i++;
+  return i === end ? 2 : 0;
+}
+
 type LabelScan = { value: string; ts: string };
 
 /**
@@ -109,27 +153,29 @@ function scanLabels(
   onLabel: (key: string, val: string) => boolean | "skip",
   out: LabelScan,
 ): boolean | "skip" {
-  const skipSep = (): void => { while (pos < end && (text[pos] === " " || text[pos] === "\t")) pos++; };
-  if (text[pos] === "{") {
+  let c: number;
+  while (pos < end && ((c = text.charCodeAt(pos)) === 32 || c === 9)) pos++;
+  if (pos < end && text.charCodeAt(pos) === 123) {
     pos++;
     seenList.length = 0;
     let seenSet: Set<string> | undefined;
     for (;;) {
-      skipSep();
-      if (text[pos] === "}") { pos++; break; }
-      LABEL_NAME_AT.lastIndex = pos;
-      const key = LABEL_NAME_AT.exec(text)?.[0];
-      if (!key || LABEL_NAME_AT.lastIndex > end) return false;
-      pos = LABEL_NAME_AT.lastIndex;
-      skipSep();
-      if (text[pos] !== "=") return false;
+      while (pos < end && ((c = text.charCodeAt(pos)) === 32 || c === 9)) pos++;
+      if (pos < end && text.charCodeAt(pos) === 125) { pos++; break; }
+      if (pos >= end || !isLabelStart(text.charCodeAt(pos))) return false;
+      const keyStart = pos++;
+      while (pos < end && isLabelCont(text.charCodeAt(pos))) pos++;
+      const keyEnd = pos;
+      while (pos < end && ((c = text.charCodeAt(pos)) === 32 || c === 9)) pos++;
+      if (pos >= end || text.charCodeAt(pos) !== 61) return false;
       pos++;
-      skipSep();
-      if (text[pos] !== '"') return false;
+      while (pos < end && ((c = text.charCodeAt(pos)) === 32 || c === 9)) pos++;
+      if (pos >= end || text.charCodeAt(pos) !== 34) return false;
       const valStart = pos + 1;
       const valEnd = text.indexOf('"', valStart);
       if (valEnd < 0 || valEnd >= end) return false;
-      if (key === "__name__") return false;
+      if (keyEnd - keyStart === 8 && rangeEqualsStr(text, keyStart, keyEnd, "__name__")) return false;
+      const key = text.slice(keyStart, keyEnd);
       const dup = seenSet ? seenSet.has(key) : seenList.includes(key);
       if (dup) return "skip";
       if (seenSet) seenSet.add(key);
@@ -140,16 +186,21 @@ function scanLabels(
       const res = onLabel(key, text.slice(valStart, valEnd));
       if (res !== true) return res;
       pos = valEnd + 1;
-      skipSep();
-      if (text[pos] === ",") { pos++; continue; }
-      if (text[pos] === "}") { pos++; break; }
+      while (pos < end && ((c = text.charCodeAt(pos)) === 32 || c === 9)) pos++;
+      if (pos < end && text.charCodeAt(pos) === 44) { pos++; continue; }
+      if (pos < end && text.charCodeAt(pos) === 125) { pos++; break; }
       return false;
     }
   }
   // SAMPLE requires separator whitespace before the value: `x{a="1"}5` is no sample.
   const sepStart = pos;
-  skipSep();
+  while (pos < end && ((c = text.charCodeAt(pos)) === 32 || c === 9)) pos++;
   if (pos === sepStart || pos >= end) return false;
+  if (matchPlainNumber(text, pos, end) !== 0) {
+    out.value = text.slice(pos, end);
+    out.ts = "";
+    return true;
+  }
   let m: RegExpExecArray | null;
   if (end === text.length) {
     VALUE_AT.lastIndex = pos;
@@ -185,11 +236,14 @@ function parseSample(line: string): Sample | null {
   return VALUE.test(value) ? { name, labels, value, ts: promTs(ts) } : null;
 }
 
-type Family = { help?: string; type?: string; samples: string[]; seen?: Set<string> };
+type Family = { help?: string; type?: string; samples: string[]; seen?: Set<string>; hasHigh?: boolean };
 export type Page = Map<string, Family>;
 
-const normText = (v: string): string => replaceLoneSurrogates(v).normalize("NFC");
-const escapeLabel = (v: string) => escLabel(replaceLoneSurrogates(redact(v).normalize("NFC")));
+const normText = (v: string): string => (isAscii(v) ? v : replaceLoneSurrogates(v).normalize("NFC"));
+const escapeLabel = (v: string) => {
+  const r = redact(v);
+  return escLabel(isAscii(r) ? r : replaceLoneSurrogates(r.normalize("NFC")));
+};
 
 // A label with one of these between the underscores of its name holds a credential. Its value alone
 // (`hunter2`) shows redact() nothing.
@@ -228,15 +282,21 @@ const familyOwner = (nm: string, current: string): string =>
  */
 export function addPage(into: Page, text: string, labels: Record<string, string>, skipPrefix?: string): void {
   // Name order: the page must not depend on the caller's key order.
-  const extra = Object.entries(labels).sort(([a], [b]) => codepoint(a, b)).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
+  const extraKeys = Object.keys(labels).sort(codepoint);
+  const extra = extraKeys.map((k) => `${k}="${escapeLabel(defined(labels[k]))}"`);
   const extraNoComma = extra.join(",");
   const extraPrefix = extraNoComma ? `${extraNoComma},` : "";
-  const conflict = new Set(Object.keys(labels));
+  const extraHigh = hasHighUnit(extraNoComma);
+  const conflict = new Set(extraKeys);
   const ownBuf: string[] = [];
   const seenBuf: string[] = [];
+  const seenStarts = new Int32Array(8);
+  const seenEnds = new Int32Array(8);
   const credMemo = new Map<string, boolean>();
   const scanOut: LabelScan = { value: "", ts: "" };
   let renderedSeen: Set<string> | undefined;
+  let lastOwner = "";
+  let lastFam: Family | undefined;
   const onSeriesLabel = (key: string, val: string): boolean => {
     if (NEEDS_REESCAPE.test(val) || mayHoldCredential(val)) return false;
     let isCred = credMemo.get(key);
@@ -264,18 +324,24 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
   };
   // A tail without "\n" is a torn last line and is dropped.
   let current = "";
-  const fam = (name: string) => {
+  const fam = (name: string): Family => {
+    if (name === lastOwner && lastFam) return lastFam;
     let f = into.get(name);
     if (!f) {
-      f = { samples: [] };
+      f = { samples: [], hasHigh: false };
       into.set(name, f);
     }
+    lastOwner = name;
+    lastFam = f;
     return f;
   };
+  const extraKeysLen = extraKeys.length;
   for (let pos = 0, nl = text.indexOf("\n"); nl >= 0; pos = nl + 1, nl = text.indexOf("\n", pos)) {
-    const rawLine = text.slice(pos, nl);
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    if (line[0] === "#") {
+    const end = nl > pos && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
+    if (pos >= end) continue;
+    const c0 = text.charCodeAt(pos);
+    if (c0 === 35) {
+      const line = text.slice(pos, end);
       const meta = META_LINE.exec(line);
       if (meta) {
         const [, kind, name = "", rest = ""] = meta;
@@ -297,24 +363,107 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
         continue;
       }
     }
-    NAME_AT.lastIndex = 0;
-    const fastName = NAME_AT.exec(line)?.[0];
-    if (fastName) {
+    if (isNameStart(c0)) {
+      let nameEnd = pos + 1;
+      while (nameEnd < end && isNameCont(text.charCodeAt(nameEnd))) nameEnd++;
+      // Ultra-fast canonical path: name{k="v",...} <number>
+      // No spaces inside braces, no trailing comma, <=8 labels, no conflicts, no escapes/non-ASCII,
+      // and a single REDACT_HINT test on the label slice instead of one per label value.
+      if (nameEnd < end && text.charCodeAt(nameEnd) === 123) {
+        let p = nameEnd + 1;
+        const innerStart = p;
+        let seenCount = 0;
+        let ok = true;
+        let dup = false;
+        let innerEnd = p;
+        if (p < end && text.charCodeAt(p) === 125) {
+          innerEnd = p;
+          p++;
+        } else {
+          for (;;) {
+            if (p >= end || !isLabelStart(text.charCodeAt(p)) || seenCount >= 8) { ok = false; break; }
+            const ks = p++;
+            while (p < end && isLabelCont(text.charCodeAt(p))) p++;
+            const ke = p;
+            if (p >= end || text.charCodeAt(p) !== 61) { ok = false; break; }
+            p++;
+            if (p >= end || text.charCodeAt(p) !== 34) { ok = false; break; }
+            if (ke - ks === 8 && rangeEqualsStr(text, ks, ke, "__name__")) { ok = false; break; }
+            for (let k = 0; k < extraKeysLen; k++) {
+              if (rangeEqualsStr(text, ks, ke, defined(extraKeys[k]))) { ok = false; break; }
+            }
+            if (!ok) break;
+            for (let j = 0; j < seenCount; j++) {
+              if (rangeEquals(text, ks, ke, seenStarts[j] ?? 0, seenEnds[j] ?? 0)) { dup = true; break; }
+            }
+            if (dup) break;
+            seenStarts[seenCount] = ks;
+            seenEnds[seenCount] = ke;
+            seenCount++;
+            p++;
+            while (p < end) {
+              const vc = text.charCodeAt(p);
+              if (vc === 34) break;
+              if (vc === 0 || vc === 10 || vc === 13 || vc === 27 || vc === 92 || vc >= 128) { ok = false; break; }
+              p++;
+            }
+            if (!ok || p >= end) { ok = false; break; }
+            p++; // skip closing '"'
+            if (p < end && text.charCodeAt(p) === 44) { p++; continue; }
+            if (p < end && text.charCodeAt(p) === 125) { innerEnd = p; p++; break; }
+            ok = false;
+            break;
+          }
+        }
+        if (dup) continue;
+        if (ok && p < end) {
+          const sepStart = p;
+          let sc: number;
+          while (p < end && ((sc = text.charCodeAt(p)) === 32 || sc === 9)) p++;
+          if (p > sepStart && p < end) {
+            const numKind = matchPlainNumber(text, p, end);
+            if (numKind !== 0) {
+              const inner = innerEnd > innerStart ? text.slice(innerStart, innerEnd) : "";
+              if (!inner || !mayHoldCredential(inner)) {
+                const value = text.slice(p, end);
+                if (numKind === 1 || inRange(value)) {
+                  const fastName = text.slice(pos, nameEnd);
+                  const owner = familyOwner(fastName, current);
+                  if (skipPrefix && (fastName.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
+                  const series = inner ? `${fastName}{${extraPrefix}${inner}}` : `${fastName}{${extraNoComma}}`;
+                  const f = fam(owner);
+                  const seen = (f.seen ??= new Set());
+                  const prevSize = seen.size;
+                  seen.add(series);
+                  if (seen.size === prevSize) continue;
+                  if (extraHigh) f.hasHigh = true;
+                  f.samples.push(`${series} ${value}`);
+                  continue;
+                }
+              }
+            }
+          }
+        }
+      }
+      const fastName = text.slice(pos, nameEnd);
       ownBuf.length = 0;
       renderedSeen = undefined;
-      if (scanLabels(line, NAME_AT.lastIndex, line.length, seenBuf, onSeriesLabel, scanOut) === true && inRange(scanOut.value)) {
+      if (scanLabels(text, nameEnd, end, seenBuf, onSeriesLabel, scanOut) === true && inRange(scanOut.value)) {
         const owner = familyOwner(fastName, current);
         if (skipPrefix && (fastName.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
         // Braces even with no labels at all, as the slow path renders them.
         const series = `${fastName}{${ownBuf.length ? `${extraPrefix}${ownBuf.join(",")}` : extraNoComma}}`;
         const f = fam(owner);
-        f.seen ??= new Set();
-        if (f.seen.has(series)) continue;
-        f.seen.add(series);
+        const seen = (f.seen ??= new Set());
+        const prevSize = seen.size;
+        seen.add(series);
+        if (seen.size === prevSize) continue;
+        if (extraHigh) f.hasHigh = true;
         f.samples.push(`${series} ${scanOut.value}${promTs(scanOut.ts)}`);
         continue;
       }
     }
+    const line = text.slice(pos, end);
     const s = parseSample(line);
     if (!s || !inRange(s.value)) continue;
     const owner = familyOwner(s.name, current);
@@ -330,9 +479,11 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     // One sample per series, that is per rendered name and labels: Prometheus refuses a page
     // with a duplicate.
     const series = `${s.name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraNoComma}}`;
-    f.seen ??= new Set();
-    if (f.seen.has(series)) continue;
-    f.seen.add(series);
+    const seen = (f.seen ??= new Set());
+    const prevSize = seen.size;
+    seen.add(series);
+    if (seen.size === prevSize) continue;
+    if (hasHighUnit(series) || hasHighUnit(s.value)) f.hasHigh = true;
     f.samples.push(`${series} ${s.value}${s.ts}`);
   }
 }
@@ -368,6 +519,7 @@ function families(page: Page): Map<string, Family> {
     if (base && (((base.type === "histogram" || base.type === "summary") && /_(?:bucket|sum|count)$/.test(name))
       || heldBy(base).names.has(name))) {
       const { names, series } = heldBy(base);
+      if (base.hasHigh === false && f.hasHigh !== false) base.hasHigh = true;
       for (const s of f.samples) {
         if (series.has(sampleSeries(s))) continue; // a repeated series keeps the base's sample
         series.add(sampleSeries(s));
@@ -390,11 +542,15 @@ const BOUND: Record<string, RegExp> = {
   summary: /^([^{]*\{(?:\w+="(?:[^"\\]|\\.)*",)*?)quantile="((?:[^"\\]|\\.)*)"/,
 };
 
+const codeUnitOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /** Samples in render order: by code point, except that the format wants buckets and quantiles by increasing number (code
  *  points put `+Inf` first). A bound that is no number drops its sample: strict parsers refuse the page over it. */
-function sampleOrder({ type = "", samples }: Family): string[] {
+function sampleOrder({ type = "", samples, hasHigh }: Family): string[] {
   const label = BOUND[type];
-  if (!label) return [...samples].sort(codepoint);
+  // When every code unit is < 0xD800, UTF-16 code-unit order equals Unicode code-point order.
+  const cmp = hasHigh === false ? codeUnitOrder : codepoint;
+  if (!label) return hasHigh === false ? [...samples].sort() : [...samples].sort(codepoint);
   const keyed: { s: string; rest: string; at: number }[] = [];
   for (const s of samples) {
     const [head = "", before = "", bound] = label.exec(s) ?? [];
@@ -405,7 +561,7 @@ function sampleOrder({ type = "", samples }: Family): string[] {
       keyed.push({ s, rest: before + s.slice(head.length, seriesEnd(s)), at: Number.isNaN(at) ? Infinity : at });
     }
   }
-  return keyed.sort((a, b) => codepoint(a.rest, b.rest) || a.at - b.at || codepoint(a.s, b.s)).map((x) => x.s);
+  return keyed.sort((a, b) => cmp(a.rest, b.rest) || a.at - b.at || cmp(a.s, b.s)).map((x) => x.s);
 }
 
 /** Renders a merged page in exposition format 0.0.4. Families and samples are sorted, so the
@@ -418,7 +574,7 @@ export function render(page: Page): string {
     // HELP defines two escapes, `\\` and `\n`: any other backslash doubles, or a strict parser refuses the page.
     if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ").replace(/\\([\\n]?)/g, (m, c) => (c ? m : "\\\\"))}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
-    for (const sample of samples) out.push(sample);
+    out.push(samples.join("\n"));
   }
   return out.length ? `${out.join("\n")}\n` : "";
 }
@@ -430,6 +586,7 @@ export function counterSum(text: string, name: string, where: Record<string, str
   let sum: number | null = null;
   const whereEntries = Object.entries(where);
   const whereMap = whereEntries.length ? new Map(whereEntries.map(([k, v]) => [k, normText(v)])) : null;
+  const whereSize = whereMap ? whereMap.size : 0;
   const seenBuf: string[] = [];
   const scanOut: LabelScan = { value: "", ts: "" };
   let hits = 0;
@@ -439,7 +596,7 @@ export function counterSum(text: string, name: string, where: Record<string, str
     if (whereMap && !mismatch) {
       const want = whereMap.get(key);
       if (want !== undefined) {
-        if (val !== want && normText(val) !== want) mismatch = true;
+        if (val !== want && (isAscii(val) || normText(val) !== want)) mismatch = true;
         else hits++;
       }
     }
@@ -447,43 +604,49 @@ export function counterSum(text: string, name: string, where: Record<string, str
   };
   // One forward pass. Only a line that opens with the name and then `{`, a space, or a tab is parsed.
   const n = name.length;
-  for (let pos = 0; pos < text.length; ) {
+  const firstCode = n > 0 ? name.charCodeAt(0) : -1;
+  const textLen = text.length;
+  for (let pos = 0; pos < textLen; ) {
     const nl = text.indexOf("\n", pos);
-    const end0 = nl < 0 ? text.length : nl;
-    const end = end0 > pos && text[end0 - 1] === "\r" ? end0 - 1 : end0;
-    const sep = text[pos + n];
-    if (text.startsWith(name, pos) && (sep === "{" || sep === " " || sep === "\t")) {
-      hits = 0;
-      mismatch = false;
-      const res = scanLabels(text, pos + n, end, seenBuf, onCounterLabel, scanOut);
-      let matchedValue: string | null = null;
-      if (res === true) {
-        if (!mismatch && (!whereMap || hits === whereMap.size)) matchedValue = scanOut.value;
-      } else if (res === false) {
-        const s = parseSample(text.slice(pos, end));
-        if (s && s.name === name) {
-          let matched = true;
-          if (whereMap) {
-            let sHits = 0;
-            for (let i = 0; i < s.labels.length; i++) {
-              const [lk, lv] = defined(s.labels[i]);
-              const want = whereMap.get(lk);
-              if (want === undefined) continue;
-              if (normText(unescapeLabel(lv)) !== want) { matched = false; break; }
-              sHits++;
-              if (sHits === whereMap.size) break;
+    const end0 = nl < 0 ? textLen : nl;
+    if (pos + n < end0 && text.charCodeAt(pos) === firstCode) {
+      const end = end0 > pos && text.charCodeAt(end0 - 1) === 13 ? end0 - 1 : end0;
+      if (pos + n < end) {
+        const sep = text.charCodeAt(pos + n);
+        if ((sep === 123 || sep === 32 || sep === 9) && text.startsWith(name, pos)) {
+          hits = 0;
+          mismatch = false;
+          const res = scanLabels(text, pos + n, end, seenBuf, onCounterLabel, scanOut);
+          let matchedValue: string | null = null;
+          if (res === true) {
+            if (!mismatch && (!whereMap || hits === whereSize)) matchedValue = scanOut.value;
+          } else if (res === false) {
+            const s = parseSample(text.slice(pos, end));
+            if (s && s.name === name) {
+              let matched = true;
+              if (whereMap) {
+                let sHits = 0;
+                for (let i = 0; i < s.labels.length; i++) {
+                  const [lk, lv] = defined(s.labels[i]);
+                  const want = whereMap.get(lk);
+                  if (want === undefined) continue;
+                  if (normText(unescapeLabel(lv)) !== want) { matched = false; break; }
+                  sHits++;
+                  if (sHits === whereSize) break;
+                }
+                if (matched && sHits !== whereSize) matched = false;
+              }
+              if (matched) matchedValue = s.value;
             }
-            if (matched && sHits !== whereMap.size) matched = false;
           }
-          if (matched) matchedValue = s.value;
+          if (matchedValue !== null) {
+            const v = Number(matchedValue);
+            // A counter is never negative or infinite: a page saying so has no usable total.
+            if (!Number.isFinite(v) || v < 0) return null;
+            sum = (sum ?? 0) + v;
+            if (!Number.isFinite(sum)) return null;
+          }
         }
-      }
-      if (matchedValue !== null) {
-        const v = Number(matchedValue);
-        // A counter is never negative or infinite: a page saying so has no usable total.
-        if (!Number.isFinite(v) || v < 0) return null;
-        sum = (sum ?? 0) + v;
-        if (!Number.isFinite(sum)) return null;
       }
     }
     if (nl < 0) break;

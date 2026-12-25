@@ -83,6 +83,29 @@ export function figure(text: string): (string | HTMLElement)[] {
   return value ? [value, el("small", {}, unit)] : [text];
 }
 
+/** Keyboard slider navigation (Arrow, Page, Home, End, optional Escape) shared by chart cursors and playheads. */
+export function bindSliderKeys(
+  target: HTMLElement,
+  opts: { current: () => number; max: () => number; page: () => number; onMove: (next: number) => void; onEscape?: () => void },
+): void {
+  target.addEventListener("keydown", (e) => {
+    const cur = opts.current(), hi = opts.max(), step = opts.page();
+    let next: number | undefined;
+    switch (e.key) {
+      case "ArrowLeft": case "ArrowDown": next = cur - 1; break;
+      case "ArrowRight": case "ArrowUp": next = cur + 1; break;
+      case "PageDown": next = cur - step; break;
+      case "PageUp": next = cur + step; break;
+      case "Home": next = 0; break;
+      case "End": next = hi; break;
+      case "Escape": if (opts.onEscape) opts.onEscape(); return;
+      default: return;
+    }
+    e.preventDefault();
+    opts.onMove(Math.min(hi, Math.max(0, next)));
+  });
+}
+
 /** A group's machines as one bar, split by state at the sweep, worst first. `max` is the largest group. */
 export function stateBar(r: Breakdown, max: number): HTMLElement {
   const bar = el("span", { className: "stack" });

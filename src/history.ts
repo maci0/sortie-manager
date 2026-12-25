@@ -204,8 +204,15 @@ const finiteOrNull = (v: number | null): number | null => (v !== null && Number.
 // C1 controls (U+0080 to U+009F) too: nobody could type a label that holds U+0085 into a query.
 // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
 const stripControls = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+function isPrintableAscii(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20 || c > 0x7e) return false;
+  }
+  return true;
+}
 // How a name is stored, less the cut in `label`; a lookup folds its term the same way.
-const foldedLabel = (value: string) => redact(replaceLoneSurrogates(stripControls(value)).normalize("NFC"));
+const foldedLabel = (value: string) => redact(isPrintableAscii(value) ? value : replaceLoneSurrogates(stripControls(value)).normalize("NFC"));
 const label = (value: string) => truncateUtf8(foldedLabel(value), 80);
 
 type HistoryQuery = { ids: string[]; range: number; field: string; workload: string | null; alerts: boolean };
@@ -288,7 +295,7 @@ export class MetricHistory {
     this.insertWorkload = this.db.query(`INSERT INTO history_workload VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET
           cpu = excluded.cpu, memory = excluded.memory`);
     this.pruneWorkload = this.db.query(`DELETE FROM history_workload INDEXED BY history_workload_host
-        WHERE session IN (SELECT DISTINCT session FROM history_host WHERE at < ?1) AND at < ?1`);
+        WHERE session IN (SELECT DISTINCT session FROM history_host INDEXED BY history_host_at WHERE at < ?1) AND at < ?1`);
     this.pruneHost = this.db.query("DELETE FROM history_host WHERE at < ?");
     this.pruneAlert = this.db.query("DELETE FROM history_alert WHERE at < ?");
     this.oldestHost = this.db.query("SELECT MIN(at) AS at FROM history_host");
@@ -375,12 +382,10 @@ export class MetricHistory {
       this.insertAlert, this.insertHost, this.deleteWorkload, this.insertWorkload,
       this.pruneWorkload, this.pruneHost, this.pruneAlert, this.oldestHost, this.selectSessions,
     ]) fin(s);
-    for (const s of this.workloadsStmts.values()) fin(s);
-    for (const s of this.pointsStmts.values()) fin(s);
-    for (const s of this.eventsStmts.values()) fin(s);
-    this.workloadsStmts.clear();
-    this.pointsStmts.clear();
-    this.eventsStmts.clear();
+    for (const cache of [this.workloadsStmts, this.pointsStmts, this.eventsStmts]) {
+      for (const s of cache.values()) fin(s);
+      cache.clear();
+    }
     this.db.close();
   }
 
@@ -551,6 +556,15 @@ export class MetricHistory {
     }
   }
 
+  private cachedQuery<K, Row>(map: Map<K, Statement<Row, (string | number)[]>>, key: K, sql: () => string): Statement<Row, (string | number)[]> {
+    let stmt = map.get(key);
+    if (!stmt) {
+      stmt = this.db.query<Row, (string | number)[]>(sql());
+      map.set(key, stmt);
+    }
+    return stmt;
+  }
+
   /** `intervalS`: the telemetry interval. A bucket that is shorter than the way from one stored reading to the next stays empty, and the line breaks there. */
   read(query: HistoryQuery, now: number, intervalS = 0): HistoryResult {
     this.prune(now);
@@ -569,41 +583,24 @@ export class MetricHistory {
     let points: HistoryResult["points"] = [];
     let events: HistoryResult["events"] = [];
     if (count > 0) {
-      let wStmt = this.workloadsStmts.get(count);
-      if (!wStmt) {
-        const slots = ids.map(() => "?").join(",");
-        wStmt = this.db.query<HistoryResult["workloads"][number], (string | number)[]>(
-          `SELECT name FROM history_workload WHERE session IN (${slots}) AND at >= ? GROUP BY name ORDER BY COUNT(*) DESC, name LIMIT 50`,
-        );
-        this.workloadsStmts.set(count, wStmt);
-      }
-      workloads = wStmt.all(...ids, since);
+      const slots = ids.map(() => "?").join(",");
+      workloads = this.cachedQuery(this.workloadsStmts, count, () =>
+        `SELECT name FROM history_workload WHERE session IN (${slots}) AND at >= ? GROUP BY name ORDER BY COUNT(*) DESC, name LIMIT 50`,
+      ).all(...ids, since);
 
       const pKey = `${count}:${workload ? "w" : "h"}:${query.field}`;
-      let pStmt = this.pointsStmts.get(pKey);
-      if (!pStmt) {
-        const slots = ids.map(() => "?").join(",");
-        pStmt = this.db.query<HistoryResult["points"][number], (string | number)[]>(`
+      points = this.cachedQuery(this.pointsStmts, pKey, () => `
           SELECT session AS id, CAST((at - ?) / ? AS INTEGER) AS bucket, COUNT(${query.field}) AS count, AVG(${query.field}) AS value, MAX(${query.field}) AS peak
           FROM ${workload ? "history_workload" : "history_host"}
           WHERE session IN (${slots}) AND at >= ? AND at <= ? ${workload ? "AND name = ?" : ""}
           GROUP BY session, bucket ORDER BY session, bucket
-        `);
-        this.pointsStmts.set(pKey, pStmt);
-      }
-      points = pStmt.all(start, step, ...ids, since, now, ...(workload ? [workload] : []));
+        `).all(start, step, ...ids, since, now, ...(workload ? [workload] : []));
 
       if (alerts) {
-        let eStmt = this.eventsStmts.get(count);
-        if (!eStmt) {
-          const slots = ids.map(() => "?").join(",");
-          eStmt = this.db.query<HistoryResult["events"][number], (string | number)[]>(`
+        events = this.cachedQuery(this.eventsStmts, count, () => `
             SELECT at, session AS id, kind, detail FROM history_alert WHERE session IN (${slots}) AND at >= ? AND at <= ?
             ORDER BY at DESC, seq DESC LIMIT 100
-          `);
-          this.eventsStmts.set(count, eStmt);
-        }
-        events = eStmt.all(...ids, since, now);
+          `).all(...ids, since, now);
       }
     }
     return { sessions, workloads, points, events, start, step, buckets: Math.floor((now - start) / step) + 1 };

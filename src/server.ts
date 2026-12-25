@@ -30,7 +30,7 @@ import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
 import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
 import { redact, redactDeep, redactedHead, redactedTail } from "./redact.ts";
-import { cancelReader, drainStderr, endStdin, GROUP_SPAWN, collectOutput, killGroup, releaseReader } from "./spawn.ts";
+import { awaitExit, drainStderr, endStdin, GROUP_SPAWN, collectOutput, killGroup, pumpStream, writePipe } from "./spawn.ts";
 import { everyMs, MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { AgentTraces } from "./agent-telemetry.ts";
 import { logQuery, LogSearch } from "./log-search.ts";
@@ -283,11 +283,27 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     endStream(d);
   };
   const streamOutcome = (d: TermData | DesktopData, code: number): "ok" | "ended" | "error" => code === 0 ? "ok" : d.ended ? "ended" : "error";
+  const rejectCapped = (kind: "stats" | "desktop" | "terminal", label: string, fields: Record<string, string | number | boolean | null>, close: () => void): void => {
+    reg.streamRefused(kind);
+    logLine("warn", `${label} stream refused: streaming cap reached`, { ...ridField(), ...fields, live: streamingLive }, undefined, ts);
+    close();
+  };
   // Set again after the listen call, as are the host and origin allowlists below: a configured port
   // of 0 binds a free one, and a request that names it would get a 421.
   let secHeaders = securityHeaders(cfg.port);
   // Stateless, so one instance serves every reply.
   const encoder = new TextEncoder();
+  const encodeJson = (value: unknown): { bytes: Uint8Array; etag: string } => {
+    const bytes = encoder.encode(JSON.stringify(value));
+    return { bytes, etag: `"${sha256Hex(bytes).slice(0, 16)}"` };
+  };
+  const opHash = (op: string, fields: Record<string, unknown>): string => sha256Hex(JSON.stringify({ op, ...fields }));
+  const applyEncoding = (headers: Headers, body: Uint8Array, encoding: string | null): void => {
+    headers.set("vary", "Accept-Encoding");
+    if (!encoding) return;
+    headers.set("content-encoding", encoding);
+    headers.set("content-length", String(body.byteLength));
+  };
   // Per-server map from GET 200 JSON Response to its raw bytes so `compressJson()` avoids
   // `res.clone().arrayBuffer()` and response reconstruction when below the floor or uncompressed.
   const jsonBytes = new WeakMap<Response, Uint8Array>();
@@ -306,8 +322,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // preloads (/api/meta, /api/sessions), which no-store would discard. Every other reply is
     // no-store: a POST result must never come from a cache.
     if (req && req.method === "GET" && status === 200) {
-      const bytes = encoder.encode(JSON.stringify(body));
-      const etag = `"${sha256Hex(bytes).slice(0, 16)}"`;
+      const { bytes, etag } = encodeJson(body);
       return jsonResponseBytes(bytes, etag, req);
     }
     return Response.json(body, { status, headers: { "cache-control": "no-store", ...secHeaders } });
@@ -325,10 +340,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const status = opts?.status ?? 200;
     try {
       const { body, encoding } = await negotiateJson(req, bytes, ts, opts?.preferBrotli ?? false);
-      headers.set("vary", "Accept-Encoding");
-      if (!encoding) return new Response(body as BodyInit, { status, headers });
-      headers.set("content-encoding", encoding);
-      headers.set("content-length", String(body.byteLength));
+      applyEncoding(headers, body, encoding);
       return new Response(body as BodyInit, { status, headers });
     } catch (e) {
       if (!opts?.onError) throw e;
@@ -368,12 +380,22 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Redacted like `fromSortie`: a LaunchError or ProfileError message can repeat a path or value
   // from the caller (`existing()` names the checked path), credentials included.
   const bad = (message: string, status = 400): Response => json({ error: { kind: "usage", message: redact(message) } }, status);
-  // Refused-login timestamps (this server's clock) for the throttle below; pruned on each login
-  // attempt, so the list never outgrows the window.
-  const loginFailures: number[] = [];
-  // OTLP bearer-failure timestamps (this server's clock), pruned on each POST
-  // like the login list above.
-  const otlpFailures: number[] = [];
+  // Sliding-window failure throttles for /login and OTLP bearer checks; pruned on each check,
+  // so neither list ever outgrows its window. A backwards clock reading keeps every failure
+  // counted (`ageOf` floors at 0).
+  const failureThrottle = (max: number, windowMs: number) => {
+    const failures: number[] = [];
+    return {
+      blocked(t: number): boolean {
+        while (failures.length && ageOf(t, defined(failures[0])) >= windowMs) failures.shift();
+        return failures.length >= max;
+      },
+      record(t: number): void { failures.push(t); },
+      reset(): void { failures.length = 0; },
+    };
+  };
+  const loginThrottle = failureThrottle(LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS);
+  const otlpThrottle = failureThrottle(OTLP_MAX_FAILURES, OTLP_WINDOW_MS);
   // Compresses a GET reply in the best encoding the client accepts (`negotiateJson`, assets.ts).
   // Every /api reply passes here, so each polled list (sessions, gauntlet, history, logs) shrinks
   // without its route asking. Replies to other methods stay as they are: their bodies are small and
@@ -396,16 +418,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       const bytes = raw ?? new Uint8Array(await res.clone().arrayBuffer());
       const { body, encoding } = await negotiateJson(req, bytes, ts);
-      if (!encoding) {
-        if (hasVary) return res;
-        const headers = new Headers(res.headers);
-        headers.set("vary", "Accept-Encoding");
-        return new Response(body as BodyInit, { status: res.status, headers });
-      }
+      if (!encoding && hasVary) return res;
       const headers = new Headers(res.headers);
-      headers.set("content-encoding", encoding);
-      headers.set("vary", "Accept-Encoding");
-      headers.set("content-length", String(body.byteLength));
+      applyEncoding(headers, body, encoding);
       return new Response(body as BodyInit, { status: res.status, headers });
     } catch (e) {
       // The uncompressed reply is still correct, but a broken codec must leave a trace.
@@ -1112,6 +1127,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     });
   }
 
+  function foreignOriginOrSite(req: Request): boolean {
+    const origin = req.headers.get("origin");
+    return (origin !== null && !originAllowed(origin)) || crossSiteFetch(req);
+  }
+
   /**
    * Loopback Host (DNS rebinding), same-origin for anything that acts, and the session cookie.
    * `acts` routes also refuse a missing `Origin`; every cookie route refuses a
@@ -1123,10 +1143,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   function denied(req: Request, acts: boolean): Response | null {
     const deny = (res: Response, reason: string): Response => { logLine("warn", "request denied", { ...ridField(), route: requestRoute(req), reason }, undefined, ts); return res; };
     if (!hostAllowed(req.headers.get("host"))) return deny(bad("unexpected Host header", 421), "bad host");
-    const origin = req.headers.get("origin");
-    if (acts && (origin === null || !originAllowed(origin))) return deny(bad("cross-origin request refused", 403), "bad origin");
-    if (!acts && origin !== null && !originAllowed(origin)) return deny(bad("cross-origin request refused", 403), "bad origin");
-    if (crossSiteFetch(req)) return deny(bad("cross-origin request refused", 403), "bad origin");
+    if ((acts && req.headers.get("origin") === null) || foreignOriginOrSite(req)) return deny(bad("cross-origin request refused", 403), "bad origin");
     if (!hasSession(req)) return deny(json({ error: { kind: "auth", message: sessionExpired() ? "sign-ins end after 7 days: restart sortie-manager and open the new link it prints" : "open the link sortie-manager printed at startup" } }, 401), "no session");
     return null;
   }
@@ -1304,8 +1321,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           ? (data as { items: Record<string, unknown>[] }).items.map(({ deploy_key: _drop, ...rest }) => rest)
           : undefined;
         const payload = items === undefined ? data : { ...(data as Record<string, unknown>), items, ...(ls.warnings ? { warnings: ls.warnings } : {}) };
-        const bytes = encoder.encode(JSON.stringify(redactDeep(payload)));
-        const etag = `"${sha256Hex(bytes).slice(0, 16)}"`;
+        const { bytes, etag } = encodeJson(redactDeep(payload));
         sessionsMemo = { source: ls, data: ls.data, warnings: ls.warnings, bytes, etag };
       }
       return jsonResponseBytes(sessionsMemo.bytes, sessionsMemo.etag, req);
@@ -1439,7 +1455,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         lsBust();
         return r;
       };
-      const hash = sha256Hex(JSON.stringify({ op: "release", id, force: b.force === true }));
+      const hash = opHash("release", { id, force: b.force === true });
       const done = await guardedRoute(fleetActions, req, `release:${id}:${hash}`, hash, runRelease, "release", {
         mismatch: "a different release already used this idempotency-key",
         // Free the key on a failed rm so retries re-run; keep successes replayable.
@@ -1648,14 +1664,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const name = p[1] ?? "";
       if (m === "PUT" && p.length === 2) {
         const script = ((await body(req)) as { script?: unknown }).script;
-        const hash = sha256Hex(JSON.stringify({ op: "profile-put", name, script: typeof script === "string" ? script : null }));
+        const hash = opHash("profile-put", { name, script: typeof script === "string" ? script : null });
         const done = await guardedRoute(profileActions, req, `profile-put:${name}:${hash}`, hash,
           async () => JSON.stringify(await saveProfile(cfg.profilesDir, name, script, cfg.tmpName, ts)),
           "profile save");
         return done.ok ? noStoreJson(done.value) : done.response;
       }
       if (m === "DELETE" && p.length === 2) {
-        const hash = sha256Hex(JSON.stringify({ op: "profile-delete", name }));
+        const hash = opHash("profile-delete", { name });
         const done = await guardedRoute(profileActions, req, `profile-delete:${name}:${hash}`, hash,
           async () => { await deleteProfile(cfg.profilesDir, name, ts); return JSON.stringify({ deleted: name }); },
           "profile delete");
@@ -1788,12 +1804,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // Throttle first: prune, then refuse while the window is full, with the 401 of a wrong
           // token, so a guesser does not learn that the throttle tripped. Every attempt is counted
           // before `body()` suspends, so concurrent guesses cannot all find room in the window. A
-          // success clears it. A backwards clock reading keeps every failure counted (`ageOf`
-          // floors at 0).
+          // success clears it.
           const loginNow = now();
-          while (loginFailures.length && ageOf(loginNow, defined(loginFailures[0])) >= LOGIN_WINDOW_MS) loginFailures.shift();
-          if (loginFailures.length >= LOGIN_MAX_FAILURES) return refuseLogin("throttled");
-          loginFailures.push(loginNow);
+          if (loginThrottle.blocked(loginNow)) return refuseLogin("throttled");
+          loginThrottle.record(loginNow);
           // A malformed body is a refused sign-in: the 401 of a wrong token.
           let presented: unknown;
           try {
@@ -1814,7 +1828,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // The session is over: the right token gets the 401 of a wrong one and no new cookie. A
           // restart is the only way to a fresh token.
           if (sessionExpired()) return refuseLogin("expired session");
-          loginFailures.length = 0;
+          loginThrottle.reset();
           reg.login("ok");
           logLine("info", "login accepted", { rid }, undefined, ts);
           return new Response(null, {
@@ -1828,7 +1842,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (url.searchParams.has("t")) return refuseLogin("query token");
         return finish(await loginPageResponse(req));
       }
-      if (url.pathname === "/" && (req.method === "GET" || req.method === "HEAD")) {
+      const serveAsset = async (
+        load: () => Promise<{ bytes: Uint8Array; type: string; cc: string; key: string; label: string } | Response>,
+      ): Promise<Response | undefined> => {
+        const no = denied(req, false);
+        if (no) return finish(no);
+        const loaded = await load();
+        if (loaded instanceof Response) return finish(loaded);
+        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, loaded.bytes, loaded.type, loaded.cc, 9, loaded.key, ts), loaded.label));
+      };
+      const isRead = req.method === "GET" || req.method === "HEAD";
+      if (url.pathname === "/" && isRead) {
         const no = denied(req, false);
         if (no) return finish(refusedVisit(req, no));
         try {
@@ -1842,88 +1866,72 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return page;
         }, "page_build"));
       }
-      if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/xterm.css") {
-        const no = denied(req, false);
-        if (no) return finish(no);
-        try {
-          xtermCss ??= IS_EMBEDDED
-            ? defined((await loadEmbeddedAssets())?.xtermCss)
-            : await Bun.file(join(import.meta.dir, "..", "web", "xterm.css")).bytes();
-          // web/term.ts loads this unhashed URL, hence `REVALIDATE_CC`.
-          return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, defined(xtermCss), "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css", ts), "xterm_css"));
-        } catch (e) {
-          // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
-          return fail500("xterm.css unavailable", e, "xterm_css");
-        }
+      if (isRead && url.pathname === "/xterm.css") {
+        return serveAsset(async () => {
+          try {
+            xtermCss ??= IS_EMBEDDED
+              ? defined((await loadEmbeddedAssets())?.xtermCss)
+              : await Bun.file(join(import.meta.dir, "..", "web", "xterm.css")).bytes();
+            // web/term.ts loads this unhashed URL, hence `REVALIDATE_CC`.
+            return { bytes: defined(xtermCss), type: "text/css; charset=utf-8", cc: REVALIDATE_CC, key: "xterm.css", label: "xterm_css" };
+          } catch (e) {
+            // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
+            return fail500("xterm.css unavailable", e, "xterm_css");
+          }
+        });
       }
-      if ((req.method === "GET" || req.method === "HEAD") && /^\/chunk-[A-Za-z0-9_-]+\.(?:js|css)$/.test(url.pathname)) {
-        const no = denied(req, false);
-        if (no) return finish(no);
+      if (isRead && /^\/chunk-[A-Za-z0-9_-]+\.(?:js|css)$/.test(url.pathname)) {
         const name = url.pathname.slice(1);
-        let bytes: Uint8Array | undefined;
-        try {
-          bytes = (await bundle()).assets.get(name);
-        } catch (e) {
-          return fail500("page build failed", e, "page_build");
-        }
-        if (!bytes) return finish(bad("not found", 404));
-        const type = name.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8";
-        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, IMMUTABLE_CC, 9, name, ts), "page_build"));
+        return serveAsset(async () => {
+          let bytes: Uint8Array | undefined;
+          try { bytes = (await bundle()).assets.get(name); }
+          catch (e) { return fail500("page build failed", e, "page_build"); }
+          if (!bytes) return bad("not found", 404);
+          return { bytes, type: name.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8", cc: IMMUTABLE_CC, key: name, label: "page_build" };
+        });
       }
-      if ((req.method === "GET" || req.method === "HEAD") && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
-        const no = denied(req, false);
-        if (no) return finish(no);
-        const file = fontBaseOf(url.pathname.split("/").pop() ?? "") ?? FONTS[url.pathname]?.split("/").pop();
-        if (!file) return finish(bad("not found", 404));
-        let bytes: Uint8Array | null = null;
-        try {
-          bytes = (await bundle()).fonts.get(file) ?? (await fontFile(url.pathname));
-        } catch (e) {
-          return fail500("page build failed", e, "page_build");
-        }
-        if (!bytes) return finish(bad("not found", 404));
-        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", FONT_CC, 9, `/fonts/${file}`, ts), "font_file"));
+      if (isRead && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
+        return serveAsset(async () => {
+          const file = fontBaseOf(url.pathname.split("/").pop() ?? "") ?? FONTS[url.pathname]?.split("/").pop();
+          if (!file) return bad("not found", 404);
+          let bytes: Uint8Array | null;
+          try { bytes = (await bundle()).fonts.get(file) ?? (await fontFile(url.pathname)); }
+          catch (e) { return fail500("page build failed", e, "page_build"); }
+          if (!bytes) return bad("not found", 404);
+          return { bytes, type: "font/woff2", cc: FONT_CC, key: `/fonts/${file}`, label: "font_file" };
+        });
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);
-      if (novnc && (req.method === "GET" || req.method === "HEAD")) {
-        const no = denied(req, false);
-        if (no) return finish(no);
+      if (novnc && isRead) {
         const mod = defined(novnc[1]);
-        // `Bun.file` throws on a path past the system's limit; module names are far shorter.
-        if (mod.length > 255) return finish(bad("not found", 404));
-        let bytes = novncBytes.get(mod);
-        if (!bytes) {
-          if (IS_EMBEDDED) {
-            let embedded: Awaited<ReturnType<typeof loadEmbeddedAssets>>;
-            try {
-              embedded = await loadEmbeddedAssets();
-            } catch (e) {
-              return fail500(`cannot read noVNC module ${mod}`, e, "novnc_module");
-            }
-            const found = embedded?.novnc.get(mod);
-            if (!found) return finish(bad("not found", 404));
-            novncVersion ??= embedded?.novncVersion ?? "unknown";
-            bytes = found;
-            novncBytes.set(mod, bytes);
-          } else {
-            const file = Bun.file(join(NOVNC_ROOT, ...mod.split("/")));
-            try {
-              if (!(await file.exists())) return finish(bad("not found", 404));
-              novncVersion ??= new TextDecoder("utf-8", { fatal: true }).decode(await Bun.file(join(NOVNC_ROOT, "package.json")).bytes()).match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
-            } catch (e) {
-              return fail500(`cannot read noVNC version for ${mod}`, e, "novnc_version");
-            }
-            try {
-              bytes = await file.bytes();
-            } catch (e) {
-              return fail500(`cannot read noVNC module ${mod}`, e, "novnc_module");
+        return serveAsset(async () => {
+          // `Bun.file` throws on a path past the system's limit; module names are far shorter.
+          if (mod.length > 255) return bad("not found", 404);
+          let bytes = novncBytes.get(mod);
+          if (!bytes) {
+            if (IS_EMBEDDED) {
+              let embedded: Awaited<ReturnType<typeof loadEmbeddedAssets>>;
+              try { embedded = await loadEmbeddedAssets(); }
+              catch (e) { return fail500(`cannot read noVNC module ${mod}`, e, "novnc_module"); }
+              const found = embedded?.novnc.get(mod);
+              if (!found) return bad("not found", 404);
+              novncVersion ??= embedded?.novncVersion ?? "unknown";
+              bytes = found;
+            } else {
+              const file = Bun.file(join(NOVNC_ROOT, ...mod.split("/")));
+              try {
+                if (!(await file.exists())) return bad("not found", 404);
+                novncVersion ??= new TextDecoder("utf-8", { fatal: true }).decode(await Bun.file(join(NOVNC_ROOT, "package.json")).bytes()).match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
+              } catch (e) { return fail500(`cannot read noVNC version for ${mod}`, e, "novnc_version"); }
+              try { bytes = await file.bytes(); }
+              catch (e) { return fail500(`cannot read noVNC module ${mod}`, e, "novnc_module"); }
             }
             novncBytes.set(mod, bytes);
           }
-        }
-        // Unhashed module URLs, hence `REVALIDATE_CC`.
-        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`, ts), "novnc_module"));
+          // Unhashed module URLs, hence `REVALIDATE_CC`.
+          return { bytes, type: "text/javascript; charset=utf-8", cc: REVALIDATE_CC, key: `novnc@${novncVersion}:${mod}`, label: "novnc_module" };
+        });
       }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);
@@ -2053,10 +2061,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // The fleet page fans out SSH and carries machine and repo labels, so it takes what
         // `denied()` asks of a read: the cookie, and neither a foreign Origin nor a cross-site
         // fetch stamp. Anything less gets the cookie-free self series.
-        const fleetOrigin = req.headers.get("origin");
-        const fleetGranted = hasSession(req)
-          && (fleetOrigin === null || originAllowed(fleetOrigin))
-          && !crossSiteFetch(req);
+        const fleetGranted = hasSession(req) && !foreignOriginOrSite(req);
         if (!fleetGranted) {
           return finish(await metricsReply(selfMetrics()));
         }
@@ -2082,18 +2087,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (badHost) return badHost;
         if (!otlpDigest) return finish(bad("OTLP ingestion is disabled", 404));
         // Any website can make the browser post here. No exporter is one, and its guesses would use up the exporter's attempts.
-        const otlpOrigin = req.headers.get("origin");
-        if ((otlpOrigin !== null && !originAllowed(otlpOrigin)) || crossSiteFetch(req)) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return finish(bad("cross-origin request refused", 403)); }
+        if (foreignOriginOrSite(req)) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return finish(bad("cross-origin request refused", 403)); }
         // Throttled like /login, with the same 401 as a bad bearer while the window is full. Only a
         // bad bearer counts (a wrong content type does not), and nothing is awaited between the
         // check and the count, so concurrent guesses cannot get past the cap. A good bearer clears
         // the window.
         const otlpNow = now();
-        while (otlpFailures.length && ageOf(otlpNow, defined(otlpFailures[0])) >= OTLP_WINDOW_MS) otlpFailures.shift();
-        if (otlpFailures.length >= OTLP_MAX_FAILURES) { logLine("warn", "request denied", { rid, route, reason: "bad OTLP bearer" }, undefined, ts); return finish(bad("invalid OTLP bearer", 401)); }
+        if (otlpThrottle.blocked(otlpNow)) { logLine("warn", "request denied", { rid, route, reason: "bad OTLP bearer" }, undefined, ts); return finish(bad("invalid OTLP bearer", 401)); }
         const bearer = /^Bearer ([A-Za-z0-9_-]{43,128})$/i.exec(req.headers.get("authorization") ?? "")?.[1];
-        if (!bearer || !timingSafeEqual(digestOf(bearer), otlpDigest)) { otlpFailures.push(otlpNow); logLine("warn", "request denied", { rid, route, reason: "bad OTLP bearer" }, undefined, ts); return finish(bad("invalid OTLP bearer", 401)); }
-        otlpFailures.length = 0;
+        if (!bearer || !timingSafeEqual(digestOf(bearer), otlpDigest)) { otlpThrottle.record(otlpNow); logLine("warn", "request denied", { rid, route, reason: "bad OTLP bearer" }, undefined, ts); return finish(bad("invalid OTLP bearer", 401)); }
+        otlpThrottle.reset();
         if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
           return finish(bad("OTLP requires application/json", 415));
         }
@@ -2148,9 +2151,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (d.kind === "stats") {
           const c = statsCollector(d.id);
           if (!c) {
-            reg.streamRefused("stats");
-            logLine("warn", "telemetry stream refused: streaming cap reached", { ...ridField(), id: d.id, live: streamingLive }, undefined, ts);
-            if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
+            rejectCapped("stats", "telemetry", { id: d.id }, () => { if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams"); });
             return;
           }
           // Subscribe before start(): a spawn failure broadcasts `down` and schedules its retry
@@ -2191,9 +2192,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         if (d.kind === "desktop") {
           if (!streamSlot()) {
-            reg.streamRefused("desktop");
-            logLine("warn", "desktop stream refused: streaming cap reached", { ...ridField(), id: d.id, live: streamingLive }, undefined, ts);
-            if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
+            rejectCapped("desktop", "desktop", { id: d.id }, () => { if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams"); });
             return;
           }
           // Raw RFB both ways: the page's VNC client talks to the machine's server through this pipe.
@@ -2214,11 +2213,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           reg.streamStart();
           const drained = drainStderr(vnc.stderr, () => ws.readyState === WebSocket.OPEN, (e) => logLine("error", "desktop stderr read failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts));
           const stopStderr = drained.cancel;
-          // An explicit reader, so that the socket's close can cancel it: `for await` would keep
-          // the stream and the `sortie ssh` child for the child's life after the page left.
-          const stdoutReader = vnc.stdout.getReader();
-          const stopStdout = () => { cancelReader(stdoutReader); stopStderr(); };
-          d.stopStdout = stopStdout;
           // While the socket is backed up, `wsDesktopSend` parks this read until `drain`, so a slow
           // page throttles the child at its pipe. One that never drains ends the child and the
           // socket here; the exited path below then frees the slot.
@@ -2229,32 +2223,22 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             endStream(d);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, "desktop reader stalled");
           };
-          void (async () => {
-            try {
-              for (;;) {
-                const { done, value } = await stdoutReader.read();
-                if (done) break;
-                // Only desktop sockets get here; the type is still the union.
-                await wsDesktopSend(ws as ServerWebSocket<DesktopData>, value, onDesktopStall, ts, timers);
-                if (ws.readyState !== WebSocket.OPEN) break;
-              }
-            } catch (e) {
-              // A cancel from the socket's close is the normal end, not a read failure.
+          const stopStdout = pumpStream(
+            vnc.stdout,
+            async (value) => {
+              await wsDesktopSend(ws as ServerWebSocket<DesktopData>, value, onDesktopStall, ts, timers);
+              return ws.readyState === WebSocket.OPEN;
+            },
+            (e) => {
               if (ws.readyState === WebSocket.OPEN) logLine("error", "desktop stream read failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
-            } finally {
-              releaseReader(stdoutReader);
-            }
-          })();
+            },
+          );
+          d.stopStdout = () => { stopStdout(); stopStderr(); };
           void (async () => {
             // `exited` can reject (a wait failure; see collectOutput in spawn.ts). The cleanup
             // below must run then too, or the streaming slot and live gauge leak and the peer never
             // learns the stream ended.
-            let code = vnc.exitCode ?? -1;
-            try {
-              code = await vnc.exited;
-            } catch (e) {
-              logLine("error", "desktop exited promise rejected", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
-            }
+            const code = await awaitExit(vnc, (e) => logLine("error", "desktop exited promise rejected", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts));
             // The child is gone, but a grandchild (the script's `cat`) can hold the stdout pipe,
             // and the reader would stay pending for its life.
             d.stopStdout?.();
@@ -2273,10 +2257,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         if (d.refused) return refuseTerm(ws, d, d.refused.message, 1008, d.refused.status === 409);
         if (!streamSlot()) {
-          reg.streamRefused("terminal");
           drainWsClaims(d);
-          logLine("warn", "terminal stream refused: streaming cap reached", { ...ridField(), argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
-          return refuseTerm(ws, d, "too many live streams", 1011);
+          rejectCapped("terminal", "terminal", { argv0: d.argv[0] ?? null }, () => refuseTerm(ws, d, "too many live streams", 1011));
+          return;
         }
         // A keyed components retry whose outcome already settled gets it as the exit frame, without
         // a second install. It took no claims, so there are none to free.
@@ -2348,25 +2331,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             d.pipeTerm = true;
             // Cancelled when the socket closes or the server stops: a grandchild holding a pipe
             // open past the group kill would keep both readers pending for its life.
-            const readers: { cancel(): Promise<unknown>; releaseLock(): void }[] = [];
-            d.stopStdout = () => { for (const r of readers) cancelReader(r); };
-            for (const stream of [proc.stdout, proc.stderr] as ReadableStream<Uint8Array>[]) {
-              void (async () => {
-                const reader = stream.getReader();
-                readers.push(reader);
-                try {
-                  for (;;) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    termSend(value);
-                  }
-                } catch (e) {
-                  // A cancel from the socket's close is the normal end; with the socket still open,
-                  // the terminal was cut short.
-                  if (ws.readyState === WebSocket.OPEN) logLine("error", "terminal pipe read failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", ...errFields(e) }, undefined, ts);
-                } finally { releaseReader(reader); }
-              })();
-            }
+            const stops = ([proc.stdout, proc.stderr] as ReadableStream<Uint8Array>[]).map((stream) =>
+              pumpStream(stream, termSend, (e) => {
+                if (ws.readyState === WebSocket.OPEN) logLine("error", "terminal pipe read failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", ...errFields(e) }, undefined, ts);
+              }),
+            );
+            d.stopStdout = () => { for (const stop of stops) stop(); };
           }
         } catch (e) {
           streamDone();
@@ -2392,11 +2362,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const provisionTimer = d.provisionSlot && timers.setTimeout(() => endOverdue(d), PROVISION_RUNTIME_MS);
         // `exited` can reject, as in the desktop path above: the slots and the socket must be
         // released then too.
-        const settledExited = proc.exited.then((code) => code, (e: unknown) => {
-          logLine("error", "terminal exited promise rejected", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
-          return proc.exitCode ?? -1;
-        });
-        void settledExited.then((code) => {
+        void awaitExit(proc, (e) => logLine("error", "terminal exited promise rejected", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts)).then((code) => {
           const outcome = streamOutcome(d, code);
           // The slot, the gauge and the claims are released in `finally`: a throw in the log or
           // socket half must not strand them for the server's life.
@@ -2444,28 +2410,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             d.inputFailed = true;
             logLine("warn", "desktop input write failed, dropping frame", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
           };
-          try {
-            let wrote: number | Promise<number>;
-            if (d.viewOnly) {
-              // Thumbnails are view-only: drop RFB input (keys, pointer, clipboard) before the pipe.
-              const { fwd, carry, login } = viewOnlyFilter(msg, d.carry);
-              d.carry = carry;
-              // Held, the preview would wait for the server's challenge for the socket's life.
-              if (login) {
-                ws.close(1011, "the VNC server asks for a password, which this page cannot send");
-                return;
-              }
-              if (!fwd.length) return;
-              wrote = d.proc.stdin.write(fwd);
-            } else {
-              wrote = d.proc.stdin.write(msg);
+          let data: string | Uint8Array = msg;
+          if (d.viewOnly) {
+            // Thumbnails are view-only: drop RFB input (keys, pointer, clipboard) before the pipe.
+            const { fwd, carry, login } = viewOnlyFilter(msg, d.carry);
+            d.carry = carry;
+            // Held, the preview would wait for the server's challenge for the socket's life.
+            if (login) {
+              ws.close(1011, "the VNC server asks for a password, which this page cannot send");
+              return;
             }
-            if (typeof wrote !== "number") void wrote.catch(onDesktopWriteErr);
-            const flushed = d.proc.stdin.flush();
-            if (typeof flushed !== "number") void flushed.catch(onDesktopWriteErr);
-          } catch (e) {
-            onDesktopWriteErr(e);
+            if (!fwd.length) return;
+            data = fwd;
           }
+          writePipe(d.proc.stdin, data, onDesktopWriteErr);
           return;
         }
         if (d.kind !== "term") return;
@@ -2492,23 +2450,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           d.inputFailed = true;
           logLine("warn", "terminal input write failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
         };
-        try {
-          // The piped fallback has no terminal: input goes to stdin, and a resize does nothing, as
-          // a pipe carries no window size.
-          if (d.pipeTerm) {
-            if (m.t === "i" && typeof m.d === "string" && typeof termProc.stdin === "object") {
-              const wrote = termProc.stdin.write(m.d);
-              if (typeof wrote !== "number") void wrote.catch(onTermWriteErr);
-              const flushed = termProc.stdin.flush();
-              if (typeof flushed !== "number") void flushed.catch(onTermWriteErr);
-            }
-          } else if (termProc.terminal) {
+        // The piped fallback has no terminal: input goes to stdin, and a resize does nothing, as
+        // a pipe carries no window size.
+        if (d.pipeTerm) {
+          if (m.t === "i" && typeof m.d === "string" && typeof termProc.stdin === "object") writePipe(termProc.stdin, m.d, onTermWriteErr);
+        } else if (termProc.terminal) {
+          try {
             const term = termProc.terminal;
             if (m.t === "i" && typeof m.d === "string") term.write(m.d);
             else if (m.t === "r") term.resize(dim(String(m.c), d.cols), dim(String(m.r), d.rows));
+          } catch (e) {
+            onTermWriteErr(e);
           }
-        } catch (e) {
-          onTermWriteErr(e);
         }
       },
       close(ws) {

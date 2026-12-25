@@ -5,15 +5,15 @@ import { lampOf, type Lamp } from "./viz/model.ts";
 import { parseInstantMs } from "./time.ts";
 import type { Item } from "./types.ts";
 
-const CREATED_CACHE_MAX = 2048;
-const createdCache = new Map<string, number | null>();
+const itemCreatedCache = new WeakMap<object, { iso: string; ms: number | null }>();
 
-function cachedInstantMs(iso: string): number | null {
-  const hit = createdCache.get(iso);
-  if (hit !== undefined) return hit;
+function instantMsOf(value: string | { created: string }): number | null {
+  if (typeof value === "string") return parseInstantMs(value);
+  const iso = value.created;
+  const hit = itemCreatedCache.get(value);
+  if (hit !== undefined && hit.iso === iso) return hit.ms;
   const ms = parseInstantMs(iso);
-  if (createdCache.size >= CREATED_CACHE_MAX) createdCache.clear();
-  createdCache.set(iso, ms);
+  itemCreatedCache.set(value, { iso, ms });
   return ms;
 }
 
@@ -25,9 +25,9 @@ export function compareInstants(x: number | null, y: number | null, newest = fal
 }
 
 /** Missing dates sort last in either direction. */
-export function compareCreated(a: string, b: string, newest = false): number {
+export function compareCreated(a: string | { created: string }, b: string | { created: string }, newest = false): number {
   if (a === b) return 0;
-  return compareInstants(cachedInstantMs(a), cachedInstantMs(b), newest);
+  return compareInstants(instantMsOf(a), instantMsOf(b), newest);
 }
 
 export type Breakdown = { key: string; total: number; lamps: Record<Lamp, number> };

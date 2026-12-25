@@ -128,8 +128,25 @@ function intCount(v: unknown): number {
   return Math.floor(count(v));
 }
 
+function isAscii(s: string): boolean {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 0x7f) return false;
+  return true;
+}
+
+const nfcClean = (s: string): string => (isAscii(s) ? s : replaceLoneSurrogates(s).normalize("NFC"));
+
+/** Look up or compute and cache a string-keyed value without allocating a closure at call sites. */
+function memoGet<V>(map: Map<string, V>, key: string, compute: (k: string) => V): V {
+  let cached = map.get(key);
+  if (cached === undefined) {
+    cached = compute(key);
+    map.set(key, cached);
+  }
+  return cached;
+}
+
 /** NFC, grapheme-capped, lone-surrogate-replaced and redacted agent key. */
-const cleanAgentKey = (name: string): string => redact(replaceLoneSurrogates(headGraphemes(name, MAX_AGENT_CHARS).normalize("NFC")));
+const cleanAgentKey = (name: string): string => redact(nfcClean(headGraphemes(name, MAX_AGENT_CHARS)));
 
 /** Scan the first frame, keeping only the last `MAX_EVENTS` `@@reviews` lines via a backward scan so earlier lines are never touched. */
 function readJournalFrame(output: string): { sections: Map<string, string[]>; truncated: boolean } | null {
@@ -256,24 +273,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     // Path and review name in NFC: a start in one spelling and its end in another (macOS writes NFD) would not
     // match, and the review would stay in flight. A lone surrogate (a `\ud800` escape in the journal) becomes
     // U+FFFD first, as in `agentKey`, so both spellings give one key.
-    let keyDir = "";
-    if (typeof e.dir === "string") {
-      let cached = dirMemo.get(e.dir);
-      if (cached === undefined) {
-        cached = replaceLoneSurrogates(e.dir).normalize("NFC");
-        dirMemo.set(e.dir, cached);
-      }
-      keyDir = cached;
-    }
-    let keyReview = "";
-    if (typeof e.review === "string") {
-      let cached = reviewMemo.get(e.review);
-      if (cached === undefined) {
-        cached = replaceLoneSurrogates(e.review).normalize("NFC");
-        reviewMemo.set(e.review, cached);
-      }
-      keyReview = cached;
-    }
+    const keyDir = typeof e.dir === "string" ? memoGet(dirMemo, e.dir, nfcClean) : "";
+    const keyReview = typeof e.review === "string" ? memoGet(reviewMemo, e.review, nfcClean) : "";
     // The lane tells two passes of one review apart: `-r sec,sec --jobs 2` runs both at once.
     const key = `${keyDir}|${finiteNum(e.loop)}|${finiteNum(e.lane)}|${keyReview}`;
     const attempt = typeof e.attempt === "number" && Number.isFinite(e.attempt) ? e.attempt : 1;
@@ -314,25 +315,11 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       // short text. Redacted like all displayed remote text: the workload writes the journal, and the page shows
       // these keys as they come, a name shaped like a credential (`Bearer …`, `token=…`) included.
       const rawAgent = typeof e.agent === "string" && e.agent ? e.agent : "unknown";
-      let cachedAgent = agentMemo.get(rawAgent);
-      if (cachedAgent === undefined) {
-        cachedAgent = cleanAgentKey(rawAgent);
-        agentMemo.set(rawAgent, cachedAgent);
-      }
-      const agentKey = cachedAgent;
+      const agentKey = memoGet(agentMemo, rawAgent, cleanAgentKey);
       const a = (st.byAgent[agentKey] ??= { reviews: 0, tokens: 0 });
       a.reviews++;
       a.tokens += t;
-      let atMs: number | null = null;
-      if (typeof e.ts === "string") {
-        const cachedTs = tsMemo.get(e.ts);
-        if (cachedTs !== undefined) {
-          atMs = cachedTs;
-        } else {
-          atMs = parseInstantMs(e.ts);
-          tsMemo.set(e.ts, atMs);
-        }
-      }
+      const atMs = typeof e.ts === "string" ? memoGet(tsMemo, e.ts, parseInstantMs) : null;
       const at = atMs === null ? NaN : atMs / 1000;
       // A future stamp (machine clock ahead) is outside the window, not recent: without the lower bound it would count at every probe.
       const age = now - at;
@@ -452,12 +439,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + Math.max(0, Math.floor(r.linesRemoved));
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {
       // The same rules as for `agentKey` in `parseJournal`.
-      let cachedAgent = agentMemo.get(agent);
-      if (cachedAgent === undefined) {
-        cachedAgent = cleanAgentKey(agent);
-        agentMemo.set(agent, cachedAgent);
-      }
-      const agentKey = cachedAgent;
+      const agentKey = memoGet(agentMemo, agent, cleanAgentKey);
       const t = (f.byAgent[agentKey] ??= { reviews: 0, tokens: 0 });
       t.reviews += intCount(a?.reviews);
       t.tokens += intCount(a?.tokens);

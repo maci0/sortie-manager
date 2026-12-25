@@ -652,6 +652,20 @@ function showFleetCount() {
   if (alarm.textContent !== alarmText) alarm.replaceChildren(el("span", { className: "lamp failed", "aria-hidden": "true" }), alarmText);
 }
 
+function syncProfileOptions() {
+  // NFC-folded (see `queried`): one option per profile, not per spelling.
+  const active = view.value.normalize("NFC");
+  const profiles = new Set(items.map((i) => memoOf(i).profileNfc));
+  if (active) profiles.add(active);
+  const profileList = [...profiles].sort(natural);
+  const profileKey = profileList.join("\0");
+  if (profileKey !== lastProfileKey) {
+    lastProfileKey = profileKey;
+    view.replaceChildren(new Option("All profiles", ""), ...profileList.map((name) => new Option(name, name)));
+  }
+  view.value = active;
+}
+
 async function refreshFleet(withStats = false) {
   const gen = ++fleetGen;
   fleetPoll.active++;
@@ -671,28 +685,19 @@ async function refreshFleet(withStats = false) {
     dropStoppedRuns();
     // Such as a session file `sortie ls` cannot read: that machine has no row to say so.
     fleetWarn((body.warnings ?? []).join("; "));
-    // NFC-folded (see `queried`): one option per profile, not per spelling.
-    const active = view.value.normalize("NFC");
-    const profiles = new Set(items.map((i) => memoOf(i).profileNfc));
-    if (active) profiles.add(active);
-    const profileList = [...profiles].sort(natural);
-    const profileKey = profileList.join("\0");
-    if (profileKey !== lastProfileKey) {
-      lastProfileKey = profileKey;
-      view.replaceChildren(new Option("All profiles", ""), ...profileList.map((name) => new Option(name, name)));
-    }
-    view.value = active;
+    if (!document.hidden) syncProfileOptions();
     fleetLoaded = true;
     fleetFailed = false;
     fleetRead = nowMs();
-    $("sync-time").textContent = `Updated ${when(fleetRead, fleetRead, true)}`;
+    if (!document.hidden) $("sync-time").textContent = `Updated ${when(fleetRead, fleetRead, true)}`;
   } catch (e) {
     if (gen < fleetShown) return; // not `!== fleetGen`: while every read hangs, a newer one is always under way
     pollFail(fleetPoll, FLEET_POLL_MS);
     // After a failed boot no poll runs, so the list must not say that it is still reading.
     fleetFailed = bootFailed || !fleetLoaded;
     $("sync-time").textContent = "Refresh failed";
-    if (fleetFailed) renderFleet();
+    if (fleetFailed && !document.hidden) renderFleet();
+    else if (fleetFailed) pendingFleetRender = true;
     const signedOut = e instanceof ApiError && e.kind === "auth";
     fleetNote(signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${when(fleetRead, nowMs())}` : "Fleet unavailable", true);
     fleetWarn(`${errMessage(e)}${signedOut || !fleetLoaded ? "" : ". Retrying automatically."}`, true); // an empty list says so itself
@@ -721,13 +726,20 @@ async function refreshFleet(withStats = false) {
     activity.toast(`${name} is no longer in the fleet`);
     $("machine-hint").textContent = `${name} left the fleet.`;
   }
-  renderFleet();
+  if (document.hidden) {
+    pendingFleetRender = true;
+  } else {
+    pendingFleetRender = false;
+    renderFleet();
+  }
   if (selected) {
     const moved = was?.id === selected && was.machine !== current()?.machine;
     // The run's state was read for the old machine state: a stopped machine must not keep "Run running".
     if (moved) lastStatus = undefined;
-    renderFacts(lastStatus);
-    if (moved) renderRunCard(); // a machine that stopped has no figures of a run
+    if (!document.hidden) {
+      renderFacts(lastStatus);
+      if (moved) renderRunCard(); // a machine that stopped has no figures of a run
+    }
     // Only sortie's `status` knows whether the run ended, so an asked-for refresh reads it too.
     if (withStats || moved) readStatus(selected);
     if (moved && isGone(was?.machine ?? "") && !isGone(current()?.machine ?? "")) { // started again
@@ -1381,13 +1393,15 @@ function readStatus(id: string) {
     (s) => {
       if (id !== selected || gen !== statusGen) return;
       lastStatus = s;
-      renderFacts(s);
+      if (document.hidden) pendingFleetRender = true;
+      else renderFacts(s);
       settled("Could not read this machine's status");
     },
     (e: Error) => {
       if (id !== selected || gen !== statusGen) return;
       lastStatus ??= {} as Status;
-      renderFacts(lastStatus);
+      if (document.hidden) pendingFleetRender = true;
+      else renderFacts(lastStatus);
       report(`Could not read this machine's status: ${errMessage(e)}. Press Refresh fleet, under the map, to ask again.`);
     },
   );
@@ -1467,6 +1481,8 @@ function showRow() {
 function deselect() {
   wanted = null;
   pendingSample = null;
+  pendingInfo = null;
+  pendingDisconnect = false;
   statsWS?.close();
   statsWS = null;
   stopProbePoll?.();
@@ -1486,6 +1502,8 @@ function deselect() {
 
 function watchStats(id: string) {
   pendingSample = null;
+  pendingInfo = null;
+  pendingDisconnect = false;
   streamDown = "";
   statsWS?.close();
   statsWS = null;
@@ -1504,15 +1522,18 @@ function watchStats(id: string) {
     live = false;
     pendingSample = null;
     streamDown = message;
-    $("telemetry-state").textContent = message;
     if ((telemetry?.disconnect() ?? false) && picked) activity.toast(`${shortName(picked)}: telemetry disconnected`, "caution");
+    if (document.hidden) {
+      pendingDisconnect = true;
+      return;
+    }
+    pendingDisconnect = false;
+    $("telemetry-state").textContent = message;
     telemetryView?.clear(telemetry?.summary());
     page?.uptime(na);
     renderHead();
-    if (!document.hidden) {
-      drawScope();
-      drawTopology();
-    }
+    drawScope();
+    drawTopology();
   }
   const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/stats?id=${encodeURIComponent(id)}`);
   statsWS = ws;
@@ -1527,7 +1548,13 @@ function watchStats(id: string) {
     }
     // "null" and "42" are valid JSON too.
     if (typeof msg !== "object" || msg === null) return;
-    if (msg.t === "info" && msg.info) page?.host(msg.info);
+    if (msg.t === "info" && msg.info) {
+      if (document.hidden) pendingInfo = msg.info;
+      else {
+        pendingInfo = null;
+        page?.host(msg.info);
+      }
+    }
     if (msg.t === "m" && msg.m) {
       live = true;
       renderMetrics(msg.m);
@@ -1548,6 +1575,10 @@ function watchStats(id: string) {
 
 /** Newest sample received while the tab was hidden; its visible redraw waits for the tab to return. */
 let pendingSample: Metrics | null = null;
+/** Deferred while the tab is hidden so background updates skip DOM churn until return. */
+let pendingInfo: Info | null = null;
+let pendingDisconnect = false;
+let pendingFleetRender = false;
 
 const killing = new Set<string>();
 
@@ -1605,6 +1636,7 @@ function renderMetrics(m: Metrics, counted = false) {
     return;
   }
   pendingSample = null;
+  pendingDisconnect = false;
   streamDown = "";
   const status = $("telemetry-state");
   const live = meta ? `live, every ${meta.intervalS}s` : "live";
@@ -1844,22 +1876,34 @@ async function needMeta(otherwise: string): Promise<Meta | null> {
   return null;
 }
 
+/** Binds a button to a dialog module mounted once; failed loads clear the cache for retry. */
+function lazyDialog(
+  button: HTMLButtonElement,
+  load: () => Promise<(opener: HTMLButtonElement) => void | Promise<void>>,
+  onError: (e: unknown) => void,
+): void {
+  const once = lazyModule(load);
+  button.addEventListener("click", () => {
+    button.disabled = true;
+    void once()
+      .then((open) => open(button))
+      .catch(onError)
+      .finally(() => { button.disabled = false; });
+  });
+}
+
+const dialogStatus = (statusId: string) => (e: unknown) => {
+  console.error("sortie-manager: action failed", e);
+  setStatus(statusId, `Could not complete the action: ${errMessage(e)}. Check the connection, then try again.`, "bad");
+};
+
 function setupNomad(jobs: string[]) {
   const button = $<HTMLButtonElement>("open-nomad");
   button.hidden = false;
-  button.onclick = async () => {
-    button.disabled = true;
-    try {
-      const { mountNomad } = await import("./nomad.ts");
-      const open = mountNomad(jobs, api, ask, (s, p) => submitKey(nomadSubmits, s, p), (s) => clearSubmitKey(nomadSubmits, s), browserTimers);
-      button.onclick = () => open(button);
-      open(button);
-    } catch (e) {
-      activity.toast(`Could not open Nomad: ${errMessage(e)}. Press Nomad to try again.`, "failed");
-    } finally {
-      button.disabled = false;
-    }
-  };
+  lazyDialog(button, async () => {
+    const { mountNomad } = await import("./nomad.ts");
+    return mountNomad(jobs, api, ask, (s, p) => submitKey(nomadSubmits, s, p), (s) => clearSubmitKey(nomadSubmits, s), browserTimers);
+  }, (e) => activity.toast(`Could not open Nomad: ${errMessage(e)}. Press Nomad to try again.`, "failed"));
 }
 
 /**
@@ -2013,17 +2057,7 @@ async function boot() {
       showFleetCount();
       if (meta.metricHistory) {
         const button = el("button", { type: "button", id: "open-history" }, icon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2"), "History");
-        // Mounted once: each mount adds a dialog to the body.
-        let openHistory: ((opener?: HTMLElement | null) => void) | undefined;
-        button.onclick = async () => {
-          button.disabled = true;
-          try {
-            openHistory ??= (await import("./history.ts")).mountHistory(api, (id) => { const i = items.find((x) => x.id === id); return i ? shortName(i) : id; });
-            openHistory(button);
-          } catch (error) {
-            activity.toast(`Could not open History: ${errMessage(error)}. Press History to try again.`, "failed");
-          } finally { button.disabled = false; }
-        };
+        lazyDialog(button, async () => (await import("./history.ts")).mountHistory(api, (id) => { const i = items.find((x) => x.id === id); return i ? shortName(i) : id; }), (e) => activity.toast(`Could not open History: ${errMessage(e)}. Press History to try again.`, "failed"));
         document.querySelector(".bar-actions")?.append(button);
       }
       if (meta.nomadJobs?.length) setupNomad(meta.nomadJobs);
@@ -2146,17 +2180,12 @@ async function boot() {
     }
   });
   $("open-provisioning").addEventListener("click", (e) => void guard(openProvisioning(e.currentTarget as HTMLElement), "fleet-action-status"));
-  let showResources: ((opener?: HTMLElement | null) => void) | undefined;
-  const resourcesBtn = $<HTMLButtonElement>("open-resources");
-  resourcesBtn.addEventListener("click", () => void guard(import("./resources.ts").then(({ resourceOverview }) => {
-    showResources ??= resourceOverview(
-      () => visibleItems().map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })),
-      () => items.length,
-      () => meta?.intervalS ?? 2,
-      browserTimers,
-    );
-    showResources(resourcesBtn);
-  }), "fleet-action-status"));
+  lazyDialog($<HTMLButtonElement>("open-resources"), async () => (await import("./resources.ts")).resourceOverview(
+    () => visibleItems().map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })),
+    () => items.length,
+    () => meta?.intervalS ?? 2,
+    browserTimers,
+  ), dialogStatus("fleet-action-status"));
   $("open-launch").addEventListener("click", (e) => void guard(openLaunch(e.currentTarget as HTMLElement), "action-status"));
   let profiles: Promise<(opener: HTMLElement) => Promise<void>> | undefined;
   $("open-profiles").addEventListener("click", (e) => {
@@ -2165,12 +2194,7 @@ async function boot() {
     profiles ??= import("./profiles.ts").then(({ mountProfiles }) => mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubmitKey, releaseSubmitKey, readCustoms }));
     void guard(profiles.then((open) => open(opener), (err: unknown) => { profiles = undefined; throw err; }), "action-status");
   });
-  let doctor: Promise<(opener: HTMLElement) => Promise<void>> | undefined;
-  $("open-doctor").addEventListener("click", (e) => {
-    const opener = e.currentTarget as HTMLElement;
-    doctor ??= import("./doctor.ts").then(({ mountDoctor }) => mountDoctor({ api, needMeta, current, sshHostOf }));
-    void guard(doctor.then((open) => open(opener), (err: unknown) => { doctor = undefined; throw err; }), "action-status");
-  });
+  lazyDialog($<HTMLButtonElement>("open-doctor"), async () => (await import("./doctor.ts")).mountDoctor({ api, needMeta, current, sshHostOf }), dialogStatus("action-status"));
   $("back-to-summary").onclick = async () => {
     const pending = deselect();
     const before = document.activeElement;
@@ -2238,14 +2262,45 @@ async function boot() {
   }, GAUNTLET_POLL_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
+    let drewTopo = false;
+    let drewScope = false;
+    if (pendingFleetRender) {
+      pendingFleetRender = false;
+      if (fleetLoaded && !fleetFailed) {
+        syncProfileOptions();
+        $("sync-time").textContent = `Updated ${when(fleetRead, fleetRead, true)}`;
+      }
+      renderFleet();
+      drewTopo = true;
+      if (selected) {
+        renderFacts(lastStatus);
+        renderRunCard();
+      }
+    }
+    if (pendingInfo) {
+      const info = pendingInfo;
+      pendingInfo = null;
+      page?.host(info);
+    }
+    if (pendingDisconnect) {
+      pendingDisconnect = false;
+      $("telemetry-state").textContent = streamDown;
+      telemetryView?.clear(telemetry?.summary());
+      page?.uptime(na);
+      renderHead();
+      drawScope();
+      drewScope = true;
+      if (!drewTopo) drawTopology();
+      drewTopo = true;
+    }
     // Redraw the newest sample that arrived unseen; its history is already folded in.
     if (pendingSample) {
       const sample = pendingSample;
       pendingSample = null;
       renderMetrics(sample, true);
     } else if (selected) {
-      drawScope();
-      drawTopology();
+      if (!drewScope) drawScope();
+      if (!drewTopo) drawTopology();
     }
     void refreshFleet().then(refreshGauntlet); // in turn: the stats follow the machines of the new list
     // Another tab may have launched meanwhile. An open queue reads for itself.
