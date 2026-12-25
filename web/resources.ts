@@ -1,35 +1,34 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { isUp } from "../machinestate.ts";
-import panels from "./panels.css" with { type: "text" };
-import { adoptStyles, el, meter, natural, showDialogRestoringFocus } from "./dom.ts";
+import { lamp, mountDialog, reading } from "./dialog.ts";
+import { el, meter, natural, showDialogRestoringFocus } from "./dom.ts";
 import { lampOf } from "./viz/model.ts";
 import { formatBytes } from "./bytes.ts";
 import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
-adoptStyles(panels);
+/** The columns: what each sorts by, its heading, and whether its first press puts the largest on top. */
+const COLUMNS: [ResourceSort, string, boolean][] = [
+  ["name", "Machine", false], ["id", "Session", false], ["machine", "State", false],
+  ["cpu", "CPU", true], ["gpu", "GPU", true], ["memory", "Memory", true], ["disk", "Root filesystem", true],
+  ["read", "Disk read", true], ["write", "Disk write", true], ["receive", "Network receive", true], ["send", "Network send", true],
+];
 
 const markup = `<dialog id="resources" aria-labelledby="resources-title">
-  <div class="map-head">
+  <div class="dialog-head">
     <h2 id="resources-title">Fleet resources</h2>
-    <form method="dialog"><button>Close</button></form>
+    <form method="dialog"><button class="shut">Close</button></form>
   </div>
-  <div class="row">
-    <label>Sort by <select name="resource-sort">
-      <option value="name">Machine</option><option value="machine">State</option><option value="cpu">CPU</option>
-      <option value="gpu">GPU</option><option value="memory">Memory</option><option value="disk">Root filesystem</option><option value="read">Disk read</option><option value="write">Disk write</option>
-      <option value="receive">Network receive</option><option value="send">Network send</option>
-    </select></label>
-    <div class="row checks"><label><input type="checkbox" name="resource-ascending" checked> Ascending</label></div>
+  <div class="dialog-body" tabindex="0" role="region" aria-label="Resource readings for filtered machines">
+    <table class="readings">
+      <thead><tr>${COLUMNS.map(([field, name]) => `<th scope="col"><button type="button" data-sort="${field}">${name}</button></th>`).join("")}</tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div class="dialog-foot">
+    <p class="status-line" role="status"></p>
     <button type="button" class="primary" data-refresh>Refresh samples</button>
   </div>
-  <p class="status-line" role="status"></p>
-  <div tabindex="0" role="region" aria-label="Resource readings for filtered machines"><table class="grid">
-    <thead><tr><th scope="col">Machine</th><th scope="col">Session</th><th scope="col">State</th><th scope="col">CPU</th>
-      <th scope="col">GPU</th><th scope="col">Memory</th><th scope="col">Root filesystem</th><th scope="col">Disk read</th><th scope="col">Disk write</th>
-      <th scope="col">Network receive</th><th scope="col">Network send</th></tr></thead>
-    <tbody></tbody>
-  </table></div>
 </dialog>`;
 
 type Machine = { id: string; name: string; machine: string };
@@ -173,70 +172,28 @@ export function formatRate(value: number | null): string {
 }
 
 export function resourceOverview(fleet: () => Machine[], interval: () => number, timers: BrowserTimers = REAL_BROWSER_TIMERS): (opener?: HTMLElement | null) => void {
-  // Mounted once: a second mount would stack a duplicate dialog (and close/click
-  // listeners) per call; the opener in app.ts already memoises, this guards it.
-  if (!document.getElementById("resources")) document.body.insertAdjacentHTML("beforeend", markup);
-  const dialog = defined(document.querySelector<HTMLDialogElement>("#resources"));
-  dialog.style.width = "min(86rem, 96vw)";
-  const region = defined(dialog.querySelector<HTMLElement>("[role=region]"));
-  region.style.overflow = "auto";
-  region.style.maxHeight = "56vh";
-  // Keyboard-reachable scroller (WCAG 2.1.1): the view scrolls a wide table the keyboard can reach.
-  region.tabIndex = 0;
-  const header = defined(dialog.querySelector("thead"));
-  header.style.position = "sticky";
-  header.style.top = "0";
-  header.style.background = "var(--panel)";
-  header.style.zIndex = "1";
-  function formatRow(row: HTMLTableRowElement) {
-    for (const cell of row.cells) {
-      cell.style.padding = "0.625rem";
-      cell.style.whiteSpace = "nowrap";
-      if (cell.cellIndex > 2) cell.style.textAlign = "right";
-    }
-    const first = defined(row.cells[0]);
-    first.style.position = "sticky";
-    first.style.left = "0";
-    first.style.background = "var(--panel)";
-  }
-  formatRow(defined(header.rows[0]));
+  const dialog = mountDialog("resources", markup);
   const table = defined(dialog.querySelector("tbody"));
-  const sort = defined(dialog.querySelector<HTMLSelectElement>("[name=resource-sort]"));
-  defined(sort.parentElement).style.maxWidth = "16rem";
-  const ascending = defined(dialog.querySelector<HTMLInputElement>("[name=resource-ascending]"));
+  const headings = [...dialog.querySelectorAll<HTMLButtonElement>("[data-sort]")];
   const status = defined(dialog.querySelector<HTMLElement>("[role=status]"));
+  let sortField: ResourceSort = "name";
+  let ascending = true;
   let controller: AbortController | undefined;
   let rows: ResourceRow[] = [];
   let frame = 0;
 
   function render() {
-    table.replaceChildren(...sortResources(rows, sort.value as ResourceSort, ascending.checked).map((row) => {
-      const tr = document.createElement("tr");
-      const label = document.createElement("th");
-      label.scope = "row";
-      label.textContent = row.name;
-      label.style.maxWidth = "10rem";
-      label.style.overflow = "hidden";
-      label.style.textOverflow = "ellipsis";
-      label.title = row.name;
-      label.style.font = "inherit";
-      label.style.fontWeight = "700";
-      label.style.textTransform = "none";
-      label.style.letterSpacing = "normal";
-      label.style.color = "var(--text)";
-      label.style.borderColor = "var(--seam)";
-      tr.append(label);
-      tr.insertCell().textContent = row.id;
-      tr.insertCell().append(el("span", { className: `lamp ${lampOf(row.machine)}`, "aria-hidden": "true" }), row.machine);
-      for (const value of [row.cpu, row.gpu, row.memory, row.disk]) {
-        const cell = tr.insertCell();
-        if (value === null) cell.textContent = "n/a";
-        else cell.append(meter(value / 100), `${value.toFixed(1)}%`);
-      }
-      for (const rate of [row.read, row.write, row.receive, row.send]) tr.insertCell().textContent = formatRate(rate);
-      formatRow(tr);
-      for (const cell of [...tr.cells].slice(3)) cell.classList.toggle("missing", cell.textContent === "n/a");
-      return tr;
+    for (const heading of headings) {
+      const cell = heading.parentElement;
+      if (heading.dataset.sort === sortField) cell?.setAttribute("aria-sort", ascending ? "ascending" : "descending");
+      else cell?.removeAttribute("aria-sort");
+    }
+    table.replaceChildren(...sortResources(rows, sortField, ascending).map((row) => {
+      const value = (text: string, ...bar: Node[]) => (text === "n/a" ? el("td", { className: "missing" }, text) : el("td", {}, ...bar, ...reading(text)));
+      const name = el("th", { scope: "row", title: row.name }, row.name);
+      return el("tr", {}, name, el("td", { className: "id" }, row.id), el("td", {}, lamp(lampOf(row.machine)), row.machine),
+        ...[row.cpu, row.gpu, row.memory, row.disk].map((v) => (v === null ? value("n/a") : value(`${v.toFixed(1)}%`, meter(v / 100)))),
+        ...[row.read, row.write, row.receive, row.send].map((v) => value(formatRate(v))));
     }));
   }
 
@@ -275,7 +232,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
     const targets = rows.filter((row) => isUp(row.machine));
     let next = 0, finished = 0;
     const failedNames: string[] = [];
-    const report = () => { status.classList.remove("bad"); status.textContent = targets.length ? `Resource probes finished: ${finished} of ${targets.length}` : "No running machines to sample. Start a machine, then Refresh samples."; };
+    const report = () => { status.classList.remove("bad"); status.textContent = targets.length ? finished < targets.length ? `Sampling: ${finished} of ${targets.length} machines answered` : `Sampled ${targets.length} of ${rows.length} ${rows.length === 1 ? "machine" : "machines"}${rows.length > targets.length ? ". The others are not running" : ""}` : "No running machines to sample. Start a machine, then press Refresh samples."; };
     report();
     render();
     await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
@@ -287,7 +244,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
         const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal, false, timers).catch((e: unknown) => {
           if (!cancel.signal.aborted) {
             console.warn(`sortie-manager: resource sample failed for ${row.id}`, e);
-            failedNames.push(`${row.name} (${e instanceof Error ? e.message : String(e)})`);
+            failedNames.push(`${row.name}: ${e instanceof Error ? e.message : String(e)}`);
           }
           return empty;
         });
@@ -300,7 +257,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
     }));
     if (failedNames.length && !cancel.signal.aborted) {
       status.classList.add("bad");
-      status.textContent = `Could not sample ${failedNames.join(", ")}. Shown as n/a. Press Refresh samples to try again.`;
+      status.textContent = `Could not sample ${failedNames.join("; ")}. Shown as n/a. Press Refresh samples to try again.`;
     }
     done();
     })().catch(failScan);
@@ -312,8 +269,12 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
     frame = 0;
   });
   refreshBtn.addEventListener("click", () => void scan());
-  sort.addEventListener("change", render);
-  ascending.addEventListener("change", render);
+  for (const [n, heading] of headings.entries()) heading.addEventListener("click", () => {
+    const [field, , largestFirst] = defined(COLUMNS[n]);
+    ascending = field === sortField ? !ascending : !largestFirst;
+    sortField = field;
+    render();
+  });
   return (opener?: HTMLElement | null) => {
     showDialogRestoringFocus(dialog, opener);
     void scan();

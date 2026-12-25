@@ -99,7 +99,7 @@ test("preset name length counts graphemes, not UTF-16 units or code points", () 
 test("the preset-name input carries no maxlength: it counts UTF-16 units, validName counts graphemes", () => {
   // maxlength=64 would stop a typist at 32 astral characters (64 UTF-16 units) though
   // validName accepts 64 graphemes; savePreset's validation is the one authority.
-  const html = readFileSync(join(import.meta.dir, "..", "web", "index.html"), "utf8");
+  const html = readFileSync(join(import.meta.dir, "..", "web", "launch.ts"), "utf8");
   const input = html.split("\n").find((l) => l.includes('id="preset-name"')) ?? "";
   expect(input).toContain("<input");
   expect(input).not.toContain("maxlength");
@@ -251,11 +251,12 @@ test("a trash of many distinct names drops its oldest copies instead of growing 
 
 test("setupLaunchBudget caps the count at 20 or the server limit and stamps the TTL cap", () => {
   const mk = (withTtl: boolean) => {
-    const count = { max: "", closest: () => ({ insertAdjacentHTML: () => { ttlEl.present = true; } }) };
+    const count = { max: "" };
+    const session = { insertAdjacentHTML: () => { ttlEl.present = true; } };
     const hint = { textContent: "" };
     const ttlEl: { present: boolean; max: string; placeholder: string; listeners: Record<string, () => void>; addEventListener(n: string, f: () => void): void } = { present: withTtl, max: "", placeholder: "", listeners: {}, addEventListener(n, f) { this.listeners[n] = f; } };
     const form = {
-      querySelector: (s: string) => (s === "#launch-count" ? count : s === "#launch-count-hint" ? hint : ttlEl.present ? ttlEl : null),
+      querySelector: (s: string) => (s === "#launch-count" ? count : s === "#launch-count-hint" ? hint : s === "#launch-session" ? session : ttlEl.present ? ttlEl : null),
       elements: { namedItem: (n: string) => (n === "ttlSeconds" && ttlEl.present ? ttlEl : null) },
     } as unknown as HTMLFormElement;
     return { form, count, hint, ttlEl };

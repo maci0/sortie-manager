@@ -219,124 +219,16 @@
 </main>
 
 <section class="dock" aria-labelledby="dock-title">
-  <h2 id="dock-title" class="dock-title">Terminals</h2>
   <div class="dock-bar">
+    <h2 id="dock-title" class="dock-title">Terminals</h2>
     <div class="tabs" role="tablist" id="tabs" aria-label="Terminals"></div>
     <button type="button" id="dock-toggle" aria-expanded="false" aria-controls="panes">Show terminals</button>
   </div>
   <div class="panes" id="panes" aria-describedby="terminal-hint"></div>
-  <p class="visually-hidden" id="terminal-hint">Terminal output. Press Shift plus Tab in a terminal to leave it and reach the tab strip. Close a tab with its close button; the terminal does not announce exit reliably, so check the tab list for the close button.</p>
+  <p class="visually-hidden" id="terminal-hint">Terminal output. Press Shift plus Tab in a terminal to leave it and reach the tab strip. Close a tab with its close button. The terminal does not announce its end reliably: the description of its tab says whether it is connected.</p>
 </section>
 
 <div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
 
-<dialog id="confirm" aria-labelledby="confirm-title">
-  <form method="dialog">
-    <h2 id="confirm-title">Confirm</h2>
-    <p id="confirm-text"></p>
-    <div class="row end">
-      <button type="submit" value="cancel" id="confirm-cancel">Cancel</button>
-      <button type="submit" value="ok" id="confirm-ok" class="primary">Confirm</button>
-    </div>
-  </form>
-</dialog>
-
-
-
-<dialog id="launch" aria-labelledby="launch-title">
-  <form method="dialog" id="launch-form">
-    <h2 id="launch-title">Launch a machine</h2>
-    <div class="row">
-      <label>Fleet preset <select id="launch-preset"></select></label>
-      <button type="button" id="preset-save">Save as preset</button>
-      <button type="button" id="preset-delete" class="danger">Delete preset</button>
-      <button type="button" id="preset-export">Export presets</button>
-      <button type="button" id="preset-import-button">Import presets</button>
-      <input type="file" id="preset-import" class="visually-hidden" accept=".json,application/json" aria-labelledby="preset-import-button">
-    </div>
-    <div class="row" id="preset-name-row" hidden>
-      <label>Preset name <span class="hint">(1–64 characters, no leading or trailing spaces)</span> <input id="preset-name" autocomplete="off" placeholder="batch of scout machines"></label>
-      <button type="button" id="preset-name-save" class="primary">Save preset</button>
-      <button type="button" id="preset-name-cancel">Cancel</button>
-    </div>
-    <label>Checkout on this computer <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span> <input name="dir" required aria-describedby="launch-dir-hint" placeholder="/home/you/src/project" autocomplete="off"></label>
-    <p class="hint" id="launch-dir-hint">Required. Absolute path to the checkout this computer shares with the new machine.</p>
-    <div class="row">
-      <label>Backend <select name="backend" id="launch-backend"></select></label>
-      <label>Profile <select name="profile" id="launch-profile"></select></label>
-      <label>Machines <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span> <input type="number" name="count" id="launch-count" min="1" max="20" value="1" required aria-describedby="launch-count-hint"></label>
-    </div>
-    <label data-for-backend="ssh">SSH host <span class="hint">(blank: sortie's default)</span> <input name="host" placeholder="user@host:22" autocomplete="off"></label>
-    <label data-for-backend="provider">Provider <span class="hint">(blank: sortie's default)</span> <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
-    <div class="row">
-      <label data-feature="sessionName" hidden>Session name <span class="hint">(optional; single machine)</span> <input name="name" id="launch-name" pattern="[a-zA-Z][a-zA-Z0-9_.\-]{0,62}" placeholder="worker-1" autocomplete="off"></label>
-      <label data-feature="rendezvous" hidden>Rendezvous <select name="rendezvous" id="launch-rendezvous"></select></label>
-    </div>
-    <label data-feature="labels" hidden>Labels, one KEY=VALUE per line <span class="hint">(optional)</span> <textarea name="labels" rows="2" placeholder="role=worker&#10;project=demo"></textarea></label>
-    <label data-env-file>Env file <span class="hint">(optional)</span> <input name="envFile" placeholder="/home/you/project.env" autocomplete="off"></label>
-    <label data-image>Container image <span class="hint">(optional)</span> <input name="image" placeholder="ghcr.io/you/dev:latest" autocomplete="off"></label>
-    <label data-cloud-only>Instructions for the cloud agent <span class="hint">(optional)</span> <textarea name="message" rows="2" placeholder="e.g. run the review and leave the tree clean"></textarea><span class="hint">The provider reads this. Do not put secrets here.</span></label>
-    <label data-args>Profile arguments, one per line <span class="hint">(optional)</span> <textarea name="args" rows="3" placeholder="--flag=value"></textarea></label>
-    <div class="row checks">
-      <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
-      <span class="attach-group">
-        <label><input type="checkbox" name="attach" id="launch-attach" checked> Attach when it starts</label>
-        <span class="hint" id="launch-attach-hint" hidden>Attach needs one machine: with several, no terminals open.</span>
-      </span>
-    </div>
-    <p class="status-line" id="launch-status" role="status"></p>
-    <p class="visually-hidden" id="launch-count-hint">Required. Machines: 1 to 20.</p>
-    <div class="row end">
-      <button type="button" id="launch-close">Close</button>
-      <button type="submit" value="launch" class="primary" id="launch-go">Launch</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog id="profiles" aria-labelledby="profiles-title">
-  <form method="dialog" id="profiles-form">
-    <h2 id="profiles-title">Profiles</h2>
-    <p class="hint">Built in: <span id="builtin-profiles"></span>. Your scripts are offered in the Launch form and launch as the profile path.</p>
-    <div class="profiles-split">
-      <ul id="custom-profiles" class="profile-list"></ul>
-      <div class="profile-edit">
-        <label>Name <input name="name" pattern="[a-z0-9][a-z0-9\-]{0,39}" aria-describedby="profile-name-hint" autocomplete="off" placeholder="my-profile"></label>
-        <p class="hint" id="profile-name-hint">Lowercase letters, digits and hyphens, up to 40 characters.</p>
-        <label>Script <textarea name="script" rows="16" spellcheck="false" placeholder="#!/usr/bin/env bash">#!/usr/bin/env bash
-set -euo pipefail
-</textarea></label>
-        <p class="status-line" id="profile-status" role="status"></p>
-        <div class="row" id="profile-unsaved-row" hidden>
-          <p class="hint">Unsaved edits. Save to keep them or select another profile to discard them.</p>
-        </div>
-        <div class="row end">
-          <button type="button" id="profile-delete" class="danger">Delete profile</button>
-          <button type="button" id="profiles-close">Close</button>
-          <button type="button" id="profile-save" class="primary">Save profile</button>
-        </div>
-      </div>
-    </div>
-  </form>
-</dialog>
-
-<dialog id="doctor" aria-labelledby="doctor-title">
-  <form method="dialog">
-    <h2 id="doctor-title">Preflight</h2>
-    <label>Checkout to check <span class="hint">(optional; blank checks the manager's own checkout)</span> <input id="doctor-dir" placeholder="/home/you/src/project" autocomplete="off"></label>
-    <div class="row">
-      <label>Backend <select id="doctor-backend"></select></label>
-      <label>Profile <select id="doctor-profile"></select></label>
-    </div>
-    <label data-doctor-backend="ssh" hidden>SSH host <span class="hint">(blank: sortie's default)</span> <input id="doctor-host" placeholder="user@host:22" autocomplete="off"></label>
-    <label data-doctor-backend="provider" hidden>Provider <span class="hint">(blank: sortie's default)</span> <input id="doctor-provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
-    <p class="hint">Custom profiles are not checked here; open the Launch form to run one.</p>
-    <p class="visually-hidden" id="doctor-status" role="status"></p>
-    <ul id="doctor-checks" class="checks-list"></ul>
-    <div class="row end">
-      <button type="button" id="doctor-close-top">Close</button>
-      <button type="button" id="doctor-run" class="primary">Run checks</button>
-    </div>
-  </form>
-</dialog>
 </body>
 </html>

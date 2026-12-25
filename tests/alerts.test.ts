@@ -50,7 +50,7 @@ test("attention: into failed, and running to finished or unknown; not appearing 
 
 test("up to three attention events toast one each; a larger burst collapses into one count", () => {
   const few = diffFleet([m("a", "running"), m("b", "running")], [m("a", "failed"), m("b", "finished")]);
-  expect(toastLines(few).map((l) => l.text)).toEqual(["repo-a: running to failed", "repo-b: running to finished"]);
+  expect(toastLines(few).map((l) => l.text)).toEqual(["repo-a: failed, was running", "repo-b: finished, was running"]);
   const ids = ["a", "b", "c", "d", "e"];
   const burst = diffFleet(ids.map((id) => m(id, "running")), ids.map((id, n) => m(id, n ? "failed" : "finished")));
   expect(toastLines(burst).map((l) => l.text)).toEqual(["5 machines need attention, 4 failed"]);
@@ -59,12 +59,13 @@ test("up to three attention events toast one each; a larger burst collapses into
 test("toast severity follows the state the line names, not one amber for all", () => {
   const few = diffFleet([m("a", "running"), m("b", "running")], [m("a", "failed"), m("b", "finished")]);
   expect(toastLines(few)).toEqual([
-    { text: "repo-a: running to failed", severity: "failed" },
-    { text: "repo-b: running to finished", severity: "caution" },
+    { text: "repo-a: failed, was running", severity: "failed", id: "a" },
+    { text: "repo-b: finished, was running", severity: "caution", id: "b" },
   ]);
   const css = readFileSync("web/style.css", "utf8");
   expect(css).toContain(".toast.failed { border-color: var(--red); }");
-  expect(css).toContain("border: 1px solid var(--amber); border-radius: var(--radius);\n  overflow-wrap: anywhere;\n}\n/* The outline names the severity"); // caution is the base
+  // The lamp in it names the severity too, so the outline is never the only sign.
+  expect(readFileSync("web/alerts.ts", "utf8")).toContain('...(severity === "plain" ? [] : [el("span", { className: `lamp ${severity}`, "aria-hidden": "true" })]),');
   expect(css).toContain("::selection { background: var(--selection); color: var(--text); }");
 });
 
@@ -306,7 +307,7 @@ test("each notification of a fleet change alerts, not only the first", () => {
     activity.update([m("a", "running"), m("b", "running")]);
     activity.update([m("a", "failed"), m("b", "running")]);
     activity.update([m("a", "failed"), m("b", "failed")]);
-    expect(sent).toEqual([{ body: "repo-a: running to failed" }, { body: "repo-b: running to failed" }]);
+    expect(sent).toEqual([{ body: "repo-a: failed, was running" }, { body: "repo-b: failed, was running" }]);
   } finally { dom.restore(); }
 });
 

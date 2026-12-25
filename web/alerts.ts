@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 /** Fleet change events: what moved between two `sortie ls` polls, the activity strip, toasts and notifications. */
-import { byId } from "./dom.ts";
+import { byId, el } from "./dom.ts";
 import { dateOf } from "./time.ts";
 import { lampOf } from "./viz/model.ts";
 import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
@@ -47,11 +47,12 @@ export function describe(e: FleetEvent): string {
   return `${e.from} to ${e.to}`;
 }
 
-/** Attention lines with the rail color the text names: a toast into failed is failure, into caution is caution. */
-export function toastLines(events: FleetEvent[]): { text: string; severity: "failed" | "caution" }[] {
-  const hits = events.filter(needsAttention);
-  if (hits.length <= TOASTS_MAX) return hits.map((e) => ({ text: `${e.name}: ${describe(e)}`, severity: e.kind === "changed" && lampOf(e.to) === "failed" ? "failed" : "caution" }));
-  const failed = hits.filter((e) => e.kind === "changed" && lampOf(e.to) === "failed").length;
+type Toast = { text: string; severity: "failed" | "caution"; id?: string };
+/** Attention lines in the state the text names, each with its machine while there are few enough to say one by one. */
+export function toastLines(events: FleetEvent[]): Toast[] {
+  const hits = events.filter((e) => e.kind === "changed" && needsAttention(e)) as Extract<FleetEvent, { kind: "changed" }>[];
+  if (hits.length <= TOASTS_MAX) return hits.map((e) => ({ text: `${e.name}: ${e.to}, was ${e.from}`, severity: lampOf(e.to) === "failed" ? "failed" : "caution", id: e.id }));
+  const failed = hits.filter((e) => lampOf(e.to) === "failed").length;
   return [{ text: `${hits.length} machines need attention, ${failed} failed`, severity: failed ? "failed" : "caution" }];
 }
 
@@ -152,7 +153,7 @@ export class Activity {
     this.renderList(new Set(fleet.map((m) => m.id.normalize("NFC"))));
     if (focused >= 0) buttons()[focused + events.length]?.focus({ preventScroll: true }); // the same entry, further down
     const lines = toastLines(events);
-    for (const line of lines) this.toast(line.text, line.severity);
+    for (const line of lines) this.toast(line.text, line.severity, line.id);
     if (lines.length && this.notify.checked && Notification.permission === "granted") {
       try {
         new Notification(TITLE, { body: lines.map((l) => l.text).join("\n") });
@@ -212,24 +213,28 @@ export class Activity {
     if (timer !== undefined) { this.timers.clearTimeout(timer); this.toastTimers.delete(el); }
   }
 
-  private removeToast(el: HTMLElement) {
-    this.clearToastTimer(el);
-    this.toastStarts.delete(el);
-    el.remove();
+  private removeToast(t: HTMLElement) {
+    this.clearToastTimer(t);
+    this.toastStarts.delete(t);
+    t.remove();
   }
 
-  toast(text: string, severity: "failed" | "caution" | "plain" = "plain"): void {
+  /** `text` starts with what it is about, up to a colon. `id` is the machine it offers to open. */
+  toast(text: string, severity: "failed" | "caution" | "plain" = "plain", id?: string): void {
     const box = byId("toasts");
+    const dismissOf = (e: Element | null) => e?.querySelector<HTMLElement>(".shut");
     while (box.children.length >= TOASTS_MAX) {
       const gone = defined(box.firstElementChild);
-      if (gone.contains(document.activeElement)) (gone.nextElementSibling as HTMLElement | null)?.focus();
+      if (gone.contains(document.activeElement)) dismissOf(gone.nextElementSibling)?.focus();
       this.removeToast(gone as HTMLElement);
     }
-    const t = document.createElement("button");
-    t.type = "button";
-    t.className = `toast ${severity}`;
-    t.textContent = text;
-    t.setAttribute("aria-label", `${text}. Dismiss notification.`);
+    const [, about, rest] = /^(.+?)(: .+)$/s.exec(text) ?? [];
+    const dismiss = el("button", { type: "button", className: "shut", "aria-label": "Dismiss notification" }, "Dismiss");
+    const t = el("div", { className: `toast ${severity}` },
+      ...(severity === "plain" ? [] : [el("span", { className: `lamp ${severity}`, "aria-hidden": "true" })]),
+      el("p", {}, ...(about && rest ? [el("strong", {}, about), rest] : [text])),
+      ...(id === undefined ? [] : [el("button", { type: "button", onclick: () => { this.removeToast(t); this.select(id); } }, "Open")]),
+      dismiss);
     box.append(t);
     // The clock runs while the page is seen and the toast is neither hovered nor focused.
     // Under reduced motion it never starts (`setTimeout(Infinity)` would fire at once).
@@ -242,9 +247,9 @@ export class Activity {
       this.toastTimers.set(t, this.timers.setTimeout(() => this.removeToast(t), hold));
     };
     let from: HTMLElement | null = null; // where the keyboard came from, to go back there
-    t.addEventListener("click", () => {
-      const next = (t.nextElementSibling ?? t.previousElementSibling ?? from) as HTMLElement | null;
-      const held = document.activeElement === t;
+    dismiss.addEventListener("click", () => {
+      const next = dismissOf(t.nextElementSibling ?? t.previousElementSibling) ?? from;
+      const held = document.activeElement === dismiss;
       this.removeToast(t);
       if (held) next?.focus({ preventScroll: true });
     });

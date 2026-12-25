@@ -148,6 +148,8 @@ export class FakeElement {
 
   // Form state
   get options(): FakeElement[] { return this.querySelectorAll("option"); }
+  /** `<form>`. */
+  get elements(): { namedItem(name: string): FakeElement | null } { return { namedItem: (name) => this.querySelector(`[name="${name}"]`) }; }
   get selectedOptions(): FakeElement[] { return this.options.filter((o) => o.chosen); }
   get length(): number { return this.options.length; }
   get selected(): boolean { return this.chosen; }
@@ -201,6 +203,7 @@ export class FakeElement {
   focus(): void { if (this.focusable) this.owner.moveFocus(this); }
   /** Nothing is laid out here: a test that needs positions supplies its own. */
   getBoundingClientRect(): { left: number; right: number } { return { left: 0, right: 0 }; }
+  scrollIntoView(): void {}
 }
 
 export class FakeDocument {

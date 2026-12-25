@@ -8,9 +8,12 @@ import { formatKiB } from "../web/bytes.ts";
 // reintroduce them. Static source pins (the harness has no DOM), in the style
 // of a11y.test.ts / alerts.test.ts.
 
-/** The page: `app.ts`, and the preset row of its launch form, which loads with that form. */
-const app = readFileSync("web/app.ts", "utf8") + readFileSync("web/launch-presets.ts", "utf8").replace(/^ {2}/gm, "");
-const html = readFileSync("web/index.html", "utf8");
+/** The page script with what loads on demand for the launch form and the shared dialogs, whose functions sit one level deeper. */
+const app = readFileSync("web/app.ts", "utf8") + ["launch-presets", "launch", "dialog"].map((m) => readFileSync(`web/${m}.ts`, "utf8").replace(/^ {2}/gm, "")).join("");
+/** The page with the markup of the dialogs, which their modules add on first use. */
+const html = ["web/index.html", "web/launch.ts", "web/profiles.ts", "web/doctor.ts", "web/dialog.ts"].map((f) => readFileSync(f, "utf8")).join("\n");
+const doctorSrc = readFileSync("web/doctor.ts", "utf8");
+const panels = readFileSync("web/panels.css", "utf8");
 const ops = readFileSync("web/operations.ts", "utf8");
 const prov = readFileSync("web/provisioning.ts", "utf8");
 const profiles = readFileSync("web/profiles.ts", "utf8");
@@ -143,8 +146,9 @@ test("action failures land outside the hidden machine body, so they are visible 
   const body = html.indexOf('id="machine-body"');
   expect(status).toBeGreaterThan(-1);
   expect(body).toBeGreaterThan(status);
-  expect(app).toContain('setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Preflight options did not load. Press Preflight again.", "bad")');
-  expect(app).toContain('setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad")');
+  expect(app).toContain('setStatus("action-status", bootFailed ? META_LOAD_FAILED : otherwise, "bad");');
+  expect(doctorSrc).toContain('needMeta("Preflight options did not load. Press Preflight again.")');
+  expect(app).toContain('needMeta("Launch options did not load. Press Launch again.")');
   // The launch dialog never opened, so its own status line inside it would be invisible.
   const openLaunch = app.slice(app.indexOf("async function openLaunch"), app.indexOf("function launchSpec"));
   expect(openLaunch).not.toContain('setStatus("launch-status", bootFailed');
@@ -188,7 +192,8 @@ test("disabled bulk buttons and stopped-machine actions carry the live reason", 
 
 test("preflight seeds from the launch choice and the selected machine", () => {
   expect(html).toContain('id="doctor-close-top"');
-  expect(app).toContain("picked?.dir");
+  expect(doctorSrc).toContain('prefill(dirEl, picked?.dir ?? "");');
+  for (const id of ["launch-backend", "launch-profile"]) expect(doctorSrc).toContain(`chosen("${id}")`);
 });
 
 test("api() timeout covers the body read, not only the headers", () => {
@@ -221,7 +226,9 @@ test("provisioning names its loading state and never shows a bare Error:", () =>
   expect(prov).toContain("Could not load provisioning jobs:");
   expect(prov).toContain("Could not cancel queued copies:");
   expect(prov).not.toContain("status.textContent = String(error)");
-  expect(prov).toContain("No provisioning jobs. Launch machines to fill the queue.");
+  expect(prov).toContain("Nothing is being set up.");
+  // The empty queue offers the next step as a button.
+  expect(prov).toContain("Launch a machine</button>");
   // The 1 s poll skips hidden tabs at the timer site like the fleet polls: waking
   // every second only to hit refresh()'s own hidden guard is main-thread waste.
   expect(prov).toContain('everyMs(timers, () => { if (!document.hidden) void refresh(true); }, 1_000)');
@@ -240,9 +247,11 @@ test("a stopped Paseo machine names why the forward is unavailable", () => {
 test("the browser itself stops a launch with an invalid field, on the field", () => {
   // It never fires `submit` for one, so a check in the submit handler is dead code. Behaviour: `races` in tests/browser/run.py.
   expect(html).toContain('<form method="dialog" id="launch-form">');
-  expect(html).toContain('<button type="submit" value="launch" class="primary" id="launch-go">');
-  const submit = app.slice(app.indexOf('$<HTMLFormElement>("launch-form").addEventListener("submit"'), app.indexOf('$("open-profiles").addEventListener'));
+  expect(html).toContain('<button type="submit" value="launch" class="primary" id="launch-go" aria-describedby="launch-plan">');
+  const submit = app.slice(app.indexOf('form.addEventListener("submit"'), app.indexOf('$("launch-close").addEventListener'));
   expect(submit).toContain('launch(f)');
+  // It cannot point at a field in a closed fold.
+  expect(app).toContain('form.addEventListener("invalid", (e) => { (e.target as HTMLElement).closest("details")?.setAttribute("open", ""); }, true);');
   expect(submit).not.toContain("checkValidity");
   expect(app).not.toContain("Check “" + "$" + "{id}” before launching");
 });
@@ -302,7 +311,7 @@ test("boot failure and refused attach launches name the recovery instead of read
 test("typing a new doctor directory, a deselected timeline and a failed wall thumbnail name the next step", () => {
   // change on the doctor directory fires only on blur/Enter: typing a different
   // checkout left rows reading current. input marks stale once (not per keystroke).
-  expect(doctor).toContain('if (id === "doctor-dir") ctl.addEventListener("input", markStale);');
+  expect(doctor).toContain('for (const field of [backendEl, profileEl, dirEl, hostEl, providerEl]) for (const kind of ["input", "change"]) field.addEventListener(kind, markStale);');
   expect(doctor).toContain('if (list.querySelector("li.stale")) return;');
   // Refresh on the job timeline with nothing selected was a silent no-op.
   expect(ops).toContain("No machine selected. Pick a machine in the fleet list, then press Refresh.");
@@ -332,7 +341,7 @@ test("a failed history load clears the stale chart and names the recovery", () =
 test("loading, closing or failing in Doctor and Resources names the next step", () => {
   expect(doctor).toContain("Could not run preflight checks:");
   expect(doctor).toContain("Press Run checks to try again");
-  expect(resources).toContain("No running machines to sample. Start a machine, then Refresh samples.");
+  expect(resources).toContain("No running machines to sample. Start a machine, then press Refresh samples.");
   expect(artifacts).toContain("Press Retry listing to try again");
 });
 
@@ -390,7 +399,7 @@ test("the wall toggle names desktops visibly and a blank ssh host or provider me
   expect(wall).not.toContain('textContent = "Hide"');
   // sortie takes the host from SORTIE_HOST or its config.yaml when the flag is absent.
   expect(app).not.toContain('.required = backend === "ssh"');
-  for (const label of ["SSH host", "Provider"]) expect(html.split(`${label} <span class="hint">(blank: sortie's default)</span>`)).toHaveLength(3);
+  for (const label of ["SSH host", "Provider"]) expect(html.match(new RegExp(`${label} <input [^>]*> <span class="hint">Blank takes sortie's default\\.</span>`, "g")), label).toHaveLength(2);
 });
 
 test("the Nomad dialog names its actions and closes by id like the other dialogs", () => {
@@ -470,15 +479,15 @@ test("an attach launch whose terminal chunk fails to load says so on the fleet p
   const block = app.slice(start, app.indexOf("const payload", start));
   // Submit closes the launch dialog before the terminal chunk loads, so writing
   // `launch-status` (inside that dialog) read as silence: name it on the fleet page.
-  expect(block).toContain('activity.toast("Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again."');
+  expect(block).toContain('toast("Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again."');
   expect(block).toContain('setStatus("fleet-action-status", "Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "bad");');
   expect(block).not.toContain('setStatus("launch-status"');
 });
 
 test("preset import/delete and the failed status probe name the recovery, not a bare cause", () => {
   // The texts live beside `mergePresets` and are tested in tests/presets.test.ts.
-  expect(app).toContain('setStatus("launch-status", importRefusal(raw, storedPresets().list, parseTrash(storeGet(PRESET_TRASH_KEY))), "bad");');
-  expect(app).toContain('setStatus("launch-status", "Could not import presets: browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");');
+  expect(app).toContain('setStatus("preset-status", importRefusal(raw, storedPresets().list, parseTrash(storeGet(PRESET_TRASH_KEY))), "bad");');
+  expect(app).toContain('setStatus("preset-status", "Could not import presets: browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");');
   expect(app).toContain('"Could not delete the preset: browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again."');
   expect(app).toContain('"Could not delete the preset: browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again."');
   // A preset overwrite preserves its prior form in the same trash before the live write
@@ -506,14 +515,16 @@ test("preset import/delete and the failed status probe name the recovery, not a 
 });
 
 test("profile save/delete recovers from an empty name and shows its in-flight label", () => {
-  // The blank-name delete used to return with both buttons still disabled (set before the
-  // guard): typed name empty, pressed Delete while it was still enabled, and the editor
-  // locked until reopen. The in-flight label follows Launch/Doctor: the pressed button
-  // names Saving…/Deleting… while the round-trip runs.
+  // A refused name returns before anything is disabled, or the editor stays locked until reopen.
+  // The pressed button names Saving…/Deleting… while the round-trip runs.
   expect(profiles).toContain('remove ? "Deleting…" : "Saving…"');
   expect(profiles).toContain("unbusy();");
-  // Every early return after the disable restores both buttons; the success path too.
-  expect(profiles).toContain("saveBtn.disabled = false;");
+  const save = profiles.slice(profiles.indexOf("async function save("));
+  expect(save.indexOf("nameInvalid(true);")).toBeLessThan(save.indexOf("busy = true;"));
+  // Every way out after that restores both buttons.
+  expect(save.slice(save.indexOf("busy = true;"), save.indexOf("await open(true)")).match(/unbusy\(\);/g)).toHaveLength(3);
+  // Only a saved script can be deleted: Delete said "Deleted" about a draft and dropped it.
+  expect(profiles).toContain('delBtn.disabled = busy || !saved.has(nameEl.value.trim().normalize("NFC"));');
 });
 
 test("preset delete and prune show in-flight state on the pressed button", () => {
@@ -568,8 +579,15 @@ test("dialog failures use the bad tone and the footer comes last", () => {
     expect(source).toMatch(/[sS]tatus\.classList\.add\("bad"\);\s+\w*[sS]tatus\.textContent = (notice \? )?`/);
     expect(source).toMatch(/[sS]tatus\.classList\.remove\("bad"\)/);
   }
-  const doctor = html.slice(html.indexOf('<dialog id="doctor"'));
-  expect(doctor.indexOf('id="doctor-checks"')).toBeLessThan(doctor.indexOf('class="row end"'));
+  // The actions stand under the part that scrolls, so they are always in view.
+  for (const [source, last] of [[html.slice(html.indexOf('<dialog id="launch"')), 'id="launch-session"'], [doctorSrc, 'id="doctor-checks"'], [profiles, 'name="script"'], [nomad, 'id="nomad-rows"'], [readFileSync("web/resources.ts", "utf8"), "<tbody>"]] as const) {
+    const foot = source.indexOf('class="dialog-foot"');
+    expect(source.indexOf('class="dialog-body"')).toBeLessThan(foot);
+    expect(source.indexOf(last), last).toBeGreaterThan(-1);
+    expect(source.indexOf(last), last).toBeLessThan(foot);
+  }
+  expect(panels).toMatch(/\n\.dialog-body \{[^}]*flex: 1 1 auto;[^}]*overflow: auto;/);
+  expect(panels).toMatch(/\n\.dialog-foot \{ flex: none;/);
   expect(artifacts.indexOf('id="artifact-preview"')).toBeLessThan(artifacts.indexOf('class="row end"'));
   expect(artifacts.split('class="row end"')).toHaveLength(2);
 });
@@ -596,7 +614,8 @@ test("profile readings refresh and the dock toggle name their in-flight and fold
   expect(pv).toContain('refresh.textContent = "Checking…"');
   expect(pv).toContain("refresh.textContent = refreshLabel");
   expect(pv).toContain('refresh.setAttribute("aria-busy", "true")');
-  expect(term).toContain("Show terminals (${" + "open})");
+  expect(term).toContain("Show ${" + "open} terminals");
+  expect(term).toContain('"Show 1 terminal"');
   expect(term).toContain("The update keeps running without this tab");
   expect(term).toContain('params.kind === "components" && params.mode !== "check"');
 });
@@ -614,8 +633,8 @@ test("failed status, probe, kill, preflight-load and gauntlet reads name the nex
   expect(app).toContain("It retries every 30 seconds; close the machine and open it again to retry now");
   expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}) on " + "${" + "shortName(i)}:");
   expect(app).toContain('Press End ${comm}, pid ${pid} to try again');
-  expect(app).toContain("Could not load preflight:");
-  expect(app).toContain("Press Run checks to try again");
+  expect(doctorSrc).toContain("Could not run preflight checks:");
+  expect(doctorSrc).toContain("Press Run checks to try again");
   expect(app).toContain("Could not read gauntlet stats: $" + "{errMessage(e)}. They retry every minute; if this persists, check the manager logs.");
   expect(prov).toContain("Press Cancel queued copies to try again");
   expect(artifacts).toContain("Download it to see the rest");
@@ -658,7 +677,6 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   // the next action instead of an inner details view that does not exist.
   const insights = readFileSync("web/insights.ts", "utf8");
   const pv = readFileSync("web/profile-views.ts", "utf8");
-  const css = readFileSync("web/style.css", "utf8");
   expect(insights).toContain("function overflowRow(title: string, rest: HTMLElement[], collapsed: string, fold = `Fold to ${DASH_ROWS} rows`)");
   expect(insights).toContain("more.textContent = open ? fold : collapsed;");
   expect(insights).not.toContain('"Show less"');
@@ -672,7 +690,7 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   expect(wall).toContain('toggle.textContent = "Connecting to live desktops…"');
   expect(pv).toContain("more. Open this machine for the rest.");
   expect(pv).not.toContain("more in details");
-  expect(css).toContain(".profiles-split { grid-template-columns: minmax(0, 1fr); }");
+  expect(panels).toContain("#profiles .dialog-body { grid-template-columns: minmax(0, 1fr); }");
 });
 
 test("desktop tools, provisioning retry, log-search buttons, preset import and the wall name their outcome and next step", () => {
@@ -695,7 +713,7 @@ test("desktop tools, provisioning retry, log-search buttons, preset import and t
   expect(prov).toContain('retry.addEventListener("click", () => void refresh());');
   expect(ops).toContain('searchBtn.textContent = "Searching…";');
   expect(ops).toContain('timelineBtn.textContent = "Reading…";');
-  expect(app).toContain("Imported presets: ${merged.length} saved (${added} added).");
+  expect(app).toContain("Imported presets: ${merged.length} saved, ${added} of them new.");
   expect(wall).toContain("Showing the first ${WALL_MAX} of ${running.length} running machines. Tick or filter in the fleet list to wall the others.");
 });
 
@@ -736,7 +754,7 @@ test("wall hide-before-reshow, thumbnail failure wording, and history/artifacts/
 test("profile and stored-choice identities fold to NFC at every select/path compare", () => {
   // NFD "cafe\u0301" vs NFC "café": a macOS profiles dir lists NFD while sortie may
   // report NFC, and a stored choice/preset can carry either spelling.
-  const pick = app.slice(app.indexOf("function pickOption"), app.indexOf("function launchProfiles"));
+  const pick = app.slice(app.indexOf("function pickOption"), app.indexOf("function describeByStatus"));
   expect(pick).toContain('v.normalize("NFC") === want.normalize("NFC")');
   expect(pick).not.toContain("values.includes(saved)");
   const apply = app.slice(app.indexOf("function applyPreset"), app.indexOf("function savePresetAs"));
@@ -756,7 +774,7 @@ test("empty preset export and bare sign-in link name the next step, clipped labe
   // (ellipsis in style.css) hid its tail behind a hover-only row tooltip on
   // touch/keyboard, where the resources row label already named itself.
   const exportFn = app.slice(app.indexOf("function exportPresets"), app.indexOf("// Presets live only"));
-  expect(exportFn).toContain('if (!list.length) { setStatus("launch-status", "No presets to export. Save a preset first, then Export presets."); return; }');
+  expect(exportFn).toContain('if (!list.length) { setStatus("preset-status", "No presets to export. Save a preset first, then Export presets."); return; }');
   expect(exportFn).toContain("downloadPresets(list, browserTimers)");
   const login = readFileSync("src/loginpage.ts", "utf8");
   expect(login).toContain("Paste the whole link that sortie-manager printed at startup into the address bar, with its token: /login#…token…");
@@ -873,12 +891,14 @@ test("machine page readings are dim only when they are exactly n/a, never for ze
   for (const lazy of ["panels", "insights"]) expect(readFileSync(`web/${lazy}.css`, "utf8")).not.toContain("td.missing");
 });
 
-test("chart frames cover canvas marks outside their corners, and two dialogs keep their status line", () => {
+test("chart frames cover canvas marks outside their corners, and two dialogs keep their status line in the row of actions", () => {
   const css = readFileSync("web/style.css", "utf8");
   expect(css).toMatch(/\.scope-row \{[^}]*box-shadow: 0 0 0 4px var\(--night\);/);
-  expect(css).toContain("#profile-status, #nomad-status { position: static; min-height: 1lh;");
-  // Every other dialog still collapses an empty line.
-  expect(css).toContain("dialog .status-line:empty { position: absolute; }");
+  // The two that write a line for every action have it in the row that stays, so nothing above it moves.
+  expect(profiles).toMatch(/<div class="dialog-foot">\s+<p class="status-line" id="profile-status"/);
+  expect(nomad).toMatch(/<div class="dialog-foot">\s+<p class="status-line" role="status" id="nomad-status"/);
+  // Every dialog collapses an empty line.
+  expect(panels).toContain("dialog .status-line:empty { position: absolute; }");
 });
 
 /** Source of one top-level function in web/app.ts, so a pin cannot match a neighbour. */
@@ -941,9 +961,10 @@ test("the machine page never shows another machine's cards, a stale lamp or a st
 
 test("select() toggles, so a launch or a reload never re-selects the machine already picked", () => {
   const launch = fnBody("async function launchOnce(");
-  expect(launch).toContain("if (selected !== fresh.id) select(fresh.id, true);");
+  expect(launch).toContain("if (selected() !== fresh.id) select(fresh.id);");
+  expect(app).toContain("select: (id) => { select(id, true); },");
   // Two new machines: attaching to the first could open a shell on someone else's.
-  expect(launch).toContain("const added = items.filter((i) => !before.has(i.id));");
+  expect(launch).toContain("const added = fleet().filter((i) => !before.has(i.id));");
   expect(launch).toContain("Launched. Other machines appeared too, so pick yours to attach.");
   // The hash is read from the first list that arrives, once.
   expect(app).toContain("if (fleetLoaded && !selected) select(location.hash.slice(1)); return fleetLoaded;");
@@ -968,14 +989,14 @@ test("reopening Launch or cloning drops the last launch's name, copies and lifet
   const open = fnBody("async function openLaunch(");
   // An emptied field stays empty: `||` put the last launch's env file, of another project, back into a clone.
   expect(open).toContain('input.value = k === "count" ? draft[k] || "1" : draft[k] ?? last[k] ?? "";');
-  const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
+  const clone = fnBody("async function clone(");
   expect(clone).toContain('count: "1",');
   expect(clone).toContain('ttlSeconds: "",');
 });
 
 test("cloning a script machine asks for the script instead of guessing one", () => {
   // `sortie ls` shows every script as "custom", never its path, and a saved script may be named "custom".
-  const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
+  const clone = fnBody("async function clone(");
   expect(clone).not.toContain("c.path");
   expect(clone).toContain('const custom = script || meta?.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile);');
   expect(clone).toContain("sortie does not say which script ${shortName(i)} runs");
@@ -1015,7 +1036,7 @@ test("a list rebuild keeps focus on every control in it", () => {
 test("a refused view change keeps the cleared view, and a failed save keeps the unsaved marker", () => {
   expect(fnBody("function clearFilters(")).toContain('activeView = view.value = "";');
   // A failed or declined save leaves the edits unsaved: only the dirty check itself touches the marker.
-  expect(profiles.match(/profile-unsaved-row/g)).toHaveLength(1);
+  expect(profiles.match(/\$\("profile-unsaved-row"\)/g)).toHaveLength(1);
 });
 
 test("a control that disables itself for an action gets its keyboard focus back", () => {
@@ -1026,8 +1047,9 @@ test("a control that disables itself for an action gets its keyboard focus back"
 
 test("Enter confirms only on the focused button, never from the text of a confirm", () => {
   // Clicking the text focuses the dialog; its Enter shortcut then ran the release that Cancel guards.
-  for (const id of ["launch", "profiles", "doctor"]) expect(app).toContain(`bindDialogKey($<HTMLDialogElement>("${id}")`);
-  expect(app).not.toContain('bindDialogKey($<HTMLDialogElement>("confirm")');
+  for (const [source, id] of [[app, "launch-go"], [profiles, "profile-save"], [doctorSrc, "doctor-run"]] as const) expect(source).toContain(`bindDialogKey(dialog, "${id}")`);
+  const ask = readFileSync("web/dialog.ts", "utf8");
+  expect(ask.slice(ask.indexOf("export function ask("))).not.toContain("bindDialogKey");
 });
 
 test("a dashboard rebuild restores focus after the wall card is back, and no rebuild scrolls the page", () => {
@@ -1117,7 +1139,7 @@ test("what no click asked for never replaces the line of an action", () => {
   // Every redraw retries these two chunks, so their failure would come back over the line at each poll.
   expect(fnBody("function drawTopology(")).toContain('}), "action-status", true);');
   expect(fnBody("function renderDashboard(")).toContain('"action-status", true);');
-  expect(fnBody("async function guard(")).toContain("else if (statusId && !(background && $(statusId).textContent)) setStatus(");
+  expect(fnBody("async function guard(")).toContain("if (statusId && !(background && $(statusId).textContent)) setStatus(");
 });
 
 test("Select all visible leaves out the machines of a folded group", () => {
@@ -1128,7 +1150,7 @@ test("Select all visible leaves out the machines of a folded group", () => {
 });
 
 test("a profile that could not be read is not called removed by Clone or a preset", () => {
-  const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
+  const clone = fnBody("async function clone(");
   expect(clone).toContain(": unread || `${script ? ");
   expect(fnBody("function applyPreset(")).toContain('gone && ((notOffered({ profile }) && unread()) || `Preset ${name}: ${gone} no longer offered`)');
 });
@@ -1198,4 +1220,14 @@ test("Clone says that the user of an SSH machine is missing", () => {
   // `sortie ls` lists deploy@box:22 as box:22, and the copy then signed in as the local user.
   expect(app).toContain('i.backend === "ssh" ? ". sortie does not list the SSH user: add user@ before the host if it needs one"');
   expect(app).toContain('i.backend === "provider" ? ". sortie does not list the provider: enter its name"');
+});
+
+test("the styles that arrive with the first dialog change nothing on the page behind it", () => {
+  // `.group` of the launch form hid the headings of a grouped machine list, from the first dialog on.
+  const rules = panels.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g);
+  const selectors = [...rules].map(([, s]) => (s ?? "").trim()).filter((s) => !s.startsWith("@") && !s.includes(";"));
+  const heads = selectors.flatMap((s) => s.replace(/\([^)]*\)/g, "").split(",")).map((s) => s.trim()).filter((s) => s.startsWith("."));
+  expect(heads.length).toBeGreaterThan(20);
+  // What may stand alone: names that only the parts in this file have.
+  for (const head of heads) expect(head).toMatch(/^\.(dialog-|dock|tabs?\b|panes?\b|xterm|history-|ops-list|required-marker|lamp(:is|\.queued))/);
 });

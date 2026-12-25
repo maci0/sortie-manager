@@ -4,7 +4,7 @@ import { isGone } from "../machinestate.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dd, dropPeriod, el, errMessage, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, dd, dropPeriod, el, errMessage, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, svg } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER, nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -19,7 +19,7 @@ import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } f
 import { rowLine, sharedLine, sharedTraits, traits } from "./rows.ts";
 import { everyMs, REAL_BROWSER_TIMERS, released, withDeadline, type BrowserTimers } from "./timers.ts";
 import type { Card, Item, Run } from "./types.ts";
-import type { Custom, ProfileList } from "./profiles.ts";
+import type { ProfileList } from "./profiles.ts";
 
 const FLEET_POLL_MS = 15_000;
 const PROBE_POLL_MS = 30_000;
@@ -28,7 +28,6 @@ const GAUNTLET_POLL_MS = 60_000;
 const MODE_KEY = "sortie-manager.graphics";
 const GROUP_KEY = "sortie-manager.group";
 const SORT_KEY = "sortie-manager.sort";
-const LAUNCH_KEY = "sortie-manager.launch";
 /** Releases or pulls running at once from a bulk action: each is a sortie process on this computer. */
 const BULK_PARALLEL = 4;
 const BULK_FAILURES_SHOWN = 3;
@@ -224,31 +223,10 @@ function localTime(iso: string): string {
 }
 const age = (iso: string): string => { const s = since(iso); return s === na ? na : `${s} ago`; };
 
-/** Styled yes/no replacement for browser confirm. The submit button always carries the
- *  caller's verb (Release, Discard edits, …): a bare "OK" here would be the one control
- *  in the cockpit that does not name what it does, so an empty label falls back to
- *  "Confirm", never to the library default. */
-function ask(title: string, text: string, okLabel: string, danger = false): Promise<boolean> {
-  const d = $<HTMLDialogElement>("confirm");
-  if (d.open) return Promise.resolve(false);
-  $("confirm-title").textContent = title;
-  // Session ids stay on one line: they would otherwise break at their hyphen.
-  $("confirm-text").replaceChildren(...text.split(/(\d+-\d{6})/).map((part, n) => {
-    const span = el("span", {}, part);
-    if (n % 2) span.style.whiteSpace = "nowrap";
-    return span;
-  }));
-  const ok = $("confirm-ok");
-  ok.textContent = okLabel || "Confirm";
-  ok.className = danger ? "danger" : "primary";
-  d.returnValue = "";
-  // Return focus after close: confirm usually opens after an await (WCAG 2.4.3).
-  return withRestoredFocus(d, () => {
-    d.showModal();
-    // Safe default first: Enter/Space must not confirm a destructive action by accident (WCAG 3.2.1).
-    (danger ? $("confirm-cancel") : ok).focus();
-    return new Promise<boolean>((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true }));
-  });
+/** The yes/no question. What has the focus now gets it back, as the dialog may still have to load. */
+async function ask(title: string, text: string, okLabel: string, danger = false): Promise<boolean> {
+  const opener = document.activeElement as HTMLElement | null;
+  return (await import("./dialog.ts")).ask(title, text, okLabel, danger, opener);
 }
 
 function icon(d: string): SVGElement {
@@ -2036,7 +2014,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       return;
     case "artifacts":
       try {
-        const { openArtifacts } = await import("./artifacts.ts");
+        const [{ openArtifacts }] = await Promise.all([import("./artifacts.ts"), import("./dialog.ts")]);
         if (current()?.id === i.id) openArtifacts(i.id, opener, browserTimers, nameAndId(i));
       } catch (e) {
         if (current()?.id === i.id) setStatus("action-status", `Could not open artifacts: ${errMessage(e)}. Press Artifacts to try again.`, "bad");
@@ -2045,40 +2023,8 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
     case "desktop":
       openDesktop(`desktop ${shortName(i)}`, i.id);
       return;
-    case "clone": {
-      if (!(await openLaunch(opener))) return;
-      const form = $<HTMLFormElement>("launch-form");
-      // sortie never lists a script's path: `run` shows "custom", Compose the service's `profile_name`. A saved script of that name need not be this one.
-      const script = i.profile === "custom";
-      const custom = script || meta?.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile);
-      const profile = custom ? `custom:${custom.name}` : i.profile;
-      for (const [k, v] of Object.entries({
-        dir: i.dir ?? "",
-        backend: i.backend,
-        host: sshHostOf(i),
-        provider: "",
-        profile,
-        name: "",
-        // Not the labels by which Compose knows its own: `compose down` would remove the clone as well.
-        labels: (i.labels ?? []).filter((l) => !/^compose(-slot|-replaces)?=/.test(l)).join("\n"),
-        rendezvous: "",
-        envFile: "",
-        image: "",
-        message: "",
-        args: "",
-        count: "1",
-        ttlSeconds: "",
-      })) {
-        const ctl = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
-        if (ctl) ctl.value = v;
-      }
-      (form.elements.namedItem("keep") as HTMLInputElement).checked = false;
-      const offers = $<HTMLSelectElement>("launch-profile").value === profile;
-      syncLaunchFields();
-      syncLaunchCount();
-      setStatus("launch-status", `${offers ? `Cloning ${shortName(i)}${custom ? ` with your script ${custom.name}. sortie lists only the name: check that it is the same script` : ""}` : unread || `${script ? `sortie does not say which script ${shortName(i)} runs` : `No profile or saved script is called ${i.profile}`}; pick a profile before launching`}${i.backend === "ssh" ? ". sortie does not list the SSH user: add user@ before the host if it needs one" : i.backend === "provider" ? ". sortie does not list the provider: enter its name" : ""}`, offers ? "" : "bad");
-      return;
-    }
+    case "clone":
+      return (await launchForm()).clone(i, opener);
     case "check":
       void term("components", { mode: "check" });
       return;
@@ -2144,28 +2090,25 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
   }
 }
 
-let customs: Custom[] = [];
-/** Why the launch form could not list them, or "": a profile missing from it is then not one that went away. */
-let unread = "";
 /** Generation of the latest profiles fetch: a slow earlier answer must not overwrite a newer one. */
 let customsGen = 0;
-/** Reads the saved scripts into `customs`. Null when a newer read owns them now. */
+/** Reads the saved scripts. Null when a newer read owns them now. */
 async function readCustoms(): Promise<ProfileList | null> {
   const gen = ++customsGen;
   const r = await api<ProfileList>("profiles");
-  if (gen !== customsGen) return null;
-  customs = r.custom;
-  return r;
+  return gen === customsGen ? r : null;
 }
 /** Boot's meta fetch; dialogs read it through `needMeta()` so an early click awaits rather than crashing on unset meta. */
 let bootMeta: Promise<boolean> | null = null;
-async function needMeta(): Promise<boolean> {
-  return bootMeta !== null && (await bootMeta) && meta !== undefined;
-}
 // A failed boot meta is terminal for dialogs (no poll refetches it and the fleet
 // count owns the Retry button), so the click that cannot open names that retry
 // instead of asking the user to try again in a moment forever.
 const META_LOAD_FAILED = "Could not load the manager settings. Press Retry in the header, or reload the page.";
+async function needMeta(otherwise: string): Promise<Meta | null> {
+  if ((await bootMeta) && meta) return meta;
+  setStatus("action-status", bootFailed ? META_LOAD_FAILED : otherwise, "bad");
+  return null;
+}
 
 function setupNomad(jobs: string[]) {
   const button = $<HTMLButtonElement>("open-nomad");
@@ -2174,7 +2117,7 @@ function setupNomad(jobs: string[]) {
     button.disabled = true;
     try {
       const { mountNomad } = await import("./nomad.ts");
-      const open = mountNomad(jobs, api, ask, fillSelect, errMessage, (s, p) => submitKey(nomadSubmits, s, p), (s) => clearSubmitKey(nomadSubmits, s), browserTimers);
+      const open = mountNomad(jobs, api, ask, (s, p) => submitKey(nomadSubmits, s, p), (s) => clearSubmitKey(nomadSubmits, s), browserTimers);
       button.onclick = () => open(button);
       open(button);
     } catch (e) {
@@ -2185,206 +2128,11 @@ function setupNomad(jobs: string[]) {
   };
 }
 
-function fillSelect(sel: HTMLSelectElement, values: [string, string][], chosen?: string) {
-  // Option labels from sortie/preset names are remote text of unknown language
-  // (WCAG 3.1.2): mark undetermined + auto direction, as profile output does.
-  sel.replaceChildren(...values.map(([v, label]) => el("option", { value: v, selected: v === chosen, lang: "und", dir: "auto" }, label)));
-}
-
-/** The schema value to pre-select: the saved choice when sortie still offers it, else the preferred one, else the first offered. A remembered choice from an older sortie (a removed backend) must not leave the spec naming a value the select does not hold. Saved/preferred match NFC-folded (stored choices and presets are hand/imported text, possibly NFD, while option values come from `sortie ls` NFC) and the offered spelling is returned, so the select actually holds it. */
-function pickOption(values: readonly string[], saved: string | undefined, preferred?: string): string {
-  const folded = (want: string | undefined): string | undefined => (want === undefined ? undefined : values.find((v) => v.normalize("NFC") === want.normalize("NFC")));
-  return folded(saved) ?? folded(preferred) ?? values[0] ?? "";
-}
-
-function launchProfiles(): [string, string][] {
-  return [...(meta?.profiles ?? []).map((p) => [p, p] as [string, string]), ...customs.map((c) => [`custom:${c.name}`, `${c.name} (yours)`] as [string, string])];
-}
-
-// sortie rejects --image for gauntlet/shell/docker, --env-file for shell, profile args for
-// built-in no-arg profiles, and --message/--rendezvous for ssh/provider.
-function scriptProfile(profile: string): boolean {
-  return profile !== "gauntlet" && profile !== "shell";
-}
-function supportsEnvFile(profile: string): boolean {
-  return profile !== "shell";
-}
-function supportsImage(profile: string): boolean {
-  return scriptProfile(profile) && profile !== "docker";
-}
-function supportsArgs(profile: string): boolean {
-  return !launchPresets.NO_ARGS_PROFILES.has(profile);
-}
-function cloudBackend(backend: string): boolean {
-  return backend !== "ssh" && backend !== "provider";
-}
-
-function syncLaunchFields() {
-  const backend = $<HTMLSelectElement>("launch-backend").value;
-  const profile = $<HTMLSelectElement>("launch-profile").value;
-  for (const l of document.querySelectorAll<HTMLElement>("[data-for-backend]")) l.hidden = l.dataset.forBackend !== backend;
-  for (const l of document.querySelectorAll<HTMLElement>("[data-env-file]")) l.hidden = !supportsEnvFile(profile);
-  for (const l of document.querySelectorAll<HTMLElement>("[data-image]")) l.hidden = !supportsImage(profile);
-  for (const l of document.querySelectorAll<HTMLElement>("[data-args]")) l.hidden = !supportsArgs(profile);
-  for (const l of document.querySelectorAll<HTMLElement>("[data-cloud-only]")) l.hidden = !cloudBackend(backend);
-  const nameLabel = document.querySelector<HTMLElement>('[data-feature="sessionName"]');
-  if (nameLabel) nameLabel.hidden = !meta?.sessionName;
-  const labelsLabel = document.querySelector<HTMLElement>('[data-feature="labels"]');
-  if (labelsLabel) labelsLabel.hidden = !meta?.labels;
-  const rdvLabel = document.querySelector<HTMLElement>('[data-feature="rendezvous"]');
-  if (rdvLabel) {
-    const showRdv = Boolean(meta?.rendezvous?.length && cloudBackend(backend));
-    rdvLabel.hidden = !showRdv;
-    const sel = document.getElementById("launch-rendezvous") as HTMLSelectElement | null;
-    if (sel) {
-      for (const opt of sel.options) {
-        if (opt.value === "tailnet" || opt.value === "boot") opt.disabled = backend === "agy";
-      }
-      if (backend === "agy" && (sel.value === "tailnet" || sel.value === "boot")) sel.value = "";
-    }
-  }
-}
-
-const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile", "image"] as const;
-const LAUNCH_DRAFT_KEY = "sortie-manager.launch-draft";
-/** Text fields kept across a closed launch dialog (a failed validation or an accidental close must not wipe a half-typed spec). */
-const LAUNCH_DRAFT_FIELDS = ["dir", "host", "provider", "name", "labels", "rendezvous", "envFile", "image", "message", "args", "count", "ttlSeconds"] as const;
-
-function launchDraft(): string {
-  const f = $<HTMLFormElement>("launch-form");
-  const d: Record<string, string> = {};
-  for (const k of ["backend", "profile", ...LAUNCH_DRAFT_FIELDS]) d[k] = (f.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null)?.value ?? "";
-  if ((f.elements.namedItem("keep") as HTMLInputElement).checked) d.keep = "on";
-  return JSON.stringify(d);
-}
-const storeLaunchDraft = () => { storeSet(LAUNCH_DRAFT_KEY, launchDraft()); };
-/** Forgets the draft a finished launch came from, never the next one written meanwhile. */
-function dropLaunchDraft(submitted: string): void {
-  if (storeGet(LAUNCH_DRAFT_KEY) === submitted) storeSet(LAUNCH_DRAFT_KEY, "{}");
-}
-
-let launchPresets: typeof import("./launch-presets.ts");
-let presetRow: ReturnType<(typeof launchPresets)["mountPresets"]> | undefined;
-
-/** The text fields of a stored form; anything else in there is not ours. Throws on text that is not JSON. */
-function savedFields(key: string): Record<string, string> {
-  const saved: unknown = JSON.parse(storeGet(key) ?? "{}");
-  return Object.fromEntries(Object.entries(saved ?? {}).filter((e): e is [string, string] => typeof e[1] === "string"));
-}
-
-/** What a select has no option for, and so does not show: a removed backend or saved script, a rendezvous of a newer sortie. */
-function notOffered(wanted: Partial<Record<"backend" | "profile" | "rendezvous", string | undefined>>): string {
-  return Object.entries(wanted).filter(([k, value]) => {
-    const list = $<HTMLSelectElement>(`launch-${k}`);
-    return value && !list.closest("label")?.hidden && list.value.normalize("NFC") !== value.normalize("NFC");
-  }).map(([k, value]) => `${k} ${value?.replace(/^custom:/, "")}`).join(", ");
-}
-
-const LAUNCH_RUNNING = "The last launch is still being submitted or runs in the terminal. The next one can start when it has ended.";
-let launchOpens = 0;
-async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
-  const open = ++launchOpens;
-  customs = [];
-  unread = "";
-  try {
-    if (!(await readCustoms())) return false; // Profiles, or this form again, was opened meanwhile
-  } catch (e) {
-    if (open !== launchOpens) return false;
-    console.warn("sortie-manager: custom profiles unavailable", e);
-    unread = `Could not read your profiles: ${errMessage(e)}. Close this form, then press Launch again to use one.`;
-  }
-  // The last launch's choices come back, so launching the next machine of a batch is one click.
-  let last: Record<string, string> = {};
-  try {
-    last = savedFields(LAUNCH_KEY);
-  } catch (e) {
-    // a corrupt saved launch is the same as none; JSON.parse is the only thing that throws here.
-    // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
-    console.warn("sortie-manager: invalid launch choices", e);
-  }
-  // A draft from a previous close reopens verbatim. After a launch there is none, and the remembered last one fills the form.
-  let draft: Record<string, string> = {};
-  try {
-    draft = savedFields(LAUNCH_DRAFT_KEY);
-  } catch (e) {
-    console.warn("sortie-manager: invalid launch draft", e);
-  }
-  if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad"); return false; }
-  const backend = draft.backend || last.backend;
-  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, backend, "grok"));
-  const profile = draft.profile || last.profile;
-  const offers = launchProfiles();
-  // A failed read does not say the script is gone. Keep the choice, which the server refuses without its file, or closing the form would forget it.
-  if (unread && profile?.startsWith("custom:")) offers.push([profile, profile.slice(7)]);
-  fillSelect($("launch-profile"), offers, pickOption(offers.map(([v]) => v), profile, "gauntlet"));
-  const rdvSel = document.getElementById("launch-rendezvous") as HTMLSelectElement | null;
-  if (rdvSel && meta.rendezvous?.length) {
-    fillSelect(rdvSel, [["", "Default"], ...meta.rendezvous.map((v) => [v, v] as [string, string])], "");
-  }
-  const form = $<HTMLFormElement>("launch-form");
-  launchPresets = await import("./launch-presets.ts");
-  if (open !== launchOpens) return false; // pressed again meanwhile: the newer press fills and shows the form
-  // The budget setup creates the TTL input, so it runs before the draft fill below can
-  // restore a saved lifetime into it (and must not clear a restored value).
-  launchPresets.setupLaunchBudget(form, meta, syncLaunchCount);
-  presetRow ??= launchPresets.mountPresets({ ask, guard, setStatus, describeByStatus, storeGet, storeSet, fillSelect, notOffered, syncLaunchCount, syncLaunchFields, unread: () => unread, browserTimers });
-  for (const k of LAUNCH_DRAFT_FIELDS) {
-    const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
-    if (!input) continue;
-    // A field emptied in the draft stays empty: the last launch's env file belongs to another project. Without either it is
-    // cleared, as the page still holds the last launch's session name, which sortie refuses twice.
-    input.value = k === "count" ? draft[k] || "1" : draft[k] ?? last[k] ?? "";
-  }
-  (form.elements.namedItem("keep") as HTMLInputElement).checked = draft.keep === "on";
-  syncLaunchFields();
-  presetRow.fillPresets("");
-  syncLaunchCount();
-  const gone = notOffered({ backend, profile });
-  if (unread) setStatus("launch-status", unread, "bad");
-  else if (gone) setStatus("launch-status", `No longer offered: ${gone}. Check what is selected instead before you launch.`, "bad");
-  else if ($("launch-go").getAttribute("aria-busy") === "true") setStatus("launch-status", LAUNCH_RUNNING);
-  else if (!presetRow.refuseCorruptPresets()) setStatus("launch-status", "");
-  const dialog = $<HTMLDialogElement>("launch");
-  showDialogRestoringFocus(dialog, opener);
-  (form.elements.namedItem("dir") as HTMLInputElement).focus();
-  return true;
-}
-
-function launchSpec(f: HTMLFormElement): Record<string, unknown> {
-  const d = new FormData(f);
-  const s = (k: string) => String(d.get(k) ?? "").trim();
-  const backend = s("backend");
-  const profile = s("profile");
-  const count = Number(d.get("count") ?? 1);
-  // NFC-folded like the clone lookup above: the select value is built from the current
-  // `customs` names, but a value carried in from a preset/clone spelling (NFD) must still
-  // resolve to its profileFile instead of launching with neither profile nor file.
-  const custom = profile.startsWith("custom:") ? customs.find((c) => `custom:${c.name}`.normalize("NFC") === profile.normalize("NFC")) : undefined;
-  return {
-    dir: s("dir"),
-    backend,
-    host: backend === "ssh" ? s("host") : "",
-    provider: backend === "provider" ? s("provider") : "",
-    profile: custom ? "" : profile,
-    profileFile: custom?.path ?? "",
-    envFile: supportsEnvFile(profile) ? s("envFile") : "",
-    image: supportsImage(profile) ? s("image") : "",
-    message: cloudBackend(backend) ? s("message") : "",
-    name: meta?.sessionName && count === 1 ? s("name") : "",
-    labels: meta?.labels && s("labels") ? s("labels").split("\n").map((x) => x.trim()).filter(Boolean) : [],
-    rendezvous: meta?.rendezvous?.length && cloudBackend(backend) ? s("rendezvous") : "",
-    keep: d.get("keep") === "on",
-    ttlSeconds: s("ttlSeconds") ? Number(s("ttlSeconds")) : undefined,
-    args: supportsArgs(profile) && s("args") ? s("args").split("\n").map((x) => x.trim()).filter(Boolean) : [],
-  };
-}
-
 /**
  * Idempotency keys per logical submit, held across retries: a lost response retried
- * by pressing Launch again reuses the same key (server replays), while a changed
+ * by pressing the button again reuses the same key (server replays), while a changed
  * payload or a completed submit mints a new one.
  */
-const launchSubmit = { key: "", payload: "" };
 // Release and update scopes are session ids, dropped once that machine leaves the fleet (`refreshFleet`).
 const releaseSubmits = new Map<string, { key: string; payload: string }>();
 const updateSubmits = new Map<string, { key: string; payload: string }>();
@@ -2424,139 +2172,24 @@ function releaseSubmitKey(map: Map<string, { key: string; payload: string }> | {
 }
 const answerLost = (error: unknown): boolean => error instanceof ApiError && ["network", "protocol"].includes(error.kind);
 
-async function launch(f: HTMLFormElement) {
-  const go = $<HTMLButtonElement>("launch-go");
-  const label = go.textContent;
-  setBusy(go, true);
-  go.textContent = "Launching…";
-  try {
-    await launchOnce(f);
-  } finally {
-    setBusy(go, false);
-    go.textContent = label;
-    if ($("launch-status").textContent === LAUNCH_RUNNING) setStatus("launch-status", "");
-  }
+let launchPromise: Promise<ReturnType<(typeof import("./launch.ts"))["mountLaunch"]>> | undefined;
+function launchForm() {
+  return launchPromise ??= import("./launch.ts").then(({ mountLaunch }) => mountLaunch({
+    api, ask, guard, setStatus, setBusy, storeGet, storeSet, submitKey, clearSubmitKey, releaseSubmitKey, answerLost, needMeta, readCustoms, sshHostOf, refreshFleet, dock, openProvisioning, browserTimers,
+    toast: (text, severity) => { activity.toast(text, severity); },
+    fleet: () => items,
+    selected: () => selected,
+    select: (id) => { select(id, true); },
+    attach: (i) => void term("attach", {}, i),
+  })).catch((e: unknown) => { launchPromise = undefined; throw e; });
 }
-
-async function launchOnce(f: HTMLFormElement) {
-  setStatus("fleet-action-status", ""); // "Launch failed" about the last try must not stand over a machine this one starts
-  const spec = launchSpec(f);
-  const d = new FormData(f);
-  const attach = d.get("attach") === "on";
-  storeSet(LAUNCH_KEY, JSON.stringify(Object.fromEntries(["backend", "profile", ...LAUNCH_REMEMBERED].map((k) => [k, String(d.get(k) ?? "")]))));
-  const count = Number(d.get("count"));
-  const draft = launchDraft();
-  if (count > 1 || !attach) return queueLaunch(spec, count, draft);
-  const watched = selected;
-  const before = new Set(items.map((i) => i.id));
-  // Local checkout path: split on either separator so a Windows path titles correctly.
-  const termDock = await dock().catch((e: unknown) => {
-    console.warn("sortie-manager: terminal import failed", e);
-    return null;
-  });
-  if (!termDock) {
-    // The launch dialog is closed by submit, so `launch-status` inside it reads as
-    // silence: the fleet-page line (and its toast) is the one the user is looking at.
-    activity.toast("Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "failed");
-    setStatus("fleet-action-status", "Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "bad");
-    return;
-  }
-  // One key per submit, held across retries (see `submitKey`): a reconnected or
-  // retried socket for this submit is refused server-side instead of provisioning twice.
-  const payload = JSON.stringify(spec);
-  let code: Awaited<ReturnType<Dock["open"]>>;
-  try {
-    code = await termDock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: payload, idem: submitKey(launchSubmit, "launch", payload) });
-  } catch (e) {
-    // The pane never opened. A client-side throw (terminal setup) happened before any
-    // socket existed, so nothing launched and the key may go; a socket that closed
-    // without an exit frame resolves null below and keeps its key there instead.
-    clearSubmitKey(launchSubmit, "launch");
-    activity.toast(`Could not launch: ${errMessage(e)}. Press Launch to try again.`, "failed");
-    setStatus("fleet-action-status", `Could not launch: ${errMessage(e)}. Press Launch to try again.`, "bad");
-    return;
-  }
-  await refreshFleet();
-  const added = items.filter((i) => !before.has(i.id));
-  if (code !== 0) {
-    // The server has this launch already: the key stays, and nothing new ran.
-    if (code === "refused") {
-      setStatus("fleet-action-status", "Nothing new was launched: the same launch is still running or has just finished. Look for its machine in the fleet. To add another one like it, give it a session name, or launch again in 10 minutes.", "bad");
-      return;
-    }
-    // No exit frame (null: the socket closed mid-launch) or a client killed by signal (128 and
-    // up: the server's provisioning cap) may still have launched: keep the key so a resubmit
-    // cannot provision twice. Any other exit, 130 after Ctrl-C too, is sortie's own answer: the server frees the key as well.
-    const cancelled = code === 130;
-    const lost = code === null || (code > 127 && !cancelled);
-    if (!lost) clearSubmitKey(launchSubmit, "launch");
-    // The terminal tab already shows the launch output; name it here too, or a refused
-    // launch reads as nothing happened once the dialog closes.
-    setStatus("fleet-action-status", lost ? `Launch outcome unknown: the terminal closed without reporting. ${added.length ? `New in the fleet since: ${added.map(nameAndId).join(", ")}. If that is not it` : "If no new machine is listed"}, press Launch machine and submit the form unchanged, which cannot start it twice.` : `${cancelled ? "Launch cancelled." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`}${added.length ? ` New in the fleet since: ${added.map(nameAndId).join(", ")}. If the terminal says that the cleanup is not complete, release it.` : ""}`, "bad");
-    return;
-  }
-  clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
-  dropLaunchDraft(draft); // the remembered last launch, not this draft, seeds the next open
-  const [fresh, other] = added;
-  // The queue or another tab can add machines meanwhile and nothing ties one to this launch: never attach to a guess.
-  if (other) setStatus("fleet-action-status", "Launched. Other machines appeared too, so pick yours to attach.", "good");
-  // Another machine opened while this one started: leave it open.
-  else if (fresh && selected !== watched && selected !== fresh.id) setStatus("fleet-action-status", `Launched ${shortName(fresh)}. Open it to attach.`, "good");
-  else if (fresh) {
-    if (selected !== fresh.id) select(fresh.id, true); // already picked while it started: select() would toggle it off
-    void term("attach", {}, fresh);
-  }
-  else setStatus("fleet-action-status", "Launched. The machine is not in the list yet. Open it from there to attach.", "good"); // the list could not be read, say
-}
+const openLaunch = async (opener?: HTMLElement | null) => (await launchForm()).open(opener);
 
 let showProvisioning: ((opener?: HTMLElement | null) => void) | undefined;
 async function openProvisioning(opener?: HTMLElement | null) {
   const { provisioningPanel } = await import("./provisioning.ts");
   showProvisioning ??= provisioningPanel(api, () => void refreshFleet(), browserTimers);
   showProvisioning(opener);
-}
-
-async function queueLaunch(spec: Record<string, unknown>, count: number, draft: string) {
-  const payload = JSON.stringify({ spec, count });
-  try {
-    const { joined } = await api<{ joined?: true }>("provisioning", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
-    clearSubmitKey(launchSubmit, "launch");
-    if (joined) setStatus("fleet-action-status", "Nothing added: the same launch is still in progress. Submit it again when it has finished.");
-    else {
-      dropLaunchDraft(draft);
-      setStatus("fleet-action-status", `Submitted ${count} ${count === 1 ? "machine" : "machines"} to the provisioning queue`, "good");
-    }
-    void guard(openProvisioning(), "fleet-action-status");
-  } catch (e) {
-    releaseSubmitKey(launchSubmit, "launch", e);
-    // The launch dialog already closed, so the next step is reopening it; a network/protocol failure keeps the submit key, so the resubmit replays instead of provisioning twice.
-    setStatus("fleet-action-status", answerLost(e) ? `No answer about this launch, which may be running: ${errMessage(e)}. Look at the provisioning queue. If it is not there, press Launch machine and submit the form unchanged, which cannot start it twice.` : `Could not launch: ${errMessage(e)}. Press Launch machine to reopen the form, correct it and submit again.`, "bad");
-  }
-}
-
-// Point a field at its status line without dropping a static hint it already carries
-// (WCAG 3.3.1/1.3.1): a plain set would overwrite e.g. #profile-name-hint.
-function describeByStatus(field: HTMLElement, statusId: string): void {
-  const ids = new Set((field.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean));
-  ids.add(statusId);
-  field.setAttribute("aria-describedby", [...ids].join(" "));
-}
-
-function syncLaunchCount() {
-  // attaching follows one machine's terminal tab; copies have none. The label says
-  // why the checkbox is dimmed (WCAG 3.3.1), so a disabled control is never unexplained.
-  const many = Number($<HTMLInputElement>("launch-count").value) > 1;
-  const attach = $<HTMLInputElement>("launch-attach");
-  const timed = Boolean(meta?.launchLimits?.maxTtlSeconds || document.querySelector<HTMLInputElement>("#launch-ttl")?.value);
-  attach.disabled = many || timed;
-  // The hint explains the dimmed state (WCAG 3.3.1); describe it only while shown, or every SR hears it at count=1.
-  if (attach.disabled) attach.setAttribute("aria-describedby", "launch-attach-hint");
-  else attach.removeAttribute("aria-describedby");
-  const hint = $("launch-attach-hint");
-  hint.hidden = !attach.disabled;
-  hint.textContent = timed ? "Timed workloads start detached." : "Attach needs one machine: with several, no terminals open.";
-  const nameInput = document.getElementById("launch-name") as HTMLInputElement | null;
-  if (nameInput) nameInput.disabled = many;
 }
 
 async function boot() {
@@ -2570,11 +2203,8 @@ async function boot() {
     "jump-telemetry": pulse,
     "open-provisioning": "M3 6h12M3 12h8M3 18h6M21 15a5 5 0 1 1-10 0 5 5 0 1 1 10 0M16 12v3l2 1",
     "open-profiles": layers,
-    "profiles-title": layers,
     "open-doctor": shield,
-    "doctor-title": shield,
     "open-nomad": "M4 19V5l16 14V5",
-    "launch-title": "M12 4v16M4 12h16",
     "map-title": "M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4M6 16v-4h12v4",
     "refresh-fleet": "M21 10a9 9 0 1 0-2 8M21 4v6h-6",
   })) $(id).prepend(icon(path));
@@ -2824,67 +2454,19 @@ async function boot() {
     showResources(resourcesBtn);
   }), "fleet-action-status"));
   $("open-launch").addEventListener("click", (e) => void guard(openLaunch(e.currentTarget as HTMLElement), "action-status"));
-  $("launch-count").addEventListener("input", syncLaunchCount);
-  // A hidden-only field left filled when the backend/profile changes is dropped by launchSpec:
-  // name it (and clear it when resolved) instead of surfacing the loss only as a server-side error at launch.
-  const syncLaunchStale = () => {
-    syncLaunchFields();
-    const stale = (["host", "provider", "rendezvous", "envFile", "image", "message", "args"] as const).filter((k) => {
-      const elx = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
-      return elx?.closest("label")?.hidden && (elx as HTMLInputElement).value.trim();
-    });
-    const shown = { host: "SSH host", provider: "Provider", rendezvous: "Rendezvous", envFile: "Env file", image: "Container image", message: "Instructions", args: "Profile arguments" } as const;
-    if (stale.length) setStatus("launch-status", `Not sent on launch (hidden for this choice): ${stale.map((k) => shown[k]).join(", ")}. Switch back to send them.`, "bad");
-    else if ($("launch-status").textContent?.startsWith("Not sent on launch")) setStatus("launch-status", "");
-  };
-  for (const f of ["launch-backend", "launch-profile"] as const) $(f).addEventListener("change", syncLaunchStale);
-  for (const k of ["host", "provider", "rendezvous", "envFile", "image", "message", "args"] as const) {
-    const elx = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
-    elx?.addEventListener("input", syncLaunchStale);
-  }
-  $<HTMLFormElement>("launch-form").addEventListener("submit", (e) => {
-    const f = e.target as HTMLFormElement;
-    void guard(launch(f), "launch-status");
-  });
   let profiles: Promise<(opener: HTMLElement) => Promise<void>> | undefined;
   $("open-profiles").addEventListener("click", (e) => {
     const opener = e.currentTarget as HTMLElement;
     // One mount for any number of presses: a second would double every listener.
-    profiles ??= import("./profiles.ts").then(({ mountProfiles }) => mountProfiles({ api, ask, guard, setStatus, describeByStatus, submitKey, clearSubmitKey, releaseSubmitKey, readCustoms }));
+    profiles ??= import("./profiles.ts").then(({ mountProfiles }) => mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubmitKey, releaseSubmitKey, readCustoms }));
     void guard(profiles.then((open) => open(opener), (err: unknown) => { profiles = undefined; throw err; }), "action-status");
   });
-  const syncDoctorFields = () => {
-    const backend = $<HTMLSelectElement>("doctor-backend").value;
-    for (const l of document.querySelectorAll<HTMLElement>("[data-doctor-backend]")) l.hidden = l.dataset.doctorBackend !== backend;
-  };
-  $("doctor-backend").addEventListener("change", syncDoctorFields);
-  /** What the open machine filled in: replaced by the next one's, unlike a typed value. */
-  const filled: Record<string, string> = {};
-  const prefill = (id: string, value: string) => {
-    const field = $<HTMLInputElement>(id);
-    if (!field.value || field.value === filled[id]) field.value = filled[id] = value;
-  };
-  $("open-doctor").addEventListener("click", async (e) => {
+  let doctor: Promise<(opener: HTMLElement) => Promise<void>> | undefined;
+  $("open-doctor").addEventListener("click", (e) => {
     const opener = e.currentTarget as HTMLElement;
-    if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Preflight options did not load. Press Preflight again.", "bad"); return; }
-    fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, $<HTMLSelectElement>("launch-backend").value || undefined, "grok"));
-    fillSelect($("doctor-profile"), meta.profiles.map((p) => [p, p]), pickOption(meta.profiles, $<HTMLSelectElement>("launch-profile").value || undefined, "gauntlet"));
-    const picked = current();
-    prefill("doctor-dir", picked?.dir ?? "");
-    prefill("doctor-host", picked ? sshHostOf(picked) : "");
-    syncDoctorFields();
-    const dialog = $<HTMLDialogElement>("doctor");
-    showDialogRestoringFocus(dialog, opener);
-    $("doctor-dir").focus();
+    doctor ??= import("./doctor.ts").then(({ mountDoctor }) => mountDoctor({ api, needMeta, current, sshHostOf }));
+    void guard(doctor.then((open) => open(opener), (err: unknown) => { doctor = undefined; throw err; }), "action-status");
   });
-  $("doctor-run").addEventListener("click", () => void guard(import("./doctor.ts").then(({ runDoctor }) => runDoctor($, el, api, errMessage)), "doctor-checks"));
-  $("launch-close").addEventListener("click", () => { storeLaunchDraft(); $<HTMLDialogElement>("launch").close(); });
-  // Escape closes a native dialog without the click handler: keep the same draft either way out.
-  $<HTMLDialogElement>("launch").addEventListener("close", storeLaunchDraft);
-  $("doctor-close-top").addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
-  bindDialogKey($<HTMLDialogElement>("launch"), "launch-go");
-  bindDialogKey($<HTMLDialogElement>("profiles"), "profile-save");
-  bindDialogKey($<HTMLDialogElement>("doctor"), "doctor-run");
   $("back-to-summary").onclick = async () => {
     const pending = deselect();
     const before = document.activeElement;
@@ -2975,14 +2557,7 @@ async function guard(p: Promise<unknown>, statusId?: string, background = false)
     await p;
   } catch (e) {
     console.error("sortie-manager: action failed", e);
-    if (statusId === "doctor-checks") {
-      // Clear first so an identical repeated failure still announces (WCAG 4.1.3).
-      const announceDoctor = $("doctor-status");
-      announceDoctor.textContent = "";
-      announceDoctor.textContent = `Could not load preflight: ${errMessage(e)}. Press Run checks to try again.`;
-      $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, `Could not load preflight: ${errMessage(e)}.`));
-    }
-    else if (statusId && !(background && $(statusId).textContent)) setStatus(statusId, `Could not complete the action: ${errMessage(e)}. Check the connection, then try again.`, "bad");
+    if (statusId && !(background && $(statusId).textContent)) setStatus(statusId, `Could not complete the action: ${errMessage(e)}. Check the connection, then try again.`, "bad");
   }
 }
 
@@ -2990,15 +2565,3 @@ void boot().catch((e: unknown) => {
   console.error("sortie-manager: startup failed", e);
   $("fleet-count").textContent = `startup failed: ${errMessage(e)}`;
 });
-
-function bindDialogKey(dialog: HTMLDialogElement, primaryId: string) {
-  dialog.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || e.defaultPrevented || e.isComposing) return;
-    const t = e.target as HTMLElement;
-    // Button activation already handles Enter; textarea/select keep their native meaning.
-    if (t.closest("textarea, select, button")) return;
-    e.preventDefault();
-    const primary = $(primaryId) as HTMLButtonElement;
-    if (!primary.disabled) primary.click();
-  });
-}

@@ -148,6 +148,15 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] The metric history draws one lane per session on a shared time axis and scale, with units. A playhead reads all lanes at the same moment, by pointer or by keyboard, and an alert moves it to its time.
 - [Fixed] The start page no longer moves when the gauntlet totals arrive.
 - [Fixed] A color no longer stands for a profile or a session, where red looked like a failure. Names stand beside the bars and lines.
+- [Changed] All dialogs share one form: a head with a close cross, a body that scrolls, and the buttons always in view. On a phone they fill the screen.
+- [Changed] The launch form is a checklist of profile, backend, checkout and what happens once the machine runs. Parts seldom used are folded and show what they hold, and a sentence beside **Launch** says what will happen, such as "Queues 4 machines on grok to run gauntlet in the checkout worker".
+- [Changed] The queue shows each batch as a bar with one part per machine. Preflight gives its verdict first, then failures before warnings before passes. **Resources** sorts by its column headers and keeps the machine names in view while it scrolls sideways.
+- [Changed] A terminal tab holds its state, its name and its close button in one place. A toast has **Open**, which goes to the machine, and a close button.
+- [Fixed] Opening a terminal brings it into view where the panels are stacked.
+- [Fixed] Answers about launch presets appear beside the presets. They were at the end of the form, out of view.
+- [Fixed] Preflight results that no longer fit the chosen backend or profile are marked as such and lose their colors.
+- [Fixed] **Delete profile** works only for a saved name, and a refused script no longer marks the name as invalid.
+- [Internal] The launch form loads when it is first opened (`web/launch.ts`). The first load of the page is 5 kB smaller.
 
 ## [0.17.0] - 2026-12-24
 

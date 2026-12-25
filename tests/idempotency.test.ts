@@ -998,7 +998,7 @@ test("a keyed Nomad action that accepted nothing frees its key, so the held-key 
 });
 
 test("web launch and release submits hold one key per logical submit instead of minting per attempt", () => {
-  const app = readFileSync("web/app.ts", "utf8");
+  const app = readFileSync("web/app.ts", "utf8") + readFileSync("web/launch.ts", "utf8");
   // Launch: key looked up by payload, cleared only on completion, never minted inline per attempt.
   expect(app).toContain("submitKey(launchSubmit");
   expect(app).toContain("clearSubmitKey(launchSubmit");
@@ -1033,7 +1033,7 @@ test("web launch and release submits hold one key per logical submit instead of 
   expect(nomad).toContain("clearSubmitKey(");
   expect(nomad).toContain("clearSubmitKey(`nomad:${job}`)");
   expect(nomad).not.toContain("nomad:${job}:${action}");
-  expect(app).toContain("mountNomad(jobs, api, ask, fillSelect, errMessage");
+  expect(app).toContain("mountNomad(jobs, api, ask, ");
   // Nomad keys live in their own map: a fleet poll prunes the release and update maps to session
   // ids, which dropped a held Nomad key and let a lost-response retry run twice.
   expect(app).toContain("(s, p) => submitKey(nomadSubmits, s, p), (s) => clearSubmitKey(nomadSubmits, s)");
@@ -1049,7 +1049,7 @@ test("web launch and release submits hold one key per logical submit instead of 
 });
 
 test("a lost response keeps the submit key at every keyed submit, so the retry replays instead of executing twice", () => {
-  const app = readFileSync("web/app.ts", "utf8");
+  const app = readFileSync("web/app.ts", "utf8") + readFileSync("web/launch.ts", "utf8");
   // One release predicate: clear unless the failure is a network/protocol ApiError (response possibly lost after execution).
   expect(app).toContain("function releaseSubmitKey(");
   expect(app).toContain("if (!answerLost(error)) clearSubmitKey(map, scope);");

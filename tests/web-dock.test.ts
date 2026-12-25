@@ -108,6 +108,7 @@ test("a tab picked in the folded dock unfolds it", () => {
   const root = dom.document.querySelector(".dock") as FakeElement;
   dom.get("dock-toggle").click();
   expect(root.classList.contains("folded")).toBe(true);
+  expect(dom.get("dock-toggle").textContent).toBe("Show 2 terminals");
   k.select("one");
   expect(root.classList.contains("folded")).toBe(false);
   expect([k.shown(), dom.get("dock-toggle").textContent]).toEqual([["one"], "Hide terminals"]);
@@ -311,7 +312,7 @@ test("in forced colors the history lanes, their playhead and a terminal keep the
   const rules = forced.slice(0, forced.indexOf("\n}"));
   expect(rules).toContain(".pane .xterm { forced-color-adjust: none; background: var(--night); }");
   // The terminal's own background would cover a ring drawn inside the pane.
-  expect(rules).toContain("\n  .pane:focus-within { outline: 2px solid Highlight; }");
+  expect(rules).toContain("\n  .dock:has(.pane:focus-within) .dock-bar { border-bottom-color: Highlight; }");
 });
 
 test("selected reverse video stays readable in both renderers", () => {
@@ -413,6 +414,39 @@ test("a launch the server refuses as a repeat ends as refused, a lost one withou
   expect(await ended({ code: 1008, reason: "launch already in progress or completed under this idempotency-key" })).toBe("refused");
   expect(await ended({ code: 1008, reason: "Local machine budget is 1" }, 2)).toBe(2); // refused before anything ran
   expect(await ended({ code: 1006, reason: "" })).toBeNull();
+});
+
+test("a tab shows how its session stands, and opening or picking one brings the dock into view", async () => {
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  spyOn(Terminal.prototype, "write").mockImplementation(() => {});
+  const seen = spyOn(FakeElement.prototype, "scrollIntoView");
+  const k = dock();
+  const open = (title: string) => { void k.d.open(title, "/ws/term", { kind: "shell" }); return Socket.all.at(-1) as Socket; };
+  const state = (title: string) => {
+    const tab = dom.get("tabs").querySelectorAll(".tab-select").find((t) => t.textContent === title);
+    return [tab?.querySelector(".lamp")?.className, (tab as unknown as HTMLElement).title];
+  };
+  const shell = open("shell");
+  // On a small screen the dock is below the page, and the keys already went to it.
+  expect(seen.mock.contexts).toEqual([dom.document.querySelector(".dock")] as never);
+  expect(state("shell")).toEqual(["lamp busy", "Connecting"]);
+  shell.fire("open");
+  expect(state("shell")).toEqual(["lamp running", "Connected"]);
+  shell.fire("close", { code: 1006, reason: "" });
+  expect(state("shell")).toEqual(["lamp caution", "Connection lost"]);
+  for (const [title, code, words] of [["ended", 0, ["lamp idle", "Exited 0"]], ["broken", 2, ["lamp failed", "Exited 2"]]] as const) {
+    const ws = open(title);
+    ws.fire("open");
+    ws.fire("message", { data: JSON.stringify({ t: "exit", code }) });
+    ws.fire("close", { code: 1000, reason: "" });
+    expect(state(title)).toEqual([...words]);
+  }
+  open("refused").fire("close", { code: 1006, reason: "" });
+  expect(state("refused")).toEqual(["lamp failed", "Not connected"]);
+  seen.mockClear();
+  k.select("shell");
+  expect(seen).toHaveBeenCalledTimes(1);
 });
 
 async function desktop(thumbnail = false) {

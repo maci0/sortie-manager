@@ -19,9 +19,9 @@ let desktopSeq = 0;
 
 /**
  * Draws machine `id`'s desktop into `target`, scaled to fit. `thumbnail` is view-only and low quality.
- * Returns the function that ends the connection.
+ * `told` hears how the connection stands, as a lamp class with the words behind it. Returns the function that ends the connection.
  */
-export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean, timers: BrowserTimers = REAL_BROWSER_TIMERS): () => void {
+export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean, timers: BrowserTimers = REAL_BROWSER_TIMERS, told: (state: string, words: string) => void = () => {}): () => void {
   const seq = ++desktopSeq;
   const note = document.createElement("p");
   note.className = "desktop-note";
@@ -179,6 +179,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
     if (document.activeElement === reconnect) target.focus({ preventScroll: true });
     setReconnect(false);
     setToolsEnabled(false);
+    told("busy", "Connecting");
     screen.replaceChildren();
     rfb?.disconnect();
     rfb = null;
@@ -218,6 +219,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
           note.hidden = true;
           setReconnect(false);
           setToolsEnabled(true);
+          told("running", "Connected");
           // No focus steal: Keyboard hands the desktop the keys (WCAG 2.4.3, 3.2.1).
         });
         client.addEventListener("credentialsrequired", () => {
@@ -237,12 +239,15 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
           if (typing && (!document.activeElement || document.activeElement === document.body)) target.focus({ preventScroll: true });
           typing = false;
           const cause = dropPeriod(why);
+          told(connected ? "caution" : "failed", connected ? "Disconnected" : "No desktop");
           if (!connected) ended(`No desktop${thumbnail ? " preview" : ""}: ${cause || (heard ? "the VNC server uses a login or a version this page does not support" : opened ? "the machine's VNC server did not answer" : "sortie-manager did not accept the connection")}.${thumbnail ? "" : " Press Reconnect to try again."}`);
           else ended(thumbnail ? "Preview ended." : `Desktop disconnected${cause && `: ${cause}`}. Press Reconnect to reconnect.`);
         });
       },
       () => {
-        if (mine === attempt) ended("The VNC client did not load. Reload the page to try again.");
+        if (mine !== attempt) return;
+        ended("The VNC client did not load. Reload the page to try again.");
+        told("failed", "No desktop");
       },
     );
   };

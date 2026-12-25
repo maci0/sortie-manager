@@ -337,13 +337,13 @@ test("a chunk that keeps its name across a source change keeps its bytes", async
     // web/doctor.ts is a leaf the entry only reaches through import().
     const leaf = join(alt, "web", "doctor.ts");
     const src = readFileSync(leaf, "utf8");
-    const edited = src.replace("some preflight checks need attention", "some preflight checks still need attention");
+    const edited = src.replace("sortie reported no checks", "sortie still reported no checks");
     expect(edited).not.toBe(src);
     writeFileSync(leaf, edited);
     const { buildPage: buildAlt } = await import(join(alt, "src", "page.ts")) as { buildPage: typeof buildPage };
     const after = await buildAlt();
     const dec = new TextDecoder();
-    expect([...after.assets.values()].some((b) => dec.decode(b).includes("still need attention"))).toBe(true);
+    expect([...after.assets.values()].some((b) => dec.decode(b).includes("sortie still reported no checks"))).toBe(true);
     const reused = [...after.assets].filter(([name, bytes]) => {
       const old = before.assets.get(name);
       return old !== undefined && Buffer.compare(old, bytes) !== 0;

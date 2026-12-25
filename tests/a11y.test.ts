@@ -6,12 +6,14 @@ import { LOGIN_PAGE } from "../src/loginpage.ts";
 // Guard WCAG 2.2 AA fixes against regressions with static source checks like viz.test.ts /
 // alerts.test.ts. The harness lacks a DOM.
 
-const html = readFileSync("web/index.html", "utf8");
+/** The page with the markup of the dialogs, which their modules add on first use. */
+const html = ["web/index.html", "web/launch.ts", "web/profiles.ts", "web/doctor.ts", "web/dialog.ts"].map((f) => readFileSync(f, "utf8")).join("\n");
 const css = readFileSync("web/style.css", "utf8");
 const panelsCss = readFileSync("web/panels.css", "utf8");
 const insightsCss = readFileSync("web/insights.css", "utf8");
 /** The page: `app.ts`, and the preset row of its launch form, which loads with that form. */
-const app = readFileSync("web/app.ts", "utf8") + readFileSync("web/launch-presets.ts", "utf8").replace(/^ {2}/gm, "");
+/** The page script with what loads on demand for the launch form and the shared dialogs, whose functions sit one level deeper. */
+const app = readFileSync("web/app.ts", "utf8") + ["launch-presets", "launch", "dialog"].map((m) => readFileSync(`web/${m}.ts`, "utf8").replace(/^ {2}/gm, "")).join("");
 const insights = readFileSync("web/insights.ts", "utf8");
 const dashboard = readFileSync("web/dashboard.ts", "utf8");
 const disclosure = readFileSync("web/disclosure.ts", "utf8");
@@ -50,7 +52,9 @@ test("attach checkbox is described by its hint only when several machines disabl
 test("doctor results announce once via the status region, not a nested live list", () => {
   expect(html).not.toContain('id="doctor-checks" class="checks-list" aria-live=');
   expect(html).toContain('id="doctor-status" role="status"');
-  expect(doctor).toContain("some preflight checks need attention");
+  expect(doctor).toContain('say(verdict(checks), "verdict", sorted.map(markOf));');
+  // The bar repeats what the verdict says, so it stays silent.
+  expect(readFileSync("web/dialog.ts", "utf8")).toContain('el("div", { className: "state-bar", "aria-hidden": "true" }');
   expect(doctor).not.toContain('"aria-hidden": "true" }, "checking"');
 });
 
@@ -116,9 +120,9 @@ test("commit buttons name the commit they show", () => {
   expect(app).toContain(`\`Show commit \${sha}:`);
 });
 
-test("toasts are dismissible buttons, and evicting a focused toast moves focus", () => {
-  expect(alerts).toContain('document.createElement("button")');
-  expect(alerts).toContain(`t.setAttribute("aria-label", \`\${text}. Dismiss notification.\`)`);
+test("toasts have a dismiss button, and evicting a focused toast moves focus", () => {
+  // A toast can offer the machine it is about, so dismissing has its own button.
+  expect(alerts).toContain('const dismiss = el("button", { type: "button", className: "shut", "aria-label": "Dismiss notification" }, "Dismiss");');
   expect(alerts).not.toContain("t.tabIndex = -1;");
   expect(alerts).toContain("gone.contains(document.activeElement)");
 });
@@ -138,11 +142,11 @@ test("confirm dialog defaults to Cancel for destructive actions", () => {
 });
 
 test("doctor and profile errors re-announce and mark the field invalid", () => {
-  expect(doctor).toContain('announce.textContent = "";');
+  expect(doctor).toMatch(/status\.textContent = "";\n\s*status\.className = tone;\n\s*status\.textContent = text;/);
   expect(profiles).toContain('nameEl.setAttribute("aria-invalid", "true")');
   expect(profiles).toContain('describeByStatus(nameEl, "profile-status")');
   // A refused preset name ties the status text to the field without clobbering an existing hint (WCAG 3.3.1).
-  expect(app).toContain('describeByStatus(nameEl, "launch-status")');
+  expect(app).toContain('describeByStatus(nameEl, "preset-status")');
 });
 
 test("pane splitters expose value text and large-step keys (WCAG 4.1.2)", () => {
@@ -158,7 +162,10 @@ test("desktop tools enable only while connected", () => {
 });
 
 test("dialogs and card grids reflow at 200% zoom", () => {
-  expect(css).toContain("max-height: calc(100dvh - 2rem); overflow: auto;");
+  expect(panelsCss).toContain("max-height: calc(100dvh - var(--top) - 1rem); overflow: hidden;");
+  expect(panelsCss).toMatch(/\n\.dialog-body \{[^}]*overflow: auto;/);
+  // With large text the heading and the actions would leave no room between them: the dialog scrolls whole.
+  expect(panelsCss).toMatch(/@media \(max-height: 30rem\) \{\n {2}dialog\[open\] \{ display: block; overflow: auto; \}/);
   expect(css).toContain("minmax(min(21rem, 100%), 1fr)");
   // With large text a tile's 15rem were wider than the card, and the desktops wall widened the page.
   expect(readFileSync("web/insights.css", "utf8")).toMatch(/\n\.wall \{[^}]*minmax\(min\(15rem, 100%\), 1fr\)/);
@@ -222,14 +229,19 @@ test("targets, disabled legibility, reflow and forced-colors rules are present",
   // Disabled text must stay >=4.5:1: 0.55 opacity blends --dim to 2.90:1 on --panel (WCAG 1.4.3).
   expect(css).not.toContain("opacity: 0.55");
   expect(css).toContain(":is(button, input, select, textarea):disabled { cursor: not-allowed; color: var(--dim); border-color: var(--seam); background-color: var(--night); }");
-  expect(panelsCss).toContain(".tab .close { border: 1px solid var(--rule);");
+  expect(panelsCss).toContain(".tab .close { width: 1.75rem; height: 1.75rem;");
+  // The cross of every close button is drawn in the text color of dim labels, 8.3:1 on a dialog.
+  expect(css).toMatch(/\.shut \{[^}]*width: 2\.25rem; height: 2\.25rem;[^}]*color: var\(--dim\);/);
+  expect(css).toMatch(/\.shut::before, \.shut::after \{[^}]*border-top: 1\.75px solid;/);
   expect(css).toContain(".grid .close { border: 1px solid var(--rule);");
   // Control borders must clear 3:1 on their surfaces (WCAG 1.4.11).
   expect(css).not.toContain("#536378");
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
   expect(css).toContain("@media (forced-colors: active)");
   expect(css).toContain("@media (max-width: 30rem)");
-  expect(panelsCss).toContain(".pane:focus-within { outline: 2px solid Highlight;");
+  // Focus in a terminal shows as a line along its top edge, which keeps a system color.
+  expect(panelsCss).toContain(".dock:has(.pane:focus-within) .dock-bar { border-bottom-color: var(--amber); }");
+  expect(panelsCss).toContain(".dock:has(.pane:focus-within) .dock-bar { border-bottom-color: Highlight; }");
 });
 
 test("a11y round 3: separator, slash guard, sort, meters, status, thumbnail, chart list", () => {
@@ -256,7 +268,7 @@ test("a11y round 4: no native confirm, sort names at creation, nomad poll silent
   expect(profileViews).toContain('"aria-label": `Sort by ${label}`');
   // The 5s Nomad poll never writes the status region or identical rows (WCAG 4.1.3, 2.4.3).
   expect(nomad).toContain("if (!action && !polling) status.textContent");
-  expect(nomad).toContain("rows.textContent !== text");
+  expect(nomad).toContain("if (next === shown) return;");
   expect(nomad).toContain("taskFocused");
   // Timeline chart: keyboard cursor with a focus-scoped live detail (WCAG 2.1.1).
   expect(insights).toContain("chart.tabIndex = 0");
@@ -339,7 +351,7 @@ test("a11y round 6: selection announced, scroll regions focusable, bulk gates re
   expect(app).toContain('if (focusDetail) $("machine-title").focus()');
   expect(app).toContain('"aria-label": "Machine output"');
   expect(readFileSync("web/lanes.ts", "utf8")).toContain("panel.tabIndex = 0");
-  expect(readFileSync("web/resources.ts", "utf8")).toContain("region.tabIndex = 0");
+  expect(readFileSync("web/resources.ts", "utf8")).toContain('tabindex="0" role="region" aria-label="Resource readings for filtered machines"');
   expect(profileViews).toContain('"aria-label": "k0s network diagram"');
   expect(html).toContain('id="bulk-pull" aria-disabled="true"');
   expect(app).toContain('btn.setAttribute("aria-disabled", String(off))');
@@ -356,7 +368,7 @@ test("a11y round 6: selection announced, scroll regions focusable, bulk gates re
 test("a11y round 7: preset import button, wall inert, separator name, paseo hint, artifact region, summary target", () => {
   // Hidden file input behind a visible button: keyboard/touch users get a focusable
   // 24px+ control (WCAG 2.1.1, 2.5.8); the input keeps the same name via labelledby.
-  expect(html).toContain('id="preset-import-button">Import presets');
+  expect(html).toContain('id="preset-import-button">Import<span class="visually-hidden"> presets</span></button>');
   expect(html).toContain('id="preset-import" class="visually-hidden"');
   expect(html).toContain('aria-labelledby="preset-import-button"');
   expect(html).not.toContain('id="preset-import" accept=".json,application/json" hidden>');
@@ -488,8 +500,8 @@ test("a11y round 12: remote lang, no hover-only help, canvas hidden", () => {
   expect(operations).toContain('remoteText(document.createElement("pre"), "Log entry fields")');
   expect(operations).toContain("log-search-results");
   expect(artifacts).toContain('id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview" lang="und" dir="auto"');
-  expect(nomad).toContain('id="nomad-rows" lang="und" dir="auto" tabindex="0" role="region" aria-label="Nomad jobs"');
-  expect(nomad).toContain('id="nomad-log-text" lang="und" dir="auto" tabindex="0" role="region" aria-label="Allocation log"');
+  expect(nomad).toContain('remoteText($("nomad-rows"), "Nomad jobs")');
+  expect(nomad).toContain('remoteText($<HTMLPreElement>("nomad-log-text"), "Allocation log")');
   expect(doctor).toContain('lang: "und", dir: "auto"');
   expect(lanes).toContain('el("strong", { lang: "und", dir: "auto" }, name)');
   // Hover-only help removed: disabled reasons ride describedby, state rides the name (WCAG 3.3.1, 4.1.2).
@@ -508,21 +520,21 @@ test("a11y round 13: hidden grip leaves tab order, toast has no title", () => {
   expect(panes).toContain("grip.tabIndex = gripHidden ? -1 : 0;");
   expect(panes).toContain('grip.setAttribute("aria-hidden", "true")');
   // Toast dismiss name rides aria-label only; a title tooltip duplicated it on hover (WCAG 4.1.2).
-  expect(alerts).not.toContain('t.title = "Dismiss notification"');
-  expect(alerts).toContain("Dismiss notification.");
+  expect(alerts).not.toMatch(/title[:=] ?"Dismiss/);
+  expect(alerts).toContain('"aria-label": "Dismiss notification"');
 });
 
 test("a11y round 13: required marked in text, invalid marked on the field, progress valuetext, pulses pause", () => {
   // Required fields carry a named required word and a visible * (WCAG 3.3.2/1.4.1): native required
   // alone is announced by some AT but never shown, so required read as optional.
-  expect(html).toContain('Checkout on this computer <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span>');
-  expect(html).toContain('id="launch-dir-hint">Required. Absolute path');
-  expect(html).toContain('name="dir" required aria-describedby="launch-dir-hint"');
+  expect(html).toContain('<label for="launch-dir">Checkout <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span>');
+  expect(html).toContain('id="launch-dir-hint">Absolute path on this computer');
+  expect(html).toContain('name="dir" id="launch-dir" required aria-describedby="launch-dir-hint"');
   expect(html).toContain('Required. Machines: 1 to 20.');
   // Invalid fields carry a structural mark (WCAG 1.4.1/3.3.1), not colour alone: the
   // save handlers already set aria-invalid + describedby; the ring makes it visible.
   expect(css).toContain('[aria-invalid="true"] { border-color: var(--red);');
-  expect(css).toContain(".required-marker { color: var(--red);");
+  expect(panelsCss).toContain(".required-marker { color: var(--red);");
   // Profile progress bars spell "done of total" like the bulk meter (WCAG 4.1.2).
   expect(app).toContain('bar.setAttribute("aria-valuetext", `${bar.getAttribute("aria-valuenow")} of ${bar.getAttribute("aria-valuemax")}`)');
   // The injected TTL hint is tied to its input (WCAG 3.3.2/4.1.2).
@@ -635,7 +647,7 @@ test("a11y round 17: preset name error clears with other hints kept, paseo error
   expect(paseo).toContain('input.setAttribute("aria-invalid", "true")');
   expect(paseo).toContain('ids.add("paseo-status")');
   expect(paseo).toContain("input.focus()");
-  expect(app).toContain('id !== "launch-status"');
+  expect(app).toContain('id !== "preset-status"');
   expect(app).not.toContain("with SIGTERM");
   expect(app).toContain('End ${comm}, pid ${pid}');
 });
@@ -686,7 +698,8 @@ test("terminal tabs do not widen the page, nor a long name its confirm dialog", 
   // xterm sets the width of its screen reader copy inline and keeps the old one when only the columns change.
   expect(panelsCss).toMatch(/\n\.xterm-accessibility \{[^}]*max-width: 100%;/);
   // Machine names hold underscores, where a line does not break.
-  expect(css).toMatch(/\n#confirm :is\(h2, p\) \{[^}]*overflow-wrap: anywhere;/);
+  expect(panelsCss).toMatch(/\n#confirm p \{[^}]*overflow-wrap: anywhere;/);
+  expect(panelsCss).toMatch(/\ndialog h2 \{[^}]*overflow-wrap: anywhere;/);
 });
 
 test("keyboard focus in the machine panel is not under its sticky header, and the panel keeps some height", () => {

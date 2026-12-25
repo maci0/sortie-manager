@@ -256,10 +256,9 @@ export function setupLaunchBudget(form: HTMLFormElement, meta: {
   defined(form.querySelector("#launch-count-hint")).textContent = `Machines: 1 to ${count.max} per submission.`;
   if (!meta.workloadTTL) return;
   if (!form.elements.namedItem("ttlSeconds")) {
-    defined(count.closest(".row")).insertAdjacentHTML("afterend", `<label>Workload lifetime in seconds <span class="hint">(optional)</span>
-      <input type="number" name="ttlSeconds" id="launch-ttl" min="1" step="1" aria-describedby="launch-ttl-hint">
-      <span class="hint" id="launch-ttl-hint">Detached workloads only. Requests safe removal on completion or expiry. Shell and Keep are incompatible.</span>
-    </label>`);
+    defined(form.querySelector("#launch-session")).insertAdjacentHTML("beforeend", `<label>Workload lifetime in seconds
+      <input type="number" name="ttlSeconds" id="launch-ttl" min="1" step="1" aria-describedby="launch-ttl-hint"></label>
+      <p class="hint" id="launch-ttl-hint">sortie asks for the removal of the machine when its work ends, or after this time. Such a machine starts without a terminal. Not for the shell profile, nor with Keep the VM.</p>`);
     defined(form.querySelector("#launch-ttl")).addEventListener("input", sync);
   }
   const ttl = form.elements.namedItem("ttlSeconds") as HTMLInputElement;

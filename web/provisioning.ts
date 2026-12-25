@@ -1,28 +1,40 @@
 import { defined } from "../defined.ts";
-import panels from "./panels.css" with { type: "text" };
-import { adoptStyles, dropPeriod, showDialogRestoringFocus } from "./dom.ts";
+import { lamp, mountDialog, stateBar } from "./dialog.ts";
+import { dropPeriod, el, showDialogRestoringFocus } from "./dom.ts";
 import { everyMs, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
-adoptStyles(panels);
 
 const markup = `<dialog id="provisioning" aria-labelledby="provisioning-title">
-  <div class="map-head">
+  <div class="dialog-head">
     <h2 id="provisioning-title">Provisioning queue</h2>
-    <form method="dialog"><button>Close</button></form>
+    <form method="dialog"><button class="shut">Close</button></form>
   </div>
-  <p class="hint">Cancellation removes queued copies. Any copy already running can still provision a machine.</p>
-  <p class="status-line" role="status"></p>
-  <ol class="checks-list"></ol>
+  <div class="dialog-body">
+    <p class="status-line" role="status"></p>
+    <div class="empty" hidden>
+      <p>Launch several machines at once, or one without a terminal, and this list shows how far each of them is. You can close it and come back.</p>
+      <button type="button" class="primary">Launch a machine</button>
+    </div>
+    <ol id="queue-jobs"></ol>
+  </div>
 </dialog>`;
 
 type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; message?: string; session?: string };
 type Job = { id: string; copies: Copy[] };
 type API = <T>(path: string, init?: RequestInit) => Promise<T>;
 
+/** The lamp and the word for each state of a copy, in the order a copy goes through them. */
+const STATES: [Copy["state"], string][] = [["started", "running"], ["running", "busy"], ["queued", "queued"], ["failed", "failed"], ["cancelled", "idle"]];
+const lampOfCopy = Object.fromEntries(STATES) as Record<Copy["state"], string>;
+
 export function provisioningPanel(api: API, changed: () => void, timers: BrowserTimers = REAL_BROWSER_TIMERS): (opener?: HTMLElement | null) => void {
-  document.body.insertAdjacentHTML("beforeend", markup);
-  const dialog = defined(document.querySelector<HTMLDialogElement>("#provisioning"));
+  const dialog = mountDialog("provisioning", markup);
   const list = defined(dialog.querySelector("ol"));
   const status = defined(dialog.querySelector<HTMLElement>("[role=status]"));
+  const empty = defined(dialog.querySelector<HTMLElement>(".empty"));
+  defined(empty.querySelector("button")).addEventListener("click", () => {
+    dialog.close();
+    document.getElementById("open-launch")?.click();
+  });
   let stopPoll: (() => void) | undefined;
   let pending = false;
   let rendered = "";
@@ -71,43 +83,31 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
         changed();
       }
       const snapshot = JSON.stringify(jobs);
-      say(notice || (jobs.length ? "" : "No provisioning jobs. Launch machines to fill the queue."), noticeBad);
+      say(notice || (jobs.length ? "" : "Nothing is being set up."), noticeBad);
+      empty.hidden = jobs.length > 0;
       if (document.activeElement === retry) closeBtn.focus({ preventScroll: true });
       retry.hidden = true;
       if (snapshot === rendered || list.querySelector(":active")) return; // a pressed Cancel stays until its click; the next poll draws
       rendered = snapshot;
       const focused = (document.activeElement as HTMLElement | null)?.dataset.cancel;
       list.replaceChildren(...jobs.map((job) => {
-        const li = document.createElement("li");
-        li.className = "card";
         const counts = (state: Copy["state"]) => job.copies.filter((copy) => copy.state === state).length;
-        const queued = counts("queued");
-        const running = counts("running");
-        const progress = document.createElement("progress");
-        progress.className = "js-progress-skin";
-        progress.max = job.copies.length;
-        progress.value = progress.max - queued - running;
-        progress.setAttribute("aria-label", "Provisioning copies finished");
-        const description = document.createElement("p");
-        description.textContent = `${queued} queued, ${running} running, ${counts("started")} started, ${counts("failed")} failed, ${counts("cancelled")} cancelled`;
-        li.append(progress, description);
-        const outcomes = job.copies.flatMap((copy, index) => copy.message || copy.session ? [`Copy ${index + 1}: ${copy.message ?? copy.session}`] : []);
-        if (outcomes.length) {
-          const details = document.createElement("ul");
-          for (const outcome of outcomes) {
-            const row = document.createElement("li");
-            row.textContent = outcome;
-            details.append(row);
-          }
-          li.append(details);
-        }
-        if (queued) {
-          const cancel = document.createElement("button");
-          cancel.type = "button";
-          cancel.dataset.cancel = job.id;
-          cancel.textContent = "Cancel queued copies";
-          li.append(cancel);
-        }
+        const finished = job.copies.length - counts("queued") - counts("running");
+        const bar = stateBar(job.copies.map((copy) => lampOfCopy[copy.state]));
+        for (const [name, value] of Object.entries({ role: "progressbar", "aria-label": "Copies finished", "aria-valuemin": "0", "aria-valuemax": String(job.copies.length), "aria-valuenow": String(finished), "aria-valuetext": `${finished} of ${job.copies.length}` })) bar.setAttribute(name, value);
+        bar.removeAttribute("aria-hidden");
+        const outcomes = job.copies.flatMap((copy, index) => copy.message || copy.session ? [el("li", {}, lamp(lampOfCopy[copy.state]), `Copy ${index + 1}`, el("span", { lang: "und", dir: "auto" }, copy.message ?? copy.session ?? ""))] : []);
+        const li = el("li", { className: "job" },
+          el("div", { className: "job-head" },
+            el("p", {}, el("strong", {}, `${counts("started")} of ${job.copies.length}`), " machines started"),
+            ...(counts("queued") ? [el("button", { type: "button" }, "Cancel queued copies")] : [])),
+          bar,
+          // A state nothing is in says nothing: the bar shows that too.
+          el("p", { className: "tally" }, ...STATES.filter(([state]) => counts(state)).map(([state, mark]) => el("span", {}, lamp(mark), `${counts(state)} ${state}`))),
+          ...(outcomes.length ? [el("ul", { className: "copies" }, ...outcomes)] : []),
+          ...(counts("queued") ? [el("p", { className: "hint" }, "Cancelling removes the queued copies. One that is already running can still start a machine.")] : []));
+        const cancel = li.querySelector("button");
+        if (cancel) cancel.dataset.cancel = job.id;
         return li;
       }));
       if (focused) (list.querySelector<HTMLButtonElement>(`[data-cancel="${CSS.escape(focused)}"]`) ?? closeBtn).focus();

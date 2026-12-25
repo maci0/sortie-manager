@@ -1,6 +1,6 @@
 import { graphemeSegmenter } from "../grapheme.ts";
-import panels from "./panels.css" with { type: "text" };
-import { adoptStyles, byId, remoteText, showDialogRestoringFocus } from "./dom.ts";
+import { fillSelect, lamp, mountDialog, reading } from "./dialog.ts";
+import { byId, el, errMessage, remoteText, showDialogRestoringFocus } from "./dom.ts";
 import { everyMs, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 /** First 8 graphemes: `slice(0, 8)` counts UTF-16 units and can cut an astral
@@ -19,43 +19,74 @@ const head8 = (s: string): string => {
   return out;
 };
 
-adoptStyles(panels);
-
 const markup = `<dialog id="nomad" aria-labelledby="nomad-title">
   <form method="dialog">
-    <div class="map-head">
+    <div class="dialog-head">
       <h2 id="nomad-title">Nomad jobs</h2>
-      <button type="button" id="nomad-close">Close</button>
+      <button type="button" class="shut" id="nomad-close">Close</button>
     </div>
-    <label>Job <select id="nomad-job"></select></label>
-    <div class="row">
-      <button type="button" class="primary" id="nomad-run">Submit job</button>
-      <button type="button" class="danger" id="nomad-stop">Stop job</button>
-      <button type="button" id="nomad-refresh">Refresh</button>
-    </div>
-    <p class="status-line" role="status" id="nomad-status"></p>
-    <pre id="nomad-rows" lang="und" dir="auto" tabindex="0" role="region" aria-label="Nomad jobs"></pre>
-    <details id="nomad-logs" hidden>
-      <summary>Allocation logs</summary>
-      <div class="row">
-        <label>Allocation task <select id="nomad-task"></select></label>
-        <label>Stream <select id="nomad-stream">
-          <option value="stdout">stdout</option>
-          <option value="stderr">stderr</option>
-        </select></label>
-        <button type="button" id="nomad-read-log" disabled>Read log</button>
+    <div class="dialog-body">
+      <div class="step">
+        <label for="nomad-job">Job</label>
+        <div class="fields"><select id="nomad-job"></select></div>
       </div>
-      <pre id="nomad-log-text" lang="und" dir="auto" tabindex="0" role="region" aria-label="Allocation log" aria-live="polite"></pre>
-    </details>
+      <div id="nomad-rows"></div>
+      <details id="nomad-logs" hidden>
+        <summary>Allocation logs</summary>
+        <div class="row">
+          <label>Allocation task <select id="nomad-task"></select></label>
+          <label>Stream <select id="nomad-stream">
+            <option value="stdout">stdout</option>
+            <option value="stderr">stderr</option>
+          </select></label>
+          <button type="button" id="nomad-read-log" disabled>Read log</button>
+        </div>
+        <pre id="nomad-log-text" aria-live="polite"></pre>
+      </details>
+    </div>
+    <div class="dialog-foot">
+      <p class="status-line" role="status" id="nomad-status"></p>
+      <button type="button" id="nomad-refresh">Refresh</button>
+      <button type="button" class="danger" id="nomad-stop">Stop job</button>
+      <button type="button" class="primary" id="nomad-run">Submit job</button>
+    </div>
   </form>
 </dialog>`;
+
+type Row = { id: string; node: string | null; session: string | null; tasks: string[]; state: string; reason: string; cpu: number | null; rss: number | null };
+type Count = { reason: string; count: number | null };
+type Scheduling = { reason: string; failures: { group: string; exhausted: number | null; constraints: Count[]; resources: Count[] }[] };
+type Answer = { allocations: Row[]; total: number; scheduling: Scheduling | null };
+
+/** Nomad's client states: `pending` waits for a node, `complete` ended well, `lost` is out of reach. */
+const lampOfAllocation = (state: string): string => ({ running: "running", pending: "queued", failed: "failed", complete: "idle" })[state] ?? "caution";
+
+function drawn({ allocations, total, scheduling }: Answer): HTMLElement[] {
+  const why = scheduling ? scheduling.reason : "Scheduling details unavailable";
+  return [
+    ...(why ? [el("p", {}, why)] : []),
+    ...(scheduling?.failures ?? []).map((f) => el("p", { className: "why" }, el("strong", {}, f.group || "Task group"), [
+      "",
+      ...(f.exhausted === null ? [] : [`${f.exhausted} nodes exhausted`]),
+      ...[...f.constraints, ...f.resources].map((c) => `${c.reason}, ${c.count ?? "n/a"} nodes`),
+    ].join(" · "))),
+    el("p", { className: "why" }, `Latest ${allocations.length} of ${total} allocations`),
+    ...(allocations.length ? [el("ul", { className: "allocations" }, ...allocations.map((a) => {
+      const load = [...(a.cpu === null ? [] : [reading(`${a.cpu.toFixed(1)}% CPU`)]), ...(a.rss === null ? [] : [reading(`${(a.rss / 1048576).toFixed(1)} MiB RSS`)])];
+      return el("li", {},
+        lamp(lampOfAllocation(a.state)),
+        el("span", {}, a.state),
+        el("span", { className: "where" }, [head8(a.id), a.node ? `Node ${head8(a.node)}` : "Unplaced", a.session ? `Session ${a.session}` : ""].filter(Boolean).join(" · ")),
+        el("span", { className: "load" }, ...load.flatMap((part, n) => (n ? [" · ", ...part] : part))),
+        ...(a.reason ? [el("span", { className: "cause" }, a.reason)] : []));
+    }))] : []),
+  ];
+}
 
 export function mountNomad(
   jobs: string[],
   api: <T>(path: string, init?: RequestInit) => Promise<T>,
   ask: (title: string, text: string, okLabel: string, danger?: boolean) => Promise<boolean>,
-  fillSelect: (select: HTMLSelectElement, options: [string, string][], chosen?: string) => void,
-  errMessage: (e: unknown) => string,
   // One key per logical submit, held across retries (see `submitKey` in app.ts): a lost
   // response retried by pressing Submit/Stop again replays server-side instead of
   // registering or stopping the job twice. Cleared only on completion.
@@ -64,11 +95,10 @@ export function mountNomad(
   // Poll timer queue; production real timers, a seeded harness its simulated queue (see `web/timers.ts`).
   timers: BrowserTimers = REAL_BROWSER_TIMERS,
 ): (opener?: HTMLElement | null) => void {
-  document.body.insertAdjacentHTML("beforeend", markup);
   const $ = byId;
-  const dialog = $<HTMLDialogElement>("nomad");
+  const dialog = mountDialog("nomad", markup);
   const select = $<HTMLSelectElement>("nomad-job");
-  const rows = remoteText($<HTMLPreElement>("nomad-rows"), "Nomad jobs");
+  const rows = remoteText($("nomad-rows"), "Nomad jobs");
   const status = $("nomad-status");
   const logs = $("nomad-logs");
   const logText = remoteText($<HTMLPreElement>("nomad-log-text"), "Allocation log");
@@ -90,8 +120,15 @@ export function mountNomad(
   let notice = "";
   let noticeBad = false;
   // Latest snapshot deferred while the task select holds focus (see update()).
-  let pendingText = "";
-  let pendingChoices: [string, string][] | null = null;
+  let pending: Answer | null = null;
+  /** The snapshot on screen, as text. */
+  let shown = "";
+  function show(answer: Answer) {
+    const next = JSON.stringify(answer);
+    if (next === shown) return;
+    shown = next;
+    rows.replaceChildren(...drawn(answer));
+  }
   let logRequest = 0;
   // A log read failure stays in the status line until the next read, choice or load.
   let logFailed = false;
@@ -114,8 +151,7 @@ export function mountNomad(
     idleReadLog();
   }
   function resetLog() {
-    pendingText = "";
-    pendingChoices = null;
+    pending = null;
     task.replaceChildren();
     dropLog();
   }
@@ -159,7 +195,8 @@ export function mountNomad(
     }
   };
   task.onchange = stream.onchange = dropLog;
-  function showTasks(choices: [string, string][]) {
+  function showTasks({ allocations }: Answer) {
+    const choices = allocations.flatMap((a) => a.tasks.map((t) => [`${a.id}/${t}`, `${head8(a.id)} · ${t}`] as [string, string]));
     const previous = task.value;
     fillSelect(task, choices, previous);
     if (previous && previous !== task.value) dropLog();
@@ -203,37 +240,21 @@ export function mountNomad(
         // registering twice; a null outcome is forgotten server-side, so the
         // retry re-runs there.
         const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}`, payload) }, body: payload });
-        notice = action === "run" ? `Submitted ${job} to Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}.` : `Stopped ${job} in Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}.`;
+        const evaluation = r.evaluation ? `, evaluation ${r.evaluation}` : "";
+        notice = action === "run" ? `Submitted ${job} to Nomad${evaluation}.` : `Stopped ${job} in Nomad${evaluation}.`;
         landed = true;
         noticeBad = false;
         clearFailure();
         status.textContent = notice;
         clearSubmitKey(`nomad:${job}`);
       }
-      type Row = { id: string; node: string | null; session: string | null; tasks: string[]; state: string; reason: string; cpu: number | null; rss: number | null };
-      type Count = { reason: string; count: number | null };
-      type Scheduling = { reason: string; failures: { group: string; exhausted: number | null; constraints: Count[]; resources: Count[] }[] };
-      const r = await api<{ allocations: Row[]; total: number; scheduling: Scheduling | null }>(`nomad?job=${encodeURIComponent(job)}`);
+      const r = await api<Answer>(`nomad?job=${encodeURIComponent(job)}`);
       if (!dialog.open || mine !== latest) return;
       // A successful poll also clears an earlier load failure.
       if (!logFailed && ((!action && !polling) || loadFailed)) {
         clearFailure();
         status.textContent = notice;
       }
-      const text = [
-        r.scheduling?.reason || (r.scheduling ? "" : "Scheduling details unavailable"),
-        ...(r.scheduling?.failures ?? []).map(f => [
-          f.group || "Task group",
-          ...(f.exhausted === null ? [] : [`${f.exhausted} nodes exhausted`]),
-          ...[...f.constraints, ...f.resources].map(c => `${c.reason} (${c.count ?? "n/a"})`),
-        ].join(" · ")),
-        `Latest ${r.allocations.length} of ${r.total} allocations`,
-        ...r.allocations.map(a => [
-          head8(a.id), a.node ? `Node ${head8(a.node)}` : "Unplaced", a.session ? `Session ${a.session}` : "",
-          a.state, a.cpu === null ? "" : `${a.cpu.toFixed(1)}% CPU`,
-          a.rss === null ? "" : `${(a.rss / 1048576).toFixed(1)} MiB RSS`, a.reason,
-        ].filter(Boolean).join(" · ")),
-      ].filter(Boolean).join("\n");
       // Rewriting identical rows/select options on every poll moves a screen reader's
       // virtual cursor and destroys focus in the task select (WCAG 4.1.3, 2.4.3); a
       // poll writes only when the snapshot changed, and never while the task select
@@ -242,12 +263,11 @@ export function mountNomad(
       if (taskFocused) {
         // Defer: remember the fresh snapshot and apply it when focus leaves the select.
         // Rows that a failed load emptied come back at once.
-        if (!rows.textContent) rows.textContent = text;
-        pendingText = text;
-        pendingChoices = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${head8(a.id)} · ${t}`] as [string, string]));
+        if (!shown) show(r);
+        pending = r;
       } else {
-        if (rows.textContent !== text) rows.textContent = text;
-        showTasks(r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${head8(a.id)} · ${t}`])));
+        show(r);
+        showTasks(r);
       }
     } catch (e) {
       if (mine !== latest) return;
@@ -268,11 +288,11 @@ export function mountNomad(
         status.classList.add("bad");
         status.textContent = notice ? `${notice} The allocation list could not be reloaded: ${errMessage(e)}. Press Refresh to try again.` : `Could not load Nomad jobs: ${errMessage(e)}. Press Refresh to try again.`;
       }
-      rows.textContent = "";
+      rows.replaceChildren();
+      shown = "";
       if (polling) {
         // One failed poll says nothing about the log being read, its task or its focus.
-        pendingText = "";
-        pendingChoices = null;
+        pending = null;
         return;
       }
       resetLog();
@@ -314,14 +334,11 @@ export function mountNomad(
   // Apply a snapshot deferred while the task select held focus, so the rows never
   // lag a whole dialog session behind what the server last reported.
   task.addEventListener("focusout", () => {
-    if (!dialog.open) { pendingText = ""; pendingChoices = null; return; }
-    if (pendingText && rows.textContent !== pendingText) rows.textContent = pendingText;
-    pendingText = "";
-    if (pendingChoices) {
-      const choices = pendingChoices;
-      pendingChoices = null;
-      showTasks(choices);
-    }
+    const late = pending;
+    pending = null;
+    if (!late || !dialog.open) return;
+    show(late);
+    showTasks(late);
   });
   select.onchange = () => { notice = ""; noticeBad = false; status.classList.remove("bad"); status.textContent = ""; resetLog(); logs.hidden = true; void update(); };
   $("nomad-run").onclick = () => void update("run");

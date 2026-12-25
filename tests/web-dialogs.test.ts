@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { openArtifacts } from "../web/artifacts.ts";
-import { runDoctor } from "../web/doctor.ts";
-import { byId, el, keepFocus } from "../web/dom.ts";
+import { heldText, launchPlan, type Plan } from "../web/launch.ts";
+import { mountDoctor, verdict } from "../web/doctor.ts";
+import { keepFocus } from "../web/dom.ts";
 import { mountHistory } from "../web/history.ts";
 import { mountNomad } from "../web/nomad.ts";
 import { mountPaseo } from "../web/paseo.ts";
+import { mountProfiles, type ProfileList } from "../web/profiles.ts";
 import { provisioningPanel } from "../web/provisioning.ts";
+import { resourceOverview } from "../web/resources.ts";
 import { released } from "../web/timers.ts";
 import { hideWall, wallCard } from "../web/wall.ts";
 import { FakeElement, held, installDom, settle } from "./fixtures/fake-dom.ts";
@@ -21,17 +24,6 @@ afterEach(() => dom.restore());
 const errMessage = (e: unknown) => e instanceof Error ? e.message : String(e);
 const text = (id: string) => dom.get(id).textContent;
 const isBad = (id: string) => dom.get(id).classList.contains("bad");
-
-/** `app.ts` `fillSelect` without its language marks. */
-function fillSelect(select: HTMLSelectElement, options: [string, string][], chosen?: string): void {
-  (select as unknown as FakeElement).replaceChildren(...options.map(([value, label]) => {
-    const o = dom.document.createElement("option");
-    o.value = value;
-    o.textContent = label;
-    o.selected = value === chosen;
-    return o;
-  }));
-}
 
 type Call = { path: string; method: string; answer: ReturnType<typeof held<unknown>> };
 
@@ -55,7 +47,7 @@ function nomadDialog() {
       return answer.promise as Promise<T>;
     },
     () => { const a = held<boolean>(); asked.push(a); return a.promise; },
-    fillSelect, errMessage, submitKey, (scope) => { keys.delete(scope); }, timers,
+    submitKey, (scope) => { keys.delete(scope); }, timers,
   );
   const last = () => calls.at(-1) as (typeof calls)[number];
   return {
@@ -148,7 +140,7 @@ test("a Nomad poll that fails while an outcome is shown says so once, and the ne
   n.last().answer.resolve({ evaluation: "e1" });
   await settle();
   await n.answer("Placed");
-  const outcome = "Submitted web to Nomad (evaluation e1).";
+  const outcome = "Submitted web to Nomad, evaluation e1.";
   expect(text("nomad-status")).toBe(outcome);
   await n.tick();
   await n.fail("HTTP 502");
@@ -351,7 +343,13 @@ test("a pressed Cancel stays on the page until it is released, however the queue
   dom.document.pressed = null;
   await p.tick();
   await p.net.answer(jobs(1));
-  expect(p.dialog.querySelector(".card")?.textContent).toContain("1 queued, 0 running, 1 started");
+  const job = p.dialog.querySelector(".job");
+  expect(job?.querySelector(".job-head")?.textContent).toContain("1 of 2 machines started");
+  expect(job?.querySelector(".tally")?.children.map((s) => s.textContent)).toEqual(["1 started", "1 queued"]);
+  // One cell for each copy, in the words of the lamps, and the same for a screen reader.
+  const bar = job?.querySelector(".state-bar");
+  expect(bar?.children.map((c) => c.className)).toEqual(["queued", "running"]);
+  expect([bar?.getAttribute("role"), bar?.getAttribute("aria-valuetext"), bar?.hasAttribute("aria-hidden")]).toEqual(["progressbar", "1 of 2", false]);
   p.dialog.close();
 });
 
@@ -505,43 +503,193 @@ test("a refused artifact says what to do instead of pressing the same button aga
   } finally { g.fetch = real; }
 });
 
-function doctorDialog() {
-  dom.document.body.insertAdjacentHTML("beforeend", `<dialog id="doctor">
-    <select id="doctor-backend"><option value="ssh">ssh</option><option value="grok">grok</option></select>
-    <select id="doctor-profile"><option value="shell">shell</option></select>
-    <input id="doctor-dir"><p id="doctor-status"></p><ul id="doctor-checks"></ul>
-    <button type="button" id="doctor-run">Run checks</button></dialog>`);
-  dom.get("doctor").showModal();
+test("an empty queue offers the launch form instead of an empty list", async () => {
+  dom.document.body.insertAdjacentHTML("beforeend", `<button type="button" id="open-launch">Launch machine</button>`);
+  let opened = 0;
+  dom.get("open-launch").addEventListener("click", () => { opened++; });
+  const p = provisioning();
+  const empty = p.dialog.querySelector(".empty") as FakeElement;
+  expect(empty.hidden).toBe(true); // nothing is known yet
+  await p.net.answer({ jobs: [] });
+  expect([empty.hidden, p.status.textContent]).toEqual([false, "Nothing is being set up."]);
+  empty.querySelector("button")?.click();
+  expect([p.dialog.open, opened]).toEqual([false, 1]);
+});
+
+async function doctorDialog() {
   const net = heldApi();
-  const run = () => void runDoctor(byId, el, net.api, errMessage);
+  const open = mountDoctor({ api: net.api, needMeta: async () => ({ backends: ["grok", "ssh"], profiles: ["shell"] }), current: () => undefined, sshHostOf: () => "" });
+  await open();
+  const run = () => { dom.get("doctor-run").click(); };
   const ok = { ok: true, checks: [{ name: "cli", status: "ok", message: null }] };
-  return { net, run, ok, stale: () => dom.get("doctor-checks").children.map((row) => row.classList.contains("stale")) };
+  return { net, run, ok, open, lamps: () => dom.get("doctor-checks").querySelectorAll(".lamp").map((l) => l.className), stale: () => dom.get("doctor-checks").children.map((row) => row.classList.contains("stale")) };
 }
 
 test("preflight rows are marked stale when a choice changed while the checks ran", async () => {
-  const d = doctorDialog();
+  const d = await doctorDialog();
   d.run();
-  dom.get("doctor-backend").choose("grok");
+  dom.get("doctor-backend").choose("ssh");
   await d.net.answer(d.ok);
   expect(d.stale()).toEqual([true]);
+  // A green lamp would still say that the new choice passed, and so would the bar.
+  expect(d.lamps()).toEqual(["lamp queued"]);
+  expect(dom.get("doctor").querySelector(".state-bar")).toBeNull();
   expect(text("doctor-status")).toBe("Checks are stale. Press Run checks to check the current choices.");
   // Checking the current choice clears the mark.
   d.run();
   await d.net.answer(d.ok);
   expect(d.stale()).toEqual([false]);
-  expect(text("doctor-status")).toBe("all preflight checks passed");
+  expect(d.lamps()).toEqual(["lamp running"]);
+  expect(text("doctor-status")).toBe("The check passed");
 });
 
 test("reopening Preflight on another choice marks the earlier rows stale", async () => {
-  const d = doctorDialog();
+  const d = await doctorDialog();
   d.run();
   await d.net.answer(d.ok);
   dom.get("doctor").close();
-  // `app.ts` refills the selects without a change event, opens, then focuses the directory.
-  dom.get("doctor-backend").value = "grok";
-  dom.get("doctor").showModal();
-  dom.get("doctor-dir").focus();
+  // Opening refills the selects from the launch form without a change event, then focuses the directory.
+  dom.document.body.insertAdjacentHTML("beforeend", `<select id="launch-backend"><option value="ssh">ssh</option></select>`);
+  await d.open();
+  expect(dom.get("doctor-backend").value).toBe("ssh");
   expect(d.stale()).toEqual([true]);
+});
+
+test("preflight puts what stops a launch first and says so in its first line", async () => {
+  const d = await doctorDialog();
+  d.run();
+  await d.net.answer({ ok: false, checks: [{ name: "cli", status: "ok", message: null }, { name: "clock", status: "warn", message: "off by 3 s" }, { name: "key", status: "fail", message: "no SSH key" }] });
+  expect(text("doctor-status")).toBe("1 of 3 checks failed, 1 warning");
+  expect(dom.get("doctor-checks").children.map((row) => row.textContent)).toEqual(["key: failno SSH key", "clock: warnoff by 3 s", "cli: ok"]);
+  expect(d.lamps()).toEqual(["lamp failed", "lamp caution", "lamp running"]);
+  expect(dom.get("doctor").querySelector(".state-bar")?.children.map((c) => c.className)).toEqual(["failed", "caution", "running"]);
+  d.run();
+  await d.net.fail("HTTP 502");
+  expect([text("doctor-status"), isBad("doctor-status"), dom.get("doctor-checks").children.length]).toEqual(["Could not run preflight checks: HTTP 502. Press Run checks to try again.", true, 0]);
+});
+
+test("the preflight verdict counts what matters", () => {
+  const checks = (...states: string[]) => states.map((status) => ({ name: status, status, message: null }));
+  expect(verdict(checks("ok", "ok"))).toBe("All 2 checks passed");
+  expect(verdict(checks("ok", "warn", "warn"))).toBe("2 warnings, nothing failed");
+  expect(verdict(checks("fail", "ok"))).toBe("1 of 2 checks failed");
+  expect(verdict([])).toBe("sortie reported no checks");
+});
+
+test("the line beside Launch says what the form will do", () => {
+  const plan = (p: Partial<Plan>) => launchPlan({ count: 1, backend: "grok", host: "", provider: "", profile: "gauntlet", dir: "/home/you/src/ledger/", attach: true, keep: false, ttlSeconds: 0, ...p }).join("");
+  expect(plan({})).toBe("Starts one grok machine, runs gauntlet in the checkout ledger, then attaches a terminal.");
+  expect(plan({ dir: "  " })).toBe("Add the checkout to launch from.");
+  expect(plan({ count: 3 })).toBe("Queues 3 grok machines to run gauntlet in the checkout ledger.");
+  expect(plan({ attach: false, keep: true })).toBe("Queues one grok machine to run gauntlet in the checkout ledger. The VM stays after the profile exits.");
+  expect(plan({ backend: "ssh", host: "deploy@box:22" })).toBe("Starts one machine on deploy@box:22, runs gauntlet in the checkout ledger, then attaches a terminal.");
+  expect(plan({ backend: "ssh" })).toContain("on sortie's default SSH host");
+  expect(plan({ backend: "provider", provider: "vast" })).toContain("machine from vast,");
+  expect(plan({ backend: "provider" })).toContain("from sortie's default provider");
+  expect(plan({ attach: false, ttlSeconds: 45 })).toEndWith("sortie asks for its removal when it ends, after 45 s at the latest.");
+  // The parts at odd places are the choices, which the form sets in bold.
+  expect(launchPlan({ count: 1, backend: "grok", host: "", provider: "", profile: "shell", dir: "C:\\src\\ledger", attach: true, keep: false, ttlSeconds: 0 }).filter((_, n) => n % 2)).toEqual(["grok", "shell", "ledger"]);
+});
+
+test("a closed fold says what it holds, or what there is to set in it", () => {
+  const field = (name: string, value: string, lines = false) => ({ name, value, lines });
+  expect(heldText([field("Session name", ""), field("Labels", " \n", true)])).toEqual({ text: "Session name, labels", set: false });
+  expect(heldText([field("Session name", "worker-1"), field("Labels", "role=worker\nproject=demo\n", true)])).toEqual({ text: "worker-1 · Labels: 2 lines", set: true });
+  expect(heldText([field("Labels", "\nrole=worker", true)])).toEqual({ text: "Labels: role=worker", set: true });
+});
+
+async function profilesDialog(...custom: { name: string; script: string }[]) {
+  const net = heldApi();
+  const asked: string[] = [];
+  const list = (): ProfileList => ({ builtin: ["gauntlet", "shell"], custom: custom.map((c) => ({ ...c, path: `/profiles/${c.name}.sh` })) });
+  const open = mountProfiles({
+    api: net.api, ask: async (title) => { asked.push(title); return true; }, guard: async (p) => { await p; },
+    setStatus: (id, words, tone = "") => { dom.get(id).textContent = words; dom.get(id).className = `status-line ${tone}`; },
+    submitKey: () => "key", clearSubmitKey: () => {}, releaseSubmitKey: () => {}, readCustoms: async () => list(),
+  });
+  await open(dom.document.body as unknown as HTMLElement);
+  const form = dom.get("profiles-form");
+  const [name, script] = [form.querySelector("[name=name]") as FakeElement, form.querySelector("[name=script]") as FakeElement];
+  Object.assign(name, { validity: { patternMismatch: true }, checkValidity: () => /^([a-z0-9][a-z0-9-]{0,39})?$/.test(name.value) });
+  return {
+    net, asked, name, script, custom, remove: dom.get("profile-delete"), save: dom.get("profile-save"),
+    pick: (at: number) => dom.get("custom-profiles").querySelectorAll("button")[at] as FakeElement,
+    type(field: FakeElement, value: string) { field.value = value; field.fire("input"); },
+    async press(e: FakeElement) { e.click(); await settle(); },
+  };
+}
+
+test("only a saved profile can be deleted, and unsaved edits stay in the editor", async () => {
+  const p = await profilesDialog({ name: "box", script: "echo box" }, { name: "review", script: "echo review" });
+  // A name that was typed and never saved: Delete said "Deleted" and dropped the draft.
+  p.type(p.name, "draft");
+  p.type(p.script, "echo draft");
+  expect(p.remove.disabled).toBe(true);
+  p.type(p.name, "box");
+  expect(p.remove.disabled).toBe(false);
+  await p.press(p.pick(0));
+  expect(p.asked).toEqual(["Discard unsaved profile edits and load this profile?"]);
+  expect([p.name.value, p.script.value, p.pick(0).getAttribute("aria-current")]).toEqual(["box", "echo box", "true"]);
+  p.custom.shift();
+  await p.press(p.remove);
+  expect([p.net.calls.at(-1)?.method, p.net.calls.at(-1)?.path]).toEqual(["DELETE", "profiles/box"]);
+  await p.net.answer({});
+  expect([p.name.value, p.remove.disabled, text("profile-status")]).toEqual(["", true, "Deleted box"]);
+  // The same with edits that are saved nowhere.
+  await p.press(p.pick(0));
+  p.type(p.script, "echo review twice");
+  p.custom.shift();
+  await p.press(p.remove);
+  await p.net.answer({});
+  expect([p.name.value, p.script.value, p.remove.disabled]).toEqual(["review", "echo review twice", true]);
+  expect(text("profile-status")).toBe("Deleted review. The unsaved edits are still in the editor");
+  expect(dom.get("profile-unsaved-row").hidden).toBe(false);
+});
+
+test("the profile name is marked wrong only while it is the name that is wrong", async () => {
+  const p = await profilesDialog();
+  p.type(p.name, "Bad Name");
+  await p.press(p.save);
+  expect([p.name.getAttribute("aria-invalid"), p.net.calls.length]).toEqual(["true", 0]);
+  expect(p.save.disabled).toBe(false);
+  p.type(p.name, "good");
+  await p.press(p.save);
+  await p.net.fail("The script is empty");
+  expect(p.name.hasAttribute("aria-invalid")).toBe(false);
+  expect(p.name.getAttribute("aria-describedby")).toBe("profile-name-hint");
+  expect(text("profile-status")).toBe("Could not save the profile: The script is empty. Press Save profile to try again.");
+});
+
+test("New profile starts an empty script, and asks before it drops edits", async () => {
+  const p = await profilesDialog({ name: "box", script: "echo box" });
+  await p.press(p.pick(0));
+  await p.press(dom.get("profile-new"));
+  expect([p.asked.length, p.name.value, p.remove.disabled, p.pick(0).hasAttribute("aria-current")]).toEqual([0, "", true, false]);
+  expect(p.script.value).toStartWith("#!/usr/bin/env bash");
+  p.type(p.name, "next");
+  await p.press(dom.get("profile-new"));
+  expect(p.asked).toEqual(["Discard unsaved profile edits and start a new profile?"]);
+});
+
+test("the resource table sorts by its headings: names from A, readings from the largest", async () => {
+  dom.restore();
+  dom = installDom({ requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} });
+  resourceOverview(() => [{ id: "2", name: "beta", machine: "stopped" }, { id: "1", name: "alpha", machine: "failed" }], () => 2, fakeTimers())();
+  await settle();
+  const dialog = dom.get("resources");
+  const names = () => dialog.querySelectorAll("tbody th").map((h) => h.textContent);
+  const heading = (field: string) => dialog.querySelector(`[data-sort=${field}]`) as FakeElement;
+  const order = (field: string) => heading(field).parentElement?.getAttribute("aria-sort") ?? null;
+  expect([names(), order("name"), order("cpu")]).toEqual([["alpha", "beta"], "ascending", null]);
+  heading("name").click();
+  expect([names(), order("name")]).toEqual([["beta", "alpha"], "descending"]);
+  heading("cpu").click();
+  expect([order("cpu"), order("name")]).toEqual(["descending", null]);
+  heading("cpu").click();
+  expect(order("cpu")).toBe("ascending");
+  // Missing readings are words, never zero.
+  expect(dialog.querySelectorAll("td.missing")).toHaveLength(16);
+  expect((dialog.querySelector("[role=status]") as FakeElement).textContent).toBe("No running machines to sample. Start a machine, then press Refresh samples.");
 });
 
 // One test: `web/wall.ts` builds its card once per page.

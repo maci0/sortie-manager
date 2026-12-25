@@ -415,7 +415,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.locator("#open-resources").click()
     resources = page.get_by_role("dialog", name="Fleet resources")
     expect(resources.get_by_role("status")).to_have_text(
-        "Resource probes finished: 6 of 6", timeout=20_000
+        "Sampled 6 of 6 machines", timeout=20_000
     )
     expect(resources.locator("tbody tr")).to_have_count(6)
     expect(resources.locator("tbody")).to_contain_text("%")
@@ -424,7 +424,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     names = resources.locator("tbody tr th")
     ascending = names.all_text_contents()
     assert len(ascending) == 6
-    resources.get_by_label("Ascending").uncheck()
+    resources.get_by_role("button", name="Machine", exact=True).click()
     expect(names).to_have_text(ascending[::-1])
     page.set_viewport_size({"width": 375, "height": 812})
     assert resources.evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -522,7 +522,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.locator("#open-launch").click()
     launch = page.get_by_role("dialog", name="Launch a machine")
     # A refused launch says why: the browser hides the server's answer to a refused socket.
-    launch.get_by_label("Checkout on this computer").fill(str(checkout / "missing"))
+    launch.get_by_label("Checkout").fill(str(checkout / "missing"))
     launch.locator("#launch-backend").select_option("grok")
     launch.locator("#launch-profile").select_option("shell")
     launch.get_by_role("button", name="Launch", exact=True).click()
@@ -531,14 +531,14 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.get_by_role("button", name="Close launch missing").click()
 
     page.locator("#open-launch").click()
-    launch.get_by_label("Checkout on this computer").fill(str(checkout))
+    launch.get_by_label("Checkout").fill(str(checkout))
     launch.locator("#launch-backend").select_option("grok")
     launch.locator("#launch-profile").select_option("shell")
     launch.locator("#launch-count").fill("2")
     expect(page.locator("#launch-attach")).to_be_disabled()
     launch.get_by_role("button", name="Launch", exact=True).click()
     queue = page.get_by_role("dialog", name="Provisioning queue")
-    expect(queue.get_by_text("0 queued, 0 running, 2 started, 0 failed, 0 cancelled")).to_be_visible(timeout=ANSWER_MS)
+    expect(queue.get_by_text("2 of 2 machines started")).to_be_visible(timeout=ANSWER_MS)
     capture("04-provisioning")
 
     sessions = page.request.get(base + "/api/sessions", timeout=ANSWER_MS).json()
@@ -831,6 +831,15 @@ def races(page: Page, base: str) -> None:
     page.route_web_socket("**/ws/term?*", lambda ws: None)
     page.locator("#tabs .close").click()
 
+    # On a low window the dock is below the page: a tab that opens takes the keyboard, so it comes into view.
+    size = page.viewport_size
+    page.set_viewport_size({"width": 1366, "height": 650})
+    page.locator('[data-act="shell"]').click()
+    expect(page.locator(".pane .xterm")).to_be_in_viewport(ratio=0.9)
+    expect(page.get_by_role("tab", name=re.compile("^shell"))).to_be_in_viewport()
+    page.locator("#tabs .close").click()
+    page.set_viewport_size(size)
+
     # A refresh that answers while a row, a tick box or a dashboard row is pressed does not take the click.
     page.locator("#back-to-summary").click()
 
@@ -894,8 +903,14 @@ def races(page: Page, base: str) -> None:
     expect(page.locator("#preset-save")).to_be_focused()
     page.locator("#preset-delete").press("Enter")
     page.locator("#confirm-ok").click()
-    expect(page.locator("#launch-status")).to_have_text("Deleted preset box")
+    told = page.locator("#preset-status")
+    expect(told).to_have_text("Deleted preset box")
     expect(page.locator("#launch-preset")).to_be_focused()
+    # The answer of a preset button is beside it, not under the form.
+    page.locator("#preset-export").click()
+    expect(told).to_contain_text("No presets to export.")
+    expect(told).to_be_in_viewport()
+    assert told.bounding_box()["y"] - page.locator("#preset-export").bounding_box()["y"] < 80, "the answer of Export is far from it"
     page.keyboard.press("Escape")
     page.locator("#open-launch").click()
     expect(backend).to_have_value("ssh")
@@ -935,6 +950,10 @@ def races(page: Page, base: str) -> None:
         localStorage.setItem("sortie-manager.launch-draft", JSON.stringify({ backend: "grok", profile: "gauntlet", dir: "/tmp/worker", envFile: "" }));
     }""")
     page.locator("#open-launch").click()
+    # What is optional is folded, and its line says what there is to set, or what it holds.
+    environment = page.locator("#launch summary", has_text="Environment")
+    expect(environment).to_contain_text("Env file")
+    environment.click()
     expect(page.locator("#launch [name=envFile]")).to_be_visible()
     expect(page.locator("#launch [name=envFile]")).to_have_value("")
     page.keyboard.press("Escape")
@@ -976,9 +995,9 @@ def races(page: Page, base: str) -> None:
         dict(name="host", form=form | dict(backend="ssh", rendezvous="carrier"))])
     page.locator("#open-launch").click()
     page.locator("#launch-preset").select_option("host")
-    expect(page.locator("#launch-status")).to_have_text("")
+    expect(told).to_have_text("")
     page.locator("#launch-preset").select_option("cloud")
-    expect(page.locator("#launch-status")).to_have_text("Preset cloud: rendezvous carrier no longer offered")
+    expect(told).to_have_text("Preset cloud: rendezvous carrier no longer offered")
     page.keyboard.press("Escape")
 
     # A held Enter opens the form and presses nothing in it.
@@ -1390,7 +1409,7 @@ def races(page: Page, base: str) -> None:
     fleet[0]["machine"] = "failed"
     page.clock.run_for(16_000)
     expect(page).to_have_title("(2 failed) sortie manager")
-    assert page.evaluate("notes") == ["bravo: running to failed"], "no notification from a hidden tab"
+    assert page.evaluate("notes") == ["bravo: failed, was running"], "no notification from a hidden tab"
     lists.clear()
     page.route("**/api/sessions", hold)
     page.clock.run_for(150_000)

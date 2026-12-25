@@ -3,11 +3,9 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { defined } from "../defined.ts";
 import { showDesktop } from "./desktop.ts";
-import { adoptStyles, el } from "./dom.ts";
-import panels from "./panels.css" with { type: "text" };
+import { lamp } from "./dialog.ts"; // and the styles of the dock with it
+import { el } from "./dom.ts";
 import { COLORS } from "./viz/model.ts";
-
-adoptStyles(panels);
 
 /** Xterm's stylesheet, loaded with this chunk so the first paint does not pay for it. */
 let xtermCssLoaded = false;
@@ -227,8 +225,17 @@ export class Dock {
     // Name the count so a folded strip with tabs still open does not read as "no
     // terminals": the user path back is this button, and its label is the only cue.
     const open = this.tabs.size;
-    this.toggle.textContent = on ? (open ? `Show terminals (${open})` : "Show terminals") : "Hide terminals";
+    this.toggle.textContent = !on ? "Hide terminals" : open === 1 ? "Show 1 terminal" : open ? `Show ${open} terminals` : "Show terminals";
     this.toggle.setAttribute("aria-expanded", String(!on));
+  }
+
+  /** Shows on tab `n` how its session stands: a lamp class, and the words behind it. */
+  private mark(n: number, state: string, words: string) {
+    const select = this.tabs.get(n)?.tab.querySelector<HTMLElement>(".tab-select");
+    const mark = select?.querySelector(".lamp");
+    if (!select || !mark) return;
+    mark.className = `lamp ${state}`;
+    select.title = words;
   }
 
   private addTab(title: string, dispose: () => void): { n: number; pane: HTMLElement; entry: Tab } {
@@ -248,14 +255,14 @@ export class Dock {
     select.setAttribute("aria-controls", pane.id);
     // No aria-labelledby on the tab itself: self-reference collapses the name in
     // some AT (WCAG 4.1.2) — the tab's text is its accessible name.
-    select.textContent = title;
+    select.append(lamp("busy"), title);
     pane.setAttribute("aria-labelledby", `tab-${n}`);
     pane.tabIndex = -1;
     const close = document.createElement("button");
     close.type = "button";
-    close.className = "close";
+    close.className = "close shut";
     close.setAttribute("aria-label", `Close ${title}`);
-    close.textContent = "×";
+    close.textContent = "Close";
     tab.append(select, close);
     this.tablist.append(tab);
     this.panes.append(pane);
@@ -273,7 +280,7 @@ export class Dock {
     let end = () => {};
     const { n, pane } = this.addTab(title, () => end());
     pane.classList.add("desktop");
-    end = showDesktop(pane, id, false);
+    end = showDesktop(pane, id, false, undefined, (state, words) => this.mark(n, state, words));
     this.activate(n);
   }
 
@@ -363,6 +370,7 @@ export class Dock {
     this.activate(n);
     fit.fit();
     term.write(`Connecting to ${title}…`);
+    this.mark(n, "busy", "Connecting");
     const q = new URLSearchParams({ ...params, cols: String(term.cols), rows: String(term.rows) });
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${path}?${q}`);
     ws.binaryType = "arraybuffer";
@@ -374,7 +382,7 @@ export class Dock {
     const ro = new ResizeObserver(resize);
     let opened = false;
     // The URL carries the size from before the socket opened.
-    ws.addEventListener("open", () => { opened = true; resize(); });
+    ws.addEventListener("open", () => { opened = true; this.mark(n, "running", "Connected"); resize(); });
     ro.observe(pane);
     setDispose(() => {
       ro.disconnect();
@@ -447,7 +455,9 @@ export class Dock {
         // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
         put(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         // The server closes with 1008 and no exit frame for a launch it has already taken.
-        resolve(code ?? (e.code === 1008 ? "refused" : null));
+        const refused = code === null && e.code === 1008;
+        this.mark(n, lost && !refused ? "caution" : cut || code !== 0 ? "failed" : "idle", refused ? "Refused" : lost ? "Connection lost" : cut ? "Not connected" : `Exited ${code}`);
+        resolve(refused ? "refused" : code);
       });
     });
   }
@@ -463,7 +473,11 @@ export class Dock {
     const strip = this.tablist.getBoundingClientRect();
     // Tabs that do not fit scroll in their strip. `scrollIntoView` would move the page too when the dock is out of view.
     if (box) this.tablist.scrollLeft += Math.min(box.left - strip.left, Math.max(0, box.right - strip.right));
-    requestAnimationFrame(() => this.tabs.get(n)?.shown(focusTerm));
+    requestAnimationFrame(() => {
+      if (!this.tabs.has(n)) return;
+      this.root.scrollIntoView({ block: "nearest" }); // on a small screen the dock is below the page
+      this.tabs.get(n)?.shown(focusTerm);
+    });
   }
 
   private close(n: number) {

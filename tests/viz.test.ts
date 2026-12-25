@@ -641,7 +641,7 @@ test("one palette carries every view: login, dashboard and history quote the coc
 test("one night plate carries every surface: dialog scrim is night at 78%, dashboard headings stay in sentence case, launch icon is decorative", () => {
   const css = readFileSync("web/style.css", "utf8");
   const html = readFileSync("web/index.html", "utf8");
-  expect(css).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
+  expect(readFileSync("web/panels.css", "utf8")).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
   expect(css).not.toContain("rgba(4, 9, 18");
   expect(readFileSync("web/insights.css", "utf8")).toMatch(/\.dashboard \.card h3 \{[^}]*text-transform: none/);
   expect(html).not.toContain("\uFF0B");
@@ -678,9 +678,9 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(css).toContain("--num: var(--ui);");
   expect(css).toContain('--mono: "B612 Mono", ui-monospace, monospace;');
   // The modal dim is the night plate itself, never an off-palette navy wash.
-  expect(css).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
+  expect(readFileSync("web/panels.css", "utf8")).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
   expect(css).not.toContain("rgba(4, 9, 18");
-  expect(css).toContain("border: 1px solid var(--hair); border-radius: 1rem;");
+  expect(readFileSync("web/panels.css", "utf8")).toContain("border: 1px solid var(--hair); border-radius: 1rem;");
   expect(login).toContain("border-radius: 0.5rem;");
   expect(login).not.toContain("glass-cockpit");
   // Every carrier quotes the same tokens: favicon, sign-in plate, terminal theme.
@@ -771,7 +771,7 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
 });
 
 test("head and confirm copy name this cockpit, not a template: og plate quotes the tokens, OK never ships", () => {
-  const html = readFileSync("web/index.html", "utf8");
+  const html = ["web/index.html", "web/launch.ts", "web/dialog.ts"].map((f) => readFileSync(f, "utf8")).join("\n");
   const app = readFileSync("web/app.ts", "utf8");
   // Shares carry the night plate and the route glyph themselves (no auto-generated
   // og-image service, no stock preview): the data-URI plate is the favicon mark on
@@ -795,7 +795,7 @@ test("head and confirm copy name this cockpit, not a template: og plate quotes t
   // and empty-label default is "Confirm", never the bare library "OK".
   expect(html).toContain('id="confirm-ok" class="primary">Confirm</button>');
   expect(html).not.toContain(">OK</button>");
-  expect(app).toContain('ok.textContent = okLabel || "Confirm";');
+  expect(readFileSync("web/dialog.ts", "utf8")).toContain('ok.textContent = okLabel || "Confirm";');
   // An empty profile card reads as an instrument placard, not a shrug.
   expect(app).toContain('lines.join("\\n") || "(no output)"');
   expect(app).not.toContain('|| "nothing")');

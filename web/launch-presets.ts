@@ -22,7 +22,7 @@ type App = {
   browserTimers: BrowserTimers;
 };
 
-/** The preset row of the launch form (its markup is in index.html). `fillPresets` lists the stored ones; `refuseCorruptPresets` tells when they cannot be read. */
+/** The preset row of the launch form (its markup is in web/launch.ts). `fillPresets` lists the stored ones; `refuseCorruptPresets` tells when they cannot be read. */
 export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet, storeSet, fillSelect, notOffered, syncLaunchCount, syncLaunchFields, unread, browserTimers }: App): { fillPresets: (chosen: string) => void; refuseCorruptPresets: () => boolean } {
   const $ = byId;
 
@@ -32,7 +32,7 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
    * overwrote a damaged-but-recoverable list as if it were empty and Export
    * downloaded an empty backup over the real one — silent data loss behind a
    * console warning only the developer tools showed. Reads that fail here surface
-   * in the launch status the user is looking at; the missing key stays quiet.
+   * in the status line under the presets; the missing key stays quiet.
    */
   function storedPresets(): { list: Preset[]; corrupt: boolean } {
     const raw = storeGet(PRESETS_KEY);
@@ -48,7 +48,7 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
    * overwriting it would destroy the only copy the recovery docs name. Returns true when refused. */
   function refuseCorruptPresets(): boolean {
     if (!storedPresets().corrupt) return false;
-    setStatus("launch-status", "Stored presets are unreadable in this browser, so nothing was changed. Your saved presets were not overwritten or emptied. Check site data/storage, then reload.", "bad");
+    setStatus("preset-status", "Stored presets are unreadable in this browser, so nothing was changed. Your saved presets were not overwritten or emptied. Check site data/storage, then reload.", "bad");
     return true;
   }
 
@@ -65,7 +65,7 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
   /** Refuse while the trash a write must preserve into is unreadable. */
   function refuseCorruptTrash(): boolean {
     if (!storedTrash().corrupt) return false;
-    setStatus("launch-status", "Stored preset trash is unreadable in this browser, so nothing was changed. Your saved presets and their restore copies were not overwritten. Check site data/storage, then reload.", "bad");
+    setStatus("preset-status", "Stored preset trash is unreadable in this browser, so nothing was changed. Your saved presets and their restore copies were not overwritten. Check site data/storage, then reload.", "bad");
     return true;
   }
 
@@ -93,12 +93,13 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
   function applyPreset(name: string) {
     $<HTMLButtonElement>("preset-delete").disabled = !name;
     const p = parsePresets(storeGet(PRESETS_KEY)).find((x) => presetName(x.name) === presetName(name));
-    if (!name) { setStatus("launch-status", ""); return; }
+    if (!name) { setStatus("preset-status", ""); return; }
     if (!p) { // deleted in another tab, or the store is damaged
       fillPresets("");
-      if (!refuseCorruptPresets()) setStatus("launch-status", `Preset ${name} is no longer saved. The form is unchanged.`, "bad");
+      if (!refuseCorruptPresets()) setStatus("preset-status", `Preset ${name} is no longer saved. The form is unchanged.`, "bad");
       return;
     }
+    setStatus("launch-status", ""); // about the choices that the preset replaces
     const form = $<HTMLFormElement>("launch-form");
     // Selects (backend/profile) take the offered spelling when the preset's value matches
     // NFC-folded: a hand-edited or imported preset spelling the profile NFD would otherwise
@@ -121,7 +122,7 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
     syncLaunchFields();
     const { backend, profile, rendezvous } = p.form;
     const gone = notOffered({ backend, profile, rendezvous });
-    setStatus("launch-status", gone && ((notOffered({ profile }) && unread()) || `Preset ${name}: ${gone} no longer offered`), gone ? "bad" : "");
+    setStatus("preset-status", gone && ((notOffered({ profile }) && unread()) || `Preset ${name}: ${gone} no longer offered`), gone ? "bad" : "");
   }
 
   /** Puts what `next` drops or replaces into the preset trash. False when the browser cannot store it. */
@@ -147,28 +148,29 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
       }
       if (!storeSet(PRESETS_KEY, JSON.stringify(next))) throw new Error("browser storage is unavailable");
     } catch (e) {
-      setStatus("launch-status", `Could not save the preset: ${errMessage(e)}. Press Save preset to try again.`, "bad");
+      setStatus("preset-status", `Could not save the preset: ${errMessage(e)}. Press Save preset to try again.`, "bad");
       // The field the message is about, if it is about one.
       const wrong = validName(name) ? [$<HTMLInputElement>("launch-count"), document.getElementById("launch-ttl") as HTMLInputElement | null].find((x) => x && !x.checkValidity()) : nameEl;
       if (wrong === nameEl) {
         nameEl.setAttribute("aria-invalid", "true");
-        describeByStatus(nameEl, "launch-status");
+        describeByStatus(nameEl, "preset-status");
       } else nameEl.removeAttribute("aria-invalid");
+      wrong?.closest("details")?.setAttribute("open", "");
       wrong?.focus();
       return;
     }
     nameEl.removeAttribute("aria-invalid");
-    const ids = (nameEl.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "launch-status");
+    const ids = (nameEl.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "preset-status");
     if (ids.length) nameEl.setAttribute("aria-describedby", ids.join(" "));
     else nameEl.removeAttribute("aria-describedby");
     fillPresets(presetName(name)); // as it is stored, or the list would show None
     $("preset-save").focus(); // fillPresets hid the name row that held it
-    setStatus("launch-status", `Saved preset ${name}`, "good");
+    setStatus("preset-status", `Saved preset ${name}`, "good");
   }
 
   async function deleteChosenPreset() {
     const name = $<HTMLSelectElement>("launch-preset").value;
-    if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes. It stays in the browser trash for restore.", "Delete", true))) { if (name) setStatus("launch-status", `Delete cancelled. Preset ${name} is still listed. Press Delete preset to delete it.`); return; }
+    if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes. It stays in the browser trash for restore.", "Delete", true))) { if (name) setStatus("preset-status", `Delete cancelled. Preset ${name} is still listed. Press Delete preset to delete it.`); return; }
     const delBtn = $<HTMLButtonElement>("preset-delete");
     delBtn.disabled = true;
     delBtn.setAttribute("aria-busy", "true");
@@ -180,16 +182,16 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
       // fails the delete refuses and the preset stays listed, never gone
       // past its only in-browser restore point (docs/recovery.md).
       if (!trashLost(list, next)) {
-        setStatus("launch-status", "Could not delete the preset: browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
+        setStatus("preset-status", "Could not delete the preset: browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
         return;
       }
       if (!storeSet(PRESETS_KEY, JSON.stringify(next))) {
-        setStatus("launch-status", "Could not delete the preset: browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again.", "bad");
+        setStatus("preset-status", "Could not delete the preset: browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again.", "bad");
         return;
       }
       fillPresets("");
       $("launch-preset").focus(); // Delete stays disabled: nothing is chosen now
-      setStatus("launch-status", `Deleted preset ${name}`);
+      setStatus("preset-status", `Deleted preset ${name}`);
     } finally {
       delBtn.disabled = !$<HTMLSelectElement>("launch-preset").value;
       delBtn.removeAttribute("aria-busy");
@@ -202,9 +204,9 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
     // the "Exported presets" line looked like a completed backup with nothing in it.
     // Name the empty state instead, like every other empty surface in the dialog.
     const list = storedPresets().list;
-    if (!list.length) { setStatus("launch-status", "No presets to export. Save a preset first, then Export presets."); return; }
+    if (!list.length) { setStatus("preset-status", "No presets to export. Save a preset first, then Export presets."); return; }
     downloadPresets(list, browserTimers);
-    setStatus("launch-status", "Exported presets as sortie-manager-presets.json.");
+    setStatus("preset-status", "Exported presets as sortie-manager-presets.json.");
   }
 
   // Presets live only in this browser's localStorage; an exported file is the
@@ -225,11 +227,11 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
       // throw left is reading the chosen file. Naming it
       // as an invalid backup sent the user to re-export a good file while the
       // real fault — an unreadable file handle — stayed hidden.
-      setStatus("launch-status", `Could not import presets: that file could not be read (${errMessage(e)}). Pick the backup file again, then Import it.`, "bad");
+      setStatus("preset-status", `Could not import presets: that file could not be read, ${errMessage(e)}. Pick the backup file again, then Import it.`, "bad");
       return;
     }
     if (!merged) {
-      setStatus("launch-status", importRefusal(raw, storedPresets().list, parseTrash(storeGet(PRESET_TRASH_KEY))), "bad");
+      setStatus("preset-status", importRefusal(raw, storedPresets().list, parseTrash(storeGet(PRESET_TRASH_KEY))), "bad");
       return;
     }
     // Preserve the live form an import overwrites (import wins by name): trash it
@@ -238,11 +240,11 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
     const existingBefore = storedPresets().list;
     const before = new Set(existingBefore.map((p) => presetName(p.name)));
     if (!trashLost(existingBefore, merged)) {
-      setStatus("launch-status", "Could not import presets: browser storage is unavailable, so no restore copy of the presets being replaced could be kept. Nothing was changed; allow this site to store data, then Import again.", "bad");
+      setStatus("preset-status", "Could not import presets: browser storage is unavailable, so no restore copy of the presets being replaced could be kept. Nothing was changed; allow this site to store data, then Import again.", "bad");
       return;
     }
     if (!storeSet(PRESETS_KEY, JSON.stringify(merged))) {
-      setStatus("launch-status", "Could not import presets: browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");
+      setStatus("preset-status", "Could not import presets: browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");
       return;
     }
     fillPresets("");
@@ -250,7 +252,7 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
     // restated what is already saved; naming how many names were new (merge by
     // name, lib presets.ts `mergePresets`) says what the import actually did.
     const added = merged.filter((p) => !before.has(presetName(p.name))).length;
-    setStatus("launch-status", `Imported presets: ${merged.length} saved (${added} added).`, "good");
+    setStatus("preset-status", `Imported presets: ${merged.length} saved, ${added} of them new.`, "good");
   }
 
   $<HTMLSelectElement>("launch-preset").addEventListener("change", (e) => applyPreset((e.target as HTMLSelectElement).value));
@@ -263,7 +265,7 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
     const row = $("preset-name-row");
     if (!row.hidden) {
       row.hidden = true;
-      setStatus("launch-status", "Preset save cancelled. Nothing saved. Press Save as preset to save again.");
+      setStatus("preset-status", "Preset save cancelled. Nothing saved. Press Save as preset to save again.");
       return;
     }
     row.hidden = false;
@@ -273,14 +275,14 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
     input.focus();
   });
   $("preset-name-save").addEventListener("click", savePresetAs);
-  document.getElementById("preset-name-cancel")?.addEventListener("click", () => { $("preset-name-row").hidden = true; setStatus("launch-status", "Preset save cancelled. Nothing saved. Press Save as preset to save again."); $<HTMLButtonElement>("preset-save").focus(); });
+  document.getElementById("preset-name-cancel")?.addEventListener("click", () => { $("preset-name-row").hidden = true; setStatus("preset-status", "Preset save cancelled. Nothing saved. Press Save as preset to save again."); $<HTMLButtonElement>("preset-save").focus(); });
   $("preset-name").addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.isComposing) return;
     e.preventDefault(); // Enter saves the preset, never launches: see bindDialogKey.
     savePresetAs();
   });
-  $("preset-delete").addEventListener("click", () => void guard(deleteChosenPreset(), "launch-status"));
-  $("preset-export").addEventListener("click", () => { void guard(Promise.resolve().then(exportPresets), "launch-status"); });
+  $("preset-delete").addEventListener("click", () => void guard(deleteChosenPreset(), "preset-status"));
+  $("preset-export").addEventListener("click", () => { void guard(Promise.resolve().then(exportPresets), "preset-status"); });
   // The file input is visually hidden (the button above is the control): keyboard and
   // touch users need a focusable, 24px+ target that opens the picker (WCAG 2.1.1,
   // 2.5.8). Clicking the button forwards to the input; the input keeps its
@@ -293,7 +295,7 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
-    if (file) void guard(importPresets(file), "launch-status");
+    if (file) void guard(importPresets(file), "preset-status");
   });
   return { fillPresets, refuseCorruptPresets };
 }
