@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-25
+
 ### Breaking changes
 
 - [Breaking] The probe gauges per kind on `/metrics` have names of their own: `sortie_manager_ssh_probes_in_flight_by_kind` and `sortie_manager_ssh_probes_waiting_by_kind`. They shared a name with the total, so `sum()` over it counted every probe twice. Change a query such as `sortie_manager_ssh_probes_in_flight{kind="scrape"}` to `sortie_manager_ssh_probes_in_flight_by_kind{kind="scrape"}`. The total, which has no label, keeps its name.
