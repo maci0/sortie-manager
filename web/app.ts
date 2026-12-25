@@ -636,7 +636,9 @@ function hoverTopology(e: MouseEvent) {
     tip.textContent = topologyName(i);
     const box = defined(tip.parentElement).getBoundingClientRect();
     tip.style.left = `${Math.max(0, Math.min(clientX - box.left + TIP_OFFSET_PX, box.width - tip.offsetWidth - TIP_OFFSET_PX))}px`;
-    tip.style.top = `${clientY - box.top + TIP_OFFSET_PX}px`;
+    // Above the pointer where a long name would run out of the map below it.
+    const below = clientY - box.top + TIP_OFFSET_PX;
+    tip.style.top = `${below + tip.offsetHeight <= box.height ? below : Math.max(0, clientY - box.top - TIP_OFFSET_PX - tip.offsetHeight)}px`;
   });
 }
 /** Pending hover frame id, or null when idle (see hoverTopology). */
@@ -2927,7 +2929,7 @@ async function boot() {
     $("topo-live").textContent = placed.length && at ? `${at} of ${placed.length}, ${name}` : name;
     const box = topoHost.getBoundingClientRect();
     tip.style.left = `${Math.max(0, Math.min(box.width / 2 - tip.offsetWidth / 2, box.width - tip.offsetWidth))}px`;
-    tip.style.top = "0.5rem";
+    tip.style.top = `${topoHost.offsetTop + 8}px`; // over the map, not over its heading
   };
   const topoStep = (steps: number) => {
     const placed = drawnLayout();

@@ -141,7 +141,7 @@ export class PotatoTopology implements TopologyView {
     }
     for (const [name, b] of L.backends) {
       const ms = L.groups.get(name) ?? [];
-      ctx.font = "13px 'B612', system-ui, sans-serif";
+      ctx.font = `${13 * L.text}px 'B612', system-ui, sans-serif`;
       for (const m of ms) {
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
@@ -166,11 +166,11 @@ export class PotatoTopology implements TopologyView {
       plate(ctx, b.x, b.y, HUB_HALF_PX);
       ctx.fill();
       ctx.stroke();
-      ctx.font = "12px 'B612', system-ui, sans-serif";
+      ctx.font = `${12 * L.text}px 'B612', system-ui, sans-serif`;
       ctx.fillStyle = COLORS.dim;
       ctx.textAlign = "right";
       const room = b.x % L.stack;
-      ctx.fillText(routeCaption(name, ms, room - 40), b.x - LABEL_GAP_PX, b.y, Math.max(1, room - LABEL_GAP_PX - 12));
+      ctx.fillText(routeCaption(name, ms, (room - 40) / L.text), b.x - LABEL_GAP_PX, b.y, Math.max(1, room - LABEL_GAP_PX - 12));
     }
   }
 

@@ -42,12 +42,15 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A terminal that cannot open says so on the page. Some causes went only to the browser's console.
 - [Fixed] The Profiles dialog stays closed when it is closed while a script is being saved, a saved script is not reported as failed when only the list could not be read again, and a name field marked as wrong is clean the next time.
 - [Fixed] The name shown over a machine in the packed **Connections** map is that of the machine a click opens. In some window sizes it was a neighbour's.
-- [Fixed] With many SSH hosts, all machines of the **Connections** map lie inside it. From about 37 hosts on, in a low map, the rest were drawn past its edge.
+- [Fixed] With many SSH hosts, all machines of the **Connections** map lie inside it, as large as the room allows. From about 37 hosts on, in a low map, the rest were drawn past its edge.
+- [Fixed] The names on the **Connections** map get rows and columns for the text size that is set in the browser. With **Plain** graphics they ignored it, and with **Full** ones larger names were cut early or stood too close.
+- [Fixed] The name over a machine on the map wraps where it is too long, and no longer covers the heading of the map when the arrow keys move it.
 - [Fixed] A machine on the map that is not running spells out its state; only the color of its dot told.
 - [Fixed] Telemetry charts keep their height when the text is enlarged to 200% in a narrow window. They shrank to 3 pixels.
 - [Fixed] When the browser asks for more contrast, the filled part of a meter stands out again: the setting lightened the empty part to nearly the same color. The lines of the packed map are lighter, at 3:1.
 - [Fixed] Moving through a grouped fleet list or a readings table by keyboard no longer stops with the focused line under the heading.
-- [Fixed] Printing includes every group of the default map and all rows of a readings table.
+- [Fixed] Printing includes every group of the default map, all rows of a readings table and all agents under **Tokens by agent**.
+- [Fixed] A pressed state filter keeps its look under the pointer, and a bulk **Release** that is not available does not light up.
 - [Fixed] In a high-contrast theme with a light background, the k0s diagram and the small trend charts keep their dark plate, on which their text can be read.
 - [Fixed] The review counts of a gauntlet machine in the readings table add up: skipped and other reviews are listed.
 - [Fixed] **Force release** is offered only when sortie refused the release. It also came up when the answer was lost, where the release may have been running, after a time limit and with an ended session, and skipped sortie's check for work that was not pushed. The question now says what is dropped. A machine that was released elsewhere in the meantime is reported as released.

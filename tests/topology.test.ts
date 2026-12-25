@@ -71,6 +71,38 @@ test("more hubs than one stack can hold go side by side, each machine inside the
   }
 });
 
+test("machines lie inside the map however many hosts there are, and as large as the split allows", () => {
+  const hosts = (n: number, each: number) => layout({ machines: Array.from({ length: n * each }, (_, i): MachineNode => ({ id: `m${i}`, label: "", detail: "", lamp: "running", backend: `ssh host-${i % n}` })), selected: null, activity: null }, w, h);
+  let w = 0;
+  let h = 0;
+  for ([w, h] of [[294, 239], [650, 230], [928, 280], [1400, 340]] as const) {
+    for (const n of [5, 18, 30, 43, 80, 137, 200]) for (const each of [1, 8, 20]) {
+      const L = hosts(n, each);
+      const r = dotRadius(L);
+      for (const [id, p] of L.machines) {
+        const where = `${n} hosts with ${each} on ${w}x${h}: ${id} at ${p.x},${p.y}`;
+        expect(p.x - r >= 0 && p.x + r <= w && p.y - r >= 0 && p.y + r <= h, where).toBe(true);
+        expect(pickMachine(L, p.x, p.y), where).toBe(id);
+      }
+    }
+  }
+  // The smallest squares were kept once there were two stacks, with half of the map empty.
+  [w, h] = [928, 280];
+  expect(defined(hosts(18, 1).cell)).toBeGreaterThan(14);
+});
+
+test("names on the map get rows and columns for the browser's text size", () => {
+  const L = layout(fleet(9), W, H);
+  const large = layout(fleet(9), W, H, 1.5);
+  expect([L.cell, L.text, large.text]).toEqual([null, 1, 1.5]);
+  expect(large.cell).not.toBeNull(); // nine rows of 45 px do not fit
+  const few = layout(fleet(6), W, H, 1.5);
+  const [a, b] = [...few.machines.values()];
+  expect(defined(b).y - defined(a).y).toBeGreaterThanOrEqual(45);
+  expect(defined(a).x).toBe(W - 420);
+  expect(pickMachine(few, defined(a).x + 400, defined(a).y + 20)).toBe("m1"); // grok sorts before ssh
+});
+
 test("pickMachine hits exactly the half-cell square in the grid branch (inclusive edge)", () => {
   // The grid arm admits |d| <= cell/2 on both axes: a click on the shared edge
   // belongs to the first machine in map order, and one pixel past it belongs
@@ -131,8 +163,8 @@ test("dotRadius, hubCaption and lampOf state the diagram constants", () => {
   expect(layout(fleet(200), W, H).cell).toBe(24);
   expect(dotRadius(layout(fleet(200), W, H))).toBe(8.16);
   // Degenerate-grid floor: a cell below the floor still draws a 1.5px dot, never 0.
-  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 1, stack: 100, groups: new Map() })).toBe(1.5);
-  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 10, stack: 100, groups: new Map() })).toBeCloseTo(3.4, 12);
+  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 1, stack: 100, text: 1, groups: new Map() })).toBe(1.5);
+  expect(dotRadius({ backends: new Map(), machines: new Map(), cell: 10, stack: 100, text: 1, groups: new Map() })).toBeCloseTo(3.4, 12);
   expect(hubCaption("grok", 3)).toBe("tailcat relay \u00b7 3");
   expect(hubCaption("ssh host-1", 2)).toBe("SSH \u00b7 2");
   expect(hubCaption("mystery", 1)).toBe("link \u00b7 1");

@@ -119,7 +119,7 @@ const MIN_BLOCK_PX = 22;
 const GRID_LABEL_PX = 400;
 const GRID_HUB_GAP_PX = 22;
 const PAD_GRID_RIGHT_PX = 20;
-/** A stack of hubs is split only while it is wider than this. Its names are cut then, but the tip still tells each machine; a dot outside the map is lost. */
+/** No stack of hubs is narrower than this, unless the panel is. Its names are cut then, but the tip still tells each machine. */
 const SPLIT_STACK_PX = 120;
 
 export type Layout = {
@@ -132,6 +132,8 @@ export type Layout = {
    * `x % stack` is a hub's distance from the left edge of its stack, the room its caption has.
    */
   stack: number;
+  /** Text size over the usual one: larger names need wider columns and higher rows. */
+  text: number;
   /**
    * Machines by backend, in sorted-backend order: the groups `layout` itself placed.
    * Renderers iterate these instead of regrouping the fleet on every draw; the buckets are
@@ -153,13 +155,19 @@ export function groupByBackend<T extends { backend: string }>(machines: T[]): Ma
   return byBackend;
 }
 
+/** The browser's text size over the usual 16 px, which the names on the map follow. */
+function textScale(): number {
+  const scale = typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 : 1;
+  return scale > 0 && Number.isFinite(scale) ? scale : 1;
+}
+
 /**
  * Left-to-right pixel layout (y down): backend or SSH host, then machines.
  * Use one labeled machine per row in a single column while they fit. Otherwise pack each
  * hub's machines in a grid to its right, with hub name and count on one line to its left.
- * Hubs that do not fit under one another go into more `stacks`, side by side.
+ * Hubs that do not fit under one another go into more stacks, side by side.
  */
-export function layout(g: Graph, wIn: number, hIn: number, stacks = 1): Layout {
+export function layout(g: Graph, wIn: number, hIn: number, text: number = textScale()): Layout {
   // A non-finite size (`NaN <= 0` is false, so a range check cannot catch it) would place
   // every point at NaN/Infinity downstream; read it as the 1x1 canvas it cannot exceed.
   // Negative sizes already flow through the clamps below; renderers guard measured sizes.
@@ -174,14 +182,14 @@ export function layout(g: Graph, wIn: number, hIn: number, stacks = 1): Layout {
   const ordered = names.map((n) => byBackend.get(n) ?? []);
   const groups = new Map<string, MachineNode[]>(names.map((n, i) => [n, defined(ordered[i])]));
   const count = g.machines.length;
-  const x0 = w < 560 ? 24 : PAD_LEFT_PX;
+  const x0 = w < 560 * text ? 24 : PAD_LEFT_PX;
   const machines = new Map<string, Point>();
   const backends = new Map<string, Point>();
   const room = h - 2 * PAD_Y_PX;
-  if (w >= 560 && count * MIN_ROW_PX <= room) {
-    const row = Math.min(MAX_ROW_PX, room / Math.max(count, 1));
+  if (w >= 560 * text && count * MIN_ROW_PX * text <= room) {
+    const row = Math.min(MAX_ROW_PX * text, room / Math.max(count, 1));
     const top = h / 2 - (row * (count - 1)) / 2;
-    const x1 = Math.max(x0 + 120, w - PAD_RIGHT_PX);
+    const x1 = Math.max(x0 + 120, w - PAD_RIGHT_PX * text);
     // One pass over the groups in order: row index and each group's y-sum advance together,
     // so the backend mean needs no second map walk, per-group array, or reduce closure.
     // The sum adds the same y values in the same group order: bit-identical.
@@ -198,60 +206,53 @@ export function layout(g: Graph, wIn: number, hIn: number, stacks = 1): Layout {
       }
       backends.set(defined(names[n]), { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: sum / ms.length });
     }
-    return { backends, machines, cell: null, stack: w, groups };
+    return { backends, machines, cell: null, stack: w, text, groups };
   }
-  const stack = w / stacks;
-  // Reserve roughly half of narrow panels for dots so the grid still has multiple columns.
-  let gx = Math.min(x0 + GRID_LABEL_PX, Math.max(x0, Math.round(stack * 0.53)));
-  const gw = Math.max(MIN_CELL_PX, stack - PAD_GRID_RIGHT_PX - gx);
-  const gaps = (ordered.length - 1) * GROUP_GAP_PX;
-  const minBlock = Math.min(MIN_BLOCK_PX, (room - gaps) / ordered.length); // many hubs in a short panel share what there is
-  let cell = MAX_CELL_PX;
-  let cols: number;
-  // Per-group lengths are frame-constant: reused across the <=28 probe cells instead of
-  // re-reading `ms.length` through a closure per group per cell. Expressions verbatim:
-  // `Math.ceil(len / cols) * cell`, then the same left-to-right sum seeded with `gaps`.
+  // The fewest stacks that hold all hubs, and in them the largest squares. What no split can hold takes the lowest one, squeezed into the panel.
   const lengths = ordered.map((ms) => ms.length);
-  const blocks = new Array<number>(ordered.length);
-  let height: number;
-  for (; ; cell--) {
-    cols = Math.max(1, Math.floor(gw / cell));
-    height = gaps;
-    for (let n = 0; n < ordered.length; n++) {
-      const b = Math.max(minBlock, Math.ceil(defined(lengths[n]) / cols) * cell);
-      blocks[n] = b;
-      height += b;
+  let best: { stack: number; gx: number; cell: number; cols: number; blocks: number[]; at: number[]; height: number } | undefined;
+  for (let stacks = 1; stacks === 1 || (stacks <= ordered.length && w / stacks > SPLIT_STACK_PX); stacks++) {
+    const stack = w / stacks;
+    // Reserve roughly half of narrow panels for dots so the grid still has multiple columns.
+    const gx = Math.min(x0 + GRID_LABEL_PX * text, Math.max(x0, Math.round(stack * 0.53)));
+    const gw = Math.max(MIN_CELL_PX, stack - PAD_GRID_RIGHT_PX - gx);
+    const most = Math.ceil(ordered.length / stacks);
+    const minBlock = Math.min(MIN_BLOCK_PX * text, (room - (most - 1) * GROUP_GAP_PX) / most); // many hubs in a short panel share what there is
+    let height = Infinity;
+    for (let cell = MAX_CELL_PX; cell >= MIN_CELL_PX && height > room + 0.5; cell--) {
+      const cols = Math.max(1, Math.floor(gw / cell));
+      const blocks = lengths.map((n) => Math.max(minBlock, Math.ceil(n / cols) * cell));
+      let k = 0;
+      let y = -GROUP_GAP_PX;
+      height = 0;
+      const at = blocks.map((block) => {
+        if (y > 0 && y + GROUP_GAP_PX + block > room + 0.5 && k + 1 < stacks) { k++; y = -GROUP_GAP_PX; }
+        y += GROUP_GAP_PX + block;
+        height = Math.max(height, y);
+        return k;
+      });
+      if (!best || height < best.height) best = { stack, gx, cell, cols, blocks, at, height };
     }
-    if (cell <= MIN_CELL_PX || height <= room + 0.5) break;
+    if (height <= room + 0.5) break;
   }
+  const { stack, gx, cell, cols, blocks, at, height } = defined(best);
+  const squeeze = height > room + 0.5 ? Math.min(1, Math.max(room, 1) / height) : 1;
+  const pitch = cell * squeeze;
   const y0 = Math.max(PAD_Y_PX, h / 2 - height / 2);
   let y = y0;
-  // Frame-constant halves hoisted verbatim (`cell / 2`): the per-dot centre adds the same
-  // value. Column/row counters advance with k exactly as `k % cols` and
-  // `Math.floor(k / cols)` did, so every placed coordinate is bit-identical.
-  const halfCell = cell / 2;
   for (let n = 0; n < ordered.length; n++) {
     const ms = defined(ordered[n]);
-    const b = defined(blocks[n]);
-    if (w > SPLIT_STACK_PX && y > y0 && y + b > h - PAD_Y_PX + 1) {
-      y = y0;
-      gx += stack;
-    }
-    const top = y + (b - Math.ceil(defined(lengths[n]) / cols) * cell) / 2; // centre dots in short blocks
-    let col = 0;
-    let rowOff = 0;
+    const block = defined(blocks[n]) * squeeze;
+    if (n && at[n] !== at[n - 1]) y = y0;
+    const left = gx + defined(at[n]) * stack;
+    const top = y + (block - Math.ceil(ms.length / cols) * pitch) / 2; // centre dots in short blocks
     for (let k = 0; k < ms.length; k++) {
-      machines.set(defined(ms[k]).id, { x: gx + col * cell + halfCell, y: top + rowOff + halfCell });
-      if (++col === cols) {
-        col = 0;
-        rowOff += cell;
-      }
+      machines.set(defined(ms[k]).id, { x: left + (k % cols) * cell + cell / 2, y: top + Math.floor(k / cols) * pitch + pitch / 2 });
     }
-    backends.set(defined(names[n]), { x: gx - GRID_HUB_GAP_PX, y: y + b / 2 });
-    y += b + GROUP_GAP_PX;
+    backends.set(defined(names[n]), { x: left - GRID_HUB_GAP_PX, y: y + block / 2 });
+    y += block + GROUP_GAP_PX * squeeze;
   }
-  if (gx > w && stack > SPLIT_STACK_PX) return layout(g, w, h, stacks + 1);
-  return { backends, machines, cell, stack, groups };
+  return { backends, machines, cell: pitch, stack, text, groups };
 }
 
 const DOT_RADIUS_PX = 5;
@@ -269,7 +270,7 @@ export function hubCaption(backend: string, machines: number): string {
 }
 
 /**
- * Display columns of `s` at the label font's 8 px per column, summed per grapheme cluster so a
+ * Display columns of `s`, summed per grapheme cluster so a
  * combining sequence, flag pair, ZWJ emoji or astral character counts once at its rendered width
  * (wide clusters 2, zero-width-only clusters 0, everything else 1) — never per UTF-16 unit, which
  * over-counts combining/astral text ("é" NFD, flags) and under-counts wide text (CJK, emoji).
@@ -309,10 +310,10 @@ function displayColumns(s: string): number {
   return cols;
 }
 
-/** Widest column B612 needs at the 13px label size. */
+/** Widest column B612 needs at the usual size of a hub's caption. */
 const CAPTION_COLUMN_PX = 7;
 
-/** Compact labels keep the running count on screen when the transport cannot fit. */
+/** Compact labels keep the running count on screen when the transport cannot fit. `width` is in pixels at the usual text size. */
 export function routeCaption(name: string, nodes: MachineNode[], width: number): string {
   const running = nodes.filter(m => m.lamp === "running").length;
   const count = `${running}/${nodes.length}`;
@@ -346,7 +347,7 @@ export function pickMachine(L: Layout, x: number, y: number): string | null {
     return null;
   }
   for (const [id, p] of L.machines) {
-    if (Math.abs(y - p.y) < PICK_HALF_ROW_PX && x > p.x - PICK_HALF_ROW_PX && x < p.x + LABEL_REACH_PX) return id;
+    if (Math.abs(y - p.y) < PICK_HALF_ROW_PX * L.text && x > p.x - PICK_HALF_ROW_PX && x < p.x + LABEL_REACH_PX * L.text) return id;
   }
   return null;
 }

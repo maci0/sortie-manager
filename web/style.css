@@ -93,7 +93,7 @@ button:hover:not(:disabled) { border-color: var(--route); }
 button.primary { color: var(--text); background: #5655d9; border-color: #7676f8; font-weight: 700; }
 button.primary:hover:not(:disabled) { background: #605fe2; border-color: var(--route-hover); }
 button.danger { border-color: var(--red); color: var(--red); background: transparent; }
-button.danger:hover:not(:disabled) { background: var(--red); color: var(--night); }
+button.danger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--red); color: var(--night); }
 button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }
 button:disabled { color: var(--dim); border-color: var(--seam); background: var(--night); }
 /* Bulk gates use aria-disabled so their describedby reason stays reachable (WCAG 2.1.1/3.3.1):
@@ -335,7 +335,7 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
      positioned, author positioning wins over the UA [hidden] rule (display
      is not set by position, but keep the hide explicit so a future display
      addition cannot resurrect an empty tip). */
-  position: absolute; margin: 0; z-index: 2; pointer-events: none; white-space: nowrap;
+  position: absolute; margin: 0; z-index: 2; pointer-events: none; width: max-content; max-width: 100%; overflow-wrap: anywhere;
   font: var(--step--1) var(--num); padding: 0.25rem 0.5rem;
   background: var(--night); border: 1px solid var(--cyan); border-radius: var(--radius);
 }
@@ -502,7 +502,7 @@ dialog label[hidden] { display: none; }
 .profile-list button[aria-current="true"] { border-color: var(--route); background: var(--selection); }
 .profile-edit { display: grid; min-width: 0; gap: 0.75rem; }
 
-.stack { display: flex; height: 0.375rem; overflow: hidden; background: var(--grid); }
+.stack { display: flex; height: 0.375rem; overflow: hidden; }
 .stack .running { background: var(--green); }
 .stack .caution { background: var(--amber); }
 .stack .failed { background: var(--red); }
@@ -550,7 +550,7 @@ dialog label[hidden] { display: none; }
   #open-launch { padding-inline: 0.5rem; }
   .brand { min-width: 0; padding-left: 2.125rem; }
   .mark svg { width: 1.875rem; }
-  #totals, dialog { padding: 0.875rem; }
+  dialog { padding: 0.875rem; }
   .grid :is(th, td) { padding-inline: 0.125rem; }
   .fleet > :not(.fleet-list) { margin-inline: 0.75rem; }
   .fleet-list .row, .group-head { padding-inline: 0.75rem; }
@@ -633,7 +633,7 @@ summary { cursor: pointer; min-height: 1.5rem; display: flex; align-items: cente
 .card > summary { justify-content: space-between; }
 summary:hover::after, .group-head:hover::before { border-color: var(--route); }
 summary::-webkit-details-marker { display: none; }
-/* Native progress takes the cockpit bars (route fill on the seam track), not the OS chrome. */
+/* Native progress takes the cockpit bars (route fill on the track color), not the OS chrome. */
 .js-progress-skin { width: 16rem; max-width: 100%; height: 0.5rem; appearance: none; border: 0; background: var(--track); }
 .js-progress-skin::-webkit-progress-bar { background: var(--track); }
 .js-progress-skin::-webkit-progress-value { background: var(--route); }

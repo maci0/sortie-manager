@@ -23,7 +23,8 @@ colors:
   indigo-hover: "#605fe2"
   indigo-border: "#7676f8"
   gridline: "#343a48"
-  ruleFaint: "#4f5666"
+  ruleFaint: "#5c6475"
+  track: "#282e3e"
   trace3: "#b1e1ff"
 typography:
   step-2: { fontFamily: '"B612", system-ui, sans-serif', fontSize: "1.75rem", fontWeight: 700, lineHeight: 1.2, letterSpacing: "-0.03em" }

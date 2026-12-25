@@ -84,7 +84,7 @@ function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTM
 function breakdownCard(setFilter: (key: string) => void, title: string, rows: Breakdown[], filterOf: (key: string) => string = (k) => k, empty = "sortie ls returned no machines."): HTMLElement {
   const h = head(rows, DASH_ROWS);
   const rest = rows.slice(h.shown.length).map((r) => breakdownRow(title, r, filterOf(r.key), defined(rows[0]).total, setFilter));
-  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(title, r, filterOf(r.key), defined(rows[0]).total, setFilter)), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${h.restGroups} more with ${h.restMachines} ${h.restMachines === 1 ? "machine" : "machines"}`)] : [])) : el("p", { className: "status-line good" }, empty));
+  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(title, r, filterOf(r.key), defined(rows[0]).total, setFilter)), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${h.restGroups} more with ${h.restMachines} ${h.restMachines === 1 ? "machine" : "machines"}`)] : [])) : el("p", { className: "status-line" }, empty));
 }
 
 /** Axis values from 0 in even whole-number steps (1, 2, 5, 10, 20, ...), at most four steps, never above `count`. */
@@ -144,7 +144,7 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   const showAt = (next: number) => {
     fraction = Math.max(0, Math.min(1, next));
     const age = latest + (1 - fraction) * span;
-    const index = ages.findIndex((a) => a < age);
+    const index = ages.findIndex((a) => a < age - 5e-4);
     cursor.setAttribute("visibility", "visible");
     cursor.setAttribute("x1", String(fraction * end));
     cursor.setAttribute("x2", String(fraction * end));
@@ -287,7 +287,7 @@ export function overview(items: Item[], ctx: Context): HTMLElement[] {
 
   function machineCard(title: string, list: Item[], figure: (i: Item) => string, empty: string): HTMLElement {
     const rest = list.slice(DASH_ROWS).map((i) => machineRow(title, i, figure(i)));
-    return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(title, i, figure(i))), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${rest.length} more`)] : [])) : el("p", { className: "status-line good" }, empty));
+    return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(title, i, figure(i))), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${rest.length} more`)] : [])) : el("p", { className: "status-line" }, empty));
   }
 
   // Codepoint id tie-break: equal sorter keys must order identically on every replay, never by input order.

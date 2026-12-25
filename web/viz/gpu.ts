@@ -377,7 +377,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       disc(b, HUB_HALF_PX + HUB_STROKE_PX / 2, COLORS.cyan, hubZ += hubStep);
       disc(b, HUB_HALF_PX - HUB_STROKE_PX / 2, COLORS.night, hubZ += hubStep);
       const room = b.x % L.stack;
-      label(routeCaption(bname, ms, room - 40), "hub", { x: b.x - LABEL_GAP_PX, y: b.y }, 1, 0.5, "", room - LABEL_GAP_PX - 12);
+      label(routeCaption(bname, ms, (room - 40) / L.text), "hub", { x: b.x - LABEL_GAP_PX, y: b.y }, 1, 0.5, "", room - LABEL_GAP_PX - 12);
     }
     labels.render(scene, camera); // Lay out labels only on rebuild, when they move.
     // Present here, not on the loop's next tick: setSize cleared the canvas, and the throttled tick can be

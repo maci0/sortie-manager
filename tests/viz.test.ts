@@ -693,8 +693,9 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   // --step--1 (13px) and hubs on --step--2 (12px) in the text face like the GPU DOM labels, and dashboard captions name
   // the token instead of its raw rem spelling.
   const potato = readFileSync("web/viz/potato.ts", "utf8");
-  expect(potato).toContain('ctx.font = "13px \'B612\', system-ui, sans-serif";');
-  expect(potato.match(/ctx\.font = "\d+px/g)).toEqual(['ctx.font = "13px', 'ctx.font = "12px']);
+  // Both grow with the browser's text size, as the rem sizes of the DOM labels do.
+  expect(potato).toContain("ctx.font = `${13 * L.text}px 'B612', system-ui, sans-serif`;");
+  expect(potato.match(/ctx\.font = .\$\{\d+ \* L\.text\}px/g)).toHaveLength(2);
   const insights = readFileSync("web/insights.ts", "utf8");
   expect(insights).toContain('label.style.fontSize = "var(--step--1)";');
   expect(insights).not.toContain('"0.8125rem"');
@@ -809,7 +810,7 @@ test("topology labels share one gap, hub size and grey hub names in both rendere
   const css = readFileSync("web/branches.css", "utf8");
   expect(css).toMatch(/\.topo-label \{[^}]*padding: 0\.0625rem 0;/);
   expect(css).toContain(".topo-label.hub { color: var(--dim); font-size: var(--step--2); }");
-  expect(potato).toContain("ctx.font = \"12px 'B612', system-ui, sans-serif\";");
+  expect(potato).toContain("ctx.font = `${12 * L.text}px 'B612', system-ui, sans-serif`;");
   expect(potato).not.toContain("fillStyle = COLORS.cyan");
 });
 
@@ -1067,6 +1068,29 @@ test("the GPU map draws overlapping hub squares one over the other, like the pla
     expect(heights).toEqual(heights.toSorted((a, b) => a - b));
     expect(Math.max(...heights)).toBeLessThan(10); // in front of the camera's near plane
   });
+});
+
+test("page styles: later rules do not undo a state, and each special mode reaches its target", () => {
+  const read = (f: string) => readFileSync(`web/${f}.css`, "utf8");
+  const [style, branches, insights] = [read("style"), read("branches"), read("insights")];
+  // The pressed chip keeps its look under the pointer: both selectors weigh the same, so the later one counts.
+  expect(branches.indexOf(".state-chips button:hover {")).toBeGreaterThan(-1);
+  expect(branches.indexOf(".state-chips button:hover {")).toBeLessThan(branches.indexOf('.state-chips button[aria-pressed="true"] {'));
+  // The bulk Release is gated by aria-disabled, and lit up like one that works.
+  expect(style).toContain('button.danger:hover:not(:disabled, [aria-disabled="true"]) {');
+  // The trend charts stand in the run card, not in a table. Text in the page's own colors needs its plate.
+  expect(readFileSync("web/profile-views.ts", "utf8")).toContain('el("div", { className: "kpis run-card" })');
+  expect(insights.slice(insights.indexOf("@media (forced-colors: active)"))).toContain(".dashboard .run-card svg, ");
+  // Sheets are adopted in the order in which their chunks load: a limit is lifted for paper in the sheet that sets it.
+  for (const list of [".legend", ".agent-tokens"]) {
+    expect(insights.slice(insights.indexOf("@media print")).split("}")[0]).toContain(list);
+    expect(branches.slice(branches.indexOf("@media print"))).not.toContain(list);
+  }
+  const coarse = insights.indexOf("@media (pointer: coarse) { .readings > :is(select, button) { min-height: 2.75rem; } }");
+  expect(coarse).toBeGreaterThan(insights.indexOf(".readings > :is(select, button) {"));
+  // A long name wraps inside the map, which clips what goes past its edge.
+  expect(style.slice(style.indexOf(".topo-tip {")).split("}")[0]).toMatch(/max-width: 100%; overflow-wrap: anywhere;/);
+  expect(readFileSync("DESIGN.md", "utf8")).toContain(`ruleFaint: "${COLORS.ruleFaint}"`);
 });
 
 test("both maps end a hub's caption inside its own stack", async () => {

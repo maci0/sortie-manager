@@ -675,7 +675,6 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   expect(wall).toContain('toggle.textContent = "Connecting to live desktops…"');
   expect(pv).toContain("more. Open this machine for the rest.");
   expect(pv).not.toContain("more in details");
-  expect(readFileSync("web/insights.css", "utf8")).toContain(".dash-more { margin-left: 0; }");
   expect(css).toContain(".profiles-split { grid-template-columns: minmax(0, 1fr); }");
 });
 

@@ -174,7 +174,7 @@ function withRecordingDom<T>(body: () => T): T {
 const walk = (n: FakeNode | string): FakeNode[] => typeof n === "string" ? [] : [n, ...n.children.flatMap(walk)];
 const words = (n: FakeNode): string => [n.textContent ?? "", ...n.children.map((c) => typeof c === "string" ? c : words(c))].join("");
 
-function dashboard(view: string, machines: Pick<Item, "machine" | "profile">[]): FakeNode[] {
+function dashboard(view: string, machines: (Pick<Item, "machine" | "profile"> & Partial<Item>)[]): FakeNode[] {
   const items = machines.map((m, i): Item => ({ id: `s${i}`, backend: "grok", repo: "acme/docs", branch: null, created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null, ...m }));
   return withRecordingDom(() => overview(items, {
     view, now: Date.parse("2026-12-12T01:00:00Z"), interval: 2, nowMs: () => 0, monoMs: () => 0, timers: { ...REAL_BROWSER_TIMERS, setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout> }, runs: {}, api: () => Promise.reject(new Error("no server")),
@@ -247,9 +247,9 @@ test("a tile names the machine's own state, not all that its lamp can mean", () 
       lanes(graph, items, () => {}, () => {}, "");
       return Object.fromEntries(drawn.filter((n) => n.dataset["machine"]).map((n) => [n.dataset["machine"], words(n)]));
     };
-    expect(tiles("backend")).toEqual({ running: " mrunning", finished: " mfinished · finished", unknown: " munknown · unknown", refused: " mrefused · refused", stopped: " mstopped · stopped" });
+    expect(tiles("backend")).toEqual({ running: " mrunning", finished: " mfinished\u00a0· finished", unknown: " munknown\u00a0· unknown", refused: " mrefused\u00a0· refused", stopped: " mstopped\u00a0· stopped" });
     // A lane named after the state says it once; one that holds two states says it per tile.
-    expect(tiles("state")).toEqual({ running: " mrunning", finished: " mfinished · finished", unknown: " munknown · unknown", refused: " mrefused · refused", stopped: " mstopped" });
+    expect(tiles("state")).toEqual({ running: " mrunning", finished: " mfinished\u00a0· finished", unknown: " munknown\u00a0· unknown", refused: " mrefused\u00a0· refused", stopped: " mstopped" });
   });
 });
 
@@ -302,6 +302,15 @@ test("the session chart's keyboard cursor survives the rebuild a poll makes, and
   const third = draw();
   third.fire("focus");
   expect(third.at()).toBeNull();
+});
+
+test("Home on the session chart counts the oldest machine", () => {
+  // 26.656 s and the 64.608 s to the older one add up to a little more than its 91.264 s.
+  const created = [91_264, 26_656].map((ms) => new Date(Date.parse("2026-12-12T01:00:00Z") - ms).toISOString());
+  const nodes = dashboard("", created.map((at) => ({ machine: "running", profile: "shell", created: at })));
+  const chart = defined(nodes.find((n) => n.dataset["focusKey"] === "chart:starts"));
+  defined(chart.on["keydown"])({ key: "Home", preventDefault() {} });
+  expect(nodes.map((n) => n.textContent).filter((t) => t?.includes("already created"))).toEqual([expect.stringContaining("1 of 2 already created")]);
 });
 
 test("scroll regions keep their position over a poll, and start at the top on another page", () => {

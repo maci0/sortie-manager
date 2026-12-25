@@ -1131,6 +1131,13 @@ def races(page: Page, base: str) -> None:
     fleet[0]["profile"] = "shell"
     page.locator("#refresh-fleet").click()
 
+    # The name that the arrow keys show on the map stands on the map, not on its heading.
+    page.locator("#map-view").select_option("links")
+    page.locator("#topology").press("ArrowRight")
+    tip, area = page.locator("#topo-tip").bounding_box(), page.locator("#topology").bounding_box()
+    assert tip and area and tip["y"] >= area["y"], (tip, area)
+    page.locator("#map-view").select_option(index=0)
+
     # A machine that leaves the fleet takes the focused button with it: focus goes to the title, not to the top of the page.
     release.focus()
     gone = fleet.pop(0)
