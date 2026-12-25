@@ -33,12 +33,12 @@ test("parseSchema reads run and rejects pre-run schemas and malformed enums", ()
       { name: "doctor", args: [{ name: "--profile", enum: ["shell", "gauntlet"] }] },
     ],
   };
-  expect(parseSchema(runDoc)).toEqual({ version: "1", launch: "run", profiles: ["shell", "gauntlet"], backends: ["ssh", "grok"] });
+  expect(parseSchema(runDoc)).toEqual({ version: "1", profiles: ["shell", "gauntlet"], backends: ["ssh", "grok"] });
   const upDoc = { version: "2", commands: [{ name: "up", args: [{ name: "--profile", enum: ["shell"] }, { name: "--backend", enum: ["grok"] }] }] };
   expect(() => parseSchema(upDoc)).toThrow("sortie schema: no run command");
   // A null command entry is skipped when scanning for run.
   const withNull = { version: "3", commands: [null, ...runDoc.commands] };
-  expect(parseSchema(withNull)).toEqual({ version: "3", launch: "run", profiles: ["shell", "gauntlet"], backends: ["ssh", "grok"] });
+  expect(parseSchema(withNull)).toEqual({ version: "3", profiles: ["shell", "gauntlet"], backends: ["ssh", "grok"] });
   // A missing or non-string enum is a named schema error, not a crash or a silent [].
   expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: [{ name: "--backend", enum: ["ssh"] }] }] })).toThrow("sortie schema: doctor has no --profile enum");
   expect(() =>

@@ -45,17 +45,18 @@ export function endStdin(proc: { stdin: { end(): number | Promise<number> | void
  * leader), so grandchildren it spawned die with it instead of outliving their
  * pipes and holding sockets or workspaces open. Falls back to killing the child
  * alone when the group is already gone. Process-group signalling is POSIX; the
- * server runs on Linux and macOS.
+ * server runs on Linux and macOS. `SIGTERM` is for a child with work to undo first:
+ * a launch then removes its machine, which it goes on doing after this process has ended.
  */
-export function killGroup(proc: { pid: number; kill(signal?: "SIGKILL"): void }): void {
+export function killGroup(proc: { pid: number; kill(signal?: "SIGKILL" | "SIGTERM"): void }, signal: "SIGKILL" | "SIGTERM" = "SIGKILL"): void {
   try {
-    process.kill(-proc.pid, "SIGKILL");
+    process.kill(-proc.pid, signal);
   } catch {
     // The group is already gone (the common case once the child has exited):
     // killing the lone child then is a no-op error Bun may still raise,
     // and a timer firing after exit must not crash the server.
     try {
-      proc.kill("SIGKILL");
+      proc.kill(signal);
     } catch {
       // already dead
     }

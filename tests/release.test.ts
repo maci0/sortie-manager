@@ -1234,7 +1234,11 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // Typechecking runs through Bun's built-in `bun check --no-script` (no external tsc).
   expect(pkg.scripts?.typecheck).toContain("bun --no-env-file check --no-script");
   expect(pkg.scripts?.check).toContain("bun --no-env-file check --no-script");
-  for (const name of ["start", "typecheck", "test", "check"] as const) {
+  // Serving is no gate: sortie can start the user's own tmux server, and all its later sessions would inherit the pins.
+  for (const name of ["start", "demo"] as const) expect(pkg.scripts?.[name]).not.toMatch(/LC_ALL|TZ=|SOURCE_DATE_EPOCH/);
+  expect(make.match(/^\t.*\bbun start$/gm)).toHaveLength(2);
+  for (const line of make.match(/^\t.*\bbun start$/gm) ?? []) expect(line).toStartWith("\t$(USER_ENV) ");
+  for (const name of ["typecheck", "test", "check"] as const) {
     const script = pkg.scripts?.[name] ?? "";
     expect(script).toContain("LC_ALL=C TZ=UTC");
     expect(script).toContain(`SOURCE_DATE_EPOCH=\${SOURCE_DATE_EPOCH:-0}`);

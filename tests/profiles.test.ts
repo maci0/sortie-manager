@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { getuid } from "node:process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInRequest } from "../src/requestctx.ts";
@@ -89,7 +89,7 @@ test("profile routes stamp trash copies on the server clock, so one seed replays
     let t = 1700000000000;
     let n = 0;
     const cfg = { ...loadConfig({}), port: 0, profilesDir: d, now: () => t, requestId: () => `rid-${++n}`, tmpName: () => `tmp-${++n}` };
-    const server = startServer(cfg, { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
+    const server = startServer(cfg, { version: "test", profiles: ["shell"], backends: ["ssh"] }, "test-token");
     const origin = `http://127.0.0.1:${server.port}`;
     const headers = { origin, cookie: "sortie_manager=test-token" };
     try {
@@ -155,6 +155,19 @@ test("listProfiles skips a profile deleted after the directory read, silently", 
     cap.restore();
   }
   expect(cap.lines).toEqual([]);
+});
+
+test("saving a linked profile writes the file behind the link", async () => {
+  const [d, dotfiles] = [dir(), dir()];
+  const file = join(dotfiles, "train.sh");
+  writeFileSync(file, "#!/bin/sh\necho old\n");
+  symlinkSync(file, join(d, "train.sh"));
+  await saveProfile(d, "train", "#!/bin/sh\necho new\n");
+  expect(lstatSync(join(d, "train.sh")).isSymbolicLink()).toBe(true);
+  expect(readFileSync(file, "utf8")).toBe("#!/bin/sh\necho new\n");
+  expect(readdirSync(dotfiles)).toEqual(["train.sh"]);
+  const kept = readdirSync(join(d, ".trash"));
+  expect(kept.map((f) => readFileSync(join(d, ".trash", f), "utf8"))).toEqual(["#!/bin/sh\necho old\n"]);
 });
 
 test("listProfiles reads whole scripts while a profile is being overwritten", async () => {

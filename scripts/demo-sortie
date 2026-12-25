@@ -30,12 +30,11 @@ cli_out() { printf '%s\n' "$@" 2>/dev/null || true; }
 # was undone.
 # shellcheck disable=SC2059 # callers pass a literal format as the first argument
 cli_err() { (printf "$@") >&2 2>/dev/null || true; }
-# JSON-escape for the values a caller supplies (DEMO_CWD, the doctor backend,
+# JSON-escape for the values a caller supplies (the doctor backend, a launch profile,
 # an unknown command; every other interpolation is a fixed vocabulary): backslash, quote and the C0
-# controls as \u00XX, so a DEMO_CWD carrying a quote (checkout paths may)
-# cannot break the object the server parses as a launch result. Bash 3.2-safe:
+# controls as \u00XX, so one carrying a quote cannot break the object the server parses. Bash 3.2-safe:
 # no ${var//} patterns over control ranges; read each byte via printf '%d'.
-json_cwd() {
+json_text() {
   local s=${1:-} out='' c i b
   for ((i = 0; i < ${#s}; i++)); do
     c=${s:i:1}
@@ -96,7 +95,7 @@ demo_usage() {
     '       demo-sortie --help | --version' \
     '' \
     'Commands: schema info ls status <id> pull <id> history <id> attach <id> logs <id> run rm <id> prune doctor ssh <id> <script>' \
-    "Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed), DEMO_CWD (launch cwd echo, default \$PWD)" \
+    "Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed)" \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
@@ -434,11 +433,17 @@ case ${1:-} in
     run_log "$n"
     ;;
   run)
-    detached=false
+    # Options come before the profile, which ends them; what follows are its own arguments.
+    shift
+    backend=grok profile=gauntlet
     for a in "$@"; do
-      [[ $a == --detach ]] && detached=true
+      case $a in
+        --backend=*) backend=${a#--backend=} ;;
+        --*) ;;
+        *) profile=$a; break ;;
+      esac
     done
-    printf '{"id":"20261101-120000","cwd":"%s","detached":%s}\n' "$(json_cwd "${DEMO_CWD:-$PWD}")" "$detached"
+    printf '{"id":"20261101-120000","backend":"%s","profile":"%s"}\n' "$(json_text "$backend")" "$(json_text "$profile")"
     ;;
   doctor)
     # The server passes only --backend=<v>/--profile=<v>/--host=<v>/--provider=<v>;
@@ -449,7 +454,7 @@ case ${1:-} in
       [[ $a != --backend= && $a != --profile= && $a != --host= && $a != --provider= ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}'; exit 2; }
       [[ $a == --backend=* ]] && backend=${a#*=}
     done
-    printf '{"backend":"%s","ok":true,"checks":[{"name":"disk","status":"ok","message":"disk ok"},{"name":"network","status":"ok","message":"network ok"}]}\n' "$(json_cwd "$backend")"
+    printf '{"backend":"%s","ok":true,"checks":[{"name":"disk","status":"ok","message":"disk ok"},{"name":"network","status":"ok","message":"network ok"}]}\n' "$(json_text "$backend")"
     ;;
   rm)
     # The server calls `rm [--force] -- <id>` (src/server.ts release route):
@@ -499,7 +504,7 @@ case ${1:-} in
   *)
     _hint=$(near_miss "${1:-}" schema info ls status pull history attach logs run rm prune doctor ssh --help --version -h -V)
     if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
-    cli_err '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_cwd "${1:-}")" "$_hint"
+    cli_err '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_text "${1:-}")" "$_hint"
     exit 2
     ;;
 esac

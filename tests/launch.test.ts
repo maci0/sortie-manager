@@ -6,7 +6,7 @@ import { getuid } from "node:process";
 import { launchArgv } from "../src/launch.ts";
 import { parseSchema, type Schema } from "../src/sortie.ts";
 
-const schema: Schema = { version: "0.31.0", launch: "run", profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] };
+const schema: Schema = { version: "0.31.0", profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] };
 const dir = import.meta.dir;
 
 test("a full spec becomes one argv element per value", () => {
@@ -132,7 +132,7 @@ const profile = { name: "--profile", enum: ["gauntlet", "shell"] };
 
 test("parseSchema reads the run command and rejects schemas without it", () => {
   const run = { version: "0.31.0", commands: [{ name: "run", args: [backend, { name: "PROFILE" }] }, { name: "doctor", args: [backend, profile] }] };
-  expect(parseSchema(run)).toEqual({ version: "0.31.0", launch: "run", profiles: ["gauntlet", "shell"], backends: ["grok", "ssh"] });
+  expect(parseSchema(run)).toEqual({ version: "0.31.0", profiles: ["gauntlet", "shell"], backends: ["grok", "ssh"] });
   const upOnly = { version: "0.16.0", commands: [{ name: "up", args: [backend, profile] }, { name: "doctor", args: [backend, profile] }] };
   expect(() => parseSchema(upOnly)).toThrow("no run command");
 });
@@ -173,7 +173,7 @@ test("an NFC-spelled dir for an NFD-on-disk directory resolves to an openable sp
   expect(cwd).toBe(insensitive ? nfc : onDisk);
 });
 test("an NFD spelling of a schema profile/backend matches by NFC identity and argv carries the schema spelling", () => {
-  const accentedSchema: Schema = { version: "0.31.0", launch: "run", profiles: ["caf\u00e9", "shell"], backends: ["dock\u00e9r", "ssh"] };
+  const accentedSchema: Schema = { version: "0.31.0", profiles: ["caf\u00e9", "shell"], backends: ["dock\u00e9r", "ssh"] };
   const nfd = "cafe\u0301";
   expect(nfd).not.toBe("caf\u00e9");
   expect(launchArgv({ dir, profile: nfd, backend: "docke\u0301r" }, accentedSchema).argv).toEqual(["run", "--backend=dock\u00e9r", "caf\u00e9"]);
@@ -201,7 +201,6 @@ test("sortie 0.31 schema capabilities and run validation: name, labels, rendezvo
   const s = parseSchema(doc);
   expect(s).toEqual({
     version: "0.31.0",
-    launch: "run",
     workloadTTL: true,
     sessionName: true,
     labels: true,

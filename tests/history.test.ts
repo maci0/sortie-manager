@@ -236,6 +236,10 @@ test("history verification: foreign-key orphans refuse at open, backup, and veri
     expect(readFileSync(snap).equals(before)).toBe(true);
     const absent = join(dir, "absent.db");
     expect(() => verifyHistoryFile(absent)).toThrow(/ENOENT/);
+    // A real open writes.
+    chmodSync(snap, 0o400);
+    expect(() => verifyHistoryFile(snap)).toThrow(/read-only/);
+    chmodSync(snap, 0o600);
     expect(existsSync(absent)).toBe(false);
     expect(() => verifyHistoryFile("relative.db")).toThrow(/absolute/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -350,6 +354,10 @@ test("alert destinations receive deduplicated incidents and recover on fresh sam
     // clear: the incident does not re-alert when pressure is measured again.
     store.sample(a, t + 2500, { ...m, psi: { memory: null }, oomKills: 1 });
     store.sample(a, t + 2600, { ...m, psi: { memory: 20 }, oomKills: 1 });
+    expect(logged).toEqual(["disk-full", "memory-pressure", "oom"]);
+    // Nor is a disk that `df` left out for one sample, because another mount hung.
+    store.sample(a, t + 2700, { ...m, fs: [{ mount: "/boot", type: "ext4", sizeKiB: 100, usedKiB: 1 }], oomKills: 1 });
+    store.sample(a, t + 2800, { ...m, oomKills: 1 });
     expect(logged).toEqual(["disk-full", "memory-pressure", "oom"]);
     store.disconnect(a, t + 3000);
     store.disconnect(a, t + 4000);

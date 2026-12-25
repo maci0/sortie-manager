@@ -46,7 +46,9 @@ const INFO_FILTER = [
 const PID_FILTER = '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); c=$0; sub(/^[0-9]+ \\(/,"",c); sub(/\\) [^)]*$/,"",c); print $1, f[12], f[13], f[20], f[22], c}';
 const SECTOR_BYTES = 512; // /proc/diskstats always counts 512-byte sectors
 /** `df` types that are not storage the workload fills. */
-const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "fuse.squashfuse", "fuse.snapfuse", "iso9660", "proc", "sysfs", "overlay", "efivarfs", "ramfs", "composefs"]);
+const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "fuse.squashfuse", "fuse.snapfuse", "iso9660", "proc", "sysfs", "overlay", "efivarfs", "ramfs", "composefs", "autofs"]);
+/** Files of the host that a container engine mounts into each container, from a disk that is not the container's. */
+const CONTAINER_FILES = new Set(["/etc/hosts", "/etc/hostname", "/etc/resolv.conf"]);
 /** Where a running AppImage mounts itself: read-only, always full, its FUSE type named after its file. */
 const APPIMAGE_MOUNT = /\/\.mount_[^/]+$/;
 /** Whole disks only: partitions would double-count their parent's I/O. */
@@ -103,8 +105,9 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
   // locale must not localize either (fr_FR `df` prints `6 %`). Same pin as
   // journalScript's `ls`/`sort` legs (gauntlet.ts).
   // `df` waits for a mount whose server or FUSE process is gone, and all telemetry with it: after
-  // two seconds (`timeout` reports 124, BusyBox 143) only the root is read.
-  const df = (path: "" | "/") => `echo @@df; _nl=$(printf '\\nx'); _nl=\${_nl%x}; _df=$(_dfr -kPT ${path}); case $? in 124|143) _df=$(_dfr -kP /);; esac; case "$_df" in *"$_nl"*) ;; *) _df=$(_dfr -kP ${path}); case "$_df" in *"$_nl"*) ;; *) _df=$(_dfr -k ${path});; esac;; esac; printf '%s\\n' "$_df";`;
+  // two seconds (`timeout` reports 124, BusyBox 143) the local disks are read alone, and if one of
+  // those hangs, or this `df` has no `-l`, the root.
+  const df = (path: "" | "/") => `echo @@df; _nl=$(printf '\\nx'); _nl=\${_nl%x}; _df=$(_dfr -kPT ${path}); case $? in 124|143) _df=$(_dfr -kPTl ${path}); _rows || _df=$(_dfr -kPl ${path}); _rows || _df=$(_dfr -kP /);; esac; _rows || _df=$(_dfr -kP ${path}); _rows || _df=$(_dfr -k ${path}); printf '%s\\n' "$_df";`;
   // Five seconds: without persistence mode the driver loads anew for each call. Plain `timeout`: coreutils `-s KILL` is absent from BusyBox timeout
   // (Alpine/BusyBox: first signal is TERM by `-s`, and a wedged nvidia-smi
   // ignoring TERM would hang the collector sample — but `gpu=1` is only set
@@ -135,8 +138,11 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
   const brief = perFile('BEGIN{s=fn;sub("^/proc/(net/)?","",s);sub("^dev$","netdev",s);print "@@" s} s=="stat"&&$1!="cpu"{next} s=="meminfo"&&!/^Mem(Total|Available):/{next} {print}');
   return [
     `read_gpu() { ${gpu} };`,
-    '_dfr() { if command -v timeout >/dev/null 2>&1; then LC_ALL=C timeout 2 df "$@" 2>/dev/null; else LC_ALL=C df "$@" 2>/dev/null; fi; };',
-    'gpu=0; if command -v timeout >/dev/null 2>&1 && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
+    // Run once to test it: the `timeout` of a BusyBox before 1.30 takes its seconds as `-t 2`.
+    '_to=0; if timeout 1 true >/dev/null 2>&1; then _to=1; fi;',
+    '_dfr() { if [ "$_to" -eq 1 ]; then LC_ALL=C timeout 2 df "$@" 2>/dev/null; else LC_ALL=C df "$@" 2>/dev/null; fi; };',
+    '_rows() { case "$_df" in *"$_nl"*) ;; *) return 1;; esac; };',
+    'gpu=0; if [ "$_to" -eq 1 ] && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
     ...(mode === "summary" || mode === "watch" ? [
       inputs(["/proc/uptime", "/proc/loadavg", "/proc/stat", "/proc/meminfo", "/proc/net/dev", "/proc/diskstats"]),
       `brief() { ${brief} };`,
@@ -231,9 +237,9 @@ export type Sample = {
   /** `sizeKiB` is used plus available, the whole that df's percentage is of: root's reserve and space btrfs cannot allocate are not in it. */
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
   /** The last /proc/<pid>/stat walk and the uptime it was read at. */
-  procs: { at: number; byPid: Map<number, Proc> } | null;
+  procs: { at: number; /** Seconds since the boot that start times count from: past `at` in a container whose uptime is its own. */ now: number; byPid: Map<number, Proc> } | null;
   /** `cpu` is the share of one core over the window between two walks; `mem` is null without a page size. `started` is the pid's /proc starttime in ticks: the kill guard's identity for this pid, since a recycled pid is a different process. */
-  top: { pid: number; started: number; cpu: number; mem: number | null; /** Null in a container whose uptime is its own: starts count from the host's boot. */ elapsedS: number | null; comm: string }[];
+  top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
 };
 type Proc = { ticks: number; start: number; rssPages: number; comm: string };
 
@@ -262,9 +268,6 @@ function keepTop(rows: TopRow[], row: TopRow): void {
   if (rows.length > TOP_PROCESSES) rows.pop();
 }
 
-/** Seconds since a process started, or null where its start lies after now (a second of rounding aside). */
-const ageS = (s: number): number | null => (Number.isFinite(s) && s >= -1 ? Math.max(0, Math.round(s)) : null);
-
 function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTotalKiB: number | undefined, pageKiB: number | null, cpuCap: number): Sample["top"] {
   if (!prev || !(cur.at > prev.at)) return [];
   const rows: Sample["top"] = [];
@@ -272,7 +275,7 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
   for (const [pid, p] of cur.byPid) {
     const before = prev.byPid.get(pid);
     // Same pid with another start time is a new process: all its ticks fall inside the window.
-    const base = before?.start === p.start ? before.ticks : p.start / USER_HZ >= prev.at ? 0 : null;
+    const base = before?.start === p.start ? before.ticks : p.start / USER_HZ >= prev.now ? 0 : null;
     // A malformed tick reading on either side (negative or fractional, like every other
     // counter here) makes the CPU share unmeasurable this window: skip the row rather
     // than delta against noise (a -1e6 base fabricated a 1,000,010% reading). A merely huge
@@ -296,7 +299,7 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
       started: p.start,
       cpu,
       mem,
-      elapsedS: ageS(cur.at - p.start / USER_HZ),
+      elapsedS: Math.round(cur.now - p.start / USER_HZ),
       comm: p.comm,
     });
     if (rows.length >= TOP_PROCESSES) floor = defined(rows[rows.length - 1]).cpu;
@@ -519,7 +522,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     // mount, for a tmpfs under /dev/shm whose device column reads `shm`).
     // The root of a container is an overlay, and what its workload fills.
     const pseudo = (name: string) => PSEUDO_FS.has(name) && !(name === "overlay" && mount === "/");
-    if (pseudo(type) || pseudo(dev) || APPIMAGE_MOUNT.test(mount) || mount === "/dev/shm" || mount === "/dev" || seen.has(dev)) continue;
+    if (pseudo(type) || pseudo(dev) || APPIMAGE_MOUNT.test(mount) || mount === "/dev/shm" || mount === "/dev" || CONTAINER_FILES.has(mount) || seen.has(dev)) continue;
     seen.add(dev);
     const sizeKiB = numField(size, NaN);
     const usedKiB = numField(used, NaN);
@@ -536,6 +539,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     // Split in place: `line.split(" ")` plus a join reassembles the comm per process, and a
     // many-thousand-process machine pays that on every slow sample just to keep eight rows.
     const byPid = new Map<number, Proc>();
+    let newest = 0;
     for (const line of pids) {
       // Five sequential field reads over [pos, next space): digit tokens scan in place
       // via `digitField` (no `slice`+`Number` per field); any token that is not a short
@@ -584,8 +588,10 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       // safe integer, so a row carrying any other start could never be ended from its button.
       if (!Number.isSafeInteger(start) || start < 0) continue;
       byPid.set(pid, { ticks, start, rssPages, comm });
+      if (start > newest) newest = start;
     }
-    sample.procs = { at: sample.uptime, byPid };
+    // The walk lists the processes that make it, which started just now.
+    sample.procs = { at: sample.uptime, now: Math.max(sample.uptime, newest / USER_HZ), byPid };
     // Per-process CPU cap: 100% per core this sample reported; no per-core lines leaves it uncapped.
     sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB && Number.isFinite(pageKiB) ? pageKiB : null, sample.cores.length ? sample.cores.length * 100 : Number.POSITIVE_INFINITY);
   }

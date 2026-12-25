@@ -30,7 +30,7 @@ const child = Bun.spawn(["sh", "-c", script], {
 process.exit(await child.exited);
 `, { mode: 0o700 });
   const server = startServer({ port: 0, sortie, intervalS: 2, profilesDir: home },
-    { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
+    { version: "test", profiles: ["shell"], backends: ["ssh"] }, "test-token");
   const base = `http://127.0.0.1:${server.port}/api/sessions/${id}/artifacts`;
   function get(mode: string, path?: string) {
     return fetch(`${base}?${new URLSearchParams({ mode, ...(path ? { path } : {}) })}`,
@@ -201,7 +201,7 @@ const child = Bun.spawn(["sh", "-c", script], {
 process.exit(await child.exited);
 `, { mode: 0o700 });
   const server = startServer({ port: 0, sortie, intervalS: 2, profilesDir: home },
-    { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
+    { version: "test", profiles: ["shell"], backends: ["ssh"] }, "test-token");
   const base = `http://127.0.0.1:${server.port}/api/sessions/${id}/artifacts`;
   const get = (mode: string, path: string) => fetch(`${base}?${new URLSearchParams({ mode, path })}`,
     { headers: { cookie: "sortie_manager=test-token" } });

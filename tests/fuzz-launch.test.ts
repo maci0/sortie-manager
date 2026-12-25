@@ -17,7 +17,7 @@ const ITERS = fuzzIters(600);
 const dir = import.meta.dir;
 
 const SCHEMAS: Schema[] = [
-  { version: "0.31.0", launch: "run", workloadTTL: true, sessionName: true, labels: true, rendezvous: ["ntfy", "gitref", "tailnet", "boot"], profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] },
+  { version: "0.31.0", workloadTTL: true, sessionName: true, labels: true, rendezvous: ["ntfy", "gitref", "tailnet", "boot"], profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] },
 ];
 
 const HOSTILE_STRINGS = [
@@ -109,7 +109,7 @@ test("fuzz: launchArgv accepts only specs whose argv keeps every value in one el
       const { argv, cwd } = launchArgv(spec, schema);
       accepted++;
       expect(cwd, `iter ${i} cwd`).toBe((spec as Record<string, unknown>).dir as string);
-      assertArgv(spec as Record<string, unknown>, argv, schema, `iter ${i} (${schema.launch})`);
+      assertArgv(spec as Record<string, unknown>, argv, schema, `iter ${i}`);
     } catch (e) {
       expect(e, `iter ${i} error type: ${JSON.stringify(spec).slice(0, 200)}`).toBeInstanceOf(LaunchError);
     }

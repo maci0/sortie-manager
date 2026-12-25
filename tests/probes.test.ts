@@ -9,7 +9,7 @@ import { DESKTOP_SCRIPT } from "../src/desktop.ts";
 import { journalScript } from "../src/gauntlet.ts";
 import { paseoProbe } from "../src/paseo.ts";
 import { parseProbe, probeScript } from "../src/probes.ts";
-import { redact, redactDeep } from "../src/redact.ts";
+import { redact, redactDeep, redactLines } from "../src/redact.ts";
 import { parseSortieError } from "../src/sortie.ts";
 import { hasLoneSurrogate } from "../src/text.ts";
 
@@ -502,6 +502,44 @@ test("spaced assignments and bare credential values are redacted", () => {
   expect(redact("sk-proj-1234567890abcdefghijklmnopqrstuvwx")).toBe("[redacted]");
   expect(redact("-----BEGIN PRIVATE KEY-----")).toBe("[redacted]");
   expect(redact("x -----BEGIN RSA PRIVATE KEY----- y")).toBe("x [redacted] y");
+});
+
+test("a private key is hidden however its lines were joined, prefixed or cut", () => {
+  const [begin, end] = ["-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"];
+  const body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+  expect(redact(`agent --private-key ${begin} ${body} ${body} aZ9= ${end} run`)).toBe("agent --private-key [redacted] run"); // as `ps` prints it
+  expect(redact(`agent --private-key ${begin} ${body} ${body.slice(0, 20)}`)).toBe("agent --private-key [redacted]");
+  expect(redact(`x ${begin}${body}${end} y`)).toBe("x [redacted] y");
+  const log = ["app | start", `app | ${begin}`, `app | ${body}`, "app | aZ9=", `app | ${end}`, "app | done"];
+  expect(redactLines(log)).toEqual(["app | start", "app | [redacted]", "[redacted]", "[redacted]", "[redacted]", "app | done"]);
+  expect(redactLines(log.slice(1, 3))).toEqual(["app | [redacted]", "[redacted]"]);
+  // A tail that starts within the key: its END line tells what stands above it.
+  expect(redactLines([body, body, "aZ9=", end, "done"])).toEqual(["[redacted]", "[redacted]", "[redacted]", "[redacted]", "done"]);
+  expect(redactLines(["ok", ...log.slice(2)])).toEqual(["ok", "[redacted]", "[redacted]", "[redacted]", "app | done"]);
+  expect(redact(`${begin} not found in file`)).toBe("[redacted] not found in file");
+});
+
+test("a URL password at the end of what a process card shows is redacted", () => {
+  const row = `  30912    130 microagent --task ${"x".repeat(135)} --remote https://deploy:s3cr3tpassw0rdvalue@git.example.com/acme/ledger.git`;
+  // The machine must send the whole word: its shape is known by the `@` behind it.
+  const cut = Number(/processes; .*?\| cut -c1-(\d+)/.exec(probeScript("gauntlet", "20261211-122115") ?? "")?.[1]);
+  const card = parseProbe("gauntlet", `@@commits\n@@worktree\n@@processes\n${row.slice(0, cut)}\n@@end\n`).at(-1);
+  expect(JSON.stringify(card)).toContain("https://deploy:[red");
+  expect(JSON.stringify(card)).not.toContain("s3cr3t");
+});
+
+test("counts, answers and directories under a name like a password's stay, provider keys go", () => {
+  for (const kept of ["OLD_PWD=/home/me", "BUILD_PWD=/workspace", "TESTS_PASS=12 TESTS_FAIL=0", "UNIT_PASS=yes", "ALL_PASS: true", "npm_config_cache=/x", "hf_hub_download"]) expect(redact(kept)).toBe(kept);
+  for (const name of ["MYSQL_PWD=/x9Kd8", "DB_PASS=1234", "DB_PASS=yes1"]) expect(redact(name)).toBe(`${name.split("=")[0]}=[redacted]`);
+  for (const key of [`xai-${"aB3".repeat(26)}`, "tskey-auth-kABCDEF1CNTRL-abcdefghijklmnopqrstuv", `AIza${"a1_".repeat(11)}ab`, `glpat-${"a1".repeat(10)}`, `npm_${"a1".repeat(18)}`, `hf_${"a1".repeat(17)}`]) {
+    expect(redact(`rejected: ${key}.`)).toBe("rejected: [redacted].");
+  }
+});
+
+test("a quoted word full of backslashes costs no time", () => {
+  const start = performance.now();
+  expect(redact(`["TOKEN=${"\\a".repeat(4000)}"x`)).not.toContain("\\a\\a");
+  expect(performance.now() - start).toBeLessThan(1000);
 });
 
 test("JSON-shaped credential fields are redacted whole, quotes and comma included", () => {

@@ -437,7 +437,6 @@ test("sessions pass sortie's JSON through; meta comes from sortie schema", async
   expect(sessionsBody.items[0]).not.toHaveProperty("deploy_key");
   const meta = (await (await fetch(`${base}/api/meta`, { headers: authed })).json()) as { version: string; launch: string; profiles: string[] };
   expect(meta.version).toBe("9.9.9");
-  expect(meta.launch).toBe("run");
   expect(meta.profiles).toEqual(["gauntlet", "shell"]);
   // The absolute profiles dir is a local install fact the page never reads: it stays out of meta.
   expect(meta).not.toHaveProperty("profilesDir");
@@ -2780,7 +2779,7 @@ process.exit(1);
 `, { mode: 0o700 });
   const srv = startServer(
     { port: 0, sortie, intervalS: 2, profilesDir: dir },
-    { version: "0.28.1", launch: "run", profiles: ["gauntlet"], backends: ["grok", "ssh", "provider"] },
+    { version: "0.28.1", profiles: ["gauntlet"], backends: ["grok", "ssh", "provider"] },
     "test-token",
   );
   const base = `http://127.0.0.1:${srv.port}`;

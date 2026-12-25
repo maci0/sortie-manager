@@ -149,6 +149,17 @@ test("a full disk stays announced over a sample without any disk reading", () =>
   expect(troubles({ ...full, fs: [{ mount: "/", sizeKiB: 100, usedKiB: 5 }] }, 0, new Set(gap.keys())).size).toBe(0);
 });
 
+test("a full disk that df leaves out of one answer is not announced again", () => {
+  const root = { mount: "/", sizeKiB: 100, usedKiB: 5 };
+  const all = { fs: [root, { mount: "/data", sizeKiB: 100, usedKiB: 97 }], psiMemory: 0, oomKills: 0 };
+  const known = new Set(troubles(all, 0).keys());
+  const gap = troubles({ ...all, fs: [root] }, 0, known);
+  expect([...gap]).toEqual([["disk:/data", ""]]);
+  expect(troubles({ ...all, fs: [root, { mount: "/data", sizeKiB: 100, usedKiB: 5 }] }, 0, new Set(gap.keys())).size).toBe(0);
+  // What a machine names is not kept without a limit.
+  expect(troubles({ ...all, fs: [root] }, 0, new Set(Array.from({ length: 100 }, (_, i) => `disk:/${i}`))).size).toBe(32);
+});
+
 test("troubles ignores non-finite telemetry", () => {
   expect(troubles({ fs: [{ mount: "/", sizeKiB: NaN, usedKiB: 5 }], psiMemory: NaN, oomKills: NaN }, 0).size).toBe(0);
 });

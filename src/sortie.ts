@@ -107,8 +107,8 @@ function logSortieFailure(started: number, args: string[], r: SortieResult, now:
   logLine("warn", "sortie command failed", fields, undefined, ts);
 }
 
-/** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. A spawn failure is a `spawn` error, never a throw: callers that fan out per copy or per machine report it per item. */
-export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string, opts?: { logFailure?: boolean; signal?: AbortSignal; timeoutMs?: number; maxBytes?: number }): Promise<SortieResult> {
+/** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. `signal` kills it; with `abortWith` it gets that signal instead and can clean up. A spawn failure is a `spawn` error, never a throw: callers that fan out per copy or per machine report it per item. */
+export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string, opts?: { logFailure?: boolean; signal?: AbortSignal; abortWith?: "SIGTERM"; timeoutMs?: number; maxBytes?: number }): Promise<SortieResult> {
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
   const started = now();
@@ -137,7 +137,7 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
     const r: SortieResult = { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };
     return observe(r, "spawn");
   }
-  const abort = () => { if (proc.exitCode === null) killGroup(proc); };
+  const abort = () => { if (proc.exitCode === null) killGroup(proc, opts?.abortWith); };
   opts?.signal?.addEventListener("abort", abort, { once: true });
   const timeoutMs = opts?.timeoutMs ?? CALL_TIMEOUT_MS;
   const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs, maxBytes: opts?.maxBytes ?? STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) })
@@ -178,7 +178,6 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
 /** Launch schema read from `sortie schema`. */
 export type Schema = {
   version: string;
-  launch: "run";
   workloadTTL?: boolean;
   sessionName?: boolean;
   labels?: boolean;
@@ -325,7 +324,6 @@ export function parseSchema(doc: unknown): Schema {
   const rendezvous = runArgs.some((a) => a?.name === "--rendezvous") ? enumOf(d, "run", "--rendezvous") : undefined;
   return {
     version: d.version,
-    launch: "run",
     ...(workloadTTL ? { workloadTTL } : {}),
     ...(sessionName ? { sessionName } : {}),
     ...(labels ? { labels } : {}),

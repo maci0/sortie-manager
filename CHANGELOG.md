@@ -5,33 +5,34 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - [Breaking] The per-kind probe gauges on `/metrics` have names of their own: `sortie_manager_ssh_probes_in_flight_by_kind` and `sortie_manager_ssh_probes_waiting_by_kind`. They shared a name with the total, so `sum()` over it counted every probe twice.
-- [Security] Redaction hides more of what remote text can hold: variables such as `DB_PASS`, `SMTP_PASS` and `MYSQL_PWD`, `--passphrase`, passwords behind `curl -sSu` and `--proxy-user`, the rest of a value with a space in an argument list, and a whole private key. Of a key, only the first line was recognized. A tokenizer, a keyboard, Python's `KeyError` and sortie's "deploy key" and "ssh-agent keys" errors keep their text.
+- [Security] Redaction hides more of what remote text can hold: variables such as `DB_PASS`, `SMTP_PASS` and `MYSQL_PWD`, `--passphrase`, passwords behind `curl -sSu` and `--proxy-user`, the rest of a value with a space in an argument list, keys of xAI, Tailscale, Google, GitLab, npm and Hugging Face, and a whole private key, also where a log put something in front of each line, `ps` joined them, or the text starts within the key. Of a key, only the first line was recognized. A URL password at the end of a shown process line is hidden too: the line was cut before the `@` that tells it. A tokenizer, a keyboard, Python's `KeyError`, sortie's "deploy key" and "ssh-agent keys" errors, `OLD_PWD=/home/me` and `TESTS_PASS=12` keep their text.
 - [Fixed] With an SQLite older than 3.51.3, a second opening of the metric history (a backup with `sqlite3`, a second manager) could delete readings that were only in the write-ahead log. The manager gave up its lock on the file while it opened it.
 - [Fixed] An SSH launch or preflight without a host uses sortie's own default (`SORTIE_HOST` or the context in `config.yaml`), as `sortie run --backend=ssh` does. The form insisted on a host.
 - [Fixed] Instructions with an emoji such as ❤️ or 1️⃣ are accepted, and so are preset names. They were refused for "invisible characters".
 - [Fixed] Instructions longer than sortie takes (4000 bytes) are refused in the form, with their length. The launch failed after it was queued.
 - [Fixed] A terminal launch whose connection was lost no longer starts a second machine when the machine budget is spent. The repeated launch was refused by the budget, the page took that as "nothing ran", and the next press launched again.
 - [Fixed] Closing the terminal window in which the manager runs stops it like Ctrl-C does. Its open terminals, telemetry streams and desktops stayed behind. Started with `nohup`, it goes on as before.
+- [Fixed] Stopping the manager lets sortie roll back the launches in progress. They were killed, which left their machines running, and their deploy keys, with nothing on the page to tell.
 - [Fixed] With `SORTIE_MANAGER_PORT=80` the page works: browsers leave that port out of the address, and every request was refused.
 - [Fixed] Opening the page while signed out, or from a link on another site, shows a short page with what to do. It showed raw JSON. After 7 days it says that the manager must be restarted for a new link; signing in with the old one cannot work.
 - [Fixed] A port that may not be used (below 1024) is reported as such. With metric history on, the log said "cannot open history database".
 - [Fixed] A component update that is refused because one is already running on that machine says so, and so does a check. The message was about an "idempotency-key", or about an update when it was a check.
 - [Fixed] Fonts that an upgrade changes are loaded again within a day. Browsers kept the old ones for a year.
-- [Fixed] A network or FUSE mount that no longer answers costs only its own row in **Filesystems**. It stopped all telemetry of the machine.
+- [Fixed] A network mount that no longer answers costs only the rows of network mounts in **Filesystems**, and a FUSE mount that hangs all but that of `/`. It stopped all telemetry of the machine. A full disk that is missing from such a list is not announced again when it is back.
 - [Fixed] The root of a container (an `overlay`) is listed under **Filesystems** and can raise the disk alert; the always full `composefs` image of an ostree system is not listed.
 - [Fixed] GPU readings appear on machines whose `nvidia-smi` takes longer than a second, as it does without persistence mode.
 - [Fixed] Network and disk totals no longer count traffic twice on Proxmox and Incus hosts, on ZFS volumes, bcache and `nbd` partitions.
 - [Fixed] **Paseo** finds its daemon when the home directory is a symbolic link, and the log says why a forward did not start.
 - [Fixed] Gauntlet metrics are read only from a port that belongs to the machine's own user. On a shared server, another user's gauntlet on the default port was shown as this machine's.
 - [Fixed] **Artifacts** works with Python 3.6, the system Python of RHEL 8.
-- [Fixed] A process in a container whose uptime is its own shows `n/a` as its age instead of `0m`.
+- [Fixed] Processes in a container whose uptime is its own show their age. It read `0m`.
+- [Fixed] A container lists its disk once under **Filesystems**: `/etc/hosts` and other files that the container engine mounts are left out, and so are automount points.
 - [Fixed] A machine whose telemetry hangs for hours logs one error. It logged one each minute, always as the first attempt.
 - [Fixed] The machine budget (`SORTIE_MANAGER_MAX_MACHINES`) counts a started copy once. Until the whole launch had finished, a copy counted as a saved session and as a pending launch, and further launches were refused although there was room. Cancelled copies give their place back at once.
 - [Fixed] The same launch sent twice within the moment in which the budget is checked joins the first one. The second was refused with "launch already in progress".
 - [Fixed] Stopping the manager also ends the `sortie` commands that only read (`ls`, `status`, `info`, `history`, `doctor`). One that hung stayed behind.
 - [Fixed] A Paseo forward can be stopped while `sortie ls` fails.
 - [Fixed] **Cancel queued copies** says how many copies it cancelled. It claimed success when all of them had already started.
-- [Fixed] A Nomad log whose first 16 KiB hold no line break is shown up to its last whole word. It came out empty.
 - [Fixed] A disk that is full, or was, is announced once: a single reading without any disk no longer raises the alert again, on the page and in the metric history.
 - [Fixed] The run state of a machine reads `n/a` when sortie gives none or could not be asked. It said "asking" for good.
 - [Fixed] A bookmark to a machine (`#<id>`) opens it even if the first fleet request after loading the page fails.

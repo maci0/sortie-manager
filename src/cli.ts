@@ -30,7 +30,7 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
  * <dest>` and `--verify-history <source>`, below); every setting is a
  * `SORTIE_MANAGER_*` environment variable (see `loadConfig`, `config.example`).
  *
- * Exit codes (declared map): 0 success (help, version, graceful SIGINT/SIGTERM
+ * Exit codes (declared map): 0 success (help, version, graceful SIGINT/SIGTERM/SIGHUP
  * shutdown); 1 runtime failure (sortie missing or schema unreadable, port taken,
  * uncaught escape); 2 usage/config failure (unknown
  * argument, invalid `SORTIE_MANAGER_*` value). Diagnostics are JSON lines on
@@ -109,8 +109,9 @@ export const CLI_HELP = (version: string, standalone: boolean = EMBEDDED_VERSION
     "Exit codes: 0 ok/help/version/graceful shutdown · 1 runtime failure",
     "            (sortie missing, port taken) · 2 usage or config error.",
     "Logs are JSON lines on stderr; stdout carries only the login link.",
-    "Serving runs in the foreground until SIGINT/SIGTERM (exit 0); a second",
-    "start on a taken port refuses, exit 1 (idempotent to start).",
+    "Serving runs in the foreground until SIGINT, SIGTERM or SIGHUP (exit 0;",
+    "SIGHUP not under nohup). Launches in progress are rolled back by sortie.",
+    "A second start on a taken port refuses, exit 1 (idempotent to start).",
     "",
     "Examples:",
     `  ${command}`,

@@ -10,7 +10,7 @@ import { errFields, logLine } from "./log.ts";
 export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
 /** Fonts: their names stay when an upgrade changes their bytes. After a day the browser asks again, behind the page it already paints. */
 export const FONT_CC = "public, max-age=86400, stale-while-revalidate=31536000";
-/** Unhashed URLs (xterm.css, noVNC modules): revalidate on every use (`max-age=0` + `must-revalidate`), answered 304 by ETag when bytes are unchanged, so changed bytes under the same URL are never served stale after an upgrade. `immutable` is only for content-hashed chunk names and the canonical font names, whose bytes are pinned by `tests/release.test.ts` to the checked-in woff2 files and never change under a name within a checkout. */
+/** Unhashed URLs (xterm.css, noVNC modules): revalidate on every use (`max-age=0` + `must-revalidate`), answered 304 by ETag when bytes are unchanged, so changed bytes under the same URL are never served stale after an upgrade. `immutable` is only for content-hashed chunk names. */
 export const REVALIDATE_CC = "public, max-age=0, must-revalidate";
 
 /** Precompressed variants of one asset, built once and served per encoding. */

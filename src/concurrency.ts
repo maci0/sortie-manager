@@ -1,8 +1,6 @@
 /**
  * Run `run` for 0..count-1 with at most `parallel` active. Return results in index order. On
- * first failure stop scheduling, await all running items, then throw that failure. Launch
- * copies and probe fan-out share this leaf so pure batches need no process spawning or
- * `spawn.ts` import.
+ * first failure stop scheduling, await all running items, then throw that failure.
  */
 export async function bounded<T>(count: number, parallel: number, run: (i: number) => Promise<T>): Promise<T[]> {
   // A count or parallelism that is not a positive integer could never settle or would run unbounded:

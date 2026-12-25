@@ -557,8 +557,7 @@ test("collector df leg requires a data row before accepting a fallback (header-o
   const script = collectorScript(1, "summary");
   const at = script.indexOf("echo @@df;");
   const marker = "printf '%s\\n' \"$_df\";";
-  const fn = script.indexOf("_dfr() {");
-  const leg = script.slice(fn, script.indexOf("fi; };", fn) + 6) + script.slice(at, script.indexOf(marker) + marker.length);
+  const leg = script.slice(script.indexOf("_to=0;"), script.indexOf("gpu=0;")) + script.slice(at, script.indexOf(marker) + marker.length);
   expect(leg).toContain("_dfr -kPT");
   expect(leg).toContain("_dfr -k /");
   // Every df leg and the pid awk leg pin LC_ALL=C (the journalScript precedent):
@@ -579,22 +578,43 @@ test("collector df leg requires a data row before accepting a fallback (header-o
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a mount that no longer answers costs its own row, not the telemetry", async () => {
-  if (!Bun.which("timeout")) return; // macOS: a machine without it reads df as it is
-  const script = collectorScript(1);
-  const fn = script.indexOf("_dfr() {");
+/** The `df` leg of the shipped collector script, run under `sh` with stand-ins on PATH. */
+async function dfLeg(stubs: Record<string, string>, mode?: "summary"): Promise<string[]> {
+  const script = collectorScript(1, mode);
   const at = script.indexOf("echo @@df;");
   const marker = "printf '%s\\n' \"$_df\";";
-  const leg = script.slice(fn, script.indexOf("fi; };", fn) + 6) + script.slice(at, script.indexOf(marker, at) + marker.length);
-  const dir = mkdtempSync(join(tmpdir(), "dfhang-"));
+  const leg = script.slice(script.indexOf("_to=0;"), script.indexOf("gpu=0;")) + script.slice(at, script.indexOf(marker, at) + marker.length);
+  const dir = mkdtempSync(join(tmpdir(), "dfleg-"));
   try {
-    // statfs on the dead mount: every df but that of the root waits for it.
-    writeFileSync(join(dir, "df"), '#!/bin/sh\nfor a in "$@"; do [ "$a" = / ] && { printf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vdc 1000 500 500 50%% /\\n\'; exit 0; }; done\nexec sleep 20\n', { mode: 0o755 });
-    const start = performance.now();
+    for (const [name, body] of Object.entries(stubs)) writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     const proc = Bun.spawn(["sh", "-c", leg], { stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
-    expect(await new Response(proc.stdout).text()).toBe("@@df\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vdc 1000 500 500 50% /\n");
-    expect(performance.now() - start).toBeLessThan(10_000);
+    return (await new Response(proc.stdout).text()).split("\n").filter((l) => l.startsWith("/dev/")).map((l) => l.split(" ").at(-1) ?? "");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("a mount that no longer answers costs its own row, not the telemetry", async () => {
+  if (!Bun.which("timeout")) return; // macOS: a machine without it reads df as it is
+  const head = "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'";
+  const root = "echo '/dev/vda 1000 500 500 50% /'";
+  const data = "echo '/dev/vdb 1000 970 30 97% /data'";
+  const whole = `case "$*" in *" /") ${head}; ${root}; exit 0;; esac`;
+  const start = performance.now();
+  expect(await Promise.all([
+    // A network server is gone: statfs waits, except for the local disks.
+    dfLeg({ df: `case "$*" in *l*) ${head}; ${root}; ${data}; exit 0;; esac; exec sleep 20` }),
+    // The same where -T with -l prints nothing, as on BSD.
+    dfLeg({ df: `case "$*" in *Tl*) ${head}; exit 0;; *l*) ${head}; ${root}; ${data}; exit 0;; esac; exec sleep 20` }),
+    // A dead FUSE mount counts as local, and a BusyBox df has no -l.
+    dfLeg({ df: `${whole}; exec sleep 20` }),
+    dfLeg({ df: `${whole}; case "$*" in *l*) exit 1;; esac; exec sleep 20` }),
+  ])).toEqual([["/", "/data"], ["/", "/data"], ["/"], ["/"]]);
+  expect(performance.now() - start).toBeLessThan(15_000);
+}, 20_000);
+
+test("disks are listed where timeout takes its seconds as -t", async () => {
+  const df = "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'; echo '/dev/vda 1000 500 500 50% /'";
+  // BusyBox before 1.30: a bare number is the program to run.
+  expect(await dfLeg({ df, timeout: '[ "$1" = -t ] || { echo "timeout: can\'t execute \'$1\'" >&2; exit 127; }; shift 2; exec "$@"' })).toEqual(["/"]);
 });
 
 test("the root of a container is storage, the image under an ostree system is not", () => {
@@ -607,11 +627,24 @@ test("the root of a container is storage, the image under an ostree system is no
   expect(fs(["composefs overlay 24 24 0 100% /", "/dev/vda4 xfs 2000 100 1900 5% /sysroot"]).map((f) => f.mount)).toEqual(["/sysroot"]);
 });
 
-test("a process that seems to start after now has no age", () => {
-  // An LXC container: lxcfs gives it an uptime of its own, `/proc/<pid>/stat` counts from the host's boot.
-  const at = (uptime: string, ticks: number, prev: Sample | null) => defined(parseSample(new Map([["uptime", [uptime]], ["loadavg", ["0 0 0 1/2 3"]], ["pids", [`5 ${ticks} 0 900000 0 late`, `6 ${ticks} 0 1010 0 rounded`]]]), prev, 4));
-  const a = at("5.00 1", 0, null);
-  expect(at("10.00 1", 100, a).top.map((p) => [p.comm, p.elapsedS])).toEqual([["late", null], ["rounded", 0]]);
+test("process ages in a container count from the boot that start times count from", () => {
+  // An LXC container up for 100 s on a host up for a day: lxcfs gives it an uptime of its own, `/proc/<pid>/stat` counts
+  // from the host's boot. The walk's own process started just now.
+  const at = (uptime: number, ticks: number, prev: Sample | null) => {
+    const now = 86_400 + uptime;
+    return defined(parseSample(new Map([["uptime", [`${uptime}.00 1`]], ["loadavg", ["0 0 0 1/2 3"]],
+      ["pids", [`5 ${ticks} 0 ${86_400 * 100} 0 init`, `6 ${ticks} 0 ${(now - 30) * 100} 0 job`, `${uptime} 0 0 ${now * 100} 0 awk`]]]), prev, 4));
+  };
+  const s = at(110, 100, at(100, 0, null));
+  expect(s.top.map((p) => [p.comm, p.elapsedS])).toEqual([["init", 110], ["awk", 0]]);
+  expect(at(120, 200, s).top.map((p) => [p.comm, p.elapsedS])).toEqual([["init", 120], ["awk", 0]]);
+});
+
+test("the files a container engine mounts and an automount point are not disks", () => {
+  const fs = (...rows: string[]) => defined(parseSample(new Map([["uptime", ["1.00 1"]], ["loadavg", ["0 0 0 1/2 3"]], ["df", ["header", ...rows]]]), null, 4)).fs.map((f) => f.mount);
+  expect(fs("overlay overlay 1000 930 70 93% /", "/dev/vda1 ext4 1000 930 70 93% /etc/hosts")).toEqual(["/"]);
+  expect(fs("overlay overlay 1000 930 70 93% /", "/dev/vda1 ext4 1000 930 70 93% /etc/resolv.conf", "/dev/vdb ext4 1000 10 990 1% /data")).toEqual(["/", "/data"]);
+  expect(fs("/dev/vda1 ext4 1000 500 500 50% /", "systemd-1 autofs 1000 990 10 99% /ai", "nas:/ai nfs4 1000 990 10 99% /ai")).toEqual(["/", "/ai"]);
 });
 
 test("snap images mounted through FUSE are not storage", () => {

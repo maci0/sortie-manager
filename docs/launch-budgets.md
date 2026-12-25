@@ -13,7 +13,7 @@ The machine budget counts all saved local sessions, including stopped ones, via 
 
 Use **Workload lifetime in seconds** in the Launch dialog, or set the integer `spec.ttlSeconds` on `POST /api/provisioning` or `POST /api/launch`. Unsupported or out-of-range requests return HTTP 400 before scheduling. The setting applies to each copy individually. Without an explicit lifetime or a configured default, the manager omits `--ttl`.
 
-TTL needs a sortie build that advertises `run --ttl` (the schema is the capability probe; no OS-name gate). It applies to detached runnable profiles. The shell profile, **Keep**, old builds that only offer `up`, and `/ws/launch` are unsupported with TTL. For a single timed machine the UI uses the queue, where the session ID appears once provisioning finishes. TTL values are entered per submission.
+TTL needs a sortie build that advertises `run --ttl` (the schema is the capability probe; no OS-name gate). It applies to detached runnable profiles. The shell profile, **Keep** and `/ws/launch` are unsupported with TTL. For a single timed machine the UI uses the queue, where the session ID appears once provisioning finishes. TTL values are entered per submission.
 
 The manager passes `--ttl=<seconds>s` before the profile name. Sortie starts the deadline at launch and uses its local supervisor to request ordinary removal on completion or expiry. The deadline depends on the supervisor running and reaching the machine. Ordinary removal can fail or refuse cleanup, for example when work has yet to be pulled. Inspect the fleet and use `sortie supervisor status` to check outstanding monitors. TTL never implies forced removal.
 

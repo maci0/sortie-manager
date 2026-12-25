@@ -1,6 +1,6 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
-import { isGone, isUp } from "../machinestate.ts";
+import { isGone } from "../machinestate.ts";
 import { CLI_HELP, installGlobalErrorCapture, packageVersion, parseCliArgs, readyFields } from "./cli.ts";
 import { expandSeparator, rawArgv } from "./argv.ts";
 import { LocalLaunchBudget } from "./launch-budget.ts";
@@ -264,10 +264,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   };
   /** Kills a terminal's or desktop's process group for the server's own reasons (tab closed, stall, time limit,
    *  shutdown). Its exit is then an end like any other (`ended`), not a fault of `sortie` or the machine. */
-  const endStream = (d: TermData | DesktopData): void => {
+  const endStream = (d: TermData | DesktopData, signal?: "SIGTERM"): void => {
     if (!d.proc) return;
     if (d.proc.exitCode === null) d.ended = true;
-    killGroup(d.proc);
+    killGroup(d.proc, signal);
   };
   /** Ends a launch or update that outran its time limit. Its exit only reads `ended`, so the limit is named here. */
   const endOverdue = (d: TermData): void => {
@@ -813,7 +813,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // repeat scrape re-renders nothing (the per-row addPage+render was paid per scrape
   // even when the fleet had not changed; measured ~2 ms for a 512-machine fleet).
   let inventoryMemo: { fleet: LsItem[]; body: string } | null = null;
-  /** Every running gauntlet machine's page, labeled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
+  /** Every running gauntlet machine's page, labeled with machine and repo, plus whether each answered. Not the finished ones: a provider may have recycled such a machine, and each scrape would wait for it. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
   async function fleetMetrics(): Promise<string> {
     const ls = await lsCached();
     if (!ls.ok) {
@@ -825,7 +825,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       throw new Error(`sortie ls: ${ls.message}`);
     }
     const fleet = (ls.data as { items?: LsItem[] }).items ?? [];
-    const items = fleet.filter((i) => i.profile === "gauntlet" && isUp(i.machine));
+    const items = fleet.filter((i) => i.profile === "gauntlet" && i.machine === "running");
     const pages = await Promise.all(items.map((i) => scrape(i.id)));
     // Requests that overlap share one probe, and sshProbe's own line carries only the first one's rid:
     // name each dead machine under this rid too, or its scrape_up 0 pivots to nothing. No failure is cached.
@@ -924,7 +924,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
   }
 
-  /** B612 latin woff2 checked in under web/fonts/ (byte-identical to the pinned @fontsource packages, pinned in tests/release.test.ts); the file name is the version of the bytes, so it caches forever. */
+  /** B612 latin woff2 checked in under web/fonts/ (byte-identical to the pinned @fontsource packages, pinned in tests/release.test.ts); served with `FONT_CC`: an upgrade can change the bytes under a name. */
   const FONTS: Record<string, string> = {
     "/fonts/b612-latin-400-normal.woff2": "b612-latin-400-normal.woff2",
     "/fonts/b612-latin-700-normal.woff2": "b612-latin-700-normal.woff2",
@@ -1370,7 +1370,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (session?.profile !== "paseo") return bad("A Paseo session is required", 409);
       if (m === "DELETE") return json({ localPort: null });
       if (m === "GET") {
-        const result = isUp(session.machine) ? await profileProbe(id, paseoProbe(id, true), true) : null;
+        const result = !isGone(session.machine) ? await profileProbe(id, paseoProbe(id, true), true) : null;
         const out = result?.out ?? "";
         const split = out.indexOf("\n") + 1;
         const info = parsePaseoProbe(out.slice(0, split));
@@ -2034,8 +2034,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           } catch (e) {
             return refuse(e instanceof LaunchError ? e.message : "launch spec is not JSON");
           }
-          // Always detached: closing the tab must not interrupt `run`/`up`, which would roll the launch back.
-          // argv[0] is the command and options precede the profile in both forms, so --detach goes second.
+          // Always detached: closing the tab must not interrupt `run`, which would roll the launch back.
           const argv = detachedArgv(spec.argv);
           const hash = launchHash(spec.argv, spec.cwd, 1);
           const launchScopeKey = `launch:${hash}`;
@@ -2771,9 +2770,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Graceful shutdown seam: stop every telemetry collector and every live
   // terminal/desktop process group, then close the listener. Without the
   // stream kill, SIGTERM would orphan detached `sortie` children (desktop
-  // VNC pipes, non-keepOnClose terminals) holding fds past the exit; a
-  // keepOnClose launch is detached by design (its run continues in tmux),
-  // so only its local client process is stopped. `main` wires SIGTERM/SIGINT
+  // VNC pipes, non-keepOnClose terminals) holding fds past the exit. A launch
+  // or update in progress gets SIGTERM and ends itself: sortie then removes the
+  // machine it was starting, up to two minutes past this process. `main` wires SIGTERM/SIGINT
   // to this; tests call `server.stop(true)` directly and never install
   // signal handlers.
   managerServer.stopAll = () => {
@@ -2808,7 +2807,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         step(() => clearTermStall(d, timers));
         if (d.claimRefresh) { const refresh = d.claimRefresh; d.claimRefresh = null; step(refresh); }
       }
-      step(() => endStream(d));
+      step(() => endStream(d, d.kind === "term" && d.keepOnClose ? "SIGTERM" : undefined));
     }
     streamProcs.clear();
     for (const proc of sshProcs) step(() => killGroup(proc));

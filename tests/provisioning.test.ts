@@ -4,11 +4,12 @@ import { launchCopy } from "../src/copies.ts";
 import { Provisioning } from "../src/provisioning.ts";
 import { loadConfig } from "../src/config.ts";
 import { startServer } from "../src/server.ts";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
+import { until } from "./fixtures/until.ts";
 
 test("provisioning refuses a non-integer slot cap or queue wait at construction", () => {
   // A NaN parallel would admit unlimited terminal slots (`active >= NaN` never holds) and a
@@ -225,7 +226,7 @@ test("a queue-full submit via the HTTP route logs provisioning refused", async (
   const sortie = join(dir, "sortie");
   writeFileSync(sortie, "#!/bin/sh\nsleep 30\n", { mode: 0o700 });
   const cfg = { ...loadConfig({}), port: 0, sortie, profilesDir: dir };
-  const schema = { version: "test", launch: "run" as const, workloadTTL: false, profiles: ["bench"], backends: ["ssh"] };
+  const schema = { version: "test", workloadTTL: false, profiles: ["bench"], backends: ["ssh"] };
   const server = startServer(cfg, schema, "test-token");
   const base = `http://127.0.0.1:${server.port}`;
   const headers = { origin: base, cookie: "sortie_manager=test-token", "content-type": "application/json" };
@@ -293,7 +294,7 @@ test("provisioning HTTP routes authenticate, replay submissions and cancel a bat
   const sortie = join(dir, "sortie");
   writeFileSync(sortie, '#!/bin/sh\nexec sleep 45\n', { mode: 0o700 });
   const cfg = { ...loadConfig({}), port: 0, sortie };
-  const server = startServer(cfg, { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
+  const server = startServer(cfg, { version: "test", profiles: ["shell"], backends: ["ssh"] }, "test-token");
   const origin = `http://127.0.0.1:${server.port}`;
   const url = `${origin}/api/provisioning`;
   const headers = { origin, cookie: "sortie_manager=test-token", "idempotency-key": "provisioning-test" };
@@ -316,13 +317,42 @@ test("provisioning HTTP routes authenticate, replay submissions and cancel a bat
   }
 });
 
+test("stopping the manager lets sortie roll its launches back", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-rollback-"));
+  const sortie = join(dir, "sortie");
+  const log = join(dir, "log");
+  // Like sortie, which removes the machine it requested when a signal ends the launch. SIGKILL would leave it running.
+  writeFileSync(sortie, `#!/bin/sh
+[ "$1" = -o ] && who=queue || who=terminal
+trap 'echo "$who: rolled back" >> "${log}"; exit 130' TERM
+echo "$who: requested" >> "${log}"
+i=0; while [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+`, { mode: 0o700 });
+  const server = startServer({ ...loadConfig({}), port: 0, sortie }, { version: "test", profiles: ["shell", "bench"], backends: ["ssh"] }, "test-token");
+  const origin = `http://127.0.0.1:${server.port}`;
+  const headers = { origin, cookie: "sortie_manager=test-token" };
+  const logged = (word: string) => (existsSync(log) ? readFileSync(log, "utf8") : "").split("\n").filter((l) => l.endsWith(word)).sort();
+  try {
+    expect((await fetch(`${origin}/api/provisioning`, { method: "POST", headers, body: JSON.stringify({ spec: { dir, profile: "shell" }, count: 1 }) })).status).toBe(202);
+    const ws = new WebSocket(`${origin.replace("http", "ws")}/ws/launch?spec=${encodeURIComponent(JSON.stringify({ dir, profile: "bench" }))}`, { headers } as never);
+    await until(() => logged("requested").length === 2);
+    server.stopAll();
+    await until(() => logged("rolled back").length === 2);
+    expect(logged("rolled back")).toEqual(["queue: rolled back", "terminal: rolled back"]);
+    ws.close();
+  } finally {
+    server.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a queued launch that sortie warned about says so in the queue and the log", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sortie-provwarn-"));
   const sortie = join(dir, "sortie");
   const warning = "no deploy key (acme/ledger: 404 Not Found); the machine clones and pushes with whatever GitHub access it has (on Grok: a token that expires an hour after boot)";
   writeFileSync(sortie, `#!/bin/sh\necho 'warning: ${warning}' >&2\necho '{"id":"20261224-010101"}'\n`, { mode: 0o700 });
   const { lines: seen, restore } = captureStderr();
-  const server = startServer({ ...loadConfig({}), port: 0, sortie }, { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
+  const server = startServer({ ...loadConfig({}), port: 0, sortie }, { version: "test", profiles: ["shell"], backends: ["ssh"] }, "test-token");
   const origin = `http://127.0.0.1:${server.port}`;
   const headers = { origin, cookie: "sortie_manager=test-token" };
   try {

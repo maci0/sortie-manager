@@ -22,7 +22,7 @@ const token = secret();
 const hostname = "127.0.0.1";
 let now = Date.now();
 const manager = startServer({ port: 0, sortie: join(home, "sortie"), profilesDir: home, intervalS: 1, otlpToken, now: () => now },
-  { version: "fixture", profiles: ["gauntlet"], backends: ["ssh"], launch: "run" }, token);
+  { version: "fixture", profiles: ["gauntlet"], backends: ["ssh"] }, token);
 const base = `http://${hostname}:${manager.port}`;
 const headers = { cookie: `sortie_manager=${token}` };
 const read = async (path: string) => {

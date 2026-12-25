@@ -1,6 +1,6 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
-import { isGone, isUp } from "../machinestate.ts";
+import { isGone } from "../machinestate.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
@@ -70,7 +70,7 @@ type Metrics = TelemetrySample & {
   tcpRetransPerS: number | null;
   psi: Record<string, number | null>;
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
-  top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number | null; comm: string }[];
+  top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
 };
 type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
 
@@ -1316,7 +1316,7 @@ function totalsNote(text: string, tone: "" | "bad" = "") {
 }
 
 async function refreshGauntlet() {
-  const ids = items.filter((i) => i.profile === "gauntlet" && isUp(i.machine)).map((i) => i.id);
+  const ids = items.filter((i) => i.profile === "gauntlet" && i.machine === "running").map((i) => i.id);
   const gen = ++gauntletGen;
   const box = $("totals");
   if (!ids.length) {

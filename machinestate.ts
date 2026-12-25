@@ -6,5 +6,5 @@
 /** There is no machine to reach. A `finished` one may still run, and `unknown` only says that sortie could not ask. */
 export const isGone = (machine: string): boolean => machine === "stopped" || machine === "failed" || machine === "refused";
 
-/** Worth reading without being asked: running, or finished with its machine up until the provider recycles it. */
+/** Can hold telemetry: running, or finished with its machine up until the provider recycles it. A poll that nobody asked for reads only `running` ones, since a recycled machine is known by a dial that times out. */
 export const isUp = (machine: string): boolean => machine === "running" || machine === "finished";

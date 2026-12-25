@@ -19,12 +19,12 @@ const GIT_STATUS_LINES = 40;
 const NOMAD_API = "127.0.0.1:4646";
 const KUBELET_HEALTHZ = "http://127.0.0.1:10248/healthz";
 const K0S_DATA_DIR = "/var/lib/k0s-sortie";
-// The remote `cut -c` count and the server re-cut share this number, in graphemes
-// (characters, the unit `cut -c` names in a UTF-8 locale): the server re-cut counts
-// graphemes (`headGraphemes` in parseProbe), never UTF-16 units, so a line of 200
-// combining-mark characters is not halved to 100.
+// What a card shows of a process line, in graphemes (`headGraphemes` in parseProbe), never UTF-16
+// units, so a line of 200 combining-mark characters is not halved to 100.
 const PS_ARGS_CHARS = 200;
 const BLENDER_PS_ARGS_CHARS = 300;
+/** What the machine sends of it. Longer than what is shown: the shape of a credential must be whole when it is redacted. */
+const PS_ARGS_BYTES = 8_000;
 /** About 1,500 peers. A status cut here is no longer JSON and its card shows raw text. */
 const TAILSCALE_JSON_BYTES = 2_000_000;
 // A job can print a file on one line. All cuts together stay below the server's 8 MiB output cap, past
@@ -142,14 +142,13 @@ export function probeScript(profile: string, id: string): string | null {
         // or nothing): list all, keep rows whose command word is exactly the agent.
         // `LC_ALL=C` on the process-match awk (the pslist/socket pins): the
         // field-3 basename test must not ride a UTF-8 login locale's rules.
-        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | ${notOtherSessions(id)} | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
-        // cut -c is bytes in a C locale and characters elsewhere: the server re-cuts by grapheme (headGraphemes in parseProbe).
+        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | ${notOtherSessions(id)} | cut -c1-${PS_ARGS_BYTES} | head -n 20;`,
       ].join(" ");
       break;
     case "k0s":
       body = [
         // `grep -v '@@'`: this script's own shell names the kubelet section.
-        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | grep -v '@@' | cut -c1-${PS_ARGS_CHARS} | head -n 10;`,
+        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | grep -v '@@' | cut -c1-${PS_ARGS_BYTES} | head -n 10;`,
         `echo @@kubelet; ${fetchCmd(KUBELET_HEALTHZ)};`,
         `echo @@datadir; ls ${K0S_DATA_DIR} 2>/dev/null | head -n 20; [ -r ${K0S_DATA_DIR} ] || echo @@nodatadir;`,
         TAILSCALE_STATUS,
@@ -168,7 +167,7 @@ export function probeScript(profile: string, id: string): string | null {
     case "blender":
       body = [
         // Several sessions can render on one machine: launch.sh keeps this one's pid, except in a container.
-        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk -v p="$(cat ~/.sortie/${id}/profile.pid 2>/dev/null)" '/[b]lender / && (p == "" || $1 == p)' | cut -c1-${BLENDER_PS_ARGS_CHARS} | head -n 5;`,
+        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk -v p="$(cat ~/.sortie/${id}/profile.pid 2>/dev/null)" '/[b]lender / && (p == "" || $1 == p)' | cut -c1-${PS_ARGS_BYTES} | head -n 5;`,
         scriptRunLog(id),
       ].join(" ");
       break;
@@ -370,8 +369,7 @@ function processCard(title: string, lines: string[]): Card {
 export function parseProbe(profile: string, output: string): Card[] {
   const s = splitFrames(output).frames[0];
   if (!s) return [{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }];
-  // Remote `cut -c` counts bytes under a C locale: re-cut here by grapheme, so no
-  // displayed line ends mid-character and the cap counts characters, not UTF-16 units.
+  // Cut by grapheme, so no displayed line ends mid-character.
   const psLimit = profile === "blender" ? BLENDER_PS_ARGS_CHARS : PS_ARGS_CHARS;
   // Credential-flag values are redacted from every displayed remote line (processes, run log,
   // result, commits/worktree): a workload can print a flag-shaped secret anywhere it controls

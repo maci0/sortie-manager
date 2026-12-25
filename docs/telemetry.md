@@ -1,6 +1,6 @@
 # Machine telemetry
 
-Select a machine to stream telemetry. The live scope shows CPU busy and I/O wait, memory used, disk read/write, network receive/send and the busiest GPU. The GPU row adds video memory and the hottest reported temperature. Where both tools are available, GPU readings use NVIDIA’s `nvidia-smi` with a one-second `timeout`. On Linux, the collector reads active DRM cards that expose `gpu_busy_percent` directly through sysfs, including AMD utilization, VRAM and temperature where available. It skips suspended cards. Unsupported hardware, failed reads and unmeasured values show as `n/a`.
+Select a machine to stream telemetry. The live scope shows CPU busy and I/O wait, memory used, disk read/write, network receive/send and the busiest GPU. The GPU row adds video memory and the hottest reported temperature. Where both tools are available, GPU readings use NVIDIA’s `nvidia-smi` with a five-second `timeout`. On Linux, the collector reads active DRM cards that expose `gpu_busy_percent` directly through sysfs, including AMD utilization, VRAM and temperature where available. It skips suspended cards. Unsupported hardware, failed reads and unmeasured values show as `n/a`.
 
 On unified-memory GPUs such as NVIDIA GB10, `nvidia-smi` can report `[N/A]` for both VRAM fields. The GPU row still shows measured utilization and temperature alongside `VRAM n/a`. The VRAM chart and persistent history leave a gap when no GPU reports a valid memory pair. System RAM and per-process GPU memory are never used to estimate VRAM.
 

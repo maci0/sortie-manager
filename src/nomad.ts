@@ -220,7 +220,7 @@ const LOG_EDGE = logLimit / 2;
 /** `s` from its next whole line on, or in a text of one line from its next word: a cut may have split what stood there. */
 function nextLine(s: string): string {
   const at = s.indexOf("\n");
-  if (at >= 0) return s.slice(at + 1);
+  if (at >= 0 && at < s.length - 1) return s.slice(at + 1);
   const word = s.search(/[\s"']/);
   return word < 0 ? "" : s.slice(word + 1);
 }

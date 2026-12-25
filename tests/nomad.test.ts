@@ -234,6 +234,11 @@ describe("Nomad job inspection", () => {
       expect(wide.text).toMatch(/^(größer\n)+$/);
       expect(Buffer.byteLength(wide.text)).toBeLessThanOrEqual(16_384);
       expect(await read("short\n")).toEqual({ text: "short\n", truncated: false });
+      // One very long line at the end, closed by a newline: its end is shown, not nothing.
+      const json = await read(`${"line\n".repeat(9000)}{"rows":[${"1, ".repeat(7000)}2]}\n`);
+      expect(json.truncated).toBe(true);
+      expect(json.text).toMatch(/^(1, )+2\]\}\n$/);
+      expect(json.text.length).toBeGreaterThan(16_000);
     } finally { get.mockRestore(); }
   });
 

@@ -90,8 +90,8 @@ it loses the profiles used to launch new ones and the local history record.
    copy's age or size in your scheduler, not on exit code alone. And run
    the offline restore proof against the newest off-host copy (or the
    live DB): `bun src/server.ts --verify-history /path/to/snapshot.db`
-   exits 0 iff a restore open of this build would accept that file —
-   privacy gate (regular, single-link, user-owned, `0600`-masked),
+   exits 0 iff a restore open of this build would accept that file:
+   privacy gate (regular, single-link, user-owned, mode `0600`),
    `quick_check`, `foreign_key_check`, schema pin — and exits 1 naming
    the first failure, without modifying the file (readonly SQLite open;
    no config consulted, no sortie spawned, so it works with a broken

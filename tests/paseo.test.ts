@@ -276,7 +276,8 @@ const waitClosed = (port: number) => until(async () => {
 test("authenticated Paseo routes validate the session and manage loopback forwards", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-"));
   const sortie = join(dir, "sortie");
-  const entries = [id, second, "20261212-140002"].map((id, i) => ({ id, profile: i < 2 ? "paseo" : "shell", machine: "running" }));
+  // sortie could not ask after the second one, which may still answer.
+  const entries = [id, second, "20261212-140002"].map((id, i) => ({ id, profile: i < 2 ? "paseo" : "shell", machine: i === 1 ? "unknown" : "running" }));
   writeFileSync(sortie, `#!/usr/bin/env bun
 let a = process.argv.slice(2); const viaJson = a[0] === "-o"; if (viaJson) a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id, spec] = a; const args = a;
 if (viaJson) {
@@ -299,7 +300,7 @@ if (viaJson) {
 }
 `, { mode: 0o700 });
   const cfg = { port: 0, sortie, intervalS: 2, profilesDir: dir };
-  const server = startServer(cfg, { version: "test", launch: "run", profiles: ["paseo"], backends: ["ssh"] }, "test-token");
+  const server = startServer(cfg, { version: "test", profiles: ["paseo"], backends: ["ssh"] }, "test-token");
   const base = `http://127.0.0.1:${server.port}`;
   const auth = { cookie: "sortie_manager=test-token", origin: base, "content-type": "application/json" };
   const route = (target = id) => `${base}/api/sessions/${target}/paseo`;
@@ -394,7 +395,7 @@ if (viaJson) {
 }
 `, { mode: 0o700 });
   const cfg = { port: 0, sortie, intervalS: 2, profilesDir: dir };
-  const server = startServer(cfg, { version: "test", launch: "run", profiles: ["paseo"], backends: ["ssh"] }, "test-token");
+  const server = startServer(cfg, { version: "test", profiles: ["paseo"], backends: ["ssh"] }, "test-token");
   const base = `http://127.0.0.1:${server.port}`;
   const auth = { cookie: "sortie_manager=test-token", origin: base, "content-type": "application/json" };
   const local = await reservePort();
@@ -497,7 +498,7 @@ if (viaJson) {
 `, { mode: 0o700 });
   let clock = Date.now();
   const cfg = { port: 0, sortie, intervalS: 2, profilesDir: dir, now: () => clock };
-  const server = startServer(cfg, { version: "test", launch: "run", profiles: ["paseo"], backends: ["ssh"] }, "test-token");
+  const server = startServer(cfg, { version: "test", profiles: ["paseo"], backends: ["ssh"] }, "test-token");
   const base = `http://127.0.0.1:${server.port}`;
   const auth = { cookie: "sortie_manager=test-token", origin: base, "content-type": "application/json" };
   const list = async () => {

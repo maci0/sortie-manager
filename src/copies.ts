@@ -25,7 +25,7 @@ export function detachedArgv(argv: string[]): string[] {
   return [...argv.slice(0, 1), "--detach", ...argv.slice(1)];
 }
 
-/** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. Rid and registry come from the ALS request context (`enterRequest`), as for every other sortie call. */
+/** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. An abort lets `sortie` end the launch itself: killed, it would leave the machine it had requested, and its deploy key. Rid and registry come from the ALS request context (`enterRequest`), as for every other sortie call. */
 export async function launchCopy(cfg: SortieConfig, argv: string[], cwd: string, i: number, opts?: { signal: AbortSignal; timeoutMs: number }): Promise<SortieResult> {
   const detached = detachedArgv(argv);
   const now = monoClock(cfg);
@@ -35,7 +35,7 @@ export async function launchCopy(cfg: SortieConfig, argv: string[], cwd: string,
   const failLog = (kind: string, exitCode: number, extra: Record<string, LogField>): void =>
     logLine("warn", "launch copy failed", { ...rid, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: durationMsOf(now(), started), ...extra }, undefined, ts);
   try {
-    const r = await sortieJSON(cfg, detached, cwd, opts);
+    const r = await sortieJSON(cfg, detached, cwd, { ...opts, abortWith: "SIGTERM" });
     // `cancelled` is a shutdown abort, not a copy failure (see logSortieFailure).
     if (!r.ok && r.kind !== "usage" && r.kind !== "cancelled") {
       failLog(r.kind, r.exitCode, { error: lastLines(redactedTail(r.message, 1000), 1) || null });

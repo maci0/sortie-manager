@@ -19,9 +19,10 @@ import { headChars, tailChars } from "./text.ts";
 
 /**
  * The word in a name that marks a credential. `_PASS` and `_PWD` count in capitals at the end of a word, as variables are written
- * (`DB_PASS`, `MYSQL_PWD`): `n_pass`, `TESTS_PASSED` and `PWD` hold none. Nor do a tokenizer, a keyboard, `ssh-keygen` and Python's `KeyError`.
+ * (`DB_PASS`, `MYSQL_PWD`): `n_pass`, `TESTS_PASSED` and `PWD` hold none, nor does one with a count, a yes or no (`TESTS_PASS=12`)
+ * or a directory (`OLD_PWD=/home/me`). Nor do a tokenizer, a keyboard, `ssh-keygen` and Python's `KeyError`.
  */
-const NAME = String.raw`token(?!iz)|secret|password|passwd|passphrase|(?-i:(?<=[A-Z0-9]_)(?:PASS|PWD)(?![A-Z]))|key(?!board|error|(?<=ssh-key)gen\b)|credential`;
+const NAME = String.raw`token(?!iz)|secret|password|passwd|passphrase|(?-i:(?<=[A-Z0-9]_)(?:PASS(?!\s*[:=]\s*["']?(?:\d{1,3}|yes|no|ok|true|false)(?:[\s"',;)]|$))|PWD(?!\s*[:=]\s*["']?/(?:Users|[a-z]{3,})(?:[/\s"',;)]|$)))(?![A-Z]))|key(?!board|error|(?<=ssh-key)gen\b)|credential`;
 /** `NAME` for a `name: value`. sortie writes the cause of an error behind these three (`deploy key: permission denied`). */
 const COLON_NAME = NAME.replace("key(", "(?<!(?:deploy|boot gate|ssh-agent) )key(");
 /** curl's short flags without a value: they may stand in front of `-u` in one word (`-sSu me:x`). */
@@ -57,7 +58,7 @@ const SECRET_ASSIGN = new RegExp(String.raw`((?:secret id|${NAME})[\w-]{0,64}?(?
  */
 const SECRET_QUOTED_FLAG = new RegExp(String.raw`(?<=["']--?[\w-]{0,64}|/:_(?:auth)?)((?:${NAME})[\w-]{0,64}(\\*)["'],?\s*(\2["']))(?!-)(?:(?!\3)(?:\\.|[^\n]))+`, "gi");
 /** An assignment that is one word of such a list: `"env":["TOKEN=x y","A=1"]`. The value ends at the word's own quote. */
-const SECRET_QUOTED_ASSIGN = new RegExp(String.raw`(?<=[[,]\s{0,8})(\\*["'])([\w.-]{0,64}(?:${NAME})[\w-]{0,64}=)(?:(?!\1)(?:\\.|[^\n]))+(?=\1\s*[,\]])`, "gi");
+const SECRET_QUOTED_ASSIGN = new RegExp(String.raw`(?<=[[,]\s{0,8})(\\*["'])([\w.-]{0,64}(?:${NAME})[\w-]{0,64}=)(?:(?!\1)(?:\\.|[^\n\\]))+(?=\1\s*[,\]])`, "gi");
 /** A quoted `curl -u` password: a word of such a list (`['curl', '-u', 'me:x y']`, `"--user=me:x"`), or as a shell prints it (`-u 'me:x y'`). */
 const SECRET_QUOTED_USER = new RegExp(String.raw`(?<!\\)(\\*["'])((?:--(?:proxy-)?user=|-${CURL_FLAGS}[uU]|(?<=(?:^|[\s"'])(?:-${CURL_FLAGS}[uU]|--(?:proxy-)?user)(?:\\*["'],?\s*|=|\s*)\\*["']))[^\s:"'\\]+:)(?=\S)(?:(?!\1)(?:\\.|[^\n])|'\\''|'"'"')+`, "g");
 /** `Authorization: <scheme> <value>`: a scheme missing here is itself redacted as the value (`SECRET_BARE_HEADER`) and the credential after it stays, so both patterns share the list. Also as Go prints a header map (`map[Authorization:[Bearer x]]`), as `OTEL_EXPORTER_OTLP_HEADERS` takes it (`authorization=Bearer%20x`), and after a line break written out in a JSON or bytes string (`\r\nAuthorization: Basic x`), where `\b` sees the word go on. */
@@ -91,17 +92,30 @@ const SECRET_CURL_USER = new RegExp(String.raw`(^|\s)((?:--(?:proxy-)?user(?:=|\
  */
 const SECRET_JSON = new RegExp(String.raw`("(?:[\w-]{0,64}?(?:${NAME}|authorization)[\w-]{0,64}?)"\s*:\s*")(?:(?:[^"\\]|\\.)*(")|(?:[^"\\\n]|\\.)*\\?$)`, "gi");
 /** A bare credential value with no name in front of it: a GitHub fine-grained/PAT, classic
- * PAT and server-to-server tokens, an OpenAI project key, a Slack token and an AWS access-key id. These print alone in logs and process args, so the name-based patterns
+ * PAT and server-to-server tokens, an OpenAI project key, a Slack token, an AWS access-key id, and the keys of xAI, Tailscale,
+ * Google, GitLab, npm and Hugging Face. These print alone in logs and process args, so the name-based patterns
  * above never see them; each prefix is distinctive enough never to match ordinary text.
  * GitHub App installation tokens are `ghs_APPID_JWT`, about 520 characters with two dots:
  * the dotted parts belong to the token and no length caps it. A line break written out in a JSON
  * string (`\nghp_…`) puts a letter in front of the prefix. */
-const SECRET_BARE = /(?:(?:\b|(?<=\\[nrt]))(?:(?:gh[opusr]|github_pat)_[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*|sk-(?:proj-)?[A-Za-z0-9_-]{32,}|xox[bpras]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}))/g;
+const SECRET_BARE = /(?:(?:\b|(?<=\\[nrt]))(?:(?:gh[opusr]|github_pat)_[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*|sk-(?:proj-)?[A-Za-z0-9_-]{32,}|xox[bpras]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xai-[A-Za-z0-9]{20,}|tskey-[A-Za-z0-9-]{16,}|AIza[A-Za-z0-9_-]{35}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}))/g;
+/** The first and the last line of a private key. */
+const KEY_BEGIN = "-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----";
+const KEY_END = "-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----";
 /**
- * A private key, from its BEGIN line through the lines of its body to the END line, or to where the text was cut. The line breaks
- * may be written out, as in a JSON string. Text that merely names the BEGIN line goes on after it.
+ * A private key: all between its two lines, whatever a log put in front of each line or a shell between them (16,384 characters
+ * hold an RSA key of 16,384 bits). Of one whose end was cut off, the lines of its body, their breaks written out as in a JSON
+ * string or not, or its long words where they stand on one line (`echo $KEY`, `ps`). Text that merely names the BEGIN line goes
+ * on after it.
  */
-const SECRET_PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:[ \t]*(?:\\+[nr]|[\r\n])+[ \t]*(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): [^\r\n\\]*|[A-Za-z0-9+/=]+)(?=[ \t]*(?:\\+[nr]|[\r\n"']|$)))*(?:(?:\\+[nr]|\s)*-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)?/g;
+const SECRET_PRIVATE_KEY = new RegExp(
+  String.raw`${KEY_BEGIN}(?:(?:(?!-----BEGIN )[^]){0,16384}?${KEY_END}|(?:(?:[ \t]*[A-Za-z0-9+/=]{16,})+(?:[ \t]+[A-Za-z0-9+/=]+(?=["']?\s*$))?)?` +
+  String.raw`(?:[ \t]*(?:\\+[nr]|[\r\n])+[ \t]*(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): [^\r\n\\]*|[A-Za-z0-9+/=]+)(?=[ \t]*(?:\\+[nr]|[\r\n"']|$))` +
+  String.raw`|[\r\n]+[^\r\n]{0,63}?[\s|:>"'][A-Za-z0-9+/=]{40,}(?=[ \t]*(?:[\r\n"']|$)))*)`, "g");
+/** The last line of a key, and lines of its body above it, where the text starts within the key. */
+const KEY_END_LINE = new RegExp(KEY_END);
+const KEY_BODY_LINE = /(?:^|[\s|:>"'])[A-Za-z0-9+/=]{40,}\s*$/;
+const KEY_LAST_BODY_LINE = /(?:^|[\s|:>"'])[A-Za-z0-9+/=]+\s*$/;
 
 /**
  * Prefilter: most remote lines carry no credential shape, so skip all scans on those.
@@ -109,7 +123,7 @@ const SECRET_PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:[ \t
  * `-uuser:pass` spelling, so the hint is `-u` after whitespace, a quote or the start, alone or behind other flags, not `-u` + space/end.
  * Bare credential prefixes (`ghp_`, `gho_`, …, `sk-`, …) carry no name word, so they are hinted too: every `SECRET_BARE` prefix must have a hint alternative or its line skips the scans and leaks whole.
  */
-const REDACT_HINT = new RegExp(String.raw`token|secret|passw|passphrase|_pass|_pwd|key|credential|authoriz|bearer|://|--(?:proxy-)?user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|(?<![^\s"'])-${CURL_FLAGS}u`, "i");
+const REDACT_HINT = new RegExp(String.raw`token|secret|passw|passphrase|_pass|_pwd|key|credential|authoriz|bearer|://|--(?:proxy-)?user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|xai-|AIza|glpat-|npm_|hf_|(?<![^\s"'])-${CURL_FLAGS}u`, "i");
 
 /**
  * From an escape character to the end of its line, the part `withoutEscapes` gives to `Bun.stripANSI`.
@@ -215,11 +229,16 @@ export function redact(text: string): string {
     .replace(SECRET_CURL_USER, (_m, lead: string, flag: string, user: string) => `${lead}${flag}${user}:[redacted]`);
 }
 
-/** `redact` for the lines of one text, still as many. A line of a private key is known only by the BEGIN line above it. */
+/** `redact` for the lines of one text, still as many. A line of a private key is known only by the BEGIN line above it, or the END line below. */
 export function redactLines(lines: readonly string[]): string[] {
   if (!lines.length) return [];
-  const whole = withoutEscapes(lines.join("\n")).replace(SECRET_PRIVATE_KEY, (key) => key.replace(/[^\n]+/g, "[redacted]"));
-  return whole.split("\n").map(redact);
+  const whole = withoutEscapes(lines.join("\n")).replace(SECRET_PRIVATE_KEY, (key) => key.replace(/[^\n]+/g, "[redacted]")).split("\n");
+  whole.forEach((line, end) => {
+    if (!KEY_END_LINE.test(line)) return;
+    whole[end] = "[redacted]";
+    for (let i = end - 1; i >= 0 && (i === end - 1 ? KEY_LAST_BODY_LINE : KEY_BODY_LINE).test(defined(whole[i])); i--) whole[i] = "[redacted]";
+  });
+  return whole.map(redact);
 }
 
 /**

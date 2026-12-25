@@ -74,6 +74,20 @@ test("a failed sortie spawn is not cached for the TTL: /metrics and /api/gauntle
   expect(((await g.json()) as { machines: Record<string, { tokens?: number }> }).machines["20261211-122115"]?.tokens).toBe(1200);
 });
 
+test("a fleet scrape does not wait for machines that a provider may have recycled", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-recycled-"));
+  const sortie = join(dir, "sortie");
+  const items = ["running", "finished", "unknown"].map((machine, i) => ({ id: `20261211-12211${i}`, profile: "gauntlet", backend: "grok", repo: "o/r", machine }));
+  writeFileSync(sortie, `#!/bin/sh\ncase "$*" in *ssh*) echo "$*" | grep -o '20261211-[0-9]*' | head -n 1 >> '${dir}/asked'; exit 1;; esac\necho '${JSON.stringify({ items })}'\n`, { mode: 0o700 });
+  const server = startServer({ port: 0, sortie, intervalS: 1, profilesDir: dir }, { version: "t", profiles: ["gauntlet"], backends: ["grok"] }, "test-token");
+  const cap = captureStderr();
+  try {
+    const page = await (await fetch(`http://127.0.0.1:${server.port}/metrics`, { headers: { cookie: "sortie_manager=test-token" } })).text();
+    expect(page.match(/^sortie_manager_scrape_up\{.*$/gm)).toEqual(['sortie_manager_scrape_up{machine="20261211-122110",repo="o/r"} 0']);
+    expect(readFileSync(join(dir, "asked"), "utf8")).toBe("20261211-122110\n");
+  } finally { cap.restore(); server.stopAll(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a queued ssh probe whose slot never frees is refused at the wait bound, not queued for the drain", async () => {
   // 16 running probes (SSH_PARALLEL) park on a fake sortie that sleeps; a 17th queues.
   // The wait bound (SSH_WAIT_TIMEOUT_MS off cfg.timers) must refuse it spawn-shaped

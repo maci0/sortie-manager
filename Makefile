@@ -4,6 +4,8 @@
 # the checkout could set `NODE_ENV`/`BUN_ENV`/`BUN_CONFIG_REGISTRY`/`TZ`/`LC_ALL` for the
 # gate itself and make one checkout build differently from the same tree elsewhere.
 # Real environment still wins; `bun start` keeps the documented operator `.env` auto-load.
+# `run` and `demo` get back what the shell had: sortie may start the user's own tmux server, which would keep the pins.
+USER_ENV := env -u LC_ALL -u TZ -u SOURCE_DATE_EPOCH $(foreach v,LC_ALL TZ SOURCE_DATE_EPOCH,$(if $($(v)),'$(v)=$($(v))'))
 export LC_ALL := C
 export TZ := UTC
 # Keep NODE_ENV/BUN_ENV out of global exports. They select Bun’s env files. Test recipes set
@@ -106,7 +108,7 @@ build: check-bun check-deps
 	@_t0=$$(date +%s); LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/compile.ts || _rc=$$?; echo "gate-step: build $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
 run: check-bun check-deps
-	bun start
+	$(USER_ENV) bun start
 
 check: check-bun check-deps check-tools
 	bun --no-env-file run check
@@ -147,7 +149,7 @@ fmt: check-bun
 	bun --no-env-file run fmt $(FILE)
 
 demo: check-bun check-deps
-	SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
+	$(USER_ENV) SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
 
 # One list for both gates (`make shellcheck` here, `bun run check` in package.json):
 # adding a shell script to one recipe and not the other silently dropped it from

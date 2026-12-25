@@ -28,6 +28,8 @@ const HOST_FIELDS = {
 const WORK_FIELDS = { workloadCpu: "cpu", workloadMemory: "memory" };
 
 export type HistoryConfig = { file: string; watch: string[]; routes: Set<"history" | "log"> };
+/** Disks per sample that can raise an alert, and alerts of unlisted ones that are kept. */
+const MAX_DISKS = 32;
 type AlertKind = "disk-full" | "memory-pressure" | "oom" | "disconnect";
 
 export function historyConfig(file: string | undefined, watch: string | undefined, routes: string | undefined): HistoryConfig | undefined {
@@ -124,6 +126,7 @@ export function verifyHistoryFile(path: string): void {
     if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
       throw new Error("SORTIE_MANAGER_HISTORY needs a private, user-owned database file");
     }
+    if ((stat.mode & 0o600) !== 0o600) throw new Error("history verify source is read-only: a restore needs mode 0600");
     if (stat.size === 0) throw new Error("history verify source is empty");
   } finally { closeSync(fd); }
   // A stopped database keeps its WAL header, and a plain readonly open of one creates `-wal` and `-shm`
@@ -506,12 +509,12 @@ export class MetricHistory {
       state.uptime = m.uptimeS;
     }
     state.down = false;
-    // `df` answered nothing: the disks are unknown, not empty, so their guards stay (as for PSI below).
-    if (!m.fs.length) for (const key of state.active) if (key.startsWith("disk:")) active.add(key);
-    for (const disk of m.fs.slice(0, 32)) {
-      const fill = percent(disk.usedKiB, disk.sizeKiB);
+    const disks = m.fs.slice(0, MAX_DISKS).map((disk) => ({ key: `disk:${label(disk.mount)}`, fill: percent(disk.usedKiB, disk.sizeKiB) }));
+    const listed = new Set(disks.map((disk) => disk.key));
+    // A disk that `df` left out this time is unknown, not emptied, so its guard stays (as for PSI below).
+    for (const key of state.active) if (key.startsWith("disk:") && !listed.has(key) && active.size < MAX_DISKS) active.add(key);
+    for (const { key, fill } of disks) {
       if (fill === null || fill < 90) continue;
-      const key = `disk:${label(disk.mount)}`;
       active.add(key);
       if (!state.active.has(key)) pending.push({ kind: "disk-full", detail: `${key.slice(5)} is ${Math.floor(fill)}% full` });
     }

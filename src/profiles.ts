@@ -1,8 +1,8 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on `sortie run`; see `launchArgv`. */
 import { defined } from "../defined.ts";
 import { codepoint } from "../codepoint.ts";
-import { chmod, copyFile, mkdir, open, readdir, rm, stat, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, copyFile, mkdir, open, readdir, realpath, rm, stat, rename } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { errnoCode } from "./errno.ts";
@@ -297,7 +297,9 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
     logLine("warn", "profile overwrite preservation failed, save refused", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
     throw new ProfileError(`profile overwrite preservation failed, save refused: ${name}`);
   }
-  const tmp = `${path}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${Bun.randomUUIDv7()}`}`;
+  // A linked profile (from a dotfiles checkout, say) keeps its link: the file behind it gets the script. A dangling link is replaced.
+  const target = await realpath(path).catch((e: unknown) => { if (errnoCode(e) === "ENOENT") return path; throw e; });
+  const tmp = `${target}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${Bun.randomUUIDv7()}`}`;
   try {
     const handle = await open(tmp, "w", 0o700);
     // Close in its own catch, not `finally`: a close failure after a failed
@@ -321,8 +323,8 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
       }
     });
     if (primary !== undefined) throw primary;
-    await rename(tmp, path);
-    await fsyncDir(dir, now);
+    await rename(tmp, target);
+    await fsyncDir(dirname(target), now);
   } catch (e) {
     await rm(tmp, { force: true }).catch((cleanupErr: unknown) => {
       // The save failure stands; a failed tmp cleanup would leave an orphan

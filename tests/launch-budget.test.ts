@@ -11,7 +11,7 @@ import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { defined } from "../defined.ts";
 import { until } from "./fixtures/until.ts";
 
-const schema: Schema = { version: "test", launch: "run", workloadTTL: true, profiles: ["shell", "bench"], backends: ["ssh"] };
+const schema: Schema = { version: "test", workloadTTL: true, profiles: ["shell", "bench"], backends: ["ssh"] };
 const spec = { dir: import.meta.dir, profile: "bench" };
 
 test("budget settings are opt-in and bounded integers", () => {
