@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.18.5] - 2026-12-25
+
 ### Changed
 
 - [Changed] Root shared leaves: `instant.ts` replaces `ISO_INSTANT` regex + unconditional `.trim()` + slices with a zero-regex, zero-allocation `charCodeAt` `parseInstantMs()` (`4.0×` faster at 100K, exact parity on 20K fuzz cases); `invisible.ts` adds an ASCII fast path in `hasInvisible()` (`6.0×` faster at 100K), skips `EMOJI_SELECTOR` unless `U+FE0E`/`U+FE0F` is present, and iterates by `codePointAt`.
