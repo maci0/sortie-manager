@@ -1,5 +1,4 @@
 /** The launch form: what to run, where and from which checkout, what the launch will do in words, and the launch itself. */
-import { duration } from "../duration.ts";
 import { defined } from "../defined.ts";
 import { byId, dropPeriod, el, errMessage, showDialogRestoringFocus } from "./dom.ts";
 import { nameAndId, shortName } from "./dashboard.ts";
@@ -131,11 +130,15 @@ export type Plan = { count: number; backend: string; host: string; provider: str
 
 /** The last part of a local path; either separator, so a Windows path is named correctly. */
 const folder = (path: string): string => path.split(/[/\\]/).filter(Boolean).pop() ?? path;
-const span = (s: number): string => (s < 60 ? `${s} s` : duration(s));
+/** A time limit to the second: `duration` rounds down, and a machine would outlive what it says. */
+const span = (s: number): string => ([[86_400, "d"], [3_600, "h"], [60, "m"], [1, "s"]] as const)
+  .flatMap(([size, unit], n, all) => { const part = Math.floor((s % (all[n - 1]?.[0] ?? Infinity)) / size); return part ? [`${part}${unit}`] : []; }).join(" ");
 
 /** What pressing Launch will do. Every second part is a choice the form holds. */
 export function launchPlan(p: Plan): string[] {
   if (!p.dir.trim()) return ["Add the checkout to launch from."];
+  if (p.ttlSeconds > 0 && p.profile === "shell") return ["The shell profile cannot have a lifetime. Choose another profile to launch."];
+  if (p.ttlSeconds > 0 && p.keep) return ["A machine with a lifetime cannot be kept. Clear Keep the VM to launch."];
   const many = p.count > 1;
   const queued = many || !p.attach;
   const machines = many ? "machines" : "machine";
@@ -146,7 +149,7 @@ export function launchPlan(p: Plan): string[] {
   return [before, place, `${after}${queued ? " to run " : ", runs "}`, p.profile, " in the checkout ", folder(p.dir.trim()), [
     queued ? "." : ", then attaches a terminal.",
     p.keep ? " The VM stays after the profile exits." : "",
-    p.ttlSeconds ? ` sortie asks for its removal when it ends, after ${span(p.ttlSeconds)} at the latest.` : "",
+    p.ttlSeconds > 0 ? ` sortie asks for its removal when it ends, after ${span(p.ttlSeconds)} at the latest.` : "",
   ].join("")];
 }
 
@@ -155,8 +158,8 @@ export function refusedField(message: string): string {
   const fields: [RegExp, string][] = [
     [/^Checkout\b/, "dir"], [/^SSH host\b/, "host"], [/^Provider(?! option)\b/, "provider"], [/^Backend\b/, "backend"], [/^Machines\b/, "count"],
     [/^Env file\b/, "envFile"], [/^Container image\b/, "image"], [/^Instructions\b/, "message"], [/^Rendezvous\b/, "rendezvous"], [/^Labels?\b/, "labels"],
-    [/^(A session|Session) name\b/, "name"], [/^((A w|W)orkload lifetime\b|The shell profile has no workload)/, "ttlSeconds"],
-    [/^(Profile argument|The \S+ profile takes no arguments)/, "args"], [/^(Profile|Choose a profile)\b/, "profile"],
+    [/^(A session|Session) name\b/, "name"], [/^A workload lifetime and keeping\b/, "keep"], [/^(A w|W)orkload lifetime\b/, "ttlSeconds"],
+    [/^(Profile argument|The \S+ profile takes no arguments)/, "args"], [/^(Profile|Choose a profile|The shell profile)\b/, "profile"],
   ];
   return fields.find(([start]) => start.test(message))?.[1] ?? "";
 }
@@ -269,7 +272,8 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     const s = (k: string) => String(d.get(k) ?? "");
     const parts = launchPlan({
       count: Number(d.get("count")), backend: s("backend"), host: s("host"), provider: s("provider"), dir: s("dir"),
-      profile: s("profile").replace(/^custom:/, ""), attach: d.has("attach"), keep: d.has("keep"), ttlSeconds: Number(s("ttlSeconds")),
+      profile: s("profile").replace(/^custom:/, ""), attach: d.has("attach"), keep: d.has("keep"),
+      ttlSeconds: Number(s("ttlSeconds")) || meta?.launchLimits?.maxTtlSeconds || 0,
     });
     $("launch-plan").replaceChildren(...parts.map((part, n) => (n % 2 ? el("strong", {}, part) : part)));
     for (const fold of dialog.querySelectorAll("details")) {
@@ -284,6 +288,14 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     }
   }
 
+  /** What the browser had no room to store, such as with full site data: kept for as long as the page is open. */
+  const unstored = new Map<string, string>();
+  const recall = (key: string): string | null => unstored.get(key) ?? storeGet(key);
+  function keep(key: string, value: string): void {
+    if (storeSet(key, value)) unstored.delete(key);
+    else unstored.set(key, value);
+  }
+
   const LAUNCH_KEY = "sortie-manager.launch";
   const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile", "image"] as const;
   const LAUNCH_DRAFT_KEY = "sortie-manager.launch-draft";
@@ -295,17 +307,18 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     const d: Record<string, string> = {};
     for (const k of ["backend", "profile", ...LAUNCH_DRAFT_FIELDS]) d[k] = (f.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null)?.value ?? "";
     if ((f.elements.namedItem("keep") as HTMLInputElement).checked) d.keep = "on";
+    d.attach = (f.elements.namedItem("attach") as HTMLInputElement).checked ? "on" : "off";
     return JSON.stringify(d);
   }
-  const storeLaunchDraft = () => { storeSet(LAUNCH_DRAFT_KEY, launchDraft()); };
+  const storeLaunchDraft = () => { keep(LAUNCH_DRAFT_KEY, launchDraft()); };
   /** Forgets the draft a finished launch came from, never the next one written meanwhile. */
   function dropLaunchDraft(submitted: string): void {
-    if (storeGet(LAUNCH_DRAFT_KEY) === submitted) storeSet(LAUNCH_DRAFT_KEY, "{}");
+    if (recall(LAUNCH_DRAFT_KEY) === submitted) keep(LAUNCH_DRAFT_KEY, "{}");
   }
 
   /** The text fields of a stored form; anything else in there is not ours. Throws on text that is not JSON. */
   function savedFields(key: string): Record<string, string> {
-    const saved: unknown = JSON.parse(storeGet(key) ?? "{}");
+    const saved: unknown = JSON.parse(recall(key) ?? "{}");
     return Object.fromEntries(Object.entries(saved ?? {}).filter((e): e is [string, string] => typeof e[1] === "string"));
   }
 
@@ -370,6 +383,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
       input.value = k === "count" ? draft[k] || "1" : draft[k] ?? last[k] ?? "";
     }
     (form.elements.namedItem("keep") as HTMLInputElement).checked = draft.keep === "on";
+    if (draft.attach) $<HTMLInputElement>("launch-attach").checked = draft.attach === "on";
     syncLaunchFields();
     presetRow.fillPresets("");
     syncLaunchCount();
@@ -416,6 +430,30 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
 
   /** One key per logical submit, held across retries: a lost response retried by pressing Launch again reuses it, and the server replays. */
   const launchSubmit = { key: "", payload: "" };
+  const SUBMIT_KEY = "sortie-manager.launch-submit";
+  /** The tab keeps the key across a reload too, after which the form comes back from its draft. */
+  const holdSubmit = () => {
+    try {
+      sessionStorage.setItem(SUBMIT_KEY, JSON.stringify(launchSubmit));
+    } catch (e) {
+      console.warn("sortie-manager: cannot keep the launch key across a reload", e);
+    }
+  };
+  try {
+    const { key, payload } = Object(JSON.parse(sessionStorage.getItem(SUBMIT_KEY) ?? "{}")) as { key?: unknown; payload?: unknown };
+    if (typeof key === "string" && typeof payload === "string") Object.assign(launchSubmit, { key, payload });
+  } catch (e) {
+    console.warn("sortie-manager: no launch key from before a reload", e);
+  }
+  const keyFor = (payload: string): string => {
+    const key = submitKey(launchSubmit, "launch", payload);
+    holdSubmit();
+    return key;
+  };
+  const freeKey = () => {
+    clearSubmitKey(launchSubmit, "launch");
+    holdSubmit();
+  };
 
   const SLOW = "Still waiting for the server. You can close this form: the page says how the launch went.";
   const SLOW_MS = 2_000;
@@ -425,7 +463,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
   let unanswered: Sent | null = null;
 
   let unmark = () => {};
-  /** Puts a refusal at the field it is about, until that is changed. False when the form shows no such field. */
+  /** Puts a refusal at the field it is about, until the form is changed: the cause may be in another field. False when the form shows no such field. */
   function mark(refusal: string): boolean {
     const name = refusedField(refusal);
     const field = name ? form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null : null;
@@ -445,7 +483,6 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
       else field.removeAttribute("aria-describedby");
       if ($("launch-status").textContent === nothing) setStatus("launch-status", "");
     };
-    field.addEventListener("input", () => { unmark(); }, { once: true });
     field.closest("details")?.setAttribute("open", "");
     setStatus("launch-status", nothing, "bad");
     field.focus();
@@ -478,6 +515,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     setStatus("launch-status", "");
     const spec = launchSpec(f);
     const sent = unanswered = { open: launchOpens, draft: launchDraft(), from: folder(String(spec.dir)) };
+    keep(LAUNCH_DRAFT_KEY, sent.draft); // for a reload before the answer
     setBusy(go, true);
     go.textContent = "Launching…";
     const slow = browserTimers.setTimeout(() => { if (unanswered === sent && dialog.open) setStatus("launch-status", SLOW); }, SLOW_MS);
@@ -495,7 +533,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
   async function launchOnce(f: HTMLFormElement, spec: Record<string, unknown>, sent: Sent) {
     setStatus("fleet-action-status", ""); // "Launch failed" about the last try must not stand over a machine this one starts
     const d = new FormData(f);
-    storeSet(LAUNCH_KEY, JSON.stringify(Object.fromEntries(["backend", "profile", ...LAUNCH_REMEMBERED].map((k) => [k, String(d.get(k) ?? "")]))));
+    keep(LAUNCH_KEY, JSON.stringify(Object.fromEntries(["backend", "profile", ...LAUNCH_REMEMBERED].map((k) => [k, String(d.get(k) ?? "")]))));
     const count = Number(d.get("count"));
     if (count > 1 || d.get("attach") !== "on") return queueLaunch(spec, count, sent);
     const watched = selected();
@@ -511,8 +549,9 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     // One key per submit, held across retries (see `submitKey`): a reconnected or
     // retried socket for this submit is refused server-side instead of provisioning twice.
     const payload = JSON.stringify(spec);
-    const answer = await askLaunch(payload, submitKey(launchSubmit, "launch", payload));
+    const answer = await askLaunch(payload, keyFor(payload));
     if (answer === "unreached") {
+      void refreshFleet(); // the page then says whether it is signed out
       const text = `Nothing was launched from ${sent.from}: the server did not answer. If it was restarted, sign in with its new link, then launch again.`;
       return explain(sent, text, text);
     }
@@ -526,14 +565,17 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
         const text = "Nothing new was launched: the same launch is still running or has just finished. Look for its machine in the fleet. To add another one like it, give it a session name, or launch again in 10 minutes.";
         return explain(sent, text, text);
       }
-      clearSubmitKey(launchSubmit, "launch");
+      freeKey();
       return refused(sent, answer.refused);
     }
     const shown = closeForm(sent);
     if (!shown) setStatus("fleet-action-status", `Launching ${sent.from}. Its output is in the terminal.`);
     let code: Awaited<ReturnType<Dock["open"]>>;
+    let pane: HTMLElement | undefined;
     try {
-      code = await termDock.open(`launch ${sent.from}`, "/ws/launch", {}, answer, !shown);
+      const run = termDock.open(`launch ${sent.from}`, "/ws/launch", {}, answer, !shown);
+      pane = termDock.newest;
+      code = await run;
     } catch (e) {
       answer.close(); // it runs on without its terminal
       setStatus("fleet-action-status", `The launch from ${sent.from} is running, but its terminal could not open: ${errMessage(e)}. Look for its machine in the fleet.`, "bad");
@@ -547,20 +589,23 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
       // cannot provision twice. Any other exit, 130 after Ctrl-C too, is sortie's own answer: the server frees the key as well.
       const cancelled = code === 130;
       const lost = code === null || (code > 127 && !cancelled);
-      if (!lost) clearSubmitKey(launchSubmit, "launch");
+      if (!lost) freeKey();
       // The terminal tab already shows the launch output; name it here too, or a refused
       // launch reads as nothing happened.
       setStatus("fleet-action-status", lost ? `Launch outcome unknown: the terminal closed without reporting. ${added.length ? `New in the fleet since: ${added.map(nameAndId).join(", ")}. If that is not it` : "If no new machine is listed"}, press Launch machine and submit the form unchanged, which cannot start it twice.` : `${cancelled ? "Launch cancelled." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`}${added.length ? ` New in the fleet since: ${added.map(nameAndId).join(", ")}. If the terminal says that the cleanup is not complete, release it.` : ""}`, "bad");
       return;
     }
-    clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
+    freeKey(); // completed: the next submit is a new logical launch
     dropLaunchDraft(sent.draft); // the remembered last launch, not this draft, seeds the next open
     setStatus("fleet-action-status", "");
     const [fresh, other] = added;
+    const at = document.activeElement;
+    const typing = Boolean(at?.matches("input, textarea, select, canvas") && !pane?.contains(at));
     // The queue or another tab can add machines meanwhile and nothing ties one to this launch: never attach to a guess.
     if (other) setStatus("fleet-action-status", "Launched. Other machines appeared too, so pick yours to attach.", "good");
     // Another machine opened while this one started, or the operator went on to something else: leave it open.
-    else if (fresh && (!shown || selected() !== watched) && selected() !== fresh.id) setStatus("fleet-action-status", `Launched ${shortName(fresh)}. Open it to attach.`, "good");
+    // Nor take the keyboard from a filter, or from another terminal or desktop.
+    else if (fresh && (typing || ((!shown || selected() !== watched) && selected() !== fresh.id))) setStatus("fleet-action-status", `Launched ${shortName(fresh)}. ${selected() === fresh.id ? "Press Attach for its terminal" : "Open it to attach"}.`, "good");
     else if (fresh) {
       if (selected() !== fresh.id) select(fresh.id); // already picked while it started: select() would toggle it off
       attachTo(fresh);
@@ -576,9 +621,10 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     const payload = JSON.stringify({ spec, count });
     let job: { id: string; joined?: true };
     try {
-      job = await api<{ id: string; joined?: true }>("provisioning", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
+      job = await api<{ id: string; joined?: true }>("provisioning", { method: "POST", headers: { "idempotency-key": keyFor(payload) }, body: payload });
     } catch (e) {
       releaseSubmitKey(launchSubmit, "launch", e);
+      holdSubmit();
       if (!answerLost(e)) { refused(sent, errMessage(e)); return; }
       // A network or protocol failure keeps the submit key, so the resubmit replays instead of provisioning twice.
       const lost = `No answer about the launch from ${sent.from}, which may be running: ${errMessage(e)}. Look at the queue. If it is not there`;
@@ -586,7 +632,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
       readQueue();
       return;
     }
-    clearSubmitKey(launchSubmit, "launch");
+    freeKey();
     if (job.joined) {
       const text = "Nothing was added: the same launch is still in progress. Submit it again when it has finished.";
       explain(sent, text, text);
@@ -670,7 +716,10 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     const elx = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
     elx?.addEventListener("input", syncLaunchStale);
   }
-  form.addEventListener("input", showPlan);
+  form.addEventListener("input", (e) => {
+    if (!(e.target as HTMLElement).closest("#preset-name-row")) unmark();
+    showPlan();
+  });
   // The browser cannot point at an invalid field in a closed fold.
   form.addEventListener("invalid", (e) => { (e.target as HTMLElement).closest("details")?.setAttribute("open", ""); }, true);
   form.addEventListener("submit", (e) => {

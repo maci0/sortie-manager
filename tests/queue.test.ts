@@ -22,7 +22,8 @@ beforeEach(() => {
 });
 afterEach(() => dom.restore());
 
-function page(store = new Map<string, string>()) {
+/** `room` false: the browser stores nothing. */
+function page(store = new Map<string, string>(), room = true) {
   const timers = fakeTimers();
   const said: string[] = [];
   let jobs: Job[] = [];
@@ -37,7 +38,7 @@ function page(store = new Map<string, string>()) {
     started: () => { said.push("fleet"); },
     failed: (text, id) => { said.push(`toast ${id} ${text}`); },
     ended: (text, bad, seen) => { said.push(`line ${bad ? "bad" : "good"}${seen ? " seen" : ""} ${text}`); },
-    storeGet: (k) => store.get(k) ?? null, storeSet: (k, v) => { store.set(k, v); return true; },
+    storeGet: (k) => store.get(k) ?? null, storeSet: (k, v) => { if (room) store.set(k, v); return room; },
   });
   return {
     watch, store, said: () => said.splice(0), reads: () => reads,
@@ -96,6 +97,15 @@ test("failures the open queue has shown are not told again, on this page or the 
   // What the server has forgotten is forgotten here too.
   last.watch.take([job("b", "f")], false);
   expect(JSON.parse(p.store.get("sortie-manager.queue-seen") ?? "")).toEqual({ b: 1 });
+});
+
+test("without room for site data, failures the queue has shown stay seen while the page is open", async () => {
+  const p = page(undefined, false);
+  await p.watch.read();
+  p.watch.take([job("a", "sf")], true);
+  p.set(job("a", "sf"));
+  await p.watch.read();
+  expect([p.badge(), p.store.size]).toEqual(["", 0]);
 });
 
 test("a launch that fails before the page first looks is still told, and a hidden page waits", async () => {

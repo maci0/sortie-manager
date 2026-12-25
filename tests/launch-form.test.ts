@@ -38,11 +38,14 @@ class Fields extends Map<string, string> {
 }
 
 let dom: ReturnType<typeof installDom>;
+/** What the tab stores for as long as it is open. */
+const tab = new Map<string, string>();
 beforeEach(() => {
   Socket.all = [];
+  tab.clear();
   dom = installDom({
     WebSocket: Socket, FormData: Fields, CSSStyleSheet: class { replaceSync() {} },
-    location: { origin: "http://127.0.0.1:7777" },
+    location: { origin: "http://127.0.0.1:7777" }, sessionStorage: { getItem: (k: string) => tab.get(k) ?? null, setItem: (k: string, v: string) => { tab.set(k, v); } },
   });
   dom.document.body.insertAdjacentHTML("beforeend", `<button id="open-launch"></button><p id="fleet-action-status"></p>`);
 });
@@ -50,9 +53,15 @@ afterEach(() => dom.restore());
 
 class Lost extends Error {}
 
-async function form(attach: boolean) {
+type Machine = { id: string; machine: string; name: string };
+/** `store` null is a browser without room for site data; `limit` the operator's longest lifetime. */
+async function form(attach: boolean | null, { store = new Map<string, string>(), limit = 0 }: { store?: Map<string, string> | null; limit?: number } = {}) {
   const timers = fakeTimers();
-  const store = new Map<string, string>();
+  const machines: Machine[] = [];
+  let open_ = "";
+  const pane = dom.document.createElement("div");
+  pane.tabIndex = -1;
+  dom.document.body.append(pane);
   const posts: { key: string; body: string; answer: PromiseWithResolvers<unknown> }[] = [];
   const opened: { title: string; live: unknown; quiet: boolean; code: PromiseWithResolvers<number | null> }[] = [];
   const did: string[] = [];
@@ -65,20 +74,22 @@ async function form(attach: boolean) {
       return answer.promise as Promise<T>;
     },
     ask: async () => true, guard: async (p) => { await p; }, setStatus: set, setBusy: (b, on) => { b.disabled = on; b.setAttribute("aria-busy", String(on)); },
-    storeGet: (k) => store.get(k) ?? null, storeSet: (k, v) => { store.set(k, v); return true; },
+    storeGet: (k) => store?.get(k) ?? null, storeSet: (k, v) => Boolean(store?.set(k, v)),
     submitKey: (map, _scope, payload) => { if (map.payload !== payload || !map.key) Object.assign(map, { key: `k${++keys}`, payload }); return map.key; },
     clearSubmitKey: (map) => { Object.assign(map, { key: "", payload: "" }); },
     releaseSubmitKey: (map, _scope, e) => { if (!(e instanceof Lost)) Object.assign(map, { key: "", payload: "" }); },
     answerLost: (e) => e instanceof Lost,
-    needMeta: async () => ({ profiles: ["gauntlet", "k0s", "shell"], backends: ["grok", "ssh"], sessionName: true, labels: true, rendezvous: ["tailcat"] }),
+    needMeta: async () => ({ profiles: ["gauntlet", "k0s", "shell"], backends: ["grok", "ssh"], sessionName: true, labels: true, rendezvous: ["tailcat"], ...(limit ? { workloadTTL: true, launchLimits: { maxTtlSeconds: limit } } : {}) }),
     readCustoms: async () => ({ builtin: [], custom: [] }),
-    sshHostOf: () => "", fleet: () => [], selected: () => null, select: () => {}, attach: () => {}, refreshFleet: async () => {},
+    sshHostOf: () => "", fleet: () => machines as never, selected: () => open_ || null, select: (id) => { open_ = id; }, attach: (i) => { did.push(`attached ${i.id}`); }, refreshFleet: async () => { did.push("fleet read"); },
     dock: async () => ({
       open: (title: string, _path: string, _params: unknown, live: unknown, quiet: boolean) => {
         const code = Promise.withResolvers<number | null>();
         opened.push({ title, live, quiet, code });
+        if (!quiet) pane.focus();
         return code.promise;
       },
+      newest: pane,
     }) as never,
     openProvisioning: async () => { did.push("queue opened"); },
     submitted: (job, text) => { did.push(`${job}: ${text}`); },
@@ -88,14 +99,17 @@ async function form(attach: boolean) {
   const show = async () => { await open(dom.get("open-launch") as unknown as HTMLElement); await settle(); };
   await show();
   const field = (name: string) => dom.get("launch-form").elements.namedItem(name) as FakeElement & { checked: boolean };
-  field("attach").checked = attach;
-  field("dir").value = "/src/ledger";
+  if (attach !== null) { // else as the form opened
+    field("attach").checked = attach;
+    field("dir").value = "/src/ledger";
+  }
   return {
-    timers, posts, opened, did, field, show,
+    timers, posts, opened, did, field, show, machines, pane, pick: (id: string) => { open_ = id; },
+    plan: () => dom.get("launch-plan").textContent,
     dialog: dom.get("launch"),
     status: () => dom.get("launch-status").textContent,
     page: () => dom.get("fleet-action-status").textContent,
-    draft: () => (JSON.parse(store.get("sortie-manager.launch-draft") ?? "{}") as { dir?: string }).dir,
+    draft: () => (JSON.parse(store?.get("sortie-manager.launch-draft") ?? "{}") as { dir?: string }).dir,
     async submit() { dom.get("launch-form").fire("submit"); await settle(); },
     async answer(v: unknown) { posts.at(-1)?.answer.resolve(v); await settle(); },
     async fail(e: Error) { posts.at(-1)?.answer.reject(e); await settle(); },
@@ -125,8 +139,10 @@ test("a refused launch keeps the form open and says why at the field it is about
     expect([dir.getAttribute("aria-invalid"), dir.getAttribute("aria-describedby")]).toEqual(["true", "launch-refusal launch-dir-hint"]);
     expect(dom.document.activeElement).toBe(dir);
     expect([f.status(), f.page(), f.opened.length]).toEqual(["Nothing was launched. Correct the marked field.", "", 0]);
-    // The mark goes with the first change of the field.
-    dir.fire("input");
+    // The mark goes with the first change of the form: another field can be the cause. A preset's name is not part of the launch.
+    dom.get("preset-name").fire("input");
+    expect(dir.getAttribute("aria-invalid")).toBe("true");
+    f.field("backend").fire("input");
     expect([dir.hasAttribute("aria-invalid"), dir.getAttribute("aria-describedby"), dom.document.getElementById("launch-refusal"), f.status()]).toEqual([false, "launch-dir-hint", null, ""]);
   }
 });
@@ -188,6 +204,7 @@ test("a lost answer keeps the form, says that the launch may be running, and sen
   await t.socket().fire("close", { code: 1006, reason: "" });
   expect([t.dialog.open, idem()]).toEqual([true, "k1"]);
   expect(t.status()).toBe("Nothing was launched from ledger: the server did not answer. If it was restarted, sign in with its new link, then launch again.");
+  expect(t.did).toEqual(["fleet read"]); // which finds out whether the page is signed out
   // The retry is held back by the first one, which runs: its key stays too.
   await t.submit();
   await t.socket().fire("open");
@@ -246,6 +263,71 @@ test("a launch in a terminal closes the form when sortie runs, and one closed be
   expect(f.page()).toBe("Launched. The machine is not in the list yet. Open it from there to attach.");
 });
 
+test("a launch without an answer keeps its key and its form across a reload", async () => {
+  const store = new Map<string, string>();
+  const f = await form(false, { store });
+  f.field("name").value = "scout";
+  await f.submit();
+  const payload = f.posts[0]?.body;
+  expect(tab.get("sortie-manager.launch-submit")).toBe(JSON.stringify({ key: "k1", payload }));
+  tab.set("sortie-manager.launch-submit", JSON.stringify({ key: "k9", payload })); // each form of this test counts its keys from 1
+  const reload = async () => { dom.document.body.querySelector("#launch")?.remove(); return form(null, { store }); };
+  const r = await reload();
+  expect([r.field("dir").value, r.field("name").value, r.field("attach").checked]).toEqual(["/src/ledger", "scout", false]);
+  await r.submit();
+  expect(r.posts.map((p) => [p.key, p.body])).toEqual([["k9", String(payload)]]);
+  await r.answer({ id: "j1" });
+  // One that was answered gives it up, and what is no key in there is not taken for one.
+  expect(tab.get("sortie-manager.launch-submit")).toBe(JSON.stringify({ key: "", payload: "" }));
+  tab.set("sortie-manager.launch-submit", "null");
+  expect((await reload()).dialog.open).toBe(true);
+});
+
+test("without room for site data the form keeps what was typed while the page is open", async () => {
+  const f = await form(false, { store: null });
+  f.field("message").value = "review the ledger";
+  dom.get("launch-close").click();
+  await f.show();
+  expect([f.field("dir").value, f.field("message").value]).toEqual(["/src/ledger", "review the ledger"]);
+  await f.submit();
+  await f.answer({ id: "j1" });
+  await f.show();
+  expect([f.field("dir").value, f.field("message").value]).toEqual(["/src/ledger", ""]); // the last launch, no longer the draft
+});
+
+test("a machine is attached to only while the keyboard is still with its launch", async () => {
+  dom.document.body.insertAdjacentHTML("beforeend", `<input id="filter">`);
+  const run = async (meanwhile: (f: Awaited<ReturnType<typeof form>>) => void) => {
+    dom.document.body.querySelector("#launch")?.remove();
+    tab.clear();
+    const f = await form(true);
+    await f.submit();
+    await f.socket().fire("open");
+    await f.socket().fire("message", frame({ t: "started" }));
+    f.machines.push({ id: "grok-1", machine: "running", name: "scout" });
+    meanwhile(f);
+    f.opened[0]?.code.resolve(0);
+    await settle();
+    return [f.did.includes("attached grok-1"), f.page()];
+  };
+  expect(await run(() => {})).toEqual([true, ""]);
+  expect(await run(() => { dom.document.activeElement = dom.document.body; })).toEqual([true, ""]);
+  expect(await run(() => { dom.get("filter").focus(); })).toEqual([false, "Launched scout. Open it to attach."]);
+  expect(await run((f) => { f.pick("grok-1"); dom.get("filter").focus(); })).toEqual([false, "Launched scout. Press Attach for its terminal."]);
+});
+
+test("the plan counts with the lifetime that the operator sets", async () => {
+  const f = await form(false, { limit: 90 });
+  f.field("dir").fire("input");
+  expect(f.plan()).toBe("Queues one grok machine to run gauntlet in the checkout ledger. sortie asks for its removal when it ends, after 1m 30s at the latest.");
+  f.field("ttlSeconds").value = "45";
+  f.field("ttlSeconds").fire("input");
+  expect(f.plan()).toEndWith("after 45s at the latest.");
+  f.field("keep").checked = true;
+  f.field("keep").fire("input");
+  expect(f.plan()).toBe("A machine with a lifetime cannot be kept. Clear Keep the VM to launch.");
+});
+
 test("each refusal of the server that names a field of the form is shown at that field", () => {
   const schema: Schema = { version: "0.36.0", profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"], sessionName: true, labels: true, rendezvous: ["tailcat", "tailnet"], workloadTTL: true };
   const dir = import.meta.dir;
@@ -262,7 +344,7 @@ test("each refusal of the server that names a field of the form is shown at that
     ["name", { ...good, name: "1" }],
     ["labels", { ...good, labels: ["a"] }], ["labels", { ...good, labels: ["a\u0000=b"] }],
     ["rendezvous", { ...good, rendezvous: "ntfy" }], ["rendezvous", { ...good, backend: "agy", rendezvous: "tailnet" }],
-    ["ttlSeconds", { ...good, ttlSeconds: 0 }], ["ttlSeconds", { ...good, ttlSeconds: 60 }, { terminal: true }], ["ttlSeconds", { ...good, profile: "shell", ttlSeconds: 60 }], ["ttlSeconds", { ...good, keep: true, ttlSeconds: 60 }],
+    ["ttlSeconds", { ...good, ttlSeconds: 0 }], ["ttlSeconds", { ...good, ttlSeconds: 60 }, { terminal: true }], ["profile", { ...good, profile: "shell", ttlSeconds: 60 }], ["keep", { ...good, keep: true, ttlSeconds: 60 }],
     ["args", { ...good, profile: "shell", args: ["x"] }], ["args", { ...good, args: ["\u0000"] }],
   ];
   for (const [field, spec, opts] of cases) {

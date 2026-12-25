@@ -58,6 +58,8 @@ export class QueueWatch {
   /** The batch the page's line is about. */
   private batch: string | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** The record of the seen failures, where the browser had no room to store it. */
+  private unstored: string | null = null;
 
   constructor(page: Page) {
     this.page = page;
@@ -97,7 +99,8 @@ export class QueueWatch {
       if (bad > Math.max(known, this.told.get(job.id) ?? 0)) this.page.failed(failureText(job), job.id);
       this.told.set(job.id, bad);
     }
-    if (JSON.stringify(now) !== JSON.stringify(was)) this.page.storeSet(SEEN_KEY, JSON.stringify(now));
+    const record = JSON.stringify(now);
+    if (record !== JSON.stringify(was)) this.unstored = this.page.storeSet(SEEN_KEY, record) ? null : record;
     if (this.running !== null && running > this.running) this.page.started();
     this.running = running;
     this.mark(waiting, unseen);
@@ -134,7 +137,7 @@ export class QueueWatch {
 
   private seen(): Record<string, number> {
     try {
-      const kept: unknown = JSON.parse(this.page.storeGet(SEEN_KEY) ?? "{}");
+      const kept: unknown = JSON.parse(this.unstored ?? this.page.storeGet(SEEN_KEY) ?? "{}");
       return Object.fromEntries(Object.entries(kept ?? {}).filter((e): e is [string, number] => Number.isSafeInteger(e[1]) && e[1] > 0));
     } catch (e) {
       console.warn("sortie-manager: invalid record of the seen queue", e);

@@ -420,6 +420,14 @@ test("a launch that runs already keeps its connection, and one the operator walk
   void k.d.open("launch docs", "/ws/launch", {}, live as unknown as WebSocket);
   expect(took).toHaveBeenCalled();
   expect(seen).toHaveBeenCalled();
+  // Behind the terminal that is shown, in a folded dock too.
+  void k.d.open("launch tools", "/ws/launch", {}, live as unknown as WebSocket, true);
+  expect([k.shown(), k.visiblePanes(), k.d.newest?.hidden]).toEqual([["launch docs"], 1, true]);
+  dom.get("dock-toggle").click();
+  void k.d.open("launch lab", "/ws/launch", {}, live as unknown as WebSocket, true);
+  expect([dom.get("dock-toggle").textContent, k.shown()]).toEqual(["Show 4 terminals", ["launch docs"]]);
+  k.select("launch tools");
+  expect([dom.get("dock-toggle").textContent, k.shown(), k.visiblePanes()]).toEqual(["Hide terminals", ["launch tools"], 1]);
 });
 
 test("a terminal ends with the code of its program, and without one where the connection ended first", async () => {

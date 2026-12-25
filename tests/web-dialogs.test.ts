@@ -587,7 +587,10 @@ test("the line beside Launch says what the form will do", () => {
   expect(plan({ backend: "ssh" })).toContain("on sortie's default SSH host");
   expect(plan({ backend: "provider", provider: "vast" })).toContain("machine from vast,");
   expect(plan({ backend: "provider" })).toContain("from sortie's default provider");
-  expect(plan({ attach: false, ttlSeconds: 45 })).toEndWith("sortie asks for its removal when it ends, after 45 s at the latest.");
+  expect(plan({ attach: false, ttlSeconds: 45 })).toEndWith("sortie asks for its removal when it ends, after 45s at the latest.");
+  expect(plan({ attach: false, ttlSeconds: 3_599 })).toEndWith("after 59m 59s at the latest."); // rounded down, it would be a promise that is not kept
+  expect(plan({ attach: false, ttlSeconds: 90_000 })).toEndWith("after 1d 1h at the latest.");
+  expect(plan({ attach: false, ttlSeconds: 60, profile: "shell" })).toBe("The shell profile cannot have a lifetime. Choose another profile to launch.");
   // The parts at odd places are the choices, which the form sets in bold.
   expect(launchPlan({ count: 1, backend: "grok", host: "", provider: "", profile: "shell", dir: "C:\\src\\ledger", attach: true, keep: false, ttlSeconds: 0 }).filter((_, n) => n % 2)).toEqual(["grok", "shell", "ledger"]);
 });

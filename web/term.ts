@@ -236,19 +236,29 @@ export class Dock {
     select.title = words;
   }
 
-  private addTab(title: string, dispose: () => void): { n: number; pane: HTMLElement; entry: Tab } {
+  /** The pane of the tab opened last. */
+  get newest(): HTMLElement | undefined {
+    return [...this.tabs.values()].at(-1)?.pane;
+  }
+
+  /** `quiet` puts the tab behind the one that is shown, if there is one, and leaves a folded dock folded. */
+  private addTab(title: string, dispose: () => void, quiet = false): { n: number; pane: HTMLElement; entry: Tab } {
     const n = ++this.seq;
+    const behind = quiet && this.tabs.size > 0;
     if (!this.tabs.size) this.opener = document.activeElement;
     const pane = document.createElement("div");
     pane.className = "pane";
     pane.id = `pane-${n}`;
     pane.setAttribute("role", "tabpanel");
+    pane.hidden = behind;
     const tab = document.createElement("div");
     tab.className = "tab";
     const select = document.createElement("button");
     select.type = "button";
     select.className = "tab-select";
     select.setAttribute("role", "tab");
+    select.setAttribute("aria-selected", "false");
+    select.tabIndex = -1;
     select.id = `tab-${n}`;
     select.setAttribute("aria-controls", pane.id);
     // No aria-labelledby on the tab itself: self-reference collapses the name in
@@ -265,9 +275,9 @@ export class Dock {
     this.tablist.append(tab);
     this.panes.append(pane);
     this.root.classList.add("open");
-    this.fold(false);
     const entry: Tab = { tab, pane, shown: () => {}, dispose };
     this.tabs.set(n, entry);
+    this.fold(behind && this.root.classList.contains("folded"));
     select.addEventListener("click", () => { this.fold(false); this.activate(n); }); // the strip stays in view when folded
     close.addEventListener("click", () => this.close(n));
     return { n, pane, entry };
@@ -284,11 +294,11 @@ export class Dock {
 
   /**
    * Opens a terminal on a server WebSocket path; resolves with the process exit code, null when the connection ended without one.
-   * `live` is a connection that runs already. `quiet` leaves the keyboard and the page where they are.
+   * `live` is a connection that runs already. `quiet` leaves the keyboard, the page and the shown terminal where they are.
    */
   open(title: string, path: string, params: Record<string, string>, live?: WebSocket, quiet = false): Promise<number | null> {
     let dispose = () => {};
-    const { n, pane, entry } = this.addTab(title, () => dispose());
+    const { n, pane, entry } = this.addTab(title, () => dispose(), quiet);
     try {
       return this.openTerm(title, n, pane, entry, path, params, (d) => {
         dispose = d;
@@ -368,7 +378,7 @@ export class Dock {
     });
     view.observe(screen);
     entry.shown = (focus = true) => { if (focus) term.focus(); };
-    this.activate(n, !quiet, !quiet);
+    if (!pane.hidden) this.activate(n, !quiet, !quiet);
     fit.fit();
     term.write(`Connecting to ${title}…`);
     this.mark(n, "busy", "Connecting");
@@ -457,7 +467,7 @@ export class Dock {
         const hint = lost && params.kind === "components" && params.mode !== "check" ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : lost && path === "/ws/launch" ? " The launch may still be running. Look for the machine in the fleet before you launch it again." : cut ? " Close this tab and try again." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
         put(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
-        // The server closes with 1008 and no exit frame for a launch it has already taken.
+        // The server closes with 1008 and no exit frame for a component check or update that it refuses while one runs.
         const refused = code === null && e.code === 1008;
         this.mark(n, lost && !refused ? "caution" : cut || code !== 0 ? "failed" : "idle", refused ? "Refused" : lost ? "Connection lost" : cut ? "Not connected" : `Exited ${code}`);
         resolve(code);

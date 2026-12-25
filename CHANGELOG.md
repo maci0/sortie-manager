@@ -65,7 +65,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] An artifact list that is not complete says only that. The reason may be the depth of a folder, not the number of files. A Nomad log whose last line is too long to show no longer reads "No log output."
 - [Fixed] Keyboard focus stays on the page when the open machine leaves the fleet, and in the bulk bar when **Cancel** or **Retry** goes away. A preset that cannot be saved marks the field that is wrong, and a profile its name only when that is wrong. It was always the name.
 - [Fixed] A machine whose agent has finished, and one that sortie could not ask, can be opened, read and updated as long as it answers. Only running machines could; `stopped`, `failed` and `refused` ones still say why an action is not possible.
-- [Fixed] A launch that ends while you look at another machine leaves that machine open and says what was launched. A form filled in meanwhile is kept.
+- [Fixed] A launch that ends while you look at another machine leaves that machine open and says what was launched. A form filled in meanwhile is kept. The new machine's terminal does not take the keyboard from a filter or another terminal that you are typing in.
+- [Fixed] After a launch without an answer, the page can be reloaded before the form is sent again: the second try still cannot start another machine, and the form is as it was, with **Attach when it starts**.
 - [Fixed] **Refresh** reads the run state of the open machine again. It stayed as it was when the machine was opened.
 - [Fixed] A notice that comes up while the tab is hidden waits until you are back, and every change that needs attention sends a desktop notification of its own. Later ones replaced the first without a sound.
 - [Fixed] The **Paseo** buttons wait for the state of the forward, which showed **Start** for one that was running. A failed start or stop stays on screen until the next one.

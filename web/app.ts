@@ -1917,7 +1917,7 @@ function queueWatch() {
   return queuePromise ??= import("./queue.ts").then(({ QueueWatch }) => new QueueWatch({
     button: $("open-provisioning"), read: () => api("provisioning"), active: watching, started: () => void refreshFleet(), storeGet, storeSet, timers: browserTimers,
     failed: (text, job) => {
-      activity.toast(text, "failed", { key: `queue ${job}`, label: "Open queue", run: () => void guard(openProvisioning(), "fleet-action-status") });
+      activity.toast(text, "failed", { key: `queue ${job}`, label: "Open queue", run: () => void guard(openProvisioning($("open-provisioning")), "fleet-action-status") });
       activity.notification(text);
     },
     ended: (text, bad, seen) => {
@@ -2246,6 +2246,8 @@ async function boot() {
       drawTopology();
     }
     void refreshFleet().then(refreshGauntlet); // in turn: the stats follow the machines of the new list
+    // Another tab may have launched meanwhile. An open queue reads for itself.
+    if (!document.querySelector("#provisioning[open]")) void guard(queueWatch().then((q) => q.read()), "fleet-action-status", true);
     const curProfile = selected ? current()?.profile : undefined;
     if (selected && curProfile) void probe(selected, curProfile);
   });

@@ -1171,6 +1171,27 @@ def races(page: Page, base: str) -> None:
     expect(title).to_contain_text("delta")
     expect(page.get_by_role("tab", name=re.compile("^attach delta"))).to_be_visible()
 
+    # A launch from a form that was closed runs behind the terminal in use, and its machine does not take the keyboard.
+    keys_in = page.locator(".pane:visible .xterm-helper-textarea")
+    page.locator("#open-launch").click()
+    page.locator("#launch-go").click()
+    arrived(launches, 5)
+    page.keyboard.press("Escape")
+    keys_in.focus()
+    launches[-1].send(started)
+    launches[-1].send(b"made behind\r\n")
+    expect(page.get_by_role("tab", name="launch worker").last).to_have_attribute("aria-selected", "false")
+    fleet.append(dict(fleet[0], id="20261103-090011", name="golf"))
+    launches[-1].send(json.dumps(dict(t="exit", code=0)))
+    launches[-1].close(code=1000)
+    expect(outcome).to_have_text("Launched golf. Open it to attach.")
+    expect(title).to_contain_text("delta")
+    expect(page.get_by_role("tab", name=re.compile("^attach delta"))).to_have_attribute("aria-selected", "true")
+    expect(keys_in).to_be_focused()
+    page.get_by_role("tab", name="launch worker").last.click()
+    expect(page.locator(".pane:visible .xterm-rows")).to_contain_text("made behind")
+    fleet.pop()
+
     # The same launch is still in the queue and takes this one: the page does not say that a machine was added, and keeps the form to submit again.
     taken = dict(id="job", joined=True)
     copies = [dict(state="running")] * 3
