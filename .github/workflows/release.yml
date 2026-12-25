@@ -1,0 +1,166 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build and upload binaries for (e.g. v0.19.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  LC_ALL: C
+  TZ: UTC
+  SOURCE_DATE_EPOCH: "0"
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux_amd64
+          - os: ubuntu-24.04-arm
+            target: linux_arm64
+          - os: macos-26
+            target: darwin_arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Validate release tag
+        id: tag
+        timeout-minutes: 2
+        env:
+          RAW_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -eu
+          case "$RAW_TAG" in
+            v[0-9]*) ;;
+            *) echo "invalid release tag: $RAW_TAG" >&2; exit 1 ;;
+          esac
+          ver="${RAW_TAG#v}"
+          printf '%s\n' "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "tag $RAW_TAG is not vX.Y.Z" >&2; exit 1; }
+          echo "tag=$RAW_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Checkout tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
+        with:
+          bun-version-file: .bun-version
+      - name: Verify pinned Bun version
+        timeout-minutes: 2
+        run: |
+          test "$(bun --version)" = "$(cat .bun-version)" || { echo "setup-bun installed '$(bun --version)', expected '$(cat .bun-version)'" >&2; exit 1; }
+      - name: Install dependencies
+        timeout-minutes: 5
+        env:
+          MAKE_INSTALL_FROZEN_ONLY: "1"
+        run: make install
+      - name: Build native AOT binary
+        timeout-minutes: 10
+        env:
+          VER: ${{ steps.tag.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eu
+          pkg_ver="$(bun -e 'console.log(JSON.parse(await Bun.file("package.json").text()).version)')"
+          test "$pkg_ver" = "$VER" || { echo "package.json version '$pkg_ver' != tag version '$VER'" >&2; exit 1; }
+          make build
+          got="$(./dist/sortie-manager --version)"
+          test "$got" = "sortie-manager $VER" || { echo "binary reported '$got', expected 'sortie-manager $VER'" >&2; exit 1; }
+          mkdir -p release-out
+          cp dist/sortie-manager "release-out/sortie-manager_${VER}_${TARGET}"
+          chmod 0755 "release-out/sortie-manager_${VER}_${TARGET}"
+          if [ "$TARGET" = "linux_amd64" ]; then
+            make sbom
+            cp sbom.cdx.json "release-out/sortie-manager_${VER}.cdx.json"
+          fi
+      - name: Upload build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
+        with:
+          name: binary-${{ matrix.target }}
+          path: release-out/*
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - name: Validate release tag
+        id: tag
+        timeout-minutes: 2
+        env:
+          RAW_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -eu
+          ver="${RAW_TAG#v}"
+          printf '%s\n' "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "tag $RAW_TAG is not vX.Y.Z" >&2; exit 1; }
+          echo "tag=$RAW_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Download release artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 5
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify binaries and generate checksums
+        timeout-minutes: 5
+        env:
+          VER: ${{ steps.tag.outputs.version }}
+        run: |
+          set -eu
+          cd release-assets
+          for f in \
+            "sortie-manager_${VER}_linux_amd64" \
+            "sortie-manager_${VER}_linux_arm64" \
+            "sortie-manager_${VER}_darwin_arm64" \
+            "sortie-manager_${VER}.cdx.json"; do
+            test -s "$f" || { echo "missing release asset: $f" >&2; ls -la >&2; exit 1; }
+          done
+          chmod 0755 "sortie-manager_${VER}_linux_amd64" "sortie-manager_${VER}_linux_arm64" "sortie-manager_${VER}_darwin_arm64"
+          sha256sum \
+            "sortie-manager_${VER}_darwin_arm64" \
+            "sortie-manager_${VER}_linux_amd64" \
+            "sortie-manager_${VER}_linux_arm64" \
+            "sortie-manager_${VER}.cdx.json" > checksums.txt
+          sha256sum -c checksums.txt
+      - name: Upload assets to GitHub Release
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VER: ${{ steps.tag.outputs.version }}
+        run: |
+          set -eu
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --notes "Release $TAG"
+          fi
+          gh release upload "$TAG" --clobber \
+            "release-assets/sortie-manager_${VER}_linux_amd64" \
+            "release-assets/sortie-manager_${VER}_linux_arm64" \
+            "release-assets/sortie-manager_${VER}_darwin_arm64" \
+            "release-assets/sortie-manager_${VER}.cdx.json" \
+            "release-assets/checksums.txt"
