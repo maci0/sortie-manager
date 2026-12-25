@@ -548,3 +548,34 @@ test("a startup link pasted into an open sign-in tab is read and cleared", async
   expect(pasted.urls).toEqual(["/login"]);
   expect(pasted.posts).toEqual([JSON.stringify({ t: "tok" })]);
 });
+
+test("Try again on the sign-in page sends the token again, which the address bar no longer has", async () => {
+  const { LOGIN_PAGE } = await import("../src/loginpage.ts");
+  const { runInNewContext } = await import("node:vm");
+  const script = defined(/<script>([\s\S]*)<\/script>/.exec(LOGIN_PAGE)?.[1]);
+  const answers: (() => Promise<{ ok: boolean }>)[] = [() => Promise.reject(new Error("down")), async () => ({ ok: false }), async () => ({ ok: true })];
+  const posts: string[] = [];
+  const status = { textContent: "" };
+  const retry = { hidden: true, focus() {}, press: () => {}, addEventListener(_type: string, fn: () => void) { this.press = fn; } };
+  const location = { hash: "#tok", pathname: "/login", href: "", reload() { throw new Error("a reload has no token"); } };
+  const scope = {
+    location, history: { replaceState() {} }, addEventListener() {}, setTimeout: () => 0,
+    document: { getElementById: (id: string) => (id === "signin-retry" ? retry : status) },
+    fetch: (_url: string, init: { body: string }) => { posts.push(init.body); return defined(answers.shift())(); },
+  };
+  runInNewContext(script, scope);
+  await Bun.sleep(0);
+  expect([status.textContent, retry.hidden]).toEqual(["Could not reach sortie-manager to sign in. Check that it is still running, then press Try again. If it was restarted, open its new link.", false]);
+  retry.press();
+  expect([status.textContent, retry.hidden]).toEqual(["Signing in…", true]);
+  await Bun.sleep(0);
+  expect(status.textContent).toContain("After ten failed attempts the right link is refused as well: wait a minute");
+  retry.press();
+  await Bun.sleep(0);
+  expect(posts).toEqual(Array<string>(3).fill(JSON.stringify({ t: "tok" })));
+  expect(location.href).toBe("/");
+  // Without a token there is nothing to try again.
+  retry.hidden = true;
+  runInNewContext(script, { ...scope, location: { ...location, hash: "" } });
+  expect([retry.hidden, posts.length]).toEqual([true, 3]);
+});

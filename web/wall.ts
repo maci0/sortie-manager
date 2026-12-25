@@ -94,7 +94,7 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
         // The pressed button is gone: focus its replacement, or the toggle once desktops show.
         (grid.querySelector<HTMLElement>(".mini") ?? toggle).focus({ preventScroll: true });
       });
-      grid.append(el("p", { className: "hint" }, "No running machine in the fleet list. Start a machine, then press Check again."), checkAgain);
+      grid.append(el("p", { className: "hint" }, checked.size ? "None of the ticked machines is running. Tick one that is, or clear the ticks, then press Check again." : "No running machine in the fleet list. Start a machine, then press Check again."), checkAgain);
     }
     else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `Showing the first ${WALL_MAX} of ${running.length} running machines. Tick or filter in the fleet list to wall the others.`));
     toggle.textContent = "Hide desktops";

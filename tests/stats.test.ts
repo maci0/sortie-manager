@@ -1,8 +1,8 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Sample, type StatsMode } from "../src/stats.ts";
 import { splitFrames } from "../src/frames.ts";
 
@@ -558,13 +558,13 @@ test("collector df leg requires a data row before accepting a fallback (header-o
   const at = script.indexOf("echo @@df;");
   const marker = "printf '%s\\n' \"$_df\";";
   const leg = script.slice(script.indexOf("_to=0;"), script.indexOf("gpu=0;")) + script.slice(at, script.indexOf(marker) + marker.length);
-  expect(leg).toContain("_dfr -kPT");
-  expect(leg).toContain("_dfr -k /");
+  expect(leg).toContain("for _a in -kPT -kP -k;");
+  expect(leg).toContain("_dfs /");
   // Every df leg and the pid awk leg pin LC_ALL=C (the journalScript precedent):
   // the parser keys columns off a bare `6%` capacity token and strict-decimal
   // numbers, so a remote login locale must not localize df/awk output framing.
   expect(leg).toContain('LC_ALL=C df "$@"');
-  expect(leg).toContain('LC_ALL=C timeout 2 df "$@"');
+  expect(leg).toContain('env LC_ALL=C timeout 3 df "$@"');
   expect(script).toContain("LC_ALL=C awk '");
   const dir = mkdtempSync(join(tmpdir(), "dfstub-"));
   writeFileSync(join(dir, "df"), '#!/bin/sh\ncase "$*" in\n  *"-kPT"*) printf \'Filesystem Type 1024-blocks Used Available Capacity Mounted on\\n\'; exit 0 ;;\n  *"-kP"*) exit 1 ;;\n  *) printf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vdc 1000 500 500 50%% /\\n\' ;;\nesac\n', { mode: 0o755 });
@@ -579,11 +579,11 @@ test("collector df leg requires a data row before accepting a fallback (header-o
 });
 
 /** The `df` leg of the shipped collector script, run under `sh` with stand-ins on PATH. */
-async function dfLeg(stubs: Record<string, string>, mode?: "summary"): Promise<string[]> {
+async function dfLeg(stubs: Record<string, string>, mode?: "summary", times = 1): Promise<string[]> {
   const script = collectorScript(1, mode);
   const at = script.indexOf("echo @@df;");
   const marker = "printf '%s\\n' \"$_df\";";
-  const leg = script.slice(script.indexOf("_to=0;"), script.indexOf("gpu=0;")) + script.slice(at, script.indexOf(marker, at) + marker.length);
+  const leg = script.slice(script.indexOf("_to=0;"), script.indexOf("gpu=0;")) + script.slice(at, script.indexOf(marker, at) + marker.length).repeat(times);
   const dir = mkdtempSync(join(tmpdir(), "dfleg-"));
   try {
     for (const [name, body] of Object.entries(stubs)) writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
@@ -610,6 +610,28 @@ test("a mount that no longer answers costs its own row, not the telemetry", asyn
   ])).toEqual([["/", "/data"], ["/", "/data"], ["/"], ["/"]]);
   expect(performance.now() - start).toBeLessThan(15_000);
 }, 20_000);
+
+test("a df that no signal ends costs its own rows, and is not started again while it waits", async () => {
+  if (!Bun.which("timeout")) return;
+  const row = (dev: string, mount: string) => `echo '/dev/${dev} 1000 500 500 50% ${mount}'`;
+  const calls = join(mkdtempSync(join(tmpdir(), "dfcalls-")), "calls");
+  // A FUSE process took the question and does not answer: here the signal is ignored, as in uninterruptible sleep.
+  const df = `echo "$*" >> ${calls}; case "$*" in *l*|*" /") echo header; ${row("vda", "/")}; ${row("vdb", "/data")}; exit 0;; esac; trap '' TERM; exec sleep 12`;
+  const start = performance.now();
+  expect(await dfLeg({ df }, undefined, 3)).toEqual(["/", "/data", "/", "/data", "/", "/data"]);
+  expect(performance.now() - start).toBeLessThan(10_000); // `timeout df` alone would wait for all twelve seconds
+  expect(readFileSync(calls, "utf8")).toBe("-kPT\n-kPTl\n-kPTl\n-kPTl\n");
+  rmSync(dirname(calls), { recursive: true, force: true });
+}, 20_000);
+
+test("an interface that has just appeared does not hide the packet errors of the others", () => {
+  const at = (uptime: number, net: string[]) => defined(parseSample(new Map([["uptime", [`${uptime}.00 1`]], ["loadavg", ["0 0 0 1/2 3"]], ["netdev", net]]), null, 4));
+  const eth = (rx: number, bad: number) => `eth0: ${rx} 1 ${bad} 0 0 0 0 0 0 0 0 0 0 0 0 0`;
+  const before = at(100, [eth(1000, 5)]);
+  const after = at(102, [eth(3000, 25), "veth1a2b: 90 1 0 0 0 0 0 0 90 1 0 0 0 0 0 0"]);
+  expect(toMetrics(after, before)).toMatchObject({ netRxBps: 1000, netBadPerS: 10 });
+  expect(toMetrics(after, null).netBadPerS).toBeNull();
+});
 
 test("disks are listed where timeout takes its seconds as -t", async () => {
   const df = "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'; echo '/dev/vda 1000 500 500 50% /'";

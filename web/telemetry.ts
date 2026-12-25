@@ -58,7 +58,6 @@ type Key = keyof Point["values"];
 export class TelemetryHistory {
   private readonly sessions = new Map<string, (Point | null)[]>();
   private points: (Point | null)[] = [];
-  private offline = false;
   private health = new Set<string>();
   private oomKills: number | null = null;
 
@@ -68,7 +67,6 @@ export class TelemetryHistory {
     this.sessions.set(id, this.points);
     if (this.sessions.size > MAX_SESSIONS) this.sessions.delete(defined(this.sessions.keys().next().value));
     this.breakTrace();
-    this.offline = false;
     this.health.clear();
     this.oomKills = null;
   }
@@ -82,10 +80,10 @@ export class TelemetryHistory {
     if (this.points.at(-1)) this.append(null);
   }
 
+  /** Whether there was telemetry to lose: false before the first sample and until the next one. */
   disconnect(): boolean {
-    if (this.offline) return false;
-    this.offline = true;
-    this.breakTrace();
+    if (!this.points.at(-1)) return false;
+    this.append(null);
     return true;
   }
 
@@ -95,7 +93,6 @@ export class TelemetryHistory {
       this.breakTrace();
       this.oomKills = null;
     }
-    this.offline = false;
     // One percent rule (`pctOf`, root leaf): a non-finite or missing operand is missing, never a false 0%.
     const mem = pctOf(m.memUsedKiB, m.memTotalKiB);
     // A non-finite reading is missing, never a charted sample: `summary()` and

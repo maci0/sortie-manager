@@ -105,9 +105,11 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
   // locale must not localize either (fr_FR `df` prints `6 %`). Same pin as
   // journalScript's `ls`/`sort` legs (gauntlet.ts).
   // `df` waits for a mount whose server or FUSE process is gone, and all telemetry with it: after
-  // two seconds (`timeout` reports 124, BusyBox 143) the local disks are read alone, and if one of
-  // those hangs, or this `df` has no `-l`, the root.
-  const df = (path: "" | "/") => `echo @@df; _nl=$(printf '\\nx'); _nl=\${_nl%x}; _df=$(_dfr -kPT ${path}); case $? in 124|143) _df=$(_dfr -kPTl ${path}); _rows || _df=$(_dfr -kPl ${path}); _rows || _df=$(_dfr -kP /);; esac; _rows || _df=$(_dfr -kP ${path}); _rows || _df=$(_dfr -k ${path}); printf '%s\\n' "$_df";`;
+  // two seconds the local disks are read alone, and if one of those hangs, or this `df` has no
+  // `-l`, the root. No signal ends a `df` that waits for a FUSE process which took its question,
+  // and `timeout` waits for `df`: so `df` runs in the background, and the time limit is on the
+  // `cat` that reads it. While one is left waiting, the disks behind it are not asked again.
+  const df = (path: "" | "/") => `echo @@df; _dfs ${path}; printf '%s\\n' "$_df";`;
   // Five seconds: without persistence mode the driver loads anew for each call. Plain `timeout`: coreutils `-s KILL` is absent from BusyBox timeout
   // (Alpine/BusyBox: first signal is TERM by `-s`, and a wedged nvidia-smi
   // ignoring TERM would hang the collector sample — but `gpu=1` is only set
@@ -140,8 +142,13 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
     `read_gpu() { ${gpu} };`,
     // Run once to test it: the `timeout` of a BusyBox before 1.30 takes its seconds as `-t 2`.
     '_to=0; if timeout 1 true >/dev/null 2>&1; then _to=1; fi;',
-    '_dfr() { if [ "$_to" -eq 1 ]; then LC_ALL=C timeout 2 df "$@" 2>/dev/null; else LC_ALL=C df "$@" 2>/dev/null; fi; };',
+    "_nl=$(printf '\\nx'); _nl=${_nl%x};",
+    // One reading into `_df`, with `_late=1` when it hung; the first line is the pid of the background `df`.
+    `_dfr() { _late=0; if [ "$_to" -eq 0 ]; then _df=$(LC_ALL=C df "$@" 2>/dev/null); return; fi; _df=$({ sh -c 'echo "$$"; exec env LC_ALL=C timeout 3 df "$@"' df "$@" 2>/dev/null & } | timeout 2 cat) || _late=1; _pid=\${_df%%"$_nl"*}; case "$_df" in *"$_nl"*) _df=\${_df#*"$_nl"};; *) _df=;; esac; };`,
     '_rows() { case "$_df" in *"$_nl"*) ;; *) return 1;; esac; };',
+    "_stuck=; _local=1;",
+    `_dfs() { if [ -z "$_stuck" ] || ! kill -0 "$_stuck" 2>/dev/null; then _stuck=; _local=1; for _a in -kPT -kP -k; do _dfr "$_a" "$@"; [ "$_late" -eq 0 ] || break; _rows && break; done; [ "$_late" -eq 1 ] || return 0; _stuck=$_pid; fi;`,
+    `for _a in -kPTl -kPl; do [ "$_local" -eq 1 ] || break; _dfr "$_a" "$@"; if [ "$_late" -eq 1 ]; then _stuck=$_pid; _local=0; elif _rows; then return 0; fi; done; _dfr -kP /; };`,
     'gpu=0; if [ "$_to" -eq 1 ] && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
     ...(mode === "summary" || mode === "watch" ? [
       inputs(["/proc/uptime", "/proc/loadavg", "/proc/stat", "/proc/meminfo", "/proc/net/dev", "/proc/diskstats"]),
@@ -652,7 +659,8 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
   }));
   const outside = ifaces.filter((i) => !STACKED_IFACE.test(i.name));
   const counted = outside.length ? outside : ifaces;
-  const bad = [...cur.net].map(([name, v]) => rate(v.bad, prev?.net.get(name)?.bad, dt));
+  // An interface that is new in this sample has no rate yet: a container that starts must not hide the others' errors.
+  const bad = [...cur.net].flatMap(([name, v]) => { const before = prev?.net.get(name); return before ? [rate(v.bad, before.bad, dt)] : []; });
   const disks = [...cur.disk].map(([name, v]) => ({
     r: rate(v.read, prev?.disk.get(name)?.read, dt),
     w: rate(v.written, prev?.disk.get(name)?.written, dt),

@@ -53,15 +53,14 @@ export const LOGIN_PAGE: string = `${TOP}<p id="signin-status" role="status" ari
 (function () {
   var t = "";
   try { t = decodeURIComponent((location.hash || "").slice(1)); } catch (e) { t = (location.hash || "").slice(1); }
-  // Retry re-reads the (possibly corrected) startup link: reload keeps the fragment
-  // a fresh link carries, so a mistyped/expired link can be replaced without restarting.
+  // Only this script still has the token: it is gone from the address bar, so a reload could not send it again.
   var retryBtn = document.getElementById("signin-retry");
-  function fail(msg) {
+  function fail(msg, again) {
     var st = document.getElementById("signin-status");
     if (st) st.textContent = msg;
-    if (retryBtn) { retryBtn.hidden = false; retryBtn.focus(); }
+    if (again && retryBtn) { retryBtn.hidden = false; retryBtn.focus(); }
   }
-  if (retryBtn) retryBtn.addEventListener("click", function () { location.reload(); });
+  if (retryBtn) retryBtn.addEventListener("click", signIn);
   // A startup link pasted into this tab's address bar only changes the fragment, which
   // loads nothing: reload so the new token is read, and cleared from the address bar.
   addEventListener("hashchange", function () { location.reload(); });
@@ -72,22 +71,29 @@ export const LOGIN_PAGE: string = `${TOP}<p id="signin-status" role="status" ari
     fail("Could not clear the sign-in token from the address bar. Close this tab and use a fresh startup link.");
     return;
   }
-  if (!t) { fail("Open the link sortie-manager printed at startup: append its token after #, e.g. /login#…token…, then press Try again (or paste the whole startup link into the address bar)."); return; }
-  // Bounded like every /api call: a wedged server must fail as a network error
-  // naming the retry, not hang on "Signing in…" forever or misname the refusal.
-  var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
-  if (ctl) setTimeout(function () { ctl.abort(); }, 15000);
-  fetch("/login", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ t: t }),
-    signal: ctl ? ctl.signal : undefined
-  }).then(function (r) {
-    if (r.redirected || r.ok) { location.href = "/"; return; }
-    fail("That sign-in link has expired or was mistyped. Use the link printed at startup, or restart sortie-manager and use its new link, then press Try again.");
-  }).catch(function () {
-    fail("Could not reach sortie-manager to sign in. Check that it is still running, then open its startup link again and press Try again.");
-  });
+  if (!t) { fail("Paste the whole link that sortie-manager printed at startup into the address bar, with its token: /login#…token…"); return; }
+  signIn();
+  function signIn() {
+    if (retryBtn) retryBtn.hidden = true;
+    var st = document.getElementById("signin-status");
+    if (st) st.textContent = "Signing in…";
+    // Bounded like every /api call: a wedged server must fail as a network error
+    // naming the retry, not hang on "Signing in…" forever or misname the refusal.
+    var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    if (ctl) setTimeout(function () { ctl.abort(); }, 15000);
+    fetch("/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ t: t }),
+      signal: ctl ? ctl.signal : undefined
+    }).then(function (r) {
+      if (r.redirected || r.ok) { location.href = "/"; return; }
+      // The same 401 while the server refuses all sign-ins after too many wrong ones.
+      fail("This sign-in link has expired or was mistyped. Open the link printed at startup, or restart sortie-manager and open its new one. After ten failed attempts the right link is refused as well: wait a minute, then press Try again.", true);
+    }).catch(function () {
+      fail("Could not reach sortie-manager to sign in. Check that it is still running, then press Try again. If it was restarted, open its new link.", true);
+    });
+  }
 })();
 </script>
 </body>

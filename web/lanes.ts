@@ -160,7 +160,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       }
       show(expanded.has(group));
       more.onclick = () => show(more.getAttribute("aria-expanded") !== "true");
-      if (active instanceof HTMLElement && active.dataset.group === group) focus = more;
+      if ((active instanceof HTMLElement && active.dataset.group === group) || focus?.hidden) focus = more;
       tiles.insertBefore(more, defined(extra[0]));
     }
     const row = el("div", { className: "lane" }, heading);

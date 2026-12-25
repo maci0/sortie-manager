@@ -170,7 +170,7 @@ test("wall toggle exposes expanded state", () => {
 
 test("bulk prerequisites are visible text, not title-only on disabled buttons", () => {
   expect(html).toContain('id="bulk-hint"');
-  expect(html).toContain("Pull, Check and Update need gauntlet machines");
+  expect(html).toContain("Pull, Check and Update work on gauntlet machines");
   expect(html).toContain("Release works on any ticked machine");
 });
 
@@ -392,7 +392,8 @@ test("a11y round 8: dock initial state, coarse targets, text resize, splitter ke
   // Splitter grips name their keys in the accessible name, not only in a hover title.
   expect(panes).toContain("Arrow keys resize, Home resets, End maximizes.");
   // Selected fleet card and filter-count announcement (WCAG 4.1.2/4.1.3).
-  expect(app).toContain("currently selected");
+  expect(app).toContain('if (i.id === selected) b.setAttribute("aria-current", "true")');
+  expect(app).not.toContain("currently selected"); // in the name it would stay until the next poll
   expect(app).toContain("live.textContent !== countText");
 });
 
@@ -434,7 +435,7 @@ test("a11y round 9: machine action names, tab name, bulk hint, toast hold, deskt
   expect(app).not.toContain("b.dataset.liveTitle");
   expect(term).not.toContain('select.setAttribute("aria-labelledby", `tab-${n}`)');
   expect(term).toContain('pane.setAttribute("aria-labelledby", `tab-${n}`)');
-  expect(app).toContain('$("bulk-hint").textContent = `Pull, Check and Update need gauntlet machines');
+  expect(app).toContain('$("bulk-hint").textContent = `Pull, Check and Update work on gauntlet machines');
   expect(alerts).toContain("toastHold()");
   expect(alerts).toContain("prefers-reduced-motion");
   expect(desktop).toContain("no text alternative and are not announced");
@@ -528,6 +529,8 @@ test("a11y round 13: required marked in text, invalid marked on the field, progr
   // Overflow buttons name what they control (WCAG 4.1.2).
   expect(insights).toContain("aria-controls");
   expect(lanes).toContain("aria-controls");
+  // An unpicked tile goes back under the fold: its focus goes to the button of the fold (WCAG 2.4.3).
+  expect(lanes).toContain("active.dataset.group === group) || focus?.hidden) focus = more;");
 });
 
 test("a11y round 14: hair/grid 3:1, forced-colors progress edge, GPU canvas hidden at mount, terminal named, dialog first control", () => {

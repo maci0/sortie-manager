@@ -25,7 +25,7 @@ export class ProfileError extends Error {}
 
 export type CustomProfile = { name: string; path: string; script: string };
 
-const NAME_RULE = "names are 1-40 lowercase letters, digits and hyphens";
+const NAME_RULE = "names are 1-40 lowercase letters, digits and hyphens, except those that Windows reserves (con, prn, aux, nul, com1 to com9, lpt1 to lpt9)";
 const validName = (name: string): boolean => PROFILE_NAME.test(name) && !RESERVED_NAME.test(name);
 
 function pathOf(dir: string, name: string): string {

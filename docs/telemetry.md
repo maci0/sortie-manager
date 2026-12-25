@@ -6,7 +6,7 @@ On unified-memory GPUs such as NVIDIA GB10, `nvidia-smi` can report `[N/A]` for 
 
 The detail pane shows sample averages over the last 150 chart slots and the duration covered by adjacent samples. Reboots, disconnects and time spent watching another machine break the trace and contribute no duration. Each tab keeps the last 32 viewed machines in memory. Collection runs while a machine has a subscriber, and reloading the page clears the tab's history.
 
-The selected machine raises toasts for full filesystems, memory pressure, new OOM kills and telemetry disconnects. One disconnect toast covers an outage until a fresh sample arrives. An SSH loss is retried by the collector. If the WebSocket itself closes, select the machine again to reopen it.
+The selected machine raises toasts for full filesystems, memory pressure, new OOM kills and telemetry disconnects. One disconnect toast covers an outage until a fresh sample arrives; there is none before the first sample. An SSH loss is retried by the collector. If the WebSocket itself closes, press **Back to summary**, then open the machine again.
 
 Enable [persistent metric history](metric-history.md) to compare sessions, inspect sampled workloads, or route alerts while the browser is closed.
 

@@ -763,7 +763,7 @@ test("empty preset export and bare sign-in link name the next step, clipped labe
   expect(exportFn).toContain('if (!list.length) { setStatus("launch-status", "No presets to export. Save a preset first, then Export presets."); return; }');
   expect(exportFn).toContain("downloadPresets(list, browserTimers)");
   const login = readFileSync("src/loginpage.ts", "utf8");
-  expect(login).toContain("append its token after #, e.g. /login#…token…, then press Try again");
+  expect(login).toContain("Paste the whole link that sortie-manager printed at startup into the address bar, with its token: /login#…token…");
   const insights = readFileSync("web/insights.ts", "utf8");
   const alerts = readFileSync("web/alerts.ts", "utf8");
   expect(app).toContain("repoSpan.title = shortName(i)");
@@ -947,7 +947,7 @@ test("select() toggles, so a launch or a reload never re-selects the machine alr
   const launch = fnBody("async function launchOnce(");
   expect(launch).toContain("if (selected !== fresh.id) select(fresh.id, true);");
   // Two new machines: attaching to the first could open a shell on someone else's.
-  expect(launch).toContain("const [fresh, other] = items.filter((i) => !before.has(i.id));");
+  expect(launch).toContain("const added = items.filter((i) => !before.has(i.id));");
   expect(launch).toContain("Launched. Other machines appeared too, so pick yours to attach.");
   // The hash is read from the first list that arrives, once.
   expect(app).toContain("if (fleetLoaded && !selected) select(location.hash.slice(1)); return fleetLoaded;");

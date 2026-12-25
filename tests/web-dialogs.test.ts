@@ -547,8 +547,9 @@ test("reopening Preflight on another choice marks the earlier rows stale", async
 // One test: `web/wall.ts` builds its card once per page.
 test("the desktop wall button's name contains its visible label in every state, and Check again keeps keyboard focus", () => {
   const visible = [{ id: "20261211-122115", machine: "running" }];
+  const checked = new Set<string>();
   const card = wallCard({
-    checked: new Set(), items: () => [], visibleItems: () => visible as never, shortName: () => "ledger",
+    checked, items: () => [], visibleItems: () => visible as never, shortName: () => "ledger",
     select: () => {}, openDesktop: () => {}, showDesktopLazy: () => new Promise(() => {}),
   }) as unknown as FakeElement;
   dom.document.body.append(card);
@@ -569,7 +570,14 @@ test("the desktop wall button's name contains its visible label in every state, 
     return dom.document.activeElement.textContent;
   };
   expect(checkAgain()).toBe("Check again");
+  const reason = () => (card.querySelector(".wall .hint") as FakeElement).textContent;
+  expect(reason()).toBe("No running machine in the fleet list. Start a machine, then press Check again.");
   if (item) visible.push(item);
+  // The ticks decide, whatever the list shows.
+  checked.add("20261211-000000");
+  checkAgain();
+  expect(reason()).toBe("None of the ticked machines is running. Tick one that is, or clear the ticks, then press Check again.");
+  checked.clear();
   expect(checkAgain()).toBe("Hide desktops");
   hideWall();
 });

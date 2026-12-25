@@ -32,6 +32,17 @@ test("history preserves zero, excludes missing readings and marks observation ga
   expect(history.disconnect()).toBe(true);
 });
 
+test("only telemetry that was there can be lost", () => {
+  const history = new TelemetryHistory();
+  history.select("a");
+  expect(history.disconnect()).toBe(false);
+  history.record(sample, health);
+  expect(history.disconnect()).toBe(true);
+  history.select("a");
+  expect(history.disconnect()).toBe(false); // opened again, and nothing has come yet
+  expect(history.charts()[0]?.series[0]?.values.slice(-2)).toEqual([20, null]);
+});
+
 test("GB10 keeps utilization and temperature when VRAM is unavailable", () => {
   const [frame] = splitFrames("@@uptime\n10 10\n@@loadavg\n0 0 0 1/1\n@@gpu\n0, [N/A], [N/A], 50\n@@end\n").frames;
   const metrics = toMetrics(defined(parseSample(defined(frame), null, null)), null);

@@ -78,7 +78,7 @@
 /* Names every session to release. The dialog opens on Cancel, below it: the title and the warning stay in view. */
 #confirm-text { max-height: 40dvh; overflow: auto; }
 #refresh-fleet:disabled { cursor: progress; color: var(--route); }
-#refresh-fleet:hover { background: var(--panel-raised); color: var(--text); }
+#refresh-fleet:hover:enabled { background: var(--panel-raised); color: var(--text); }
 @container (max-width: 48rem) {
   .state-chips { gap: 0; }
   .state-chips button { padding-inline: 0.375rem; }

@@ -15,12 +15,12 @@ const NOVNC_URL = "/novnc/core/rfb.js";
 /** For all of it: signing in over SSH, finding the server and its handshake. */
 const CONNECT_MS = 60_000;
 
+let desktopSeq = 0;
+
 /**
  * Draws machine `id`'s desktop into `target`, scaled to fit. `thumbnail` is view-only and low quality.
  * Returns the function that ends the connection.
  */
-let desktopSeq = 0;
-
 export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean, timers: BrowserTimers = REAL_BROWSER_TIMERS): () => void {
   const seq = ++desktopSeq;
   const note = document.createElement("p");

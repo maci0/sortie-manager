@@ -258,9 +258,18 @@ export function cleanLaunchResult(r: SortieResult): SortieResult {
   return { ...r, message: redact(message) };
 }
 
-/** A `sortie prune` answer without its `removed` list is an error, never a finished prune: a build replaced since the schema was read may only have previewed. */
+/**
+ * A `sortie prune` answer without its `removed` list is an error, never a finished prune: a build replaced since the schema was read may only have previewed.
+ * One bad session makes `prune` exit 1 after it removed the others: that is an answer with the reason (`failed`) beside the list.
+ */
 export function prunedOrError(r: SortieResult): SortieResult {
-  if (!r.ok) return r;
+  if (!r.ok) {
+    try {
+      const { removed } = JSON.parse(r.stdout ?? "") as { removed?: unknown };
+      if (Array.isArray(removed) && removed.length) return { ok: true, data: cleanLoneSurrogates({ removed, failed: r.message }) };
+    } catch { /* no list */ }
+    return r;
+  }
   const data = r.data as { removed?: unknown; dry_run?: unknown } | null;
   if (Array.isArray(data?.removed)) return r;
   const message = data?.dry_run === true
@@ -302,8 +311,8 @@ function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
 }
 
 /**
- * Reads the launch command and the profile and backend lists from `sortie schema`, so a new sortie
- * profile shows up here unchanged. On `run` the profile is a positional with no enum, so profiles
+ * Reads the version, the profile and backend lists and which optional flags exist from `sortie schema`,
+ * so a new sortie profile shows up here unchanged. On `run` the profile is a positional with no enum, so profiles
  * come from `doctor --profile`.
  */
 export function parseSchema(doc: unknown): Schema {

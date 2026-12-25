@@ -185,10 +185,10 @@ const LOGIN_WINDOW_MS = 60_000;
 const OTLP_MAX_FAILURES = 10;
 const OTLP_WINDOW_MS = 60_000;
 /** Session-cookie bound: a stolen cookie stops working a week after this server
- * start even if the process keeps running; the login cookie carries the matching
- * `Max-Age` so the browser drops it at the same instant instead of replaying it
- * into a 401 loop. Expiry is judged server-side (`startedAt` below), never from
- * the cookie's own attributes — a crafted cookie cannot extend itself. */
+ * start even if the process keeps running. The login cookie carries it as `Max-Age`,
+ * which counts from sign-in, so the browser may keep the cookie longer than it is good
+ * for, never shorter. Expiry is judged server-side (`startedAt` below), never from
+ * the cookie's own attributes: a crafted cookie cannot extend itself. */
 const SESSION_MAX_MS = 604_800_000;
 const SESSION_COOKIE_MAX_AGE_S = SESSION_MAX_MS / 1000;
 /** Carries the failed `sortie nomad start` result to the route handler, which maps it to

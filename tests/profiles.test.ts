@@ -304,7 +304,7 @@ test("saveProfile validation: name, shebang, size and content rejections write n
   }
   // Windows reserved names are refused even though they match PROFILE_NAME
   for (const bad of ["aux", "con", "com1"]) {
-    await expect(saveProfile(d, bad, "#!/bin/sh\n")).rejects.toThrow(ProfileError);
+    await expect(saveProfile(d, bad, "#!/bin/sh\n")).rejects.toThrow("except those that Windows reserves");
   }
   await expect(saveProfile(d, "demo", "echo hi\n")).rejects.toThrow("must start with a #!");
   await expect(saveProfile(d, "demo", 42)).rejects.toThrow("script must be text");
@@ -530,7 +530,7 @@ test("listProfiles logs each silent skip form with its reason, so a missing prof
   expect(byFile("big.sh")?.msg).toBe("custom profile skipped: oversize");
   expect(Number(byFile("big.sh")?.size)).toBeGreaterThan(256 * 1024);
   expect(byFile("plain.sh")?.msg).toBe("custom profile skipped: no shebang");
-  expect(byFile("gpu_setup.sh")?.msg).toBe("custom profile skipped: names are 1-40 lowercase letters, digits and hyphens");
+  expect(byFile("gpu_setup.sh")?.msg).toBe("custom profile skipped: names are 1-40 lowercase letters, digits and hyphens, except those that Windows reserves (con, prn, aux, nul, com1 to com9, lpt1 to lpt9)");
   expect(byFile("README.md")).toBeUndefined();
   for (const o of [byFile("squat.sh"), byFile("big.sh"), byFile("plain.sh"), byFile("gpu_setup.sh")]) expect(o?.level).toBe("warn");
 });

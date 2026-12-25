@@ -766,13 +766,17 @@ def races(page: Page, base: str) -> None:
     page.locator("#confirm-ok").click()
     expect(status).to_contain_text("Releasing alpha")
     # The status read that the pick started fails only now: it is told without taking the release's line.
-    page.route("**/api/sessions/*", lambda route: route.fulfill(json=dict(run="running", machine="running", machine_error=None)))
+    run_now = "running"
+    page.route("**/api/sessions/*", lambda route: route.fulfill(json=dict(run=run_now, machine="running", machine_error=None)))
     for route in reads:
         route.fulfill(status=502, json=dict(error=dict(kind="remote", message="ssh timed out")))
     expect(page.locator("#toasts")).to_contain_text("Could not read this machine's status: ssh timed out")
     expect(status).to_contain_text("Releasing alpha")
+    run_now = "exited 143"
     held.pop().fulfill(status=502, json=dict(error=dict(kind="internal", message="machine unreachable")))
     expect(page.locator("#confirm-title")).to_have_text("Could not release alpha. Force it?")
+    expect(page.locator("#facts .fact", has=page.get_by_text("Run", exact=True))).to_contain_text("exited 143")  # sortie ends the run before it refuses
+    run_now = "running"
     page.keyboard.press("Escape")
     expect(release).to_be_focused()
 
@@ -983,10 +987,16 @@ def races(page: Page, base: str) -> None:
             fleet.append(dict(fleet[0], id="20261103-090009", name="charlie"))
             page.locator("#refresh-fleet").click()
             pick.filter(has_text="charlie").click()
+        if code == 130:  # the rollback did not finish
+            fleet.append(dict(fleet[0], id="20261103-090008", name="left"))
         launches[-1].send(json.dumps(dict(t="exit", code=code)))
         launches[-1].close(code=1000)
         if code:
-            expect(page.locator("#fleet-action-status")).to_contain_text("Launch cancelled." if code == 130 else "Launch failed (exit 1)")
+            expect(page.locator("#fleet-action-status")).to_contain_text("Launch cancelled. New in the fleet since: left (20261103-090008)." if code == 130 else "Launch failed (exit 1)")
+        if code == 130:
+            fleet.pop()
+            page.locator("#refresh-fleet").click()
+            expect(pick.filter(has_text="left")).to_have_count(0)
     expect(page.get_by_role("tab", name=re.compile("^attach charlie"))).to_be_visible()
     expect(title).to_contain_text("charlie")
     expect(page.locator("#fleet-action-status")).to_have_text("")
@@ -1160,6 +1170,11 @@ def races(page: Page, base: str) -> None:
         page.set_viewport_size({"width": width, "height": height})
         assert note.evaluate("el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth"), (width, height)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+    # One session that cannot be checked does not hide that others were pruned.
+    page.route("**/api/prune", lambda route: route.fulfill(json=dict(removed=["a", "b"], failed="session c: not signed in")))
+    page.locator("#prune").click()
+    page.locator("#confirm-ok").click()
+    expect(note).to_have_text("Pruned 2 sessions. Others could not be checked or pruned: session c: not signed in")
 
     # Terminal tabs that do not fit scroll in their own row, and a long name breaks in the title of a confirm.
     fleet[0]["name"] = "customer_checkout_service_integration_tests_worker_0"
@@ -1219,6 +1234,83 @@ def races(page: Page, base: str) -> None:
     search.fill("delta")
     page.keyboard.press("Escape")
     expect(page.locator("#fleet-live")).to_have_text("Filter cleared. Showing 1 of 3 machines")
+
+    # Telemetry that never came is not a lost stream. When the process of a focused End button has ended, focus goes to the next one.
+    streams: list[WebSocketRoute] = []
+    page.route_web_socket("**/ws/stats?*", lambda ws: streams.append(ws))
+    page.locator("#clear-filters").click()
+    page.locator("#back-to-summary").click()
+    pick.filter(has_text="bravo").click()
+    arrived(streams, 1)
+    streams[0].send(json.dumps(dict(t="down", message="ssh: connect: timed out", retryMs=4000)))
+    expect(page.locator("#telemetry-state")).to_have_text("No telemetry, retrying in 4s: ssh: connect: timed out")
+    expect(page.locator("#toasts")).not_to_contain_text("telemetry disconnected")
+    rates = ("procsRunning procsTotal gpuPct gpuMemoryUsedMiB gpuMemoryTotalMiB gpuTemperatureC oomKills tcpInUse cpuPct iowaitPct stealPct ctxtPerS memTotalKiB "
+             "memUsedKiB memCachedKiB swapUsedKiB netRxBps netTxBps diskReadBps diskWriteBps diskBusyPct netBadPerS tcpRetransPerS")
+
+    def sample(at: int, *names: str) -> None:
+        top = [dict(pid=40 + n, started=1, comm=name, cpu=1, mem=1, elapsedS=60) for n, name in enumerate(("hog", "cc1", "ld")) if name in names]
+        streams[0].send(json.dumps(dict(t="m", m=dict.fromkeys(rates.split()) | dict(uptimeS=at, load=[0, 0, 0], psi={}, fs=[], corePct=[], ifaces=[], top=top))))
+
+    sample(100, "hog", "cc1", "ld")
+    page.get_by_role("button", name="End cc1, pid 41").focus()
+    sample(102, "hog", "ld")
+    expect(page.get_by_role("button", name="End ld, pid 42")).to_be_focused()
+    sample(104, "hog")
+    expect(page.get_by_role("button", name="End hog, pid 40")).to_be_focused()
+    sample(106)
+    expect(title).to_be_focused()
+    streams[0].send(json.dumps(dict(t="down", message="reset", retryMs=4000)))
+    expect(page.locator("#telemetry-state")).to_have_text("Stream lost, retrying in 4s: reset")
+    expect(page.locator("#toasts")).to_contain_text("bravo: telemetry disconnected")
+
+    # The buttons that act on ticked machines go with the last tick, and the filter may be in a panel that is hidden.
+    page.locator("#back-to-summary").click()
+    page.locator("#fleet input").first.check()
+    page.locator("#bulk-release").focus()
+    page.keyboard.press("Enter")
+    page.locator("#confirm-ok").click()
+    arrived(held, 1)
+    held.pop().fulfill(json=dict(ok=True))
+    expect(page.locator("#bulk-status")).to_have_text("Released 1 of 1")
+    expect(page.locator("#check-all")).to_be_focused()
+    search.fill("no such machine")
+    page.get_by_role("button", name="Hide Machines panel").click()
+    page.locator("[data-focus-key=clear-filters]").click()
+    expect(title).to_be_focused()
+    page.get_by_role("button", name="Show Machines panel").click()
+    expect(search).to_have_value("")
+
+    # Preflight follows the open machine, but not over a typed value. The address of a provider's machine is no SSH host,
+    # and Clone leaves out the labels by which Compose knows its own.
+    fleet[0].update(backend="ssh", host="box-a:22", dir="/home/you/alpha")
+    fleet[1].update(backend="provider", host="203.0.113.9:22", dir="/home/you/beta", labels=["compose=ab12", "role=worker", "compose-slot=worker-1"])
+    page.reload()
+    page.locator("#fleet-group").select_option("backend")
+    expect(page.locator("#fleet .group-head").nth(1)).to_be_attached()
+    heads = " ".join(page.locator("#fleet .group-head").all_text_contents())
+    assert "ssh box-a:22" in heads and "provider" in heads and "203.0.113.9" not in heads, heads
+    page.locator("#fleet-group").select_option("none")
+    pick.filter(has_text=fleet[0]["name"]).click()
+    page.locator("#open-doctor").click()
+    expect(page.locator("#doctor-dir")).to_have_value("/home/you/alpha")
+    expect(page.locator("#doctor-host")).to_have_value("box-a:22")
+    page.keyboard.press("Escape")
+    pick.filter(has_text=fleet[1]["name"]).click()
+    page.locator("#open-doctor").click()
+    expect(page.locator("#doctor-dir")).to_have_value("/home/you/beta")
+    expect(page.locator("#doctor-host")).to_have_value("")
+    page.locator("#doctor-dir").fill("/home/you/typed")
+    page.keyboard.press("Escape")
+    page.locator('[data-act="clone"]').click()
+    expect(page.locator('#launch-form [name="labels"]')).to_have_value("role=worker")
+    expect(page.locator('#launch-form [name="host"]')).to_have_value("")
+    page.keyboard.press("Escape")
+    pick.filter(has_text=fleet[0]["name"]).click()
+    page.locator("#open-doctor").click()
+    expect(page.locator("#doctor-dir")).to_have_value("/home/you/typed")
+    expect(page.locator("#doctor-host")).to_have_value("box-a:22")
+    page.keyboard.press("Escape")
 
     # A page older than the server asks for chunks that are gone; only a reload gets the new ones.
     page.route("**/chunk-*.js", lambda route: route.fulfill(status=404))

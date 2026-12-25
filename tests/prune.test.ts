@@ -82,6 +82,10 @@ test("a prune answer without a removed list is an error with a reason, whatever 
   expect(prunedOrError(done)).toBe(done);
   const failed = { ok: false, kind: "remote", message: "session 1: no answer", exitCode: 1 } as const;
   expect(prunedOrError(failed)).toBe(failed);
+  // One session that could not be checked: sortie prints what it removed and exits 1.
+  const partly = { ...failed, stdout: '{"removed":["20261211-000001"]}\n' };
+  expect(prunedOrError(partly)).toEqual({ ok: true, data: { removed: ["20261211-000001"], failed: "session 1: no answer" } });
+  for (const stdout of ['{"removed":[]}', "{", "null", '{"dry_run":true}']) expect(prunedOrError({ ...failed, stdout })).toMatchObject({ ok: false, message: "session 1: no answer" });
   for (const data of [null, "pruned", 7, [], {}, { removed: null }, { removed: 1 }, { dry_run: false, targets: [] }]) {
     expect(prunedOrError({ ok: true, data }), JSON.stringify(data)).toEqual({ ok: false, kind: "protocol", message: "sortie prune answered without the list of removed sessions, so what it removed is unknown", exitCode: 0 });
   }

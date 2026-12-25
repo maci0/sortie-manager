@@ -11,8 +11,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Instructions with an emoji such as ❤️ or 1️⃣ are accepted, and so are preset names. They were refused for "invisible characters".
 - [Fixed] Instructions longer than sortie takes (4000 bytes) are refused in the form, with their length. The launch failed after it was queued.
 - [Fixed] A terminal launch whose connection was lost no longer starts a second machine when the machine budget is spent. The repeated launch was refused by the budget, the page took that as "nothing ran", and the next press launched again.
-- [Fixed] Closing the terminal window in which the manager runs stops it like Ctrl-C does. Its open terminals, telemetry streams and desktops stayed behind. Started with `nohup`, it goes on as before.
-- [Fixed] Stopping the manager lets sortie roll back the launches in progress. They were killed, which left their machines running, and their deploy keys, with nothing on the page to tell.
+- [Fixed] Closing the terminal window in which the manager runs stops it like Ctrl-C does (not where `make run` is the window's own command; `bun start` is fine there). Its open terminals, telemetry streams and desktops stayed behind. Started with `nohup`, it goes on as before.
+- [Fixed] Stopping the manager lets sortie roll back the launches in progress, which takes sortie 0.33.1 or later. They were killed, which left their machines running, and their deploy keys, with nothing on the page to tell.
 - [Fixed] With `SORTIE_MANAGER_PORT=80` the page works: browsers leave that port out of the address, and every request was refused.
 - [Fixed] Opening the page while signed out, or from a link on another site, shows a short page with what to do. It showed raw JSON. After 7 days it says that the manager must be restarted for a new link; signing in with the old one cannot work.
 - [Fixed] A port that may not be used (below 1024) is reported as such. With metric history on, the log said "cannot open history database".
@@ -66,7 +66,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The average in **History** counts every reading once. It was the average of time buckets, in which one reading of a bucket that had just begun weighed as much as twenty of a full one.
 - [Fixed] The sessions in **History** keep their places when a machine joins or leaves.
 - [Fixed] An artifact list that is not complete says only that. The reason may be the depth of a folder, not the number of files. A Nomad log whose last line is too long to show no longer reads "No log output."
-- [Fixed] Keyboard focus stays on the page when the open machine leaves the fleet, and in the bulk bar when **Cancel** or **Retry** goes away. A preset or profile that cannot be saved marks the field that is wrong, not always the name.
+- [Fixed] Keyboard focus stays on the page when the open machine leaves the fleet, and in the bulk bar when **Cancel** or **Retry** goes away. A preset that cannot be saved marks the field that is wrong, and a profile its name only when that is wrong. It was always the name.
 - [Fixed] A machine whose agent has finished, and one that sortie could not ask, can be opened, read and updated as long as it answers. Only running machines could; `stopped`, `failed` and `refused` ones still say why an action is not possible.
 - [Fixed] A launch that ends while you look at another machine leaves that machine open and says what was launched. A form filled in meanwhile is kept.
 - [Fixed] **Refresh** reads the run state of the open machine again. It stayed as it was when the machine was opened.
@@ -94,6 +94,22 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] With a terminal open, the bottom bar of the map is whole again instead of cut to a strip.
 - [Fixed] Prints no longer hold the handles that resize the panels, and show the state dots and the filled part of meters.
 - [Changed] **Full** graphics draw old telemetry samples as bright as new ones, as **Plain** does. They faded to a quarter.
+- [Fixed] **Packet errors and drops** keeps its reading when a container starts. It fell back to `n/a` each time.
+- [Fixed] **Clone** leaves out the labels by which `sortie compose` knows its own machines. The copy counted as one of them, so `compose down` removed it and `compose up` stopped with a conflict.
+- [Fixed] The address of a machine of a provider plugin is no longer taken for an SSH host: by **Clone**, by **Preflight**, and by the map and the groups by backend, which had one hub or group for each such machine.
+- [Fixed] After a release that sortie refused, the page reads the run state again. sortie stops the run before it refuses, and the page still said "running".
+- [Fixed] **Prune old sessions** says how many sessions it removed when sortie could not check another one. It reported a failure and nothing of the rest.
+- [Fixed] A terminal launch that was cancelled or failed names the machines that are new in the fleet since, for sortie may have left one behind.
+- [Fixed] **Preflight** takes over the checkout and the SSH host of the machine that is open now. It kept those of the first one.
+- [Fixed] Keyboard focus stays on the page after a process has ended, after a bulk **Release**, when a tile in a folded group is unpicked, and when the filters are cleared with the machine list hidden.
+- [Fixed] A machine whose telemetry never started says "No telemetry" and why. It said that the stream was lost, with a notice.
+- [Fixed] **Show desktops** says when none of the ticked machines is running. It said that there is no running machine in the list.
+- [Fixed] A machine row no longer tells screen readers "currently selected" after another machine was picked.
+- [Fixed] **Try again** on the sign-in page sends the link's token again. It loaded the page without it. The page also says that after ten failed attempts the right link has to wait a minute.
+- [Fixed] A profile name that Windows reserves (`con`, `aux`, `com1`) is refused with that reason.
+- [Fixed] Saving a profile that is a symbolic link writes the file behind it. The link was replaced by a file.
+- [Fixed] Started with `make run` or `bun start`, the manager passes your `LC_ALL` and `TZ` on, so terminals and tmux sessions that sortie starts have your language and time. They got `C` and UTC.
+- [Changed] `--verify-history` refuses a snapshot that its owner cannot write: a restore needs mode `0600`.
 - [Internal] The preset row of the launch form loads with that form (`web/launch-presets.ts`). The first load of the page is 1.8 kB smaller.
 
 ## [0.17.0] - 2026-12-24
