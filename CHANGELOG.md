@@ -4,6 +4,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-25
+
+- [Changed] Minor release rolling up the 0.18.1 to 0.18.5 server, remote-script, SQLite history, and browser performance improvements, macOS in-process SIGHUP handling, and internal helper deduplication.
+
 ## [0.18.5] - 2026-12-25
 
 ### Changed
