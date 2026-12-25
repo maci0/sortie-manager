@@ -21,7 +21,7 @@ import {
   type Object3D,
 } from "three/webgpu";
 import { abs, attribute, color, float, fract, min, mix as blend, positionLocal, pow, smoothstep, uniform, uv, vec3 } from "three/tsl";
-import { advancePhase, mix, onPaper, packet, picture, type Layout, type Point, type Shape, type TopologyView } from "./flow.ts";
+import { advancePhase, mix, onPaper, packet, picture, rateOf, type Layout, type Point, type Shape, type TopologyView } from "./flow.ts";
 import { COLORS, canvasScale, watchScale, type Graph, type ScopeView } from "./model.ts";
 import { MITER_LIMIT, TRACE_PX, traces } from "./trace.ts";
 
@@ -255,10 +255,12 @@ const GROUND = mix(COLORS.raised, 0.55);
 function ground(sheet: Sheet, L: Layout, climbs: Shape[]): void {
   const deep = groundDepth(L);
   for (const s of L.stations) for (const row of s.rows) {
+    if (row.machines.every((m) => rateOf(m) === null)) continue; // nothing stands on it
     const from = defined(L.machines.get(defined(row.machines[0]).id)).left - L.mark;
     const to = row.end + L.pitch - L.mark * 2;
-    sheet.add(GROUND, [[from, row.y, 0], [to, row.y, 0], [to, row.y, -deep], [from, row.y, -deep]]);
-    const rule = (x0: number, z0: number, x1: number, z1: number) => sheet.add(COLORS.gridline, [[x0, row.y - 0.4, z0], [x1, row.y - 0.4, z0], [x1, row.y - 0.4, z1], [x0, row.y - 0.4, z1]]);
+    const y = Math.round(row.y); // where the climbs stand
+    sheet.add(GROUND, [[from, y, 0], [to, y, 0], [to, y, -deep], [from, y, -deep]]);
+    const rule = (x0: number, z0: number, x1: number, z1: number) => sheet.add(COLORS.gridline, [[x0, y - 0.4, z0], [x1, y - 0.4, z0], [x1, y - 0.4, z1], [x0, y - 0.4, z1]]);
     for (const at of [0.5, 1]) rule(from, -deep * at, to, -deep * at - 1.5);
     if (L.lines) for (const m of row.machines) {
       const x = defined(L.machines.get(m.id)).left;
@@ -488,9 +490,9 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       sinceData = still ? Infinity : sinceData + dt;
       sincePick = still ? Infinity : sincePick + dt;
       const climbing = trafficDrawn && sinceData - dt < FLOW_MS;
-      const flowing = routeDrawn && !paused;
+      const flowing = flows() && !paused;
       // The phases are held while paused, not zeroed: the frozen picture starts to flow again from where it stood.
-      if (flowing) routePhase = advancePhase(routePhase, dt, IDLE_FLOW + (Number.isFinite(graph?.activity) ? (graph?.activity ?? 0) : 0) * BUSY_FLOW, PULSES_PER_LINK);
+      if (flowing) routePhase = advancePhase(routePhase, dt, IDLE_FLOW + (graph?.activity ?? 0) * BUSY_FLOW, PULSES_PER_LINK);
       routeFlow.value = routePhase;
       settle();
       // The last frame of a motion is drawn too, or its end would be missing from the picture.
@@ -501,6 +503,8 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       fireLost(); // a failed frame must not present as a stale picture or kill the loop silently
     }
   };
+  /** Pulses run at a measured rate: none on the way to a machine that reports nothing. */
+  const flows = () => routeDrawn && Number.isFinite(graph?.activity);
   // The loop runs only while something moves: a settled map asks for no frames.
   const sleep = () => {
     awake = false;
@@ -508,7 +512,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     void r.setAnimationLoop(null);
   };
   const wake = () => {
-    if (awake || reducedMotion() || !(routeDrawn || (trafficDrawn && sinceData < FLOW_MS) || sinceData < GROW_MS || sincePick < PICK_MS)) return;
+    if (awake || reducedMotion() || !(flows() || (trafficDrawn && sinceData < FLOW_MS) || sinceData < GROW_MS || sincePick < PICK_MS)) return;
     awake = true;
     void r.setAnimationLoop(tick);
   };
@@ -521,7 +525,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     renderer: name,
     render(g, placed) {
       graph = g; // the loop reads activity from it
-      if (L === placed) return; // a telemetry tick changes only activity: nothing to rebuild
+      if (L === placed) return wake(); // a telemetry tick changes only activity: nothing to rebuild
       L = placed;
       rebuildSafe();
     },

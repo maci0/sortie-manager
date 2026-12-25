@@ -678,7 +678,7 @@ test("a desktop that ends while it is being typed into keeps keyboard focus in i
 test("the map's splitter announces the height shown and never moves against its key", () => {
   const { document } = dom;
   Object.assign(document, { createElementNS: (_ns: string, tag: string) => document.createElement(tag) });
-  document.body.insertAdjacentHTML("beforeend", `<a href="#fleet-filter"></a><div class="bar-actions"></div><div class="deck"><div class="fleet"></div><div class="map"></div><div id="machine-body"></div></div>`);
+  document.body.insertAdjacentHTML("beforeend", `<a href="#fleet-filter"></a><div class="bar-actions"></div><div class="deck"><div class="fleet"></div><div class="map"><div id="lanes"></div></div><div id="machine-body"></div></div>`);
   const deck = document.querySelector(".deck") as FakeElement;
   const map = document.querySelector(".map") as FakeElement;
   const set = new Map<string, string>();
@@ -705,10 +705,10 @@ test("the map's splitter announces the height shown and never moves against its 
   expect([295, 255, 100].map((clientY) => { pointer.onpointermove({ clientY }); return at()[0]; })).toEqual(["265", "255", "170"]);
   // Each read between the writes of a drag would lay out the page once more.
   expect(reads).toBe(0);
-  // A picked machine lowers the map's default, and with it the limit of a chosen height.
+  // A fleet without rates lowers the map's default, and with it the limit of a chosen height.
   expect(press("End")).toBe("265");
   usual = "192.5";
-  for (const w of Watcher.all) if (w.on.has(document.getElementById("machine-body"))) w.run();
+  for (const w of Watcher.all) if (w.on.has(document.getElementById("lanes"))) w.run();
   expect(at().slice(0, 2)).toEqual(["198", "198"]);
   expect(press("ArrowDown")).toBe("198");
   press("Home");

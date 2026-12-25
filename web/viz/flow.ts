@@ -3,8 +3,8 @@ import { defined } from "../../defined.ts";
 import { COLORS, LAMP_COLOR, type Graph, type Lamp, type MachineNode } from "./model.ts";
 
 export type Point = { x: number; y: number };
-/** `chars` and `caption` are the lengths of the name and of the line under it: a station takes the room they need, up to twice its least. */
-export type Group = { name: string; machines: MachineNode[]; chars?: number; caption?: number };
+/** `chars`, `caption` and `short` are the letters of the name, of the line under it and of what stands beside it where there is no such line: a station takes the room they need, up to twice its least. */
+export type Group = { name: string; machines: MachineNode[]; chars?: number; caption?: number; short?: number };
 
 /** Rise over run of the edge of the mark, about 52 degrees: every turn of a route. */
 export const SWEEP: number = 14 / 11;
@@ -12,18 +12,19 @@ export const SWEEP: number = 14 / 11;
 /**
  * How much one machine shows, largest first: `lines` of text under its airway. The other figures are
  * the least pixels at the usual text size: width of a machine and of a station's name, height above
- * and below the airway. `best` is the width and height a machine looks best at, `most` the highest climb.
+ * and below the airway. `best` is the width and height a machine looks best at, `most` the highest climb,
+ * `char` the width of a letter in a station's name.
  */
 const LEVELS = [
-  { lines: 3, pitch: 112, station: 118, climb: 44, block: 66, best: [150, 160], most: 170, fin: [14, 28], mark: 5.5, hub: 11 },
-  { lines: 2, pitch: 84, station: 108, climb: 32, block: 42, best: [110, 96], most: 96, fin: [10, 18], mark: 5, hub: 9 },
-  { lines: 1, pitch: 60, station: 100, climb: 24, block: 26, best: [84, 66], most: 64, fin: [7, 14], mark: 4.5, hub: 7 },
-  { lines: 0, pitch: 9, station: 92, climb: 16, block: 9, best: [20, 56], most: 96, fin: [2.5, 9], mark: 3.5, hub: 5.5 },
+  { lines: 3, char: 8.6, pitch: 112, station: 118, climb: 44, block: 70, best: [150, 160], most: 170, fin: [14, 28], mark: 5.5, hub: 11 },
+  { lines: 2, char: 7.6, pitch: 84, station: 108, climb: 32, block: 45, best: [110, 96], most: 96, fin: [10, 18], mark: 5, hub: 9 },
+  { lines: 1, char: 7.6, pitch: 60, station: 100, climb: 24, block: 26, best: [84, 66], most: 64, fin: [7, 14], mark: 4.5, hub: 7 },
+  { lines: 0, char: 7.6, pitch: 9, station: 92, climb: 16, block: 9, best: [20, 56], most: 96, fin: [2.5, 9], mark: 3.5, hub: 5.5 },
 ] as const;
 const PAD_X_PX = 16;
 const PAD_Y_PX = 8;
-/** Width of a letter in a station's name. */
-export const CHAR_PX = 7;
+/** Width of a letter in the small text beside or under a station's name. */
+export const CHAR_PX = 6.2;
 
 /** A machine: `x`, `y` is the centre of its state mark on the airway, `left` the left edge of its cell. */
 export type Spot = Point & { left: number };
@@ -37,6 +38,8 @@ export type Layout = {
   text: number;
   /** Lines of text under a machine: 3 to 0. */
   lines: number;
+  /** Width of a letter in a station's name, at the usual text size. */
+  char: number;
   pitch: number;
   /** Height of a machine above its airway and below it. */
   climb: number;
@@ -98,9 +101,10 @@ function seat(sizes: number[], cols: number, station: number, gap: number, own: 
 
 /**
  * Every machine inside `wIn` by `hIn` CSS pixels, however many there are: the most text per machine that
- * fits, then the shape of cell closest to the best one. `own` gives each station a row of its own.
+ * fits, then the shape of cell closest to the best one. `own` gives each station a row of its own, unless
+ * names have room only where stations share one. `still`: no machine here will report a rate to climb by.
  */
-export function layout(groups: Group[], wIn: number, hIn: number, text = 1, own = false): Layout {
+export function layout(groups: Group[], wIn: number, hIn: number, text = 1, own = false, still = false): Layout {
   // `NaN <= 0` is false: a range check alone would let a non-finite size through to every point.
   const w = Number.isFinite(wIn) ? Math.max(1, wIn) : 1;
   const h = Number.isFinite(hIn) ? Math.max(1, hIn) : 1;
@@ -111,7 +115,7 @@ export function layout(groups: Group[], wIn: number, hIn: number, text = 1, own 
   const sizes = groups.map((g) => g.machines.length);
   type Fit = { level: (typeof LEVELS)[number]; cols: number; rows: number; station: number; seats: Seat[]; score: number };
   let fit: Fit | undefined;
-  const look = (level: (typeof LEVELS)[number], stationPx: number, pitchPx: number, lanePx: number) => {
+  const look = (level: (typeof LEVELS)[number], stationPx: number, pitchPx: number, lanePx: number, own: boolean) => {
     const most = Math.floor(width / pitchPx);
     const gap = (cols: number) => (level.lines ? 0 : Math.ceil((12 * text * cols) / width));
     let cols = Math.min(2, most);
@@ -130,14 +134,15 @@ export function layout(groups: Group[], wIn: number, hIn: number, text = 1, own 
       rows = Math.min(rows, seated.rows);
     }
   };
-  const chars = Math.max(0, ...groups.map((g) => g.chars ?? 0));
-  const caption = Math.max(0, ...groups.map((g) => g.caption ?? 0));
-  for (const level of LEVELS) for (const px of [Math.min(level.station * 2, (level.lines < 2 ? chars + 7 : Math.max(chars, caption)) * CHAR_PX + level.hub * 2 + 10), level.station]) {
-    if (!fit && px >= level.station) look(level, px * text, level.pitch * text, (level.climb + level.block) * text);
+  /** Width of the widest station with nothing cut. */
+  const whole = (level: (typeof LEVELS)[number]) => level.hub * 2 + 10 + Math.max(0, ...groups.map((g) => (level.lines < 2
+    ? (g.chars ?? 0) * level.char + ((g.short ?? 5) + 1) * CHAR_PX : Math.max((g.chars ?? 0) * level.char, (g.caption ?? 0) * CHAR_PX))));
+  for (const alone of own ? [true, false] : [false]) for (const level of alone ? LEVELS.slice(0, 3) : LEVELS) for (const px of [Math.min(level.station * 2, whole(level)), level.station]) {
+    if (!fit && px >= level.station) look(level, px * text, level.pitch * text, (level.climb + level.block) * text, alone);
   }
   const marks = defined(LEVELS[3]);
   // More stations than names have room for: cut the names, then the cells.
-  for (const cut of [0.6, 0.35, 0.15, 0]) if (!fit) look(marks, marks.station * text * cut, Math.max(0.5, marks.pitch * cut), Math.max(0.5, 20 * cut));
+  for (const cut of [0.6, 0.35, 0.15, 0]) if (!fit) look(marks, marks.station * text * cut, Math.max(0.5, marks.pitch * cut), Math.max(0.5, 20 * cut), false);
   const machines = new Map<string, Spot>();
   const stations: Station[] = [];
   // Not even dots fit: one row, as narrow as it takes.
@@ -145,7 +150,7 @@ export function layout(groups: Group[], wIn: number, hIn: number, text = 1, own 
   const { level, cols, rows, station, seats } = (fit as Fit | undefined) ?? { level: marks, seats: sizes.map((n) => ({ row: 0, col: (next += n + 1) - n - 1 })), rows: 1, station: 1, cols: next };
   // The last climb leans past its own cell: narrow cells leave it room.
   const pitch = (width - (level.lines ? 0 : Math.min(34 * text, width / 12))) / Math.max(cols, 1);
-  const lane = Math.min(height / Math.max(rows, 1), (level.most + level.block) * text);
+  const lane = Math.min(height / Math.max(rows, 1), ((still ? level.climb : level.most) + level.block) * text);
   const small = Math.min(1, lane / ((level.climb + level.block) * text));
   const block = level.block * text * small;
   const climb = lane - block;
@@ -176,14 +181,14 @@ export function layout(groups: Group[], wIn: number, hIn: number, text = 1, own 
   });
   // The climb leans to the right: the last column's stays inside the map.
   const reach = Math.max(0, Math.min(climb - Math.min(10 * text, climb * 0.3), (w - 2 - last) * SWEEP));
-  return { w, h, text, lines: level.lines, pitch, climb, block, reach, fin, mark, hub, stations, machines };
+  return { w, h, text, lines: level.lines, char: level.char, pitch, climb, block, reach, fin, mark, hub, stations, machines };
 }
 
 /** Left end of a machine's climb, beside its mark. */
 const foot = (at: Spot, mark: number): number => at.x + mark + Math.min(3, mark * 0.6);
 
 /** A machine's rate, where it has one that can be drawn. */
-const rateOf = (m: MachineNode): number | null => (typeof m.rate === "number" && Number.isFinite(m.rate) && m.rate >= 0 ? m.rate : null);
+export const rateOf = (m: MachineNode): number | null => (typeof m.rate === "number" && Number.isFinite(m.rate) && m.rate >= 0 ? m.rate : null);
 
 /** The fastest machine on the map; the first of equals. Null when no machine reports a rate above zero. */
 export function fastest(L: Layout): MachineNode | null {
@@ -357,7 +362,7 @@ export function picture(L: Layout, g: Pick<Graph, "selected">, traced: string | 
       for (const share of full && row.machines.some((m) => rateOf(m) !== null) ? scaleLines(L) : []) {
         const up = reach * share;
         const start = defined(L.machines.get(defined(row.machines[0]).id));
-        under.push(line(COLORS.gridline, start.x + up / SWEEP, Math.min(L.w - 2, row.end + Math.max(L.pitch - mark * 2, up / SWEEP + mark * 2 + fin)), row.y - up, 1));
+        under.push(line(COLORS.gridline, start.x + up / SWEEP, Math.min(L.w - Math.min(PAD_X_PX, L.w / 20), row.end + Math.max(L.pitch - mark * 2, up / SWEEP + mark * 2 + fin)), row.y - up, 1));
       }
       let flow = flowOf(row.machines);
       let x = from;
@@ -378,8 +383,8 @@ export function picture(L: Layout, g: Pick<Graph, "selected">, traced: string | 
           const n = Math.min(Math.max(0, Math.floor(m.flight ?? 0)), Math.floor(up / 7));
           if (n && fin >= 7) traffic.push({ a: { x: x0 + fin / 2, y }, b: { x: x0 + fin / 2 + lean, y: y - up }, w: fin * 0.55, n, share: rate === null ? 0 : rate / full });
         }
-        // The top edge is the reading: flat, at its exact height.
-        if (rate !== null) tops.push({ c: sel || m.id === traced ? COLORS.trace3 : COLORS.cyan, d: depth, p: [x0 + lean, y - up, x0 + fin + lean, y - up, x0 + fin + lean, y - up + Math.min(3, base + 0.5), x0 + lean, y - up + Math.min(3, base + 0.5)] });
+        // The top edge is the reading: flat, at its exact height. At 0 nothing stands on the airway.
+        if (rate !== null) tops.push({ c: sel || m.id === traced ? COLORS.trace3 : COLORS.cyan, ...(up > 0 && { d: depth }), p: [x0 + lean, y - up, x0 + fin + lean, y - up, x0 + fin + lean, y - up + Math.min(3, base + 0.5), x0 + lean, y - up + Math.min(3, base + 0.5)] });
         if (sel || m.id === traced) {
           const way: Point[] = r ? [{ x: s.x, y: s.y }, { x: s.x, y: row.y - turn }, { x: from, y: row.y }] : [{ x: s.x, y: s.y }];
           way.push({ x: at.x, y: row.y });
@@ -402,6 +407,7 @@ export function picture(L: Layout, g: Pick<Graph, "selected">, traced: string | 
   if (!L.stations.length) {
     // A station with nothing to serve, over the words that say why.
     const y = L.h / 2 - 34 * L.text;
+    if (y < 20) return { under, climbs, tops, traffic, routes, over };
     under.push(line(COLORS.gridline, L.w / 2 - 110, L.w / 2 + 110, y, 1));
     over.push(round(COLORS.night, L.w / 2, y, 18, 6), round(COLORS.ruleFaint, L.w / 2, y, 10, 6), round(COLORS.night, L.w / 2, y, 8, 6), round(COLORS.ruleFaint, L.w / 2, y, 2.8, 16));
   }

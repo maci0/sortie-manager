@@ -122,8 +122,8 @@ export function mountPanes(): void {
     };
     grip.onlostpointercapture = save;
     new ResizeObserver(relayout).observe(deck);
-    // The map's default height differs with no machine picked (`.deck:has(#machine-body[hidden])`).
-    if (!side) new MutationObserver(relayout).observe(defined(document.getElementById("machine-body")), { attributeFilter: ["hidden"] });
+    // The map's default height differs where nothing climbs (`#lanes.low`).
+    if (!side) new MutationObserver(relayout).observe(defined(document.getElementById("lanes")), { attributeFilter: ["class"] });
     compact.addEventListener("change", relayout);
     relayout();
     if (side) {

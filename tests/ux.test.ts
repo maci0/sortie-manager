@@ -1190,7 +1190,8 @@ test("the graphics choice holds for the page when storage refuses it", () => {
   expect(app.match(/storeGet\(MODE_KEY\)/g)).toHaveLength(1);
   expect(app).toContain("const setMode = (to: string) => { mode = to; storeSet(MODE_KEY, to); };");
   expect(app).toContain("setMode(r.value);");
-  expect(app).toContain('setMode("potato");');
+  // A lost GPU ends the page's Full graphics, not the choice for the next visit.
+  expect(app).toContain('mode = "potato"; // for this page');
 });
 
 test("opening a machine ends the desktops wall, as every other way off the summary does", () => {

@@ -216,9 +216,9 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#sync-time")).to_contain_text("Updated")
     rates = page.locator("#lanes .spot .rate b")
     expect(rates).to_have_count(6, timeout=ANSWER_MS)
-    # The note names the fastest of them, and the scale ends at or above it.
+    # Every rate stands under its machine, so the note names no fastest one; the scale ends at or above it.
     fastest = max(rates.evaluate_all("els => els.map(el => parseFloat(el.textContent) * (el.textContent.endsWith('k') ? 1000 : 1))"))
-    assert float(page.locator("#map-note b").inner_text().replace("k", "e3")) == fastest
+    expect(page.locator("#map-note")).to_have_text("Height is tok/s")
     assert float(page.locator("#lanes .scale").first.inner_text().replace("k", "e3")) >= fastest
     tiles.first.hover()
     expect(page.locator("#topo-tip")).to_contain_text("ledger")

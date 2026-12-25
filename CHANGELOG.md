@@ -4,7 +4,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
-- [Breaking] The per-kind probe gauges on `/metrics` have names of their own: `sortie_manager_ssh_probes_in_flight_by_kind` and `sortie_manager_ssh_probes_waiting_by_kind`. They shared a name with the total, so `sum()` over it counted every probe twice.
+- [Breaking] The per-kind probe gauges on `/metrics` have names of their own: `sortie_manager_ssh_probes_in_flight_by_kind` and `sortie_manager_ssh_probes_waiting_by_kind`. They shared a name with the total, so `sum()` over it counted every probe twice. A query such as `sortie_manager_ssh_probes_in_flight{kind="text"}` becomes `sortie_manager_ssh_probes_in_flight_by_kind{kind="text"}`; the total without a label keeps its name.
 - [Security] A credential below a name without a value is hidden in artifact previews and Nomad logs: `password: …` under `credentials:` in YAML, `token = …` under an empty `secret_key =`, and a YAML block (`password: |`). The name was hidden and the value shown.
 - [Security] Redaction hides more of what remote text can hold: variables such as `DB_PASS`, `SMTP_PASS` and `MYSQL_PWD`, `--passphrase`, passwords behind `curl -sSu` and `--proxy-user`, the rest of a value with a space in an argument list, keys of xAI, Tailscale, Google, GitLab, npm and Hugging Face, and a whole private key, also where a log put something in front of each line, `ps` joined them, or the text starts within the key. Of a key, only the first line was recognized. A URL password at the end of a shown process line is hidden too: the line was cut before the `@` that tells it. A tokenizer, a keyboard, Python's `KeyError`, sortie's "deploy key" and "ssh-agent keys" errors, `OLD_PWD=/home/me` and `TESTS_PASS=12` keep their text.
 - [Fixed] With an SQLite older than 3.51.3, a second opening of the metric history (a backup with `sqlite3`, a second manager) could delete readings that were only in the write-ahead log. The manager gave up its lock on the file while it opened it.
@@ -138,9 +138,19 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Changed] The activity list and toasts use the words of the machine list (finished, unknown). They said "caution".
 - [Changed] The fleet map is one picture for every fleet size and grouping. Each group is a station with an airway that runs past its machines, and each machine climbs from it as high as its token rate, on one labelled scale, at the angle of the mark. Shape and color of its mark tell the state, slices on the climb are reviews in flight, and the airway is as heavy as the throughput it still carries. Every machine is drawn: text steps down from three lines to none as they grow in number, and nothing folds behind "more". **Full** draws it with depth, **Plain** draws the same shapes flat.
 - [Changed] Selecting a machine lights the way to it, first the airway, then its climb. Names, figures and buttons on the map are page text: they follow the text size, and a double click on one opens it instead of opening and closing it.
-- [Changed] The heading of the map says what the height means and names the fastest machine. The state counts read `n/a` until the fleet is known.
+- [Changed] The heading of the map says what the height means, and names the fastest machine where no figures stand under the marks. The state counts read `n/a` until the fleet is known.
 - [Changed] A telemetry chart has a scale at its right and a time axis below, a large latest value, and gaps where samples are missing. A machine without a GPU has no GPU chart.
 - [Changed] On a phone, the open machine comes before the map.
+- [Fixed] The map keeps its height when a machine is opened or closed. It shrank, so names went and the page moved under the pointer. A fleet in which no machine reports a token rate gets a lower map, with its rows together.
+- [Fixed] The selected machine keeps its name on a map too full for names.
+- [Fixed] The name beside a machine on the map follows what lies under the pointer when the map is laid out again (a pick, a search, new figures). It stayed at its old place with its old text.
+- [Fixed] On a map too full for names, a press on the middle of a machine's button, as voice control and some screen readers do, opens that machine and not a neighbour.
+- [Fixed] Backends, hosts and repositories whose names begin alike show their ends on the map. All four repositories of one owner read "stgn-platform-team/…". Machine names get the room that the hidden unit of a rate took.
+- [Fixed] **Connections** says how each host is reached at every size of fleet. From a few hosts on it showed counts only.
+- [Fixed] A machine that runs gauntlet and has no token rate yet reads `n/a` on the map, not "gauntlet".
+- [Fixed] In Full graphics, a machine at 0 tok/s stands flat on its airway as in Plain. In some window heights it had a block as high as one with a few tok/s.
+- [Fixed] In Full graphics, pulses run only to a machine that reports its network rate. They ran to stopped and failed ones too.
+- [Fixed] After the browser loses its GPU, Full graphics are back on the next visit. The page stored Plain as your choice.
 - [Fixed] Printed pages use dark colors on white for text, lamps and lines.
 - [Changed] The start page reads from trouble to detail: machines that need attention, the throughput of the fleet with one column per machine and its median, the fleet mix, and the sessions on one time axis. It replaces the profile ring and the separate cards for backends, repositories, versions, oldest and idle machines. An empty fleet shows the first steps.
 - [Changed] Workload views show the average, trend and range of each metric with one tick per machine. Gauntlet machines have a table that sorts by number, and the k0s plan shows how many peers use each path.

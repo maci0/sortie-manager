@@ -10,7 +10,7 @@ function fleet(sizes: number[], over: Partial<MachineNode> = {}): Group[] {
   return sizes.map((n, i) => ({ name: `station ${i}`, machines: Array.from({ length: n }, (): MachineNode => ({ id: `m${id++}`, label: "m", detail: "", lamp: "running", backend: "grok", ...over })) }));
 }
 const W = 1046;
-const H = 242;
+const H = 264;
 
 /** Every mark inside the map, no cell over another, each machine picked at its mark and nothing beside the fleet. */
 function check(L: Layout, count: number, where: string): void {
@@ -36,7 +36,7 @@ test("a small fleet shows all of a machine's text; a large one fits by showing l
 
 test("machines lie inside the map however many stations there are, each one pickable, on every size of map", () => {
   // From the 19th SSH host on, machines were below the edge of the map in a 1440x960 window.
-  for (const [w, h] of [[1500, 340], [1046, 242], [1046, 172], [650, 230], [358, 304], [294, 304], [1000, 76]] as const) {
+  for (const [w, h] of [[1500, 340], [1046, 264], [1046, 172], [650, 230], [358, 304], [294, 304], [1000, 76]] as const) {
     for (const stations of [1, 5, 18, 43, 80, 200]) for (const each of [1, 8, 20]) for (const own of [false, true]) {
       check(layout(fleet(Array(stations).fill(each)), w, h, 1, own), stations * each, `${stations} stations with ${each} on ${w}x${h}, own rows ${own}`);
     }
@@ -66,6 +66,20 @@ test("Connections gives every station a row of its own", () => {
   expect([rows(true), rows(false)]).toEqual([2, 1]);
 });
 
+test("Connections shares rows where only that leaves room for names", () => {
+  const own = layout(fleet([20, 2, 1, 1, 1, 1]), W, H, 1, true);
+  expect(own.lines).toBeGreaterThan(0);
+  expect(new Set(own.stations.map((s) => s.y)).size).toBeLessThan(6);
+});
+
+test("machines that will never report a rate take no room for a climb", () => {
+  const [rated, still] = [false, true].map((s) => layout(fleet([4]), W, H, 1, false, s));
+  expect([rated?.lines, still?.lines]).toEqual([3, 3]);
+  expect(still?.climb).toBeLessThan((rated?.climb ?? 0) / 2);
+  const y = defined(still?.stations[0]).y;
+  expect(Math.abs(y - (still?.climb ?? 0) / 2 + (still?.block ?? 0) / 2 - H / 2)).toBeLessThan(1); // in the middle
+});
+
 test("a station takes the room its name needs, and a longer name never pushes a machine out", () => {
   const named = (chars: number) => layout(fleet([4, 2]).map((g) => ({ ...g, chars })), W, H);
   expect(defined(named(4).stations[0]).width).toBeLessThan(defined(named(22).stations[0]).width);
@@ -81,7 +95,7 @@ test("names on the map get rows and columns for the browser's text size", () => 
   for (const text of [1, 1.25, 1.5, 2]) for (const n of [1, 3, 6, 12, 40]) {
     const L = layout(fleet([n]), W, H, text);
     if (!L.lines) continue;
-    expect(L.block, `${n} at ${text}`).toBeGreaterThanOrEqual(defined([0, 26, 42, 66][L.lines]) * text - 1e-6);
+    expect(L.block, `${n} at ${text}`).toBeGreaterThanOrEqual(defined([0, 26, 45, 70][L.lines]) * text - 1e-6);
     expect(L.pitch, `${n} at ${text}`).toBeGreaterThanOrEqual(defined([0, 60, 84, 112][L.lines]) * text - 1e-6);
     check(L, n, `${n} at ${text}`);
   }

@@ -102,7 +102,7 @@ A refused login logs a `login refused` warn with only that id and the reason (`t
 
 ## Graphics
 
-**Full** draws the map with real depth and the charts with three.js on WebGPU, falling back to WebGL2. Slices rise with the reviews in flight and a pulse runs on the selected route; terminals use xterm's WebGL renderer. **Plain** (the `potato` renderer, `web/viz/potato.ts`) skips three.js, animation and the GPU: Canvas 2D drawn once per sample, xterm's DOM renderer, same shapes, palette and information. Full falls back to Plain if both GPU APIs fail to start or the GPU device is lost.
+**Full** draws the map with real depth and the charts with three.js on WebGPU, falling back to WebGL2. Slices rise for a few seconds after new figures, and a pulse runs on the selected route while its machine reports telemetry; terminals use xterm's WebGL renderer. **Plain** (the `potato` renderer, `web/viz/potato.ts`) skips three.js, animation and the GPU: Canvas 2D drawn once per sample, xterm's DOM renderer, same shapes, palette and information. Full falls back to Plain if both GPU APIs fail to start or the GPU device is lost.
 
 ![The same machine in Plain graphics](docs/potato.png)
 

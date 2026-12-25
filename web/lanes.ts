@@ -29,15 +29,19 @@ const LINK_OF: Record<string, string> = Object.assign(Object.create(null) as Rec
 export const linkOf = (backend: string): string => LINK_OF[backend.split(" ")[0] ?? backend] ?? "link";
 
 const TIP_GAP_PX = 6;
+/** Height of the canvas in a low map at the usual text size. */
+const LOW_PX = 132;
 
 /** The map as it stands: what was drawn, from what, and for whom. */
 let drawn: {
   host: HTMLElement; panel: HTMLElement; from: string; L: Layout; view: () => TopologyView | null;
-  tips: Map<string, string>; select: (id: string, focus: boolean) => void;
+  tips: Map<string, string>; names: Map<string, string>; selected: string | null; select: (id: string, focus: boolean) => void;
 } | undefined;
 let wired: HTMLElement | undefined;
 /** The machine whose route is lit: under the pointer, or the one the arrow keys stand on. */
 let traced: string | null = null;
+/** Where the pointer rests in the window, while it is over the map: a new layout may put another machine under it. */
+let pointer: { x: number; y: number } | null = null;
 /** Draws the last fleet again: the pane or the text size changed. */
 let again: (() => void) | undefined;
 
@@ -49,12 +53,20 @@ function trace(id: string | null): void {
   if (!drawn) return;
   traced = id;
   drawn.view()?.onFocus(id);
+  sign();
+}
+
+/** The name beside a machine: the traced one's with all there is to say, else the selected one's where the marks have no names. */
+function sign(): void {
+  if (!drawn) return;
+  const { L, host, names, selected, tips } = drawn;
   const tip = defined(document.getElementById("topo-tip"));
-  const at = id === null ? undefined : drawn.L.machines.get(id);
+  const id = traced ?? (L.lines ? null : selected);
+  const at = id === null ? undefined : L.machines.get(id);
   tip.hidden = !at;
   if (!at || id === null) return;
-  tip.textContent = drawn.tips.get(id) ?? "";
-  const { L, host } = drawn;
+  tip.className = traced === null ? "topo-tip picked" : "topo-tip";
+  tip.textContent = (traced === null ? names : tips).get(id) ?? "";
   const below = at.y + L.block + TIP_GAP_PX;
   tip.style.left = `${Math.max(0, Math.min(at.left, L.w - tip.offsetWidth))}px`;
   // Under its machine, or over it where it would run out of the map.
@@ -72,54 +84,57 @@ function stand(id: string | null): void {
   defined(document.getElementById("topo-live")).textContent = `${placed.indexOf(defined(id ?? undefined)) + 1} of ${placed.length}`;
 }
 
+/** The machine the keyboard stands on. */
+const held = (panel: HTMLElement): string | null => (document.activeElement instanceof HTMLElement && panel.contains(document.activeElement) && document.activeElement.matches(":focus-visible") ? document.activeElement.dataset.machine ?? null : null);
+/** The machine at a place in the window, by its drawn climb, not the button's box: above its airway a cell leans. */
+function under(L: Layout, host: HTMLElement, at: { x: number; y: number } | null): string | null {
+  if (!at) return null;
+  const r = host.getBoundingClientRect();
+  return pickMachine(L, at.x - r.left - host.clientLeft, at.y - r.top - host.clientTop);
+}
+
 /** Pointer and keys, once for the life of the page: the buttons under them come and go. */
 function wire(host: HTMLElement, panel: HTMLElement): void {
   let frame = 0;
-  let over: string | null = null;
-  const held = () => (document.activeElement instanceof HTMLElement && panel.contains(document.activeElement) && document.activeElement.matches(":focus-visible") ? document.activeElement.dataset.machine ?? null : null);
-  /** By the drawn climb, not the button's box: above its airway a cell leans. */
-  const under = (e: MouseEvent): string | null => {
-    const r = host.getBoundingClientRect();
-    return drawn ? pickMachine(drawn.L, e.clientX - r.left - host.clientLeft, e.clientY - r.top - host.clientTop) : null;
-  };
+  const at = (e: MouseEvent) => ({ x: e.clientX, y: e.clientY });
   panel.addEventListener("click", (e) => {
     if (e.detail > 1) return; // the second click of a double one took the pick back
     // A key or a screen reader presses the button itself, with no pointer to go by.
-    const id = e.detail ? under(e) : (e.target as Element).closest<HTMLElement>("[data-machine]")?.dataset.machine;
+    const id = e.detail ? drawn && under(drawn.L, host, at(e)) : (e.target as Element).closest<HTMLElement>("[data-machine]")?.dataset.machine;
     if (id) drawn?.select(id, true);
   });
   panel.addEventListener("pointermove", (e) => {
     if (e.pointerType === "touch") return;
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      const id = under(e);
+      pointer = at(e);
+      const id = drawn ? under(drawn.L, host, pointer) : null;
       panel.style.cursor = id ? "pointer" : "";
-      if (id === over) return;
-      over = id;
-      trace(id ?? held());
+      const to = id ?? held(panel);
+      if (to !== traced) trace(to);
     });
   });
   panel.addEventListener("pointerleave", () => {
     // A frame still pending from the last move would show the tip again after the pointer left.
     cancelAnimationFrame(frame);
-    over = null;
-    trace(held());
+    pointer = null;
+    trace(held(panel));
   });
-  panel.addEventListener("focusin", () => { if (held()) trace(held()); });
+  panel.addEventListener("focusin", () => { if (held(panel)) trace(held(panel)); });
   panel.addEventListener("focusout", (e) => {
     if (panel.contains(e.relatedTarget as Node | null)) return;
-    trace(over);
+    trace(drawn ? under(drawn.L, host, pointer) : null);
     defined(document.getElementById("topo-live")).textContent = "";
   });
   panel.addEventListener("keydown", (e) => {
-    const at = (e.target as HTMLElement).dataset.machine ?? null;
-    if (!drawn || at === null || e.altKey || e.ctrlKey || e.metaKey) return;
+    const from = (e.target as HTMLElement).dataset.machine ?? null;
+    if (!drawn || from === null || e.altKey || e.ctrlKey || e.metaKey) return;
     const ids = [...drawn.L.machines.keys()];
-    const to = e.key === "ArrowRight" ? stepMachine(drawn.L, at, 1) : e.key === "ArrowLeft" ? stepMachine(drawn.L, at, -1)
-      : e.key === "ArrowDown" ? stepRow(drawn.L, at, 1) : e.key === "ArrowUp" ? stepRow(drawn.L, at, -1)
+    const to = e.key === "ArrowRight" ? stepMachine(drawn.L, from, 1) : e.key === "ArrowLeft" ? stepMachine(drawn.L, from, -1)
+      : e.key === "ArrowDown" ? stepRow(drawn.L, from, 1) : e.key === "ArrowUp" ? stepRow(drawn.L, from, -1)
       : e.key === "Home" ? ids[0] : e.key === "End" ? ids.at(-1) : undefined;
     if (to) { e.preventDefault(); stand(to); }
-    else if (e.key === "Escape") trace(null);
+    else if (e.key === "Escape") trace(null); // takes away the name that lies over its neighbours (WCAG 1.4.13)
   });
   new ResizeObserver(() => again?.()).observe(host);
   onPaper(host, () => again?.(), "15rem");
@@ -149,13 +164,14 @@ function apart(label: string, all: Iterable<string>, most: number): string {
 const NAME_PX = [0, 6.6, 7.6, 8.6];
 
 /** The name over a station, and its machines by state. */
-function heading(s: Station, L: Layout, name: string, captions: string[], short: string): HTMLElement {
+function heading(s: Station, L: Layout, name: string, names: string[], captions: string[], short: string): HTMLElement {
   const roomy = L.climb >= 36 * L.text;
   const room = s.width - L.hub * 2 - 9;
-  const fits = (...s: string[]) => s.join(" ").length * CHAR_PX * L.text <= room;
-  const line = captions.find((c) => fits(c)) ?? short;
-  // On one line the name goes first: a count that would cut it stays in the machines' tips.
-  const e = el("div", { className: `station${roomy ? "" : " low"}` }, el("strong", { lang: "und", dir: "auto" }, name), ...(roomy ? [" ", node(line, "hint")] : fits(name, short) ? [" ", node(short, "hint")] : []));
+  const px = (label: string, small: string) => (label.length * L.char + small.length * CHAR_PX) * L.text;
+  const line = captions.find((c) => px("", c) <= room) ?? short;
+  // On one line the name goes first: a count that would cut it is left out.
+  const aside = !roomy && px(name, ` ${short}`) <= room;
+  const e = el("div", { className: `station${roomy ? "" : " low"}` }, el("strong", { lang: "und", dir: "auto" }, apart(name, names, Math.floor(room / L.char / L.text))), ...(roomy ? [" ", node(line, "hint")] : aside ? [" ", node(short, "hint")] : []));
   Object.assign(e.style, { left: `${s.x + L.hub + 5}px`, top: `${s.y - L.climb}px`, width: `${Math.max(0, room)}px`, height: `${Math.max(0, L.climb - 4)}px` });
   // Under this there is room for no letter: the machines' tips name the station.
   if (s.width < 34 * L.text || L.climb < 12 * L.text) e.classList.add("visually-hidden");
@@ -198,6 +214,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const labels = new Set<string>();
   const duplicates = new Set<string>();
   const states = new Map<string, string>();
+  const gauntlet = new Set(items.filter((i) => i.profile === "gauntlet").map((i) => i.id));
   graph.machines.forEach((m, index) => {
     const i = defined(items[index]);
     states.set(m.id, i.machine);
@@ -216,9 +233,12 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   // Connections: a row of its own for every backend or SSH host, named with how it is reached.
   const names = rows.map(([name]) => name);
   const called = new Map(names.map((name) => [name, calling(name, names)]));
-  const L = layout(rows.map(([name, machines]) => ({ name, machines, chars: defined(called.get(name))[1].length, caption: mode === "links" ? linkOf(name).length + 14 : 0 })), w, h, text, mode === "links");
+  const groupsOf = rows.map(([name, machines]) => ({ name, machines, chars: defined(called.get(name))[1].length, ...(mode === "links" && { caption: linkOf(name).length + 14, short: linkOf(name).length }) }));
+  const still = !gauntlet.size; // only gauntlet reports a rate
+  const L = layout(groupsOf, w, h, text, mode === "links", still);
   const best = fastest(L);
   const tips = new Map<string, string>();
+  const named = new Map<string, string>();
   const fragment = document.createDocumentFragment();
   const stop = tile0(graph, L);
   for (const s of L.stations) {
@@ -230,8 +250,8 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     // From the most telling to the shortest: a station shows the first that it has room for.
     const captions = mode === "links" ? [`${linkOf(s.name)} · ${counts.running}/${total}\u00a0running`, linkOf(s.name)]
       : mode === "state" ? [`${total} of ${items.length}`] : [way && `${way} · ${summary}`, summary, `${counts.running} of ${total} running`].filter(Boolean);
-    const lane = el("div", { className: "lane", role: "group", "aria-label": `${s.name}, ${summary}` },
-      heading(s, L, name, captions, counts.running === total || mode === "state" ? String(total) : `${counts.running}/${total}`));
+    const lane = el("div", { className: "lane", role: "group", "aria-label": [s.name, mode === "links" && !s.name.startsWith("ssh ") ? linkOf(s.name) : "", summary].filter(Boolean).join(", ") },
+      heading(s, L, name, [...called.values()].map(([, short]) => short), captions, mode === "links" ? linkOf(s.name) : counts.running === total || mode === "state" ? String(total) : `${counts.running}/${total}`));
     for (const m of s.machines) {
       const at = defined(L.machines.get(m.id));
       const machine = defined(states.get(m.id));
@@ -243,32 +263,43 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
         "aria-label": `${title}${flight ? ` · ${flight}` : ""}${percent === null ? "" : ` · ${Math.round(percent)}% of the fastest visible rate`}` });
       // The mark tells the state; one other than running is spelled out too, in place of the rate it no longer has.
       const reading = rate !== null && m.lamp === "running" ? el("span", { className: "rate" }, el("b", {}, formatCount(rate)), node(" tok/s", "unit"))
-        : m.lamp === "running" ? node(m.detail, "hint") : node(machine, "state");
+        : m.lamp !== "running" ? node(machine, "state")
+        // A profile that the station names already gives its place to the age.
+        : node(gauntlet.has(m.id) ? "n/a" : m.detail !== s.name ? m.detail : L.lines === 2 ? m.age ?? "" : "", "hint");
       const beside = L.lines === 1 && L.pitch >= 92 * text;
-      const room = L.pitch / text - 6 - (beside ? defined(reading.textContent).length * defined(NAME_PX[1]) + 6 : 0);
+      // On one line the sheet hides the unit of a rate.
+      const figure = rate !== null && m.lamp === "running" ? formatCount(rate) : reading.textContent ?? "";
+      const room = L.pitch / text - 6 - (beside && figure ? figure.length * defined(NAME_PX[1]) + 6 : 0);
       if (L.lines) button.append(el("strong", { lang: "und", dir: "auto" }, apart(m.label, labels, Math.floor(room / defined(NAME_PX[L.lines])))));
-      if (L.lines > 1 || beside) button.append(" ", reading);
+      if (figure && (L.lines > 1 || beside)) button.append(" ", reading);
       const more = [m.age, flight].filter(Boolean).join(" · ");
       if (L.lines > 2 && more) button.append(" ", node(more, "hint"));
-      Object.assign(button.style, { left: `${at.left}px`, top: `${at.y - L.climb}px`, width: `${L.pitch}px`, height: `${L.climb + L.block}px`, paddingTop: `${L.climb + Math.min(L.block, L.mark + 5)}px` });
+      // Without text the box holds the mark alone: what presses its middle would else press the leaning climb of a neighbour.
+      const above = L.lines ? L.climb : L.block;
+      Object.assign(button.style, { left: `${at.left}px`, top: `${at.y - above}px`, width: `${L.pitch}px`, height: `${above + L.block}px`, paddingTop: `${above + Math.min(L.block, L.mark + 5)}px` });
       button.dataset.machine = m.id;
       button.dataset.focusKey = `tile:${m.id}`;
       button.tabIndex = m.id === stop ? 0 : -1;
+      named.set(m.id, m.label);
       // A name that two machines share takes its id along.
-      tips.set(m.id, [m.label, duplicates.has(m.label.normalize("NFC")) ? m.id : "", m.detail, m.backend, machine, m.age, flight].filter((v, i, all) => v && all.indexOf(v) === i).join(" · "));
+      tips.set(m.id, [m.label, duplicates.has(m.label.normalize("NFC")) ? m.id : "", m.detail, mode === "state" ? "" : s.name, m.backend, machine, m.age, flight].filter((v, i, all) => v && all.indexOf(v) === i).join(" · "));
       lane.append(button);
     }
     fragment.append(lane);
   }
   fragment.append(...scale(L));
   if (!rows.length) fragment.append(el("p", { className: "hint" }, emptyFleet || "No machine matches. Clear the filters to see the fleet."));
-  note(best);
-  panel.className = `lines-${L.lines}`;
+  note(best, L.lines < 2);
+  // One row with all its text and no climbs: the map takes less of the window (`branches.css`).
+  panel.className = `lines-${L.lines}${still && items.length && layout(groupsOf, w, LOW_PX * text, text, mode === "links", true).lines === 3 ? " low" : ""}`;
   const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const inside = before && panel.contains(before) ? before : null;
+  const kept = traced === null ? null : held(panel); // Escape took its name away
   panel.replaceChildren(fragment);
-  drawn = { host, panel, from, L, view, tips, select };
+  drawn = { host, panel, from, L, view, tips, names: named, selected: graph.selected, select };
+  traced = under(L, host, pointer) ?? (kept !== null && L.machines.has(kept) ? kept : null);
   show(view(), graph, L);
+  sign();
   // A machine that left the fleet takes the focused button along: the page's reading order goes on at the heading below.
   refocus(inside, panel, document.getElementById("machine-title") ?? undefined);
 }
@@ -294,12 +325,12 @@ function scale(L: Layout): HTMLElement[] {
   }) : [];
 }
 
-/** What the height of a climb means, and which machine climbs highest. */
-function note(best: MachineNode | null): void {
+/** What the height of a climb means, and which machine climbs highest where no figure under them tells. */
+function note(best: MachineNode | null, name: boolean): void {
   let line = document.getElementById("map-note");
   if (!line) {
     line = el("p", { id: "map-note", className: "hint" });
     document.getElementById("map-title")?.after(line);
   }
-  line.replaceChildren(...(best ? ["Height is tok/s. Fastest: ", el("strong", { lang: "und", dir: "auto" }, best.label), " ", el("b", {}, formatCount(best.rate ?? 0))] : []));
+  line.replaceChildren(...(best && !name ? ["Height is tok/s"] : best ? ["Height is tok/s. Fastest: ", el("strong", { lang: "und", dir: "auto" }, best.label), " ", el("b", {}, formatCount(best.rate ?? 0))] : []));
 }

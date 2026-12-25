@@ -44,7 +44,7 @@ export const COLORS = {
   /** Scope gridline: `grid` at GRID_ALPHA over `night`, premixed because the GPU blends in linear light and came out brighter. */
   gridline: "#343a48",
   rule: "#929db5",
-  /** Connector in the packed grid: `rule` at 0.6 over `night` (3:1 for a line that carries meaning), premixed for the same reason as `gridline`. */
+  /** Airways of the map: `rule` at 0.6 over `night` (3:1 for a line that carries meaning), premixed for the same reason as `gridline`. */
   ruleFaint: "#5c6475",
   text: "#f2f5ff",
   dim: "#a6b0c6",

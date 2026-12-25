@@ -45,6 +45,17 @@ test("every id the page script dereferences exists in index.html (launch dialog 
   expect(open.indexOf("syncLaunchCount()")).toBeLessThan(open.indexOf("showDialogRestoringFocus(dialog, opener)"));
 });
 
+test("every id a page module asks for is in index.html or made by a module", () => {
+  const files = [...new Bun.Glob("web/**/*.ts").scanSync(".")].map((f) => [f, readFileSync(f, "utf8")] as const);
+  const known = new Set([html, ...files.map(([, s]) => s)].flatMap((s) => [...s.matchAll(/\bid(?:="|: "|", "|\s*=\s*")([\w-]+)"/g)].map((m) => m[1])));
+  let asked = 0;
+  for (const [file, source] of files) for (const [, id] of source.matchAll(/(?:\$(?:<\w+>)?|\bbyId(?:<\w+>)?|\.getElementById)\("([\w-]+)"\)/g)) {
+    asked++;
+    expect(known.has(id), `${file} asks for #${id}`).toBe(true);
+  }
+  expect(asked).toBeGreaterThan(150);
+});
+
 test("attach checkbox is described by its hint only when several machines disable it", () => {
   // Static aria-describedby would narrate the hidden hint at count=1; syncLaunchCount
   // adds it when the hint shows, so a disabled control is never unexplained (WCAG 3.3.1).
@@ -74,7 +85,7 @@ test("topology keyboard: arrows, Home/End, Enter and Space select", () => {
   expect(lanes).toContain('el("button", { type: "button", className: `spot ${m.lamp}`');
   expect(html).toContain("Home and End");
   expect(html).toContain("Enter or Space");
-  expect(html).toContain("Escape to clear");
+  expect(html).toContain("Enter or Space to select.\"");
   expect(lanes).toContain('e.key === "Escape"');
 });
 
@@ -515,7 +526,7 @@ test("a11y round 12: remote lang, no hover-only help, canvas hidden", () => {
   expect(nomad).toContain('remoteText($("nomad-rows"), "Nomad jobs")');
   expect(nomad).toContain('remoteText($<HTMLPreElement>("nomad-log-text"), "Allocation log")');
   expect(doctor).toContain('lang: "und", dir: "auto"');
-  expect(lanes).toContain('el("strong", { lang: "und", dir: "auto" }, name)');
+  expect(lanes).toContain('el("strong", { lang: "und", dir: "auto" }, apart(name,');
   // Hover-only help removed: disabled reasons ride describedby, state rides the name (WCAG 3.3.1, 4.1.2).
   expect(desktop).not.toContain("b.title");
   expect(panes).not.toContain("Drag or use arrow keys");
@@ -718,7 +729,7 @@ test("keyboard focus in the machine panel is not under its sticky header, and th
   expect(css).toMatch(/\n\.machine \{[^}]*scroll-padding-top: min\(16rem, 100% - 2\.5rem\);/);
   expect(css).toContain(".machine:has(#machine-body[hidden]) { scroll-padding-top: 3rem; }");
   // With a terminal open in a window at most 768 pixels high, a map of at least 18.75rem left the fleet summary nothing.
-  expect(css).toContain("clamp(min(18.75rem, 60%), 43%, 26rem)");
+  expect(css).toContain("clamp(min(16rem, 50%), 43%, 26rem)");
   // A map someone has resized keeps 170px, and then the header alone was as tall as the machine's panel.
   const branches = readFileSync("web/branches.css", "utf8");
   const beside = ".deck:has(~ .dock.open:not(.folded))";

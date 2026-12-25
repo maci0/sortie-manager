@@ -27,7 +27,7 @@ class FakeElement {
   clientLeft = 1;
   clientTop = 1;
   clientWidth = 900;
-  clientHeight = 260;
+  clientHeight = 270;
   readonly tag: string;
   readonly root: boolean;
   constructor(tag: string, root = false) { this.tag = tag; this.root = root; }
@@ -229,6 +229,97 @@ test("the pointer lights a machine's route and names it beside its mark, and a n
   });
 });
 
+test("the picked machine keeps its name where the marks have none, and a hovered one takes the place", () => {
+  onMap(({ draw, tiles, over, panel, ids, drawn }) => {
+    const all = Array.from({ length: 150 }, (_, i) => item(`m${i}`));
+    draw(all, graphOf(all, {}, "m7"));
+    const tip = defined(ids["topo-tip"]);
+    expect(defined(drawn.at(-1)).lines).toBe(0);
+    expect([tip.hidden, tip.textContent, tip.className]).toEqual([false, "m7", "topo-tip picked"]);
+    defined(tiles()["m9"]).fire("pointermove", over("m9"));
+    expect([tip.textContent, tip.className]).toEqual(["m9 · shell · grok · running", "topo-tip"]);
+    panel.fire("pointerleave");
+    expect([tip.hidden, tip.textContent]).toEqual([false, "m7"]);
+    draw(all, graphOf(all));
+    expect(tip.hidden).toBe(true);
+    draw(all.slice(0, 3), graphOf(all.slice(0, 3), {}, "m1")); // its own label tells
+    expect(tip.hidden).toBe(true);
+  });
+});
+
+test("a new layout names what lies under the resting pointer now, with its new reading", () => {
+  onMap(({ draw, picker, over, panel, ids, traced }) => {
+    picker.value = "profile";
+    const all = Array.from({ length: 40 }, (_, i) => item(`m${i}`, { profile: "gauntlet" }));
+    const tip = defined(ids["topo-tip"]);
+    draw(all, graphOf(all, { detail: "4 tok/s" }));
+    const rest = over("m9");
+    panel.fire("pointermove", rest);
+    expect(tip.textContent).toBe("m9 · 4 tok/s · gauntlet · grok · running");
+    draw(all, graphOf(all, { detail: "6 tok/s" }));
+    expect(tip.textContent).toBe("m9 · 6 tok/s · gauntlet · grok · running");
+    // The search leaves other machines, and one of them stands there now.
+    draw(all.slice(0, 2));
+    expect([traced.at(-1), tip.textContent]).toEqual(["m1", "m1 · gauntlet · grok · running"]);
+    draw([]);
+    expect([traced.at(-1), tip.hidden]).toEqual([null, true]);
+    draw(all.slice(0, 2));
+    const other = over("m1");
+    panel.fire("pointermove", other);
+    draw(all);
+    expect(traced.at(-1)).not.toBe("m1");
+  });
+});
+
+test("the middle of a machine's button is that machine's at every density", () => {
+  // Voice control and some screen readers press the middle: where no text stands, it belonged to a neighbour's climb.
+  onMap(({ draw, tiles, picks, drawn }) => {
+    for (const n of [3, 12, 40, 150]) {
+      const all = Array.from({ length: n }, (_, i) => item(`m${i}`));
+      draw(all);
+      picks.length = 0;
+      for (const b of Object.values(tiles())) {
+        const mid = (from: string, size: string) => parseFloat(defined(b.style[from])) + parseFloat(defined(b.style[size])) / 2;
+        b.fire("click", { detail: 1, clientX: mid("left", "width") + 101, clientY: mid("top", "height") + 51 });
+      }
+      expect(picks, `${n} machines, ${defined(drawn.at(-1)).lines} lines`).toEqual(Object.keys(tiles()));
+    }
+  });
+});
+
+test("names cut alike show their ends, on stations too, and the hidden unit of a rate takes no letters", () => {
+  onMap(({ draw, picker, panel, tiles, drawn }) => {
+    picker.value = "repo";
+    const repos = ["stgn-platform-team/console", "stgn-platform-team/gateway", "stgn-platform-team/worker"];
+    draw(Array.from({ length: 17 }, (_, i) => item(`m${i}`, { repo: defined(repos[i % 3]) })));
+    const heads = panel.all().filter((e) => e.className.startsWith("station")).map((e) => defined(e.kids[0] as FakeElement).textContent);
+    expect(new Set(heads).size).toBe(3);
+    expect(heads.map((h) => h.split("/").at(-1))).toEqual(["console", "gateway", "worker"]);
+    picker.value = "profile";
+    const many = Array.from({ length: 26 }, (_, i) => item(`worker-${10 + i}`, { profile: "gauntlet" }));
+    draw(many, graphOf(many, { rate: 415 }));
+    const L = defined(drawn.at(-1));
+    expect(L.lines).toBe(1);
+    expect(L.pitch).toBeGreaterThan(92);
+    expect(defined(tiles()["worker-12"]).textContent).toBe("worker-12 415 tok/s");
+  });
+});
+
+test("the map is as high with a machine open as without, and lower only where nothing can climb", () => {
+  // A pick used to shrink the map: names went and the page jumped under the pointer.
+  expect(readFileSync("web/style.css", "utf8").match(/\.deck[^{]*\{[^}]*grid-template-rows/g)).toHaveLength(2); // side by side, and stacked
+  onMap(({ draw, panel }) => {
+    const few = [item("a"), item("b")];
+    draw(few);
+    expect(panel.className).toBe("lines-3 low");
+    draw([item("a", { profile: "gauntlet" }), item("b")]);
+    expect(panel.className).toBe("lines-3"); // its rate is still to come
+    const many = Array.from({ length: 40 }, (_, i) => item(`m${i}`));
+    draw(many);
+    expect(panel.className).not.toContain("low");
+  });
+});
+
 test("the map is rebuilt only when what it shows changes, not on every telemetry tick", () => {
   onMap(({ draw, picker, drawn }) => {
     const all = [item("a"), item("b")];
@@ -256,11 +347,15 @@ test("a machine shows its rate while it runs, else the state it is in, whatever 
     const texts = (over = {}) => { draw(all, graphOf(all, { label: "m", ...over })); return Object.fromEntries(Object.entries(tiles()).map(([id, t]) => [id, t.textContent])); };
     for (const mode of ["backend", "state", "links", "repo", "profile"]) {
       picker.value = mode;
-      expect(texts(), mode).toEqual({ running: "m shell", finished: "m finished", unknown: "m unknown", refused: "m refused", stopped: "m stopped" });
+      // The station says the profile, and gauntlet reports a rate even where none was read.
+      expect(texts(), mode).toEqual({ running: mode === "profile" ? "m" : "m shell", finished: "m finished", unknown: "m unknown", refused: "m refused", stopped: "m stopped" });
       expect(texts({ rate: 1234, age: "2h", flight: 3 }), mode).toEqual({
         running: "m 1.2k tok/s 2h · 3 in flight", finished: "m finished 2h · 3 in flight", unknown: "m unknown 2h · 3 in flight", refused: "m refused 2h · 3 in flight", stopped: "m stopped 2h · 3 in flight",
       });
     }
+    draw([item("g", { profile: "gauntlet" })]);
+    expect(defined(tiles()["g"]).textContent).toBe("g n/a");
+    texts({ rate: 1234 });
     // Names are in any script: each has a direction of its own, so a figure after a right-to-left name stays whole.
     const [name, reading] = defined(tiles()["running"]).kids.filter((k): k is FakeElement => k instanceof FakeElement);
     expect(name).toMatchObject({ tag: "strong", lang: "und", dir: "auto" });
@@ -316,25 +411,31 @@ test("a station's caption is the longest that fits beside its name, and its shor
     draw(on("ssh build-01.example.net", "grok"));
     expect(heads()).toEqual(["grok 2\u00a0running", "build-01 ssh · 2\u00a0running"]);
     draw(on("ssh build-01.example.net", "ssh build-01.example.org", "ssh dev@10.0.0.7"));
-    expect(heads().map((h) => h.split(" ")[0])).toEqual(["build-01.example.net", "build-01.example.org", "dev@10.0.0.7"]);
+    expect(heads().map((h) => h.split(" ")[0])).toEqual(["…example.net", "…example.org", "dev@10.0.0.7"]);
     draw(on("ssh dev@web.example.net", "ssh fe80::1", "ssh 192.168.0.12", "provider gpu"));
     expect(heads().map((h) => h.split(" ")[0])).toEqual(["gpu", "192.168.0.12", "dev@web", "fe80::1"]);
     picker.value = "links";
     draw(on("grok", "constructor"));
     expect(heads()).toEqual(["constructor link · 2/2\u00a0running", "grok tailcat relay · 2/2\u00a0running"]);
+    // With no line under the name the way stands beside it: it is what the view is for.
+    draw(["grok", "agy", ...[1, 2, 3, 4].map((n) => `ssh build-0${n}.example.net`)].flatMap((backend, b) => Array.from({ length: 6 }, (_, i) => item(`${b}-${i}`, { backend }))));
+    expect(heads()).toEqual(["agy tailcat relay", "grok tailcat relay", "build-01 SSH", "build-02 SSH", "build-03 SSH", "build-04 SSH"]);
   });
 });
 
 test("the scale stands once on the map and says what the fastest machine is measured by", () => {
   onMap(({ draw, panel, ids }) => {
     const figures = () => panel.all().filter((e) => e.className === "scale").map((e) => e.textContent);
-    const all = [item("a"), item("b"), item("c", { backend: "agy" })];
+    const all = [item("a", { profile: "gauntlet" }), item("b", { profile: "gauntlet" }), item("c", { backend: "agy", profile: "gauntlet" })];
     const g = graphOf(all);
     draw(all, g);
     expect([figures(), defined(ids["map-note"]).textContent]).toEqual([[], ""]);
     draw(all, { ...g, machines: g.machines.map((m, i) => ({ ...m, rate: [169, 40, 12][i] ?? null })) });
     expect(figures()).toEqual(["200", "100"]);
-    expect(defined(ids["map-note"]).textContent).toBe("Height is tok/s. Fastest: a 169");
+    expect(defined(ids["map-note"]).textContent).toBe("Height is tok/s"); // each figure stands under its machine
+    const many = Array.from({ length: 60 }, (_, i) => item(`m${i}`, { profile: "gauntlet" }));
+    draw(many, graphOf(many, { rate: 169 }));
+    expect(defined(ids["map-note"]).textContent).toBe("Height is tok/s. Fastest: m0 169");
     // A line names the value it stands at: half of 3 is not 2, and 10 thousand is not 10.0k.
     for (const [rate, lines] of [[2.6, ["3", "1.5"]], [2.2, ["2.5", "1.25"]], [2400, ["2.5k", "1.25k"]], [9000, ["10k", "5k"]], [0.9, ["1", "0.5"]]] as const) {
       draw(all, graphOf(all, { rate }));

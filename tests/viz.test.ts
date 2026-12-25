@@ -940,8 +940,14 @@ test("the GPU map presents every change at once and asks for frames only while s
     expect(loop()).toBeNull();
     // A pick: every frame until its light has arrived, then 30 a second for the pulses of its route.
     const picked = { ...calm.g, selected: "m0-2" };
-    expect(drawn(() => { topo.render(picked, calm.at()); })).toBe(1);
+    const placed = calm.at();
+    expect(drawn(() => { topo.render(picked, placed); })).toBe(1);
     expect(run(400)).toBeGreaterThanOrEqual(23);
+    // Pulses run at a measured rate: none to a machine that reports nothing, and from its first sample on.
+    expect(run(1000)).toBe(0);
+    expect(loop()).toBeNull();
+    picked.activity = 0;
+    expect(drawn(() => { topo.render(picked, placed); })).toBe(0);
     expect(run(1000)).toBeWithin(29, 32);
     expect(run(1000, 144)).toBeWithin(27, 32);
     // The pointer or the keyboard on the map holds them, and the loop goes to sleep.

@@ -220,12 +220,10 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 .deck {
   display: grid; min-width: 0; min-height: 0;
   grid-template-columns: var(--columns, clamp(20rem, 25vw, 25rem) minmax(0, 1fr));
-  grid-template-rows: var(--rows, min(17.5rem, 42%) minmax(0, 1fr));
+  grid-template-rows: var(--rows, clamp(min(16rem, 50%), 43%, 26rem) minmax(0, 1fr));
   gap: var(--gap); padding: var(--gap) var(--gap) 0 0;
 }
 .deck:has(> .fleet[hidden]) { padding-left: var(--gap); }
-/* The share caps the map's minimum: with a terminal open in a low window it left the summary no height. */
-.deck:has(#machine-body[hidden]) { grid-template-rows: var(--rows, clamp(min(18.75rem, 60%), 43%, 26rem) minmax(0, 1fr)); }
 .fleet, .map, .machine { min-width: 0; min-height: 0; overflow: auto; }
 .fleet {
   grid-row: 1 / span 2; display: flex; flex-direction: column; gap: 0.75rem;
@@ -436,7 +434,7 @@ td.missing, dd.missing { color: var(--dim); }
   #open-launch { grid-area: launch; align-self: center; }
   .bar-actions { grid-area: nav; margin: 0.375rem -0.75rem 0; padding: 0 0.75rem; }
   .bar-actions button, #open-launch, #alarm { min-height: 2.75rem; }
-  .deck, .deck:has(#machine-body[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
+  .deck { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
   .fleet-list { flex: auto; max-height: 60vh; display: grid; grid: auto-flow max-content / repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); }
   .fleet-list > :not(.row) { grid-column: 1 / -1; }
   .fleet-tools { justify-content: flex-start; gap: 1.25rem; }

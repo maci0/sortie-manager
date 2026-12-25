@@ -398,7 +398,7 @@ async function mountGraphics(picked = false) {
       if (gen !== graphicsGen) return; // a newer mount owns the hosts now
       const lost = () => {
         if (gen !== graphicsGen) return; // both views tell of one lost device
-        setMode("potato");
+        mode = "potato"; // for this page: the choice stays stored
         report("GPU lost. Using plain graphics.");
         syncModeRadios();
         void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));

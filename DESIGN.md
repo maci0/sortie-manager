@@ -134,7 +134,8 @@ Icons are 1.125rem outlines (1.25rem in headings) at a 1.75 stroke with round en
 - **Scale:** one for the whole map, the next of 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8 or 10 times a power of ten, with a line at the top and, where it fits, at half.
 - **Colors over `night`:** a climb is `cyan` at 46%, the fastest at 80%, the selected one `route` at 78%, one on the way of the keyboard `route` at 50%.
 - **Weight:** an airway is 2px plus up to 4px for the throughput it still carries, and less where text is short.
-- **Text:** three, two, one or no lines under a machine, at least 112, 84, 60 and 9px apart. No machine is left out or folded away. Names and figures are page text over the canvas and follow the text size.
+- **Text:** three, two, one or no lines under a machine, at least 112, 84, 60 and 9px apart. No machine is left out or folded away. Names and figures are page text over the canvas and follow the text size. With no line, the selected machine keeps its name beside its mark.
+- **Height:** the same with a machine open as without, so a pick moves nothing. Where no machine reports a rate nothing climbs: rows stand close, and one row at full text takes 14.25rem.
 - **Depth:** Full puts the picture into perspective; its front plane matches Plain to the pixel. The two may differ in depth and motion, never in information or in what can be pressed.
 
 ## States
@@ -158,7 +159,7 @@ A failed machine is said in the header (`#alarm`, filled red, filters the list o
 
 ## Motion
 
-Color changes take 140ms, dialogs 180ms, new readings on the map 240ms. The one slower moment is a selection: its route lights from the station to the top of the climb in 380ms. In Full graphics slices rise while reviews are in flight, one climb in 4.5s, and a pulse runs on the selected route; drawing stops when nothing moves or the page is hidden. Plain graphics and `prefers-reduced-motion` have none of it.
+Color changes take 140ms, dialogs 180ms, new readings on the map 240ms. The one slower moment is a selection: its route lights from the station to the top of the climb in 380ms. In Full graphics the slices rise for 4.5s after new figures, one to three climbs by the machine's rate, then rest; a pulse runs on the selected route while its machine reports its network rate. Drawing stops when nothing moves or the page is hidden. Plain graphics and `prefers-reduced-motion` have none of it.
 
 ## Full and Plain
 
