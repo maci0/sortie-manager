@@ -2228,10 +2228,6 @@ function cloudBackend(backend: string): boolean {
 function syncLaunchFields() {
   const backend = $<HTMLSelectElement>("launch-backend").value;
   const profile = $<HTMLSelectElement>("launch-profile").value;
-  // The ssh backend needs a host (src/launch.ts): a blank one used to pass client
-  // validation, close the dialog, and fail server-side. Require it only while shown,
-  // or a hidden required field would strand submission on an unfocusable control.
-  (document.querySelector<HTMLInputElement>("#launch-form [name=host]") as HTMLInputElement).required = backend === "ssh";
   for (const l of document.querySelectorAll<HTMLElement>("[data-for-backend]")) l.hidden = l.dataset.forBackend !== backend;
   for (const l of document.querySelectorAll<HTMLElement>("[data-env-file]")) l.hidden = !supportsEnvFile(profile);
   for (const l of document.querySelectorAll<HTMLElement>("[data-image]")) l.hidden = !supportsImage(profile);

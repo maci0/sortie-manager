@@ -13,6 +13,8 @@ import { LaunchError } from "./launcherror.ts";
 import { headGraphemes } from "./text.ts";
 
 const MAX_FIELD = 4096;
+/** sortie's limit for `--message` (`backend.MaxMessage`). */
+const MAX_MESSAGE_BYTES = 4000;
 const MAX_ARGS = 64;
 const MAX_LABEL_VALUE_BYTES = 256;
 /** sortie's provider name rule (`session.ValidProviderName`). */
@@ -54,7 +56,10 @@ function text(name: string, v: unknown, allowEmpty = false): string | undefined 
 function messageText(v: unknown): string | undefined {
   if (typeof v !== "string") return text("message", v);
   const lf = v.replaceAll("\r\n", "\n");
-  return text("message", lf.replace(/[\n\t]/g, " ")) === undefined ? undefined : lf;
+  if (text("message", lf.replace(/[\n\t]/g, " ")) === undefined) return undefined;
+  const bytes = Buffer.byteLength(lf, "utf8");
+  if (bytes > MAX_MESSAGE_BYTES) throw new LaunchError(`message is ${bytes} bytes, over the ${MAX_MESSAGE_BYTES}-byte limit`);
+  return lf;
 }
 
 function existing(name: string, path: string | undefined, kind: "dir" | "file"): string | undefined {
@@ -147,7 +152,6 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
     if (backend !== "ssh") throw new LaunchError("host applies to the ssh backend only");
     argv.push(`--host=${validateHost(host)}`);
   }
-  if (backend === "ssh" && host === undefined) throw new LaunchError("the ssh backend needs a host");
   const provider = text("provider", r.provider);
   if (provider !== undefined) {
     if (backend !== "provider") throw new LaunchError("provider applies to the provider backend only");

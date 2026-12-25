@@ -336,6 +336,23 @@ test("alert destinations receive deduplicated incidents and recover on fresh sam
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("the open database keeps SQLite's lock on its file", () => {
+  // Without it, an older SQLite that opened and closed the file deleted the live write-ahead log: the readings after that were in no file.
+  if (process.platform !== "linux") return;
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-lock-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "history"));
+  for (const again of [false, true]) {
+    const store = new MetricHistory(cfg, () => {});
+    try {
+      store.sample(a, t, metrics());
+      const { ino } = statSync(join(dir, "metrics.db"));
+      const locks = readFileSync("/proc/locks", "utf8").split("\n").filter((l) => l.includes(` ${process.pid} `) && new RegExp(`:${ino} `).test(l));
+      expect(locks.length, `opened again: ${again}`).toBeGreaterThan(0);
+    } finally { store.close(); }
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("malformed incident readings are missing telemetry, never a cleared guard or a reboot", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-alerts-malformed-"));
   const logged: string[] = [];

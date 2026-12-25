@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { ageOf } from "./clock.ts";
 import { Database, constants as sqlite, type Statement } from "bun:sqlite";
-import { constants, closeSync, existsSync, fsyncSync, fstatSync, lstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants, closeSync, existsSync, fsyncSync, fstatSync, lstatSync, openSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { errnoCode } from "./errno.ts";
@@ -151,92 +151,94 @@ export function verifyHistoryFile(path: string): void {
 /** `ts` stamps the open-path adoption line (the server passes its wall clock, so a seeded run replays it byte-for-byte); omitted, `logLine` falls back to the real wall clock. */
 function privateDatabase(path: string, ts?: () => number): Database {
   const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  let stat: Stats;
+  // Closed before SQLite opens the file: closing any descriptor of a file drops every POSIX lock the process holds on it. Without
+  // SQLite's lock, another program that opens and closes the database takes the live `-wal` away, and the readings written after that.
+  try { stat = fstatSync(fd); } finally { closeSync(fd); }
+  if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
+    throw new Error("SORTIE_MANAGER_HISTORY needs a private, user-owned database file");
+  }
+  const db = new Database(path);
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
-      throw new Error("SORTIE_MANAGER_HISTORY needs a private, user-owned database file");
-    }
-    const db = new Database(path);
-    try {
-      // Apple's SQLite keeps `-wal` and `-shm` after the last close unless told not to: a stopped database is one file.
-      db.fileControl(sqlite.SQLITE_FCNTL_PERSIST_WAL, 0);
-      // A restored snapshot (or a torn live file) must prove itself before
-      // any write lands on it: `CREATE TABLE IF NOT EXISTS` on a corrupt
-      // page can succeed while later reads fail mid-traffic, and silently
-      // appending to a damaged file turns a recoverable restore into
-      // unrecoverable mix. `quick_check` verifies the b-tree structure
-      // (not every index row); run only when the file already had bytes,
-      // since a fresh 0-byte file has no pages to verify.
-      if (stat.size > 0) {
-        const bad = db.query<(string | number), []>("PRAGMA quick_check").all()
-          .map((r) => Object.values(r)[0])
-          .filter((v) => v !== "ok");
-        if (bad.length) throw new Error(`SORTIE_MANAGER_HISTORY database failed integrity check: ${String(bad[0])}`);
-        // `quick_check` proves pages/indexes, not referential integrity: an
-        // orphan `history_workload` row (a partial restore, or another
-        // tool's delete) passes it while mis-joining later. Refuse it at
-        // open here, and at `backup()` below — a snapshot is only
-        // restorable if this open would accept it.
-        const fk = db.query("PRAGMA foreign_key_check").get();
-        if (fk) throw new Error(`SORTIE_MANAGER_HISTORY database failed foreign key check: ${String(Object.values(fk)[0])}`);
-        // Schema-version pin: a file from another build (or a future
-        // incompatible schema) must not be silently adopted by the
-        // `CREATE TABLE IF NOT EXISTS` below and read as this build's
-        // shape. One compat window: 0.10.0-and-earlier files predate the
-        // pin (`user_version` 0) but carry this build's exact tables, so
-        // adopt and restamp them rather than stranding a routine upgrade
-        // at startup; a version-0 file with any other table set is not a
-        // 0.10.0 database (another tool, a partial restore) and refuses.
-        const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-        if (version !== HISTORY_SCHEMA_VERSION) {
-          const prePin = version === 0
-            && db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
-              .map((row) => row.name).join(",") === PRE_PIN_TABLES.join(",");
-          if (!prePin) {
-            throw new Error(`SORTIE_MANAGER_HISTORY schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}; restore a snapshot written by this build`);
-          }
-          db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
-          logLine("warn", "history database adopted: pre-pin schema restamped", { file: path, fromVersion: 0, toVersion: HISTORY_SCHEMA_VERSION }, undefined, ts);
+    // Apple's SQLite keeps `-wal` and `-shm` after the last close unless told not to: a stopped database is one file.
+    db.fileControl(sqlite.SQLITE_FCNTL_PERSIST_WAL, 0);
+    // A restored snapshot (or a torn live file) must prove itself before
+    // any write lands on it: `CREATE TABLE IF NOT EXISTS` on a corrupt
+    // page can succeed while later reads fail mid-traffic, and silently
+    // appending to a damaged file turns a recoverable restore into
+    // unrecoverable mix. `quick_check` verifies the b-tree structure
+    // (not every index row); run only when the file already had bytes,
+    // since a fresh 0-byte file has no pages to verify.
+    if (stat.size > 0) {
+      const bad = db.query<(string | number), []>("PRAGMA quick_check").all()
+        .map((r) => Object.values(r)[0])
+        .filter((v) => v !== "ok");
+      if (bad.length) throw new Error(`SORTIE_MANAGER_HISTORY database failed integrity check: ${String(bad[0])}`);
+      // `quick_check` proves pages/indexes, not referential integrity: an
+      // orphan `history_workload` row (a partial restore, or another
+      // tool's delete) passes it while mis-joining later. Refuse it at
+      // open here, and at `backup()` below — a snapshot is only
+      // restorable if this open would accept it.
+      const fk = db.query("PRAGMA foreign_key_check").get();
+      if (fk) throw new Error(`SORTIE_MANAGER_HISTORY database failed foreign key check: ${String(Object.values(fk)[0])}`);
+      // Schema-version pin: a file from another build (or a future
+      // incompatible schema) must not be silently adopted by the
+      // `CREATE TABLE IF NOT EXISTS` below and read as this build's
+      // shape. One compat window: 0.10.0-and-earlier files predate the
+      // pin (`user_version` 0) but carry this build's exact tables, so
+      // adopt and restamp them rather than stranding a routine upgrade
+      // at startup; a version-0 file with any other table set is not a
+      // 0.10.0 database (another tool, a partial restore) and refuses.
+      const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+      if (version !== HISTORY_SCHEMA_VERSION) {
+        const prePin = version === 0
+          && db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
+            .map((row) => row.name).join(",") === PRE_PIN_TABLES.join(",");
+        if (!prePin) {
+          throw new Error(`SORTIE_MANAGER_HISTORY schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}; restore a snapshot written by this build`);
         }
-      } else {
         db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
+        logLine("warn", "history database adopted: pre-pin schema restamped", { file: path, fromVersion: 0, toVersion: HISTORY_SCHEMA_VERSION }, undefined, ts);
       }
-      // Foreign keys stay off: for each deleted reading the cascade walks every workload row of its session (see `discard`).
-      db.exec(`
-        PRAGMA busy_timeout = 100;
-        PRAGMA max_page_count = 65536;
-        PRAGMA foreign_keys = OFF;
-        PRAGMA journal_mode = WAL;
-        PRAGMA synchronous = FULL;
-        CREATE TABLE IF NOT EXISTS history_host (
-          session TEXT NOT NULL, at INTEGER NOT NULL, cpu REAL, memory REAL,
-          disk_read REAL, disk_write REAL, net_rx REAL, net_tx REAL, gpu REAL, gpu_mem REAL, gpu_temp REAL,
-          PRIMARY KEY (session, at)
-        ) WITHOUT ROWID;
-        CREATE INDEX IF NOT EXISTS history_host_at ON history_host(at);
-        CREATE TABLE IF NOT EXISTS history_workload (
-          session TEXT NOT NULL, at INTEGER NOT NULL, name TEXT NOT NULL, cpu REAL NOT NULL, memory REAL,
-          PRIMARY KEY (session, name, at),
-          FOREIGN KEY (session, at) REFERENCES history_host(session, at) ON DELETE CASCADE
-        ) WITHOUT ROWID;
-        CREATE INDEX IF NOT EXISTS history_workload_host ON history_workload(session, at);
-        CREATE TABLE IF NOT EXISTS history_alert (
-          seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS history_alert_at ON history_alert(at);
-      `);
-      return db;
-    } catch (error) {
-      // `db.close()` must not mask the open failure: a close throw here would
-      // replace the schema/integrity cause the operator needs (and strand the
-      // fd the outer `finally` then closes unconditionally). Close best-effort
-      // and name a secondary failure beside the primary.
-      try { db.close(); } catch (closeErr) {
-        logLine("warn", "history database close failed after open failure", { file: path, ...errFields(closeErr), cause: errFields(error).error }, undefined, ts);
-      }
-      throw error;
+    } else {
+      db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
     }
-  } finally { closeSync(fd); }
+    // Foreign keys stay off: for each deleted reading the cascade walks every workload row of its session (see `discard`).
+    db.exec(`
+      PRAGMA busy_timeout = 100;
+      PRAGMA max_page_count = 65536;
+      PRAGMA foreign_keys = OFF;
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = FULL;
+      BEGIN;
+      CREATE TABLE IF NOT EXISTS history_host (
+        session TEXT NOT NULL, at INTEGER NOT NULL, cpu REAL, memory REAL,
+        disk_read REAL, disk_write REAL, net_rx REAL, net_tx REAL, gpu REAL, gpu_mem REAL, gpu_temp REAL,
+        PRIMARY KEY (session, at)
+      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS history_host_at ON history_host(at);
+      CREATE TABLE IF NOT EXISTS history_workload (
+        session TEXT NOT NULL, at INTEGER NOT NULL, name TEXT NOT NULL, cpu REAL NOT NULL, memory REAL,
+        PRIMARY KEY (session, name, at),
+        FOREIGN KEY (session, at) REFERENCES history_host(session, at) ON DELETE CASCADE
+      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS history_workload_host ON history_workload(session, at);
+      CREATE TABLE IF NOT EXISTS history_alert (
+        seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS history_alert_at ON history_alert(at);
+      COMMIT;
+    `);
+    return db;
+  } catch (error) {
+    // `db.close()` must not mask the open failure: a close throw here would
+    // replace the schema/integrity cause the operator needs. Close best-effort
+    // and name a secondary failure beside the primary.
+    try { db.close(); } catch (closeErr) {
+      logLine("warn", "history database close failed after open failure", { file: path, ...errFields(closeErr), cause: errFields(error).error }, undefined, ts);
+    }
+    throw error;
+  }
 }
 
 // A negative used counter is malformed, not a real 0% (clamping it stored a false zero

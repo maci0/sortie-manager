@@ -10,7 +10,7 @@
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
-import { redact, REDACT_MARGIN, redactDeep, redactedHead, redactedTail } from "../src/redact.ts";
+import { redact, REDACT_MARGIN, redactDeep, redactedHead, redactLines, redactedTail } from "../src/redact.ts";
 import { headChars, tailChars } from "../src/text.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
@@ -263,6 +263,49 @@ test("redact hides an Authorization value in each form programs print it", () =>
     expect(redact(text), text).toBe(clean);
     expect(redact(clean), text).toBe(clean);
   }
+});
+
+test("redact knows a password variable, a passphrase and curl's grouped and proxy flags", () => {
+  for (const [line, clean] of [
+    ["DB_PASS=hunter2 node app.js", "DB_PASS=[redacted] node app.js"],
+    ["SMTP_PASS: hunter2", "SMTP_PASS: [redacted]"],
+    ["MYSQL_PWD=hunter2 mysql", "MYSQL_PWD=[redacted] mysql"],
+    ["gpg --batch --passphrase hunter2 -d x", "gpg --batch --passphrase [redacted] -d x"],
+    ['{"passphrase":"hunter2"}', '{"passphrase":[redacted]}'],
+    ["curl -sSu me:hunter2 https://x", "curl -sSu me:[redacted] https://x"],
+    ["curl --proxy-user me:hunter2 x", "curl --proxy-user me:[redacted] x"],
+    ["['curl', '-sSu', 'me:hun ter2', 'x']", "['curl', '-sSu', 'me:[redacted]', 'x']"],
+    // The value of an assignment that is one word of a list runs to the word's quote.
+    ['{"env":["TOKEN=ab hunter2","X=1"]}', '{"env":["TOKEN=[redacted]","X=1"]}'],
+    ["['-e', 'PASSWORD=ab hunter2', 'img']", "['-e', 'PASSWORD=[redacted]', 'img']"],
+  ] as const) {
+    expect(redact(line)).toBe(clean);
+    expect(redact(clean)).toBe(clean);
+  }
+  for (const line of [
+    "PWD=/home/me OLDPWD=/srv", "n_pass=12 TESTS_PASSED=3", "PASS: TestLogin", "bypass: yes", "ps -eu root", "qemu -cpu host:max",
+    "Loading tokenizer: 100%", "KeyError: 'name'", "keyboard: us", "deploy key: ssh-keygen: not found", "boot gate key: permission denied", "list ssh-agent keys: context canceled",
+  ]) expect(redact(line)).toBe(line);
+});
+
+test("redact hides the whole of a private key, not only its first line", () => {
+  const key = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEA\nhunter2=\n-----END OPENSSH PRIVATE KEY-----";
+  expect(redact(`cat key\n${key}\ndone here`)).toBe("cat key\n[redacted]\ndone here");
+  expect(redact(`KEY=${key}\nX=1`)).toBe("KEY=[redacted]\nX=1");
+  expect(redact(`{"a":${JSON.stringify(`${key}\n`)},"b":1}`)).toBe('{"a":"[redacted]\\n","b":1}');
+  expect(redact(key.slice(0, -40))).toBe("[redacted]"); // cut before its end
+  expect(redact(key.replace("\n", "\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,AB\n\n"))).toBe("[redacted]");
+  expect(redact(key.replaceAll("OPENSSH PRIVATE KEY", "PGP PRIVATE KEY BLOCK"))).toBe("[redacted]");
+  // Text that names the first line keeps the rest.
+  expect(redact("grep '-----BEGIN PRIVATE KEY-----' found\nno match")).toBe("grep '[redacted]' found\nno match");
+  // Line by line, as a card shows a log: as many lines, none of the key.
+  expect(redactLines(["cat key", ...key.split("\n"), "TOKEN=x done"])).toEqual(["cat key", "[redacted]", "[redacted]", "[redacted]", "[redacted]", "TOKEN=[redacted] done"]);
+  expect(redactLines([])).toEqual([]);
+  const start = performance.now();
+  redact("-----BEGIN PRIVATE KEY-----\nAAAA\n".repeat(30_000));
+  redact(`-----BEGIN PRIVATE KEY-----${"\nAAAA".repeat(200_000)} x`);
+  redact(`-----BEGIN PRIVATE KEY-----${"\n".repeat(400_000)}x`);
+  expect(performance.now() - start).toBeLessThan(5000);
 });
 
 test("redact hides a value inside quoted text: an argument list, a JSON string", () => {

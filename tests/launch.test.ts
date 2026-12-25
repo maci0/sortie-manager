@@ -37,7 +37,8 @@ test("unknown enum values, relative paths and cross-backend fields are refused",
   expect(() => launchArgv({ dir: "relative" }, s)).toThrow("absolute");
   expect(() => launchArgv({ dir: "/nonexistent-sortie-manager" }, s)).toThrow("does not exist");
   expect(() => launchArgv({ dir, backend: "grok", host: "box" }, s)).toThrow("ssh backend only");
-  expect(() => launchArgv({ dir, backend: "ssh" }, s)).toThrow("needs a host");
+  // sortie reads SORTIE_HOST or its config.yaml then, and refuses with its own words when neither names one.
+  expect(launchArgv({ dir, backend: "ssh", profile: "shell" }, s).argv).toEqual(["run", "--backend=ssh", "shell"]);
   expect(() => launchArgv({ dir, backend: "provider", provider: "Bad Name" }, s)).toThrow("lowercase");
   expect(() => launchArgv({ dir, profile: "shell", profileFile: import.meta.path }, s)).toThrow("not both");
   expect(() => launchArgv({ dir, profileFile: "relative.sh" }, s)).toThrow("absolute");
@@ -50,6 +51,11 @@ test("unknown enum values, relative paths and cross-backend fields are refused",
   expect(() => launchArgv({ dir, message: "a\u2066hidden\u2069b" }, s)).toThrow("control or invisible characters"); // bidi isolates U+2066/U+2069
   expect(() => launchArgv({ dir, args: ["a\ufeffb"] }, s)).toThrow("control or invisible characters"); // BOM/ZWNBSP inside a value
   expect(() => launchArgv({ dir, message: "a\uFE0Fb" }, s)).toThrow("control or invisible characters"); // variation selector VS16
+  // Behind an emoji it is what the keyboard typed.
+  for (const emoji of ["\u2764\uFE0F", "\u2764\uFE0E", "1\uFE0F\u20E3", "\u{1F441}\uFE0F\u200D\u{1F5E8}\uFE0F"]) {
+    expect(launchArgv({ dir, profile: "shell", message: `ok ${emoji} go` }, s).argv).toContain(`--message=ok ${emoji} go`);
+  }
+  for (const bad of ["1\uFE0F", "\u2764\uFE0F\uFE0F", "\uFE0F", "\u2764\u200B"]) expect(() => launchArgv({ dir, message: bad }, s)).toThrow("control or invisible characters");
   expect(() => launchArgv({ dir, message: "a\u{E0041}b" }, s)).toThrow("control or invisible characters"); // tag character
   expect(() => launchArgv({ dir, backend: "ssh", host: "a\u00ADb", profile: "shell" }, s)).toThrow("control or invisible characters"); // soft hyphen
   // ZWJ/ZWNJ stay allowed: scripts that need them inside a word are not controls.
@@ -98,11 +104,18 @@ test("run takes a profile file as the PROFILE positional", () => {
 
 test("field length counts graphemes: a ZWJ sequence is one character", () => {
   const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}";
-  expect(launchArgv({ dir, profile: "gauntlet", message: family.repeat(4096) }, schema).argv).toContain(`--message=${family.repeat(4096)}`);
-  expect(() => launchArgv({ dir, profile: "gauntlet", message: family.repeat(4097) }, schema)).toThrow("longer than 4096 characters");
+  expect(launchArgv({ dir, profile: "k0s", args: [family.repeat(4096)] }, schema).argv).toContain(family.repeat(4096));
+  expect(() => launchArgv({ dir, profile: "k0s", args: [family.repeat(4097)] }, schema)).toThrow("longer than 4096 characters");
   const grinning = "\u{1f600}".repeat(4096); // 8192 UTF-16 units, 4096 characters
-  expect(launchArgv({ dir, profile: "gauntlet", message: grinning }, schema).argv).toContain(`--message=${grinning}`);
-  expect(() => launchArgv({ dir, profile: "gauntlet", message: "\u{1f600}".repeat(4097) }, schema)).toThrow("longer than 4096 characters");
+  expect(launchArgv({ dir, profile: "k0s", args: [grinning] }, schema).argv).toContain(grinning);
+  expect(() => launchArgv({ dir, profile: "k0s", args: ["\u{1f600}".repeat(4097)] }, schema)).toThrow("longer than 4096 characters");
+});
+
+test("the agent message ends at sortie's own limit of 4000 bytes", () => {
+  const spec = (message: string) => ({ dir, backend: "grok", profile: "gauntlet", message });
+  for (const fits of ["x".repeat(4000), "é".repeat(2000), "a\r\n".repeat(2000)]) expect(launchArgv(spec(fits), schema).argv).toContain(`--message=${fits.replaceAll("\r\n", "\n")}`);
+  expect(() => launchArgv(spec("x".repeat(4001)), schema)).toThrow("message is 4001 bytes, over the 4000-byte limit");
+  expect(() => launchArgv(spec("é".repeat(2001)), schema)).toThrow("message is 4002 bytes, over the 4000-byte limit");
 });
 
 test("envFile refuses shell and image refuses gauntlet and shell", () => {

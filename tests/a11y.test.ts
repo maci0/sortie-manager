@@ -503,11 +503,9 @@ test("a11y round 13: hidden grip leaves tab order, blink pauses on row focus, to
 });
 
 test("a11y round 13: required marked in text, invalid marked on the field, progress valuetext, pulses pause", () => {
-  // Required fields (checkout always; host only while ssh, whose label hides with it)
-  // carry a named required word and a visible * (WCAG 3.3.2/1.4.1): native required
+  // Required fields carry a named required word and a visible * (WCAG 3.3.2/1.4.1): native required
   // alone is announced by some AT but never shown, so required read as optional.
   expect(html).toContain('Checkout on this computer <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span>');
-  expect(html).toContain('SSH host <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span>');
   expect(html).toContain('id="launch-dir-hint">Required. Absolute path');
   expect(html).toContain('name="dir" required aria-describedby="launch-dir-hint"');
   expect(html).toContain('Required. Machines: 1 to 20.');

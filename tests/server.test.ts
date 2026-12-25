@@ -1369,8 +1369,8 @@ test("a terminal launch carries the longest message the form accepts, whatever i
   await probeLong.stop(true);
   const srv = startServer({ ...cfg, sortie: wrapper, port: longPort }, parseSchema(schemaDoc.data), token, new Registry());
   try {
-    // Nine bytes a character in the URL: 36 KiB of spec.
-    const message = "\u5b57".repeat(4096);
+    // sortie's 4000 bytes, each three of them nine in the URL.
+    const message = "\u5b57".repeat(1333);
     const query = new URLSearchParams({ spec: JSON.stringify({ dir, backend: "grok", profile: "gauntlet", message }) });
     const ws = new WebSocket(`ws://127.0.0.1:${longPort}/ws/launch?${query}`, { headers: { ...authed, origin: `http://127.0.0.1:${longPort}` } } as unknown as string[]);
     const ended = await new Promise<string>((resolve) => {

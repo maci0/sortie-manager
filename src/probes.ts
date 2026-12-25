@@ -9,7 +9,7 @@ import { codepoint } from "../codepoint.ts";
 import { splitFrames } from "./frames.ts";
 import { requireSessionId } from "./session.ts";
 import { headChars, headGraphemes, replaceLoneSurrogates } from "./text.ts";
-import { redact } from "./redact.ts";
+import { redact, redactLines } from "./redact.ts";
 
 const LOG_TAIL_LINES = 40;
 const GIT_LOG_LINES = 15;
@@ -372,7 +372,8 @@ export function parseProbe(profile: string, output: string): Card[] {
   const get = (k: string): string[] => {
     let hit = memo.get(k);
     if (!hit) {
-      hit = (s.get(k) ?? []).map((l) => (k === "processes" ? headGraphemes(redact(replaceLoneSurrogates(l)), psLimit) : redact(replaceLoneSurrogates(l))));
+      hit = redactLines((s.get(k) ?? []).map(replaceLoneSurrogates));
+      if (k === "processes") hit = hit.map((l) => headGraphemes(l, psLimit));
       memo.set(k, hit);
     }
     return hit;

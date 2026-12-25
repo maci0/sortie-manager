@@ -1,3 +1,5 @@
+const EMOJI_SELECTOR = /(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F]|(?<=[0-9#*])\uFE0F(?=\u20E3)/gu;
+
 /**
  * Invisible/lone-surrogate predicate shared by the server (`src/launch.ts`) and
  * the browser (`web/presets.ts`) so the two cannot drift: a root leaf like
@@ -10,10 +12,11 @@
  * silently rewriting the value; invisibles carry no display width, so a host
  * or message showing one value while another is received cannot be told apart
  * by eye. ZWJ/ZWNJ (U+200C/U+200D) stay allowed for scripts that need them
- * inside a word; they change no identity at a boundary.
+ * inside a word; they change no identity at a boundary. So does the selector
+ * behind an emoji (`\u2764\uFE0F`, `1\uFE0F\u20E3`): keyboards type it, and it shows.
  */
 export function hasInvisible(s: string): boolean {
-  for (const ch of s) {
+  for (const ch of s.replace(EMOJI_SELECTOR, "")) {
     const cp = ch.codePointAt(0) ?? 0;
     if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f) || (cp >= 0xd800 && cp <= 0xdfff)) return true;
     if (

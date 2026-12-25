@@ -371,15 +371,16 @@ test("action failures name the action and the retry, never a bare error line", (
   expect(app).not.toContain("toast(errMessage(error)");
 });
 
-test("the wall toggle names desktops visibly and the launch ssh host is required before close", () => {
+test("the wall toggle names desktops visibly and a blank ssh host or provider means sortie's own default", () => {
   // The wall lives in its lazy chunk (web/wall.ts), out of the entry's first-paint bytes.
   const wall = readFileSync("web/wall.ts", "utf8");
   expect(wall).toContain('el("button", { type: "button" }, "Show desktops")');
   expect(wall).toContain('textContent = "Hide desktops"');
   expect(wall).not.toContain('el("button", { type: "button" }, "Show")');
   expect(wall).not.toContain('textContent = "Hide"');
-  expect(app).toContain('.required = backend === "ssh"');
-  expect(app).toContain('#launch-form [name=host]');
+  // sortie takes the host from SORTIE_HOST or its config.yaml when the flag is absent.
+  expect(app).not.toContain('.required = backend === "ssh"');
+  for (const label of ["SSH host", "Provider"]) expect(html.split(`${label} <span class="hint">(blank: sortie's default)</span>`)).toHaveLength(3);
 });
 
 test("the Nomad dialog names its actions and closes by id like the other dialogs", () => {

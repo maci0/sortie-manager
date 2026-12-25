@@ -266,8 +266,8 @@
       <label>Profile <select name="profile" id="launch-profile"></select></label>
       <label>Machines <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span> <input type="number" name="count" id="launch-count" min="1" max="20" value="1" required aria-describedby="launch-count-hint"></label>
     </div>
-    <label data-for-backend="ssh">SSH host <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span> <input name="host" placeholder="user@host:22" autocomplete="off" required></label>
-    <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
+    <label data-for-backend="ssh">SSH host <span class="hint">(blank: sortie's default)</span> <input name="host" placeholder="user@host:22" autocomplete="off"></label>
+    <label data-for-backend="provider">Provider <span class="hint">(blank: sortie's default)</span> <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
     <div class="row">
       <label data-feature="sessionName" hidden>Session name <span class="hint">(optional; single machine)</span> <input name="name" id="launch-name" pattern="[a-zA-Z][a-zA-Z0-9_.\-]{0,62}" placeholder="worker-1" autocomplete="off"></label>
       <label data-feature="rendezvous" hidden>Rendezvous <select name="rendezvous" id="launch-rendezvous"></select></label>
@@ -328,8 +328,8 @@ set -euo pipefail
       <label>Backend <select id="doctor-backend"></select></label>
       <label>Profile <select id="doctor-profile"></select></label>
     </div>
-    <label data-doctor-backend="ssh" hidden>SSH host <span class="hint">(required for ssh backend)</span> <input id="doctor-host" placeholder="user@host:22" autocomplete="off"></label>
-    <label data-doctor-backend="provider" hidden>Provider <span class="hint">(optional)</span> <input id="doctor-provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
+    <label data-doctor-backend="ssh" hidden>SSH host <span class="hint">(blank: sortie's default)</span> <input id="doctor-host" placeholder="user@host:22" autocomplete="off"></label>
+    <label data-doctor-backend="provider" hidden>Provider <span class="hint">(blank: sortie's default)</span> <input id="doctor-provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
     <p class="hint">Custom profiles are not checked here; open the Launch form to run one.</p>
     <p class="visually-hidden" id="doctor-status" role="status"></p>
     <ul id="doctor-checks" class="checks-list"></ul>

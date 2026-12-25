@@ -5,6 +5,11 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - [Breaking] The per-kind probe gauges on `/metrics` have names of their own: `sortie_manager_ssh_probes_in_flight_by_kind` and `sortie_manager_ssh_probes_waiting_by_kind`. They shared a name with the total, so `sum()` over it counted every probe twice.
+- [Security] Redaction hides more of what remote text can hold: variables such as `DB_PASS`, `SMTP_PASS` and `MYSQL_PWD`, `--passphrase`, passwords behind `curl -sSu` and `--proxy-user`, the rest of a value with a space in an argument list, and a whole private key. Of a key, only the first line was recognized. A tokenizer, a keyboard, Python's `KeyError` and sortie's "deploy key" and "ssh-agent keys" errors keep their text.
+- [Fixed] With an SQLite older than 3.51.3, a second opening of the metric history (a backup with `sqlite3`, a second manager) could delete readings that were only in the write-ahead log. The manager gave up its lock on the file while it opened it.
+- [Fixed] An SSH launch or preflight without a host uses sortie's own default (`SORTIE_HOST` or the context in `config.yaml`), as `sortie run --backend=ssh` does. The form insisted on a host.
+- [Fixed] Instructions with an emoji such as ❤️ or 1️⃣ are accepted, and so are preset names. They were refused for "invisible characters".
+- [Fixed] Instructions longer than sortie takes (4000 bytes) are refused in the form, with their length. The launch failed after it was queued.
 - [Fixed] The machine budget (`SORTIE_MANAGER_MAX_MACHINES`) counts a started copy once. Until the whole launch had finished, a copy counted as a saved session and as a pending launch, and further launches were refused although there was room. Cancelled copies give their place back at once.
 - [Fixed] The same launch sent twice within the moment in which the budget is checked joins the first one. The second was refused with "launch already in progress".
 - [Fixed] Stopping the manager also ends the `sortie` commands that only read (`ls`, `status`, `info`, `history`, `doctor`). One that hung stayed behind.
