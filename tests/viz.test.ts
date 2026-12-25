@@ -263,7 +263,6 @@ test("rounded controls and lamps frame square chart marks in both renderers", ()
   expect(css).not.toContain("font-size: 1.375rem;");
   expect(css).not.toContain("font-size: 1rem;");
   expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");
-  expect(css).toContain("border-left: 1px solid var(--seam);");
   // Chart marks stay square: no ctx.arc dot, no CircleGeometry disc, no round
   // join softens a trace corner in either renderer or the starts trend.
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
@@ -708,7 +707,10 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   // The shipped faces carry only 400/700 (web/app.ts): intermediate weights synthesize
   // from those and read as the framework default, so type stays on the pinned pair.
   expect(css).not.toMatch(/font-weight:\s*(500|600)\b/);
-  expect(css).toContain("font: 700 var(--step-2)/1.2 var(--num);");
+  // The figures of the start page, a workload view and a machine are the largest type beside their units.
+  expect(readFileSync("web/insights.css", "utf8")).toContain(".hero { font: 700 min(3.5rem, 20cqi)/1 var(--num);");
+  expect(readFileSync("web/insights.css", "utf8")).toContain(".kpi-value { font: 700 var(--step-2)/1.1 var(--num);");
+  expect(readFileSync("web/machine.css", "utf8")).toContain(".figure-value { font: 700 1.375rem/1.5 var(--num);");
   expect(css).toContain("font: var(--step-0)/1.45 var(--ui);");
   expect(css).toContain(".fleet-list .repo { grid-area: repo; font-weight: 700; font-size: var(--step-0);");
   // Every text size quotes the --step scale; no raw size sits between two steps.
@@ -727,7 +729,7 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(login).toContain("::-webkit-scrollbar-thumb { background: #929db5; }");
   // Native disclosure and progress take the cockpit paint, not UA chrome.
   expect(css).toContain('.group-head[aria-expanded="true"]::before, details[open] > summary::after { transform: rotate(45deg); }');
-  expect(css).toContain("progress, .bar-meter, .core { border: 1px solid CanvasText; }");
+  expect(css).toContain("progress, .bar-meter { border: 1px solid CanvasText; }");
   // Checkboxes and radios take the shared palette everywhere, not UA accent chrome:
   // fleet ticks, dialog toggles and the render-mode radios read as one cockpit.
   expect(css).toContain("appearance: none; -webkit-appearance: none;");
@@ -797,7 +799,7 @@ test("head and confirm copy name this cockpit, not a template: og plate quotes t
   expect(html).not.toContain(">OK</button>");
   expect(readFileSync("web/dialog.ts", "utf8")).toContain('ok.textContent = okLabel || "Confirm";');
   // An empty profile card reads as an instrument placard, not a shrug.
-  expect(app).toContain('lines.join("\\n") || "(no output)"');
+  expect(readFileSync("web/machine.ts", "utf8")).toContain('text.join("\\n") || "no output"');
   expect(app).not.toContain('|| "nothing")');
 });
 
@@ -852,7 +854,7 @@ test("terminal chunk warms on intent, GPU chunk stays idle-gated", () => {
 });
 
 test("scope rows leave the shared canvas visible behind their labels", () => {
-  const css = readFileSync("web/style.css", "utf8");
+  const css = readFileSync("web/machine.css", "utf8");
   expect(css).toMatch(/\.scope-row\s*\{[^}]*background: transparent;/);
 });
 
@@ -1136,7 +1138,7 @@ test("page styles: later rules do not undo a state, and each special mode reache
   // The bulk Release is gated by aria-disabled, and lit up like one that works.
   expect(style).toContain('button.danger:hover:not(:disabled, [aria-disabled="true"]) {');
   // The trend charts stand in the run card, not in a table. Text in the page's own colors needs its plate.
-  expect(readFileSync("web/profile-views.ts", "utf8")).toContain('el("div", { className: "kpis run-card" })');
+  expect(readFileSync("web/profile-views.ts", "utf8")).toContain('el("div", { className: "run-card" })');
   expect(insights.slice(insights.indexOf("@media (forced-colors: active)"))).toContain(".dashboard .run-card svg, ");
   // Sheets are adopted in the order in which their chunks load: a limit is lifted for paper in the sheet that sets it.
   expect(insights).toMatch(/\.board \{[^}]*max-height/);

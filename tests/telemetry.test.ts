@@ -2,7 +2,8 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { splitFrames } from "../src/frames.ts";
 import { parseSample, toMetrics } from "../src/stats.ts";
-import { markMissing, readouts, TelemetryHistory, type TelemetrySample } from "../web/telemetry.ts";
+import { hasGpu, readings, readouts, TelemetryHistory, type Metrics, type TelemetrySample } from "../web/telemetry.ts";
+import { valueUnit } from "../web/dom.ts";
 import { pctOf } from "../pct.ts";
 import { HISTORY } from "../web/viz/model.ts";
 
@@ -11,7 +12,12 @@ const sample: TelemetrySample = {
   netRxBps: 1024, netTxBps: 0, diskReadBps: null, diskWriteBps: 0, gpuPct: null,
   memCachedKiB: 40, swapUsedKiB: 0, stealPct: 1, tcpInUse: null,
 };
-const gpuText = (m: TelemetrySample): string => readouts(m).gpu.join("");
+const gpuText = (m: TelemetrySample): string => readouts(m).gpu.map((part) => part.join(" ")).join(", ");
+const full: Metrics = {
+  ...sample, load: [1, 2.5, 3], procsRunning: 2, procsTotal: 9, corePct: [10, null], ctxtPerS: 20_999.6, ifaces: [], diskBusyPct: 18,
+  netBadPerS: 0, oomKills: 0, tcpRetransPerS: null, psi: { cpu: 10.77, memory: 9.9, io: null }, fs: [], top: [],
+};
+const reading = (m: Metrics, key: "cpu" | "mem" | "net" | "disk" | "gpu", name: string) => defined(readings(m, new TelemetryHistory().summary().means)[key].find((r) => r.name === name));
 const health = { fs: [], psiMemory: null, oomKills: 0 };
 
 test("history preserves zero, excludes missing readings and marks observation gaps", () => {
@@ -49,7 +55,9 @@ test("GB10 keeps utilization and temperature when VRAM is unavailable", () => {
   expect(metrics).toMatchObject({
     gpuPct: 0, gpuMemoryUsedMiB: null, gpuMemoryTotalMiB: null, gpuTemperatureC: 50,
   });
-  expect(gpuText(metrics)).toBe("0% busy · VRAM n/a · 50 °C");
+  expect(gpuText(metrics)).toBe("0% busy, n/a VRAM");
+  expect(reading(metrics, "gpu", "Temperature").text).toBe("50 °C");
+  expect(hasGpu(metrics)).toBe(true);
   const history = new TelemetryHistory();
   history.select("gb10");
   history.record(metrics, health);
@@ -136,8 +144,11 @@ test("pctOf is the one percent rule: null for missing/non-finite operands, clamp
 });
 
 test("the GPU readout names non-finite readings n/a, and VRAM share clamps to the 0-100 axis", () => {
-  expect(gpuText({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: Number.POSITIVE_INFINITY })).toBe("n/a");
-  expect(gpuText({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: 50 })).toBe("n/a · VRAM n/a · 50 °C");
+  expect(gpuText({ ...sample, gpuPct: Number.NaN })).toBe("n/a busy, n/a VRAM");
+  expect(reading({ ...full, gpuTemperatureC: Number.POSITIVE_INFINITY }, "gpu", "Temperature").text).toBe("n/a");
+  // No finite reading is no GPU: its chart stays away. One reading, a cold 0% too, shows it.
+  expect(hasGpu({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: Number.POSITIVE_INFINITY })).toBe(false);
+  expect(hasGpu({ ...sample, gpuPct: 0 })).toBe(true);
   const history = new TelemetryHistory();
   history.select("a");
   history.record({ ...sample, gpuMemoryUsedMiB: 150, gpuMemoryTotalMiB: 100 }, health);
@@ -146,35 +157,78 @@ test("the GPU readout names non-finite readings n/a, and VRAM share clamps to th
   expect(history.summary().means.vram).toBe(50);
 });
 
-test("VRAM read in bytes shows whole MiB", () => {
+test("VRAM read in bytes keeps the units of memory", () => {
   // Two cards of one machine, as amdgpu's sysfs files report them.
   const [frame] = splitFrames("@@uptime\n10 10\n@@loadavg\n0 0 0 1/1\n@@gpu\nsysfs,10,3675631616,25753026560,53000\nsysfs,0,20963328,2147483648,58000\n@@end\n").frames;
-  expect(gpuText(toMetrics(defined(parseSample(defined(frame), null, null)), null))).toBe("10% busy · VRAM 3525/26608 MiB · 58 °C");
+  expect(gpuText(toMetrics(defined(parseSample(defined(frame), null, null)), null))).toBe("10% busy, 3.4 GiB of 26 GiB VRAM");
 });
 
-test("readouts without a single number are marked missing, and unmarked once one arrives", () => {
-  const readout = (textContent: string) => {
-    const on = new Set<string>();
-    return { textContent, on, classList: { toggle: (name: string, set: boolean) => (set ? on.add(name) : on.delete(name)) } };
-  };
-  const none = readout("n/a");
-  const allMissing = readout("in n/a, out n/a, TCP n/a");
-  const partial = readout("0% busy, n/a iowait");
-  markMissing([none, allMissing, partial]);
-  expect([none, allMissing, partial].map((r) => r.on.has("missing"))).toEqual([true, true, false]);
-  none.textContent = "12% busy";
-  markMissing([none]);
-  expect(none.on.has("missing")).toBe(false);
+test("a reading splits into its number and unit; what is no reading stays whole", () => {
+  type Made = { tag: string; kids: unknown[]; append(...kids: unknown[]): void };
+  const had = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: (tag: string): Made => ({ tag, kids: [], append(...kids) { this.kids.push(...kids); } }) } });
+  const split = (text: string) => (valueUnit(text) as unknown as (Made | string)[]).map((part) => (typeof part === "string" ? part : `${part.tag}:${part.kids.join("")}`));
+  try {
+    expect(split("18 GiB")).toEqual(["b:18", " ", "span:GiB"]);
+    expect(split("74%")).toEqual(["b:74", "", "span:%"]);
+    expect(split("1.1M")).toEqual(["b:1.1M"]);
+    expect(split("125 tok/s")).toEqual(["b:125", " ", "span:tok/s"]);
+    for (const text of ["n/a", "2h 0m", "+3 / -4"]) expect(split(text), text).toEqual([text]);
+  } finally {
+    if (had) Object.defineProperty(globalThis, "document", had);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+});
+
+test("a reading under a chart carries a meter only for a known share of a real maximum", () => {
+  expect(reading(full, "cpu", "Pressure, 10 s")).toMatchObject({ text: "10.77%", part: 10.77 / 100, tone: "" });
+  expect(reading(full, "disk", "Pressure, 10 s")).toEqual({ name: "Pressure, 10 s", text: "n/a" });
+  expect(reading(full, "disk", "Busy")).toMatchObject({ text: "18%", part: 0.18 });
+  expect(reading({ ...full, diskBusyPct: null }, "disk", "Busy")).toEqual({ name: "Busy", text: "n/a" });
+  expect(reading(full, "cpu", "Load average").text).toBe("1 min 1.00, 5 min 2.50, 15 min 3.00");
+  expect(reading({ ...full, load: [1, Number.NaN, 3] }, "cpu", "Load average").text).toBe("1 min 1.00, 5 min n/a, 15 min 3.00");
+  // Zero is a measurement, missing is not: neither may pass for the other.
+  expect(reading(full, "net", "Errors and drops")).toMatchObject({ text: "0/s", tone: "" });
+  expect(reading(full, "net", "TCP retransmits").text).toBe("n/a");
+  expect(reading(full, "mem", "OOM kills since boot")).toMatchObject({ text: "0", tone: "" });
+  expect(reading({ ...full, memUsedKiB: null }, "mem", "Available").text).toBe("n/a");
+});
+
+test("what is wrong turns amber beside its number: memory pressure from 10%, drops and kills from the first", () => {
+  expect(reading(full, "mem", "Pressure, 10 s").tone).toBe("");
+  expect(reading({ ...full, psi: { memory: 10 } }, "mem", "Pressure, 10 s").tone).toBe("caution");
+  expect(reading({ ...full, psi: { cpu: 90 } }, "cpu", "Pressure, 10 s").tone).toBe(""); // a busy machine, not a broken one
+  expect(reading({ ...full, oomKills: 1 }, "mem", "OOM kills since boot").tone).toBe("caution");
+  expect(reading({ ...full, netBadPerS: 0.4 }, "net", "Errors and drops").tone).toBe("caution");
+});
+
+test("a condition stands with its first words until it ends or another machine is opened", () => {
+  const history = new TelemetryHistory();
+  const disk = (used: number) => [{ mount: "/", type: "ext4", sizeKiB: 100, usedKiB: used }];
+  history.select("a");
+  expect(history.standing()).toEqual([]);
+  const alerts = history.record(sample, { ...health, fs: disk(94) });
+  expect(alerts).toHaveLength(1);
+  expect(history.standing()).toEqual(alerts);
+  expect(history.record({ ...sample, uptimeS: 12 }, { ...health, fs: disk(94) })).toEqual([]); // told once
+  expect(history.standing()).toHaveLength(1); // and still true
+  history.record({ ...sample, uptimeS: 14 }, { ...health, fs: disk(40) });
+  expect(history.standing()).toEqual([]);
+  history.record({ ...sample, uptimeS: 16 }, { ...health, fs: disk(94) });
+  history.select("b");
+  expect(history.standing()).toEqual([]);
 });
 
 test("each readout starts with the value of the first line, then that of the second", () => {
   const parts = readouts({ ...sample, gpuPct: 7, gpuMemoryUsedMiB: 1, gpuMemoryTotalMiB: 2 });
   expect(parts).toEqual({
-    cpu: ["20% busy", ", n/a iowait", ", 1% steal"], mem: ["100 KiB of 200 KiB", "", ", cache 40 KiB, swap 0 B"],
-    net: ["in 1.0 KiB/s", ", out 0 B/s", ", TCP n/a"], disk: ["read n/a", ", write 0 B/s"], gpu: ["7% busy", " · VRAM 1/2 MiB", " · n/a"],
+    cpu: [["20%", "busy"], ["n/a", "iowait"]], mem: [["100 KiB", "of 200 KiB"]],
+    net: [["1.0 KiB/s", "in"], ["0 B/s", "out"]], disk: [["n/a", "read"], ["0 B/s", "write"]], gpu: [["7%", "busy"], ["1.0 MiB", "of 2.0 MiB VRAM"]],
   });
+  // What stood in the same line before is a reading below the chart now.
+  expect([reading(full, "cpu", "Steal").text, reading(full, "mem", "Cache").text, reading(full, "mem", "Swap used").text, reading(full, "net", "TCP connections").text]).toEqual(["1%", "40 KiB", "0 B", "n/a"]);
   // The text names the lines the chart draws, in the order it draws them. Memory draws one.
   const lines = Object.fromEntries(new TelemetryHistory().charts().map(({ key, series }) => [key, series.map(({ label }) => label)]));
-  for (const key of ["cpu", "net", "disk"] as const) for (const [i, label] of defined(lines[key]).entries()) expect(parts[key][i]).toContain(label);
+  for (const key of ["cpu", "net", "disk"] as const) for (const [i, label] of defined(lines[key]).entries()) expect(defined(parts[key][i])[1]).toBe(label);
   expect(lines["mem"]).toHaveLength(1);
 });

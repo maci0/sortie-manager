@@ -326,7 +326,7 @@ export function profilePanel(profile: string, items: Item[], runs: Record<string
 
 function board(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling, lifetime: AbortSignal, kept?: Choice) {
   const focus = profileFocus(profile);
-  const summary = el("div", { className: "kpis run-card" });
+  const summary = el("div", { className: "run-card" });
   const status = el("span", { className: "hint", role: "status" });
   const refresh = el("button", { type: "button", className: "mini" }, "Refresh readings");
   refresh.dataset.focusKey = "readings-refresh";

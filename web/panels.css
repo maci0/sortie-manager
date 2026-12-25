@@ -24,14 +24,6 @@ dialog > form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .dialog-foot > .status-line { flex: 1 1 12rem; margin: 0; }
 /* Empty status lines stay in the accessibility tree; they take no room. */
 dialog .status-line:empty { position: absolute; }
-/* A dialog without these parts scrolls whole, between its heading and its last row. */
-dialog:not(:has(.dialog-body)) { overflow: auto; }
-dialog:not(:has(.dialog-body)) > * { flex: none; margin-inline: var(--edge); }
-dialog:not(:has(.dialog-body)) > :last-child { margin-bottom: 1.25rem; }
-dialog:not(:has(.dialog-body)) > form { display: grid; align-content: start; gap: 1rem; }
-dialog .map-head { position: sticky; top: 0; z-index: 2; background: var(--panel); min-height: 3.5rem; padding: 0.5rem 0.625rem 0.5rem var(--edge); margin: 0 calc(-1 * var(--edge)); justify-content: space-between; border-bottom: 1px solid var(--seam); }
-dialog > .map-head { margin: 0 0 1rem; }
-dialog .row.end { justify-content: flex-end; padding-top: 1rem; border-top: 1px solid var(--seam); }
 dialog .row:not(:has(> :not([hidden]))) { display: none; }
 
 dialog h2 { font-size: var(--step-1); overflow-wrap: anywhere; }
@@ -265,16 +257,6 @@ dialog .profile-edit textarea { min-height: 20rem; height: 48dvh; }
   dialog .shut { width: 2.75rem; }
 }
 
-.ops-list {
-  list-style: none; margin: 0.5rem 0; padding: 0;
-  display: grid; gap: 0.375rem; font-size: var(--step--1);
-}
-.ops-list > li { padding: 0.375rem 0.625rem; border: 1px solid var(--seam); border-radius: var(--radius); background: var(--panel); overflow-wrap: anywhere; }
-#log-search-form { margin-top: 0.5rem; align-items: flex-end; }
-/* The list fills its panel, which clips a ring outside it. */
-#log-search-results:focus-visible { outline-offset: -2px; }
-#log-search-form label { display: grid; gap: 0.25rem; flex: 1 1 9rem; }
-#job-timeline .row { margin-top: 0.5rem; }
 
 .dock { border-top: 1px solid var(--seam); background: var(--night); }
 .dock.folded .panes { display: none; }

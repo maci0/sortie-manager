@@ -156,7 +156,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Answers about launch presets appear beside the presets. They were at the end of the form, out of view.
 - [Fixed] Preflight results that no longer fit the chosen backend or profile are marked as such and lose their colors.
 - [Fixed] **Delete profile** works only for a saved name, and a refused script no longer marks the name as invalid.
-- [Internal] The launch form loads when it is first opened (`web/launch.ts`). The first load of the page is 5 kB smaller.
+- [Internal] The launch form loads when it is first opened (`web/launch.ts`). The first load of the page is 9 kB smaller.
+- [Changed] The page of a machine starts with one line that says its name, state, age, reviews in flight and token rate. The actions stand in groups by purpose, with **Release** apart from them.
+- [Added] What needs attention on a machine stands in a list below its name, worst first: a failed run, a full disk, memory pressure, a lost telemetry stream. A stopped or failed machine has a page that says what can still be done, with its timeline open.
+- [Changed] Telemetry reads like an instrument cluster: each chart has its readings below it, with a map of the cores, a memory bar that sets the cache apart, and gauges with marks at each quarter.
+- [Changed] An action that a machine cannot take now stays reachable by keyboard and says why it is off.
+- [Fixed] The result of an action is in view wherever the page is scrolled: beside the machine's name, or in a toast. It was at the top of the page only.
+- [Changed] The metric history and **Artifacts** use the same dialog form as the rest.
 
 ## [0.17.0] - 2026-12-24
 

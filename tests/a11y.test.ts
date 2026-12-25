@@ -28,6 +28,9 @@ const profileViews = readFileSync("web/profile-views.ts", "utf8");
 const nomad = readFileSync("web/nomad.ts", "utf8");
 const dom = readFileSync("web/dom.ts", "utf8");
 const operations = readFileSync("web/operations.ts", "utf8");
+const machine = readFileSync("web/machine.ts", "utf8");
+const machineCss = readFileSync("web/machine.css", "utf8");
+const telemetry = readFileSync("web/telemetry.ts", "utf8");
 const artifacts = readFileSync("web/artifacts.ts", "utf8");
 const lanes = readFileSync("web/lanes.ts", "utf8");
 const potato = readFileSync("web/viz/potato.ts", "utf8");
@@ -89,24 +92,26 @@ test("a11y round 2: dashboard headings, canvas hides, bulk busy, terminal exit",
 });
 
 test("rebuilt panels restore detached focus by data-focus-key", () => {
-  expect(app).toContain("refocus(statsFocus");
-  expect(app).toContain("refocus(probeFocus");
+  expect(telemetry).toContain("refocus(held, processes)");
+  expect(machine).toContain("refocus(focus, box)");
   expect(app).toContain("refocus(dashFocus");
   expect(app).toContain(`b.dataset.focusKey = \`end-\${pid}\``);
-  expect(app).toContain(`open.dataset.focusKey = \`commit-\${sha}\``);
+  expect(machine).toContain(`open.dataset.focusKey = \`commit-\${sha}\``);
 });
 
 test("cores expose meter value/text; missing stays n/a, never zero", () => {
-  expect(app).toContain('role: "meter"');
-  expect(app).toContain('"aria-valuemin": "0"');
-  expect(app).toContain('"aria-valuemax": "100"');
-  expect(app).toContain('box.setAttribute("aria-valuetext", na)');
-  expect(app).not.toContain(`aria-label", \`core \${i}: \${pct(c)}\``);
+  expect(telemetry).toContain('role: "meter"');
+  expect(telemetry).toContain('"aria-valuemin": "0"');
+  expect(telemetry).toContain('"aria-valuemax": "100"');
+  // `formatPct(null)` is n/a, and no number stays from the sample before.
+  expect(telemetry).toContain('core.setAttribute("aria-valuetext", formatPct(known))');
+  expect(telemetry).toContain('if (known === null) core.removeAttribute("aria-valuenow");');
+  expect(telemetry).not.toContain(`aria-label", \`core \${i}: \${pct(c)}\``);
 });
 
 test("filesystem bar has a text percent beside the decorative bar", () => {
-  expect(app).toContain("pctText(f.sizeKiB");
-  expect(app).toContain("visually-hidden");
+  expect(telemetry).toContain("pctText(f.sizeKiB");
+  expect(telemetry).toContain("visually-hidden");
 });
 
 test("dashboard state stack is one labelled image, not colour alone", () => {
@@ -117,7 +122,7 @@ test("dashboard state stack is one labelled image, not colour alone", () => {
 });
 
 test("commit buttons name the commit they show", () => {
-  expect(app).toContain(`\`Show commit \${sha}:`);
+  expect(machine).toContain(`\`Show commit \${sha}:`);
 });
 
 test("toasts have a dismiss button, and evicting a focused toast moves focus", () => {
@@ -166,7 +171,7 @@ test("dialogs and card grids reflow at 200% zoom", () => {
   expect(panelsCss).toMatch(/\n\.dialog-body \{[^}]*overflow: auto;/);
   // With large text the heading and the actions would leave no room between them: the dialog scrolls whole.
   expect(panelsCss).toMatch(/@media \(max-height: 30rem\) \{\n {2}dialog\[open\] \{ display: block; overflow: auto; \}/);
-  expect(css).toContain("minmax(min(21rem, 100%), 1fr)");
+  for (const width of ["12.5rem", "17.5rem", "30rem"]) expect(machineCss).toContain(`repeat(auto-fit, minmax(min(${width}, 100%), 1fr))`);
   // With large text a tile's 15rem were wider than the card, and the desktops wall widened the page.
   expect(readFileSync("web/insights.css", "utf8")).toMatch(/\n\.wall \{[^}]*minmax\(min\(15rem, 100%\), 1fr\)/);
   expect(css).not.toContain("box-shadow: inset 2px 0 0 Highlight");
@@ -233,7 +238,9 @@ test("targets, disabled legibility, reflow and forced-colors rules are present",
   // The cross of every close button is drawn in the text color of dim labels, 8.3:1 on a dialog.
   expect(css).toMatch(/\.shut \{[^}]*width: 2\.25rem; height: 2\.25rem;[^}]*color: var\(--dim\);/);
   expect(css).toMatch(/\.shut::before, \.shut::after \{[^}]*border-top: 1\.75px solid;/);
-  expect(css).toContain(".grid .close { border: 1px solid var(--rule);");
+  // The End button has no frame: its cross is a control mark, 28px to press and 44px on touch.
+  expect(machineCss).toContain(".grid .close { border: 0; background: transparent; padding: 0; min-width: 1.75rem; min-height: 1.75rem; color: var(--dim); }");
+  expect(machineCss).toContain(".grid .close { min-width: 2.75rem; min-height: 2.75rem; }");
   // Control borders must clear 3:1 on their surfaces (WCAG 1.4.11).
   expect(css).not.toContain("#536378");
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
@@ -349,7 +356,7 @@ test("a11y round 11: profile scan status, visible checking reason, single import
 test("a11y round 6: selection announced, scroll regions focusable, bulk gates reachable, headings unskipped", () => {
   expect(html).toContain('id="machine-hint" role="status"');
   expect(app).toContain('if (focusDetail) $("machine-title").focus()');
-  expect(app).toContain('"aria-label": "Machine output"');
+  expect(machine).toContain('"aria-label": "Machine output"');
   expect(readFileSync("web/lanes.ts", "utf8")).toContain("panel.tabIndex = 0");
   expect(readFileSync("web/resources.ts", "utf8")).toContain('tabindex="0" role="region" aria-label="Resource readings for filtered machines"');
   expect(profileViews).toContain('"aria-label": "k0s network diagram"');
@@ -402,7 +409,8 @@ test("a11y round 8: dock initial state, coarse targets, text resize, splitter ke
   expect(LOGIN_PAGE).toContain("@media (pointer: coarse)");
   // Text-resize: fixed heights become minimums and clipped one-liners wrap (WCAG 1.4.4/1.4.12).
   expect(css).toContain(".fleet-list .row { display: flex; align-items: center; min-height: var(--row);");
-  expect(css).toContain("position: relative; min-height: 4.75rem;");
+  expect(css).toContain("position: relative; flex: 1; min-height: 4.75rem;");
+  expect(machineCss).toContain("position: relative; min-height: 9rem;");
   expect(css).not.toContain("position: relative; height: 4.75rem;");
   // Links are not color-alone (WCAG 1.4.1).
   expect(css).toContain("a { text-decoration: underline;");
@@ -416,10 +424,12 @@ test("a11y round 8: dock initial state, coarse targets, text resize, splitter ke
 
 test("a11y: stopped reason, bulk gates, group state, shortcut, desktop tools, sign-in retry", () => {
   const insights = readFileSync(new URL("../web/insights.ts", import.meta.url), "utf8");
-  // Stopped-machine live actions carry their reason via the visible hint, not title alone (WCAG 3.3.1),
-  // and name the machine in the accessible name (WCAG 4.1.2), never a title swap via dataset.
-  expect(app).toContain('b.setAttribute("aria-describedby", "machine-hint machine-action-hint")');
-  expect(app).toContain("const hintText = needsLive");
+  // What a stopped machine refuses says so (aria-disabled, still focusable) and carries its reason via the visible
+  // list of troubles, not title alone (WCAG 3.3.1), and names the machine in the accessible name (WCAG 4.1.2),
+  // never a title swap via dataset. The heading keeps saying which machine it is.
+  expect(app).toContain('b.setAttribute("aria-describedby", refused ? "troubles machine-action-hint" : "machine-action-hint")');
+  expect(app).toContain('b.ariaDisabled = refused ? "true" : null;');
+  expect(app).toContain("const hintText = [i.repo, i.repo && i.branch, hubOf(i), i.id]");
   expect(app).toContain("ACTION_VERB");
   expect(app).not.toContain("dataset.liveTitle");
   // Bulk gates name the exact missing step in the hint the aria-disabled buttons describe.
@@ -483,7 +493,7 @@ test("a11y round 10: bulk meter valuetext, history reflow, topology focus inside
 
 test("a11y round 10: title help to describedby, select-all step, scroll rings, terminal exit", () => {
   expect(html).toContain('id="machine-action-hint"');
-  expect(app).toContain('"machine-hint machine-action-hint"');
+  expect(app).toContain('"troubles machine-action-hint"');
   expect(html).not.toContain('title="Open a terminal attached to the run"');
   expect(html).not.toContain('title="Stop the run, release the machine');
   expect(html).toContain('id="check-all" aria-describedby="bulk-selection-hint"');
@@ -497,7 +507,8 @@ test("a11y round 12: remote lang, no hover-only help, canvas hidden", () => {
   // Remote/log text carries lang und + dir auto via the shared helper (WCAG 3.1.2, 1.3.2).
   expect(dom).toContain('e.setAttribute("lang", "und")');
   expect(dom).toContain('e.setAttribute("dir", "auto")');
-  expect(operations).toContain('remoteText(document.createElement("pre"), "Log entry fields")');
+  expect(operations).toContain('remoteText(defined(document.getElementById("log-search-results")) as HTMLUListElement, "Log search results")');
+  expect(operations).toContain('remoteText(el("strong", {}, action))');
   expect(operations).toContain("log-search-results");
   expect(artifacts).toContain('id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview" lang="und" dir="auto"');
   expect(nomad).toContain('remoteText($("nomad-rows"), "Nomad jobs")');
@@ -536,7 +547,7 @@ test("a11y round 13: required marked in text, invalid marked on the field, progr
   expect(css).toContain('[aria-invalid="true"] { border-color: var(--red);');
   expect(panelsCss).toContain(".required-marker { color: var(--red);");
   // Profile progress bars spell "done of total" like the bulk meter (WCAG 4.1.2).
-  expect(app).toContain('bar.setAttribute("aria-valuetext", `${bar.getAttribute("aria-valuenow")} of ${bar.getAttribute("aria-valuemax")}`)');
+  expect(machine).toContain('bar.setAttribute("aria-valuetext", `${bar.getAttribute("aria-valuenow")} of ${bar.getAttribute("aria-valuemax")}`)');
   // The injected TTL hint is tied to its input (WCAG 3.3.2/4.1.2).
   const presets = readFileSync("web/presets.ts", "utf8");
   expect(presets).toContain('id="launch-ttl-hint"');
@@ -587,7 +598,8 @@ test("a11y round 14: hair/grid 3:1, forced-colors progress edge, GPU canvas hidd
   expect(css).toContain("--hair: #929db5; --grid: #929db5;");
   // Forced-colors keeps the progress track edge (WCAG 1.4.11).
   expect(css).toContain(".js-progress-skin { border: 1px solid CanvasText; }");
-  expect(css).toContain("  .stack, .progress, progress, .bar-meter, .core { border: 1px solid CanvasText; }");
+  expect(css).toContain("  .stack, .progress, progress, .bar-meter { border: 1px solid CanvasText; }");
+  expect(machineCss).toContain(".core::before { border: 1px solid CanvasText; }");
   const loginpage = readFileSync("src/loginpage.ts", "utf8");
   // The unlit route is the hair line, and the failed and waiting stops differ by shape, not color alone.
   expect(loginpage).toContain("stroke: #7c879f");
@@ -637,7 +649,7 @@ test("a11y round 16: scroll regions focusable, actions skip link, hint kept on e
   expect(html).not.toMatch(/<[uo]l\b[^>]*\srole=/);
   expect(html).toContain('class="hint" id="profile-name-hint"');
   expect(css).toContain("width: 1.5rem; height: 1.5rem; margin-left: 0.25rem;");
-  expect(app).toContain('el("ul", { className: "commits", tabIndex: 0, "aria-label": "Recent commits. Scrollable."');
+  expect(machine).toContain('el("ul", { className: "commits", tabIndex: 0, "aria-label": "Recent commits. Scrollable."');
   expect(app).not.toContain('title: "Show this commit');
 });
 

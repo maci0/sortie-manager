@@ -1,19 +1,26 @@
 import { defined } from "../defined.ts";
-import { dropPeriod, remoteText, showDialogRestoringFocus } from "./dom.ts";
+import { mountDialog } from "./dialog.ts";
+import styles from "./machine.css" with { type: "text" };
+import { adoptStyles, dropPeriod, remoteText, showDialogRestoringFocus } from "./dom.ts";
 import { REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.ts";
+
+adoptStyles(styles);
 const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
-  <form method="dialog">
-    <div class="map-head"><h2 id="artifact-title">Session artifacts</h2><button>Close</button></div>
+  <div class="dialog-head">
+    <h2 id="artifact-title">Session artifacts</h2>
+    <form method="dialog"><button class="shut">Close</button></form>
+  </div>
+  <div class="dialog-body">
     <p class="hint" id="artifact-session"></p>
     <label>File <select id="artifact-file" disabled></select></label>
+    <div hidden><pre id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview" lang="und" dir="auto"></pre></div>
+  </div>
+  <div class="dialog-foot">
     <p class="status-line" id="artifact-status" role="status"></p>
-    <div class="card" hidden><pre id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview" lang="und" dir="auto"></pre></div>
-    <div class="row end">
-      <button type="button" id="artifact-retry" class="mini" hidden>Retry listing</button>
-      <button type="button" id="artifact-download" disabled>Download</button>
-      <button type="button" class="primary" id="artifact-read" disabled>Preview text</button>
-    </div>
-  </form>
+    <button type="button" id="artifact-retry" hidden>Retry listing</button>
+    <button type="button" id="artifact-download" disabled>Download</button>
+    <button type="button" class="primary" id="artifact-read" disabled>Preview text</button>
+  </div>
 </dialog>`;
 
 type Artifact = { path: string; size: number };
@@ -21,8 +28,7 @@ type List = { entries: Artifact[]; truncated: boolean };
 type Preview = { text: string; truncated: boolean };
 
 export function openArtifacts(id: string, opener?: HTMLElement | null, timers: BrowserTimers = REAL_BROWSER_TIMERS, title: string = id): void {
-  if (!document.getElementById("artifacts")) document.body.insertAdjacentHTML("beforeend", markup);
-  const dialog = defined(document.querySelector<HTMLDialogElement>("#artifacts"));
+  const dialog = mountDialog("artifacts", markup);
   if (dialog.open) return;
   const files = defined(dialog.querySelector<HTMLSelectElement>("#artifact-file"));
   const preview = remoteText(defined(dialog.querySelector<HTMLElement>("#artifact-preview")), "Artifact preview");
@@ -86,12 +92,15 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
         const result: List = await res.json();
         if (closed.signal.aborted) return;
         files.replaceChildren(...result.entries.map(file =>
-          new Option(`${file.path} (${file.size.toLocaleString()} bytes)`, file.path)));
+          new Option(`${file.path} · ${file.size.toLocaleString()} bytes`, file.path)));
+        // A list, not a drop-down: what the run left shows at once. A list picks no first entry by itself.
+        files.size = Math.min(8, Math.max(2, result.entries.length));
+        files.selectedIndex = 0;
         status.textContent = result.truncated ? "Not all artifacts are listed. sortie artifacts pull fetches them all." : result.entries.length ? "" : "No artifacts available for this session yet. Files appear here once the run writes them.";
       } else if (mode === "preview") {
         const result: Preview = await res.json();
         if (closed.signal.aborted) return;
-        preview.textContent = result.text || "(Empty preview)";
+        preview.textContent = result.text || "Empty file";
         status.textContent = result.truncated ? "Preview truncated. Only the start of the file is shown. Download it to see the rest." : "";
       } else {
         const blob = await res.blob();
@@ -127,7 +136,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
         controls();
         // The retry button is hidden while it reads, which drops the focus it held.
         if (retried && (document.activeElement === document.body || document.activeElement === retry)) {
-          (listFailed ? retry : files.disabled ? defined(dialog.querySelector<HTMLElement>(".map-head button")) : files).focus({ preventScroll: true });
+          (listFailed ? retry : files.disabled ? defined(dialog.querySelector<HTMLElement>(".shut")) : files).focus({ preventScroll: true });
         }
       }
     }

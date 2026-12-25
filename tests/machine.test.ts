@@ -1,0 +1,72 @@
+import { expect, test } from "bun:test";
+import { attention, exitCode, isShort, nowLine, type RunAnswer } from "../web/machine.ts";
+import type { Item, Run } from "../web/types.ts";
+
+const item = (over: Partial<Item> = {}): Item => ({ id: "20261211-122115", name: "", repo: "acme/web", branch: "main", dir: "/src/web", profile: "gauntlet", backend: "grok", host: null, machine: "running", created: "2026-12-11T12:21:15Z", labels: [], ...over } as Item);
+const run = (over: Partial<Run> = {}): Run => ({ live: 512, tokPerS: 90, tokPerAgentS: 40, tokens: 1, thinking: 0, reviews: 3, ok: 3, failed: 0, timeouts: 0, skipped: 0, other: 0, inFlight: 2, linesAdded: null, linesRemoved: null, byAgent: {}, started: null, truncated: false, ...over } as Run);
+const status = (state: string | null, machine_error: string | null = null) => ({ run: state, machine: "running", machine_error });
+const words = (...args: Parameters<typeof nowLine>) => { const { word, rest } = nowLine(...args); return [word, ...rest].join(" · "); };
+const texts = (list: ReturnType<typeof attention>) => list.map(({ tone, text }) => `${tone}: ${text}`);
+
+test("the exit code comes from sortie's run state, and from nothing else", () => {
+  expect([exitCode("exited 143"), exitCode("exited 0"), exitCode("exited -1")]).toEqual([143, 0, -1]);
+  for (const state of ["running", "disabled", "unknown (ssh: no route)", "exited", "exited 1 (oom)", "", null, undefined]) expect(exitCode(state), String(state)).toBeNull();
+});
+
+test("the heading says the state, how long, and what the machine is doing", () => {
+  expect(words(item(), status("running"), run(), "2h 0m")).toBe("Running · for 2h 0m · 2 reviews in flight · 512 tok/s");
+  expect(words(item(), status("running"), run({ inFlight: 1, live: null }), "5m")).toBe("Running · for 5m · 1 review in flight · 90 tok/s");
+  expect(words(item(), status("running"), run({ inFlight: 0, live: 0 }), "5m")).toBe("Running · for 5m · no review in flight · 0 tok/s");
+  // An ended run has no rate to tell, whatever its journal last said.
+  expect(words(item(), status("exited 143"), run(), "5m")).toBe("Running · for 5m · run ended with exit 143");
+  expect(words(item(), status("exited 0"), run(), "5m")).toBe("Running · for 5m · run finished");
+  expect(words(item(), status("disabled"), undefined, "5m")).toBe("Running · for 5m · no profile runs");
+  // Not known yet, or not readable: no claim. A stamp that names no instant gives no age.
+  expect(words(item(), undefined, undefined, "5m")).toBe("Running · for 5m");
+  expect(words(item(), undefined, { error: "journal is not JSON" }, "n/a")).toBe("Running");
+  expect(words(item({ machine: "stopped" }), status("exited 1"), run(), "2d 1h")).toBe("Stopped · launched 2d 1h ago");
+});
+
+test("a quiet machine has nothing to list", () => {
+  expect(attention(item(), status("running"), run(), [], "")).toEqual([]);
+  expect(attention(item(), undefined, undefined, [], "")).toEqual([]);
+  expect(attention(item(), status("exited 0"), run(), [], "")).toEqual([]);
+});
+
+test("troubles stand worst first, each as a sentence, without parentheses", () => {
+  const error: RunAnswer = { error: "journal is not JSON" };
+  expect(texts(attention(item(), status("exited 143", "ssh timed out"), error, ["/ is 94% full (6 GiB free)"], "Stream lost, retrying in 4s: reset"))).toEqual([
+    "failed: The run ended with exit 143.",
+    "failed: / is 94% full, 6 GiB free.",
+    "caution: sortie could not ask this machine: ssh timed out.",
+    "caution: The run's figures could not be read: journal is not JSON.",
+    "caution: Stream lost, retrying in 4s: reset.",
+  ]);
+});
+
+test("a machine that is gone names the way on, and work that can still be pulled comes first", () => {
+  for (const [machine, tone] of [["failed", "failed"], ["refused", "failed"], ["stopped", "idle"]] as const) {
+    const [first, ...more] = attention(item({ machine }), status("exited 1"), undefined, [], "");
+    expect(more, machine).toEqual([]); // the run's exit is no news about a machine that is down
+    expect(first?.tone).toBe(tone);
+    expect(first?.next).toContain("Pull work first");
+    expect(first?.next).toContain("Clone launches a new one");
+    expect(attention(item({ machine, profile: "k0s" }), undefined, undefined, [], "")[0]?.next).not.toContain("Pull"); // only gauntlet has the button
+  }
+});
+
+test("only what no toast and no other line announces is read out from the list", () => {
+  const told = (list: ReturnType<typeof attention>) => list.map((t) => Boolean(t.told));
+  expect(told(attention(item(), status("exited 1"), undefined, ["memory pressure 23%"], "Stream lost"))).toEqual([false, true, true]);
+});
+
+test("a card that says one thing takes one line; commits and lists keep their box", () => {
+  expect(isShort({ kind: "lines", title: "Uncommitted work", lines: ["clean"] })).toBe(true);
+  expect(isShort({ kind: "kv", title: "Exit status", rows: [["Exit status", "still running"]] })).toBe(true);
+  expect(isShort({ kind: "lines", title: "Commits", lines: ["4be81c2 fix: bound retry backoff"] })).toBe(false);
+  expect(isShort({ kind: "lines", title: "Log", lines: ["a", "b"] })).toBe(false);
+  expect(isShort({ kind: "lines", title: "Log", lines: [] })).toBe(false);
+  expect(isShort({ kind: "lines", title: "Log", lines: ["x".repeat(81)] })).toBe(false);
+  expect(isShort({ kind: "kv", title: "Worker", rows: [["a", "1"], ["b", "2"]] })).toBe(false);
+  expect(isShort({ kind: "progress", title: "Frames", label: "1 of 2", done: 1, total: 2 })).toBe(false);
+});

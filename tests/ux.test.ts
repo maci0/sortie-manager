@@ -19,17 +19,20 @@ const prov = readFileSync("web/provisioning.ts", "utf8");
 const profiles = readFileSync("web/profiles.ts", "utf8");
 const paseoWeb = readFileSync("web/paseo.ts", "utf8");
 const artifacts = readFileSync("web/artifacts.ts", "utf8");
+const machine = readFileSync("web/machine.ts", "utf8");
+const machineCss = readFileSync("web/machine.css", "utf8");
+const telemetry = readFileSync("web/telemetry.ts", "utf8");
 const wall = readFileSync("web/wall.ts", "utf8");
 
 test("byte sizes name PiB past TiB and huge KiB counters never overflow through v * 1024", () => {
   // The formatter lives in web/bytes.ts (shared with resources `formatRate`);
-  // app.ts calls it directly, so the PiB unit and the KiB-start call pin there.
+  // telemetry.ts calls it directly, so the PiB unit and the KiB-start call pin there.
   const bytesSrc = readFileSync("web/bytes.ts", "utf8");
   expect(bytesSrc).toContain('"PiB"');
-  expect(app).toContain("formatBytes");
+  expect(telemetry).toContain("formatBytes");
   expect(formatKiB(1e308)).toEndWith(" EiB");
   expect([formatKiB(0), formatKiB(1), formatKiB(null)]).toEqual(["0 B", "1.0 KiB", "n/a"]);
-  expect(app).not.toContain("formatBytes(v * 1024)");
+  for (const src of [app, telemetry]) expect(src).not.toContain("formatBytes(v * 1024)");
   expect(bytesSrc).not.toContain("value * 1024");
 });
 
@@ -274,9 +277,10 @@ test("a cancelled bulk confirm leaves with the selection; results and progress s
   expect("Release cancelled. 6 machines are kept. Press Release to release them.").toMatch(cleared);
   expect("Update cancelled. Nothing sent to 6 machines.").toMatch(cleared);
   for (const kept of ["Released 6 of 6", "Released 2 of 6. Cancelled with 4 not started", "releasing: 2 of 6", "Stopping after active requests: 2 of 6"]) expect(kept).not.toMatch(cleared);
-  // The KPI sub text goes through the same item rule; the prose sub text does not.
+  // The KPI sub text goes through the same item rule; on the machine page every outcome holds together by itself.
   expect(app).toContain("return keepItems(parts.filter(");
-  expect(app).toContain("keepItems(agents.map(");
+  expect(machine).toContain("el(\"span\", { className: `whole ${tone}` }");
+  expect(machineCss).toContain(".whole { white-space: nowrap; }");
 });
 
 test("boot failure and refused attach launches name the recovery instead of reading forever", () => {
@@ -511,7 +515,7 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   expect(app).toContain("no restore copy of the presets being replaced could be kept. Nothing was changed");
   expect(app).not.toContain('"could not import presets:');
   expect(app).not.toContain('"could not delete the preset:');
-  expect(app).toContain(["(status check failed: $", "{status.machine_error}", "). The fleet state above is still listed; press Refresh to ask again."].join(""));
+  // The failed status check itself: `attention` in tests/machine.test.ts.
 });
 
 test("profile save/delete recovers from an empty name and shows its in-flight label", () => {
@@ -580,7 +584,7 @@ test("dialog failures use the bad tone and the footer comes last", () => {
     expect(source).toMatch(/[sS]tatus\.classList\.remove\("bad"\)/);
   }
   // The actions stand under the part that scrolls, so they are always in view.
-  for (const [source, last] of [[html.slice(html.indexOf('<dialog id="launch"')), 'id="launch-session"'], [doctorSrc, 'id="doctor-checks"'], [profiles, 'name="script"'], [nomad, 'id="nomad-rows"'], [readFileSync("web/resources.ts", "utf8"), "<tbody>"]] as const) {
+  for (const [source, last] of [[html.slice(html.indexOf('<dialog id="launch"')), 'id="launch-session"'], [doctorSrc, 'id="doctor-checks"'], [profiles, 'name="script"'], [nomad, 'id="nomad-rows"'], [artifacts, 'id="artifact-preview"'], [readFileSync("web/resources.ts", "utf8"), "<tbody>"]] as const) {
     const foot = source.indexOf('class="dialog-foot"');
     expect(source.indexOf('class="dialog-body"')).toBeLessThan(foot);
     expect(source.indexOf(last), last).toBeGreaterThan(-1);
@@ -588,8 +592,6 @@ test("dialog failures use the bad tone and the footer comes last", () => {
   }
   expect(panels).toMatch(/\n\.dialog-body \{[^}]*flex: 1 1 auto;[^}]*overflow: auto;/);
   expect(panels).toMatch(/\n\.dialog-foot \{ flex: none;/);
-  expect(artifacts.indexOf('id="artifact-preview"')).toBeLessThan(artifacts.indexOf('class="row end"'));
-  expect(artifacts.split('class="row end"')).toHaveLength(2);
 });
 
 test("resources refresh shows sampling state and names failed samples", () => {
@@ -662,7 +664,7 @@ test("provisioning cancel, Nomad submit and a failed artifact listing name their
   expect(nomad).not.toContain("`Accepted ·");
   // A failed artifact listing left every control disabled with Close-and-reopen as
   // the only way onward: the dialog now offers Retry listing in place.
-  expect(artifacts).toContain('id="artifact-retry" class="mini" hidden>Retry listing</button>');
+  expect(artifacts).toContain('id="artifact-retry" hidden>Retry listing</button>');
   expect(artifacts).toContain("retry.hidden = !listFailed;");
   expect(artifacts).toContain('retry.onclick = () => void load("list");');
   expect(artifacts).not.toContain("Close and reopen to try again.");
@@ -850,20 +852,20 @@ test("an empty machine table reads n/a across its own header columns, and rows r
     if (had) Object.defineProperty(globalThis, "document", had);
     else Reflect.deleteProperty(globalThis, "document");
   }
-  for (const key of ["filesystems", "processes", "ifaces"]) expect(app).toContain(`fillRows("${key}", m.`);
+  for (const key of ["filesystems", "processes", "ifaces"]) expect(telemetry).toContain(`fillRows("${key}", m.`);
 });
 
 test("only process listings keep their lines whole; logs and git status still wrap", () => {
   expect(isProcessList(["  PID  AGE  COMMAND", "10733   0m  claude -p"])).toBe(true);
   for (const lines of [["(no output)"], ["none found"], [], [" M web/app.ts"], ["412 93 gauntlet run", "done"], ["2026-12-23 10:00:01 started"]]) expect(isProcessList(lines), lines.join()).toBe(false);
-  expect(app).toContain('if (isProcessList(lines)) pre.style.whiteSpace = "pre";');
-  expect(readFileSync("web/style.css", "utf8")).toMatch(/\.card pre \{[^}]*white-space: pre-wrap;/);
+  expect(machine).toContain('if (isProcessList(text)) pre.style.whiteSpace = "pre";');
+  expect(machineCss).toMatch(/\.cell pre \{[^}]*white-space: pre-wrap;/);
   // An unwrapped line that runs past the card shows that it continues.
-  expect(readFileSync("web/style.css", "utf8")).toMatch(/\.card pre \{[^}]*overflow: auto; text-overflow: ellipsis;/);
+  expect(machineCss).toMatch(/\.cell pre \{[^}]*overflow: auto; text-overflow: ellipsis;/);
 });
 
 test("the telemetry average counts one sample in the singular", () => {
-  expect(app).toContain('(${samples} sample${samples === 1 ? "" : "s"})');
+  expect(telemetry).toContain('${samples} sample${samples === 1 ? "" : "s"}`');
 });
 
 test("machine page readings are dim only when they are exactly n/a, never for zero", () => {
@@ -882,18 +884,21 @@ test("machine page readings are dim only when they are exactly n/a, never for ze
     if (had) Object.defineProperty(globalThis, "document", had);
     else Reflect.deleteProperty(globalThis, "document");
   }
-  const tables = app.slice(app.indexOf('$("pressure").replaceChildren('), app.indexOf("refocus(statsFocus"));
-  expect(tables).toContain("dd(v)");
-  expect(tables).not.toContain('className: "num"');
-  expect(app).toContain("remoteText(dd(v))");
-  // The machine page never loads panels.css, so the one colour rule is in style.css.
+  // Both modules build their cells and facts with these two, never by hand.
+  expect(fnIn(telemetry, "function showReadings(")).toContain("const value = dd(text);");
+  expect(telemetry).toContain("const cpu = num(load);");
+  expect(telemetry).not.toContain('el("td", { className: "num');
+  expect(machine).toContain("remoteText(dd(v))");
+  // The machine page never loads panels.css, so the one colour rule for tables and facts is in style.css.
   expect(readFileSync("web/style.css", "utf8")).toContain("td.missing, dd.missing { color: var(--dim); }");
   for (const lazy of ["panels", "insights"]) expect(readFileSync(`web/${lazy}.css`, "utf8")).not.toContain("td.missing");
 });
 
 test("chart frames cover canvas marks outside their corners, and two dialogs keep their status line in the row of actions", () => {
-  const css = readFileSync("web/style.css", "utf8");
-  expect(css).toMatch(/\.scope-row \{[^}]*box-shadow: 0 0 0 4px var\(--night\);/);
+  // The canvas lies behind the frames and no frame clips it: the row it draws in has square corners, and the round ones below stand on an opaque panel.
+  expect(machineCss).not.toMatch(/\.scope-row \{[^}]*border-radius/);
+  expect(machineCss).toMatch(/\.under \{[^}]*background: var\(--panel\);/);
+  expect(machineCss).toMatch(/\.instrument \{[^}]*overflow: hidden;/);
   // The two that write a line for every action have it in the row that stays, so nothing above it moves.
   expect(profiles).toMatch(/<div class="dialog-foot">\s+<p class="status-line" id="profile-status"/);
   expect(nomad).toMatch(/<div class="dialog-foot">\s+<p class="status-line" role="status" id="nomad-status"/);
@@ -902,11 +907,12 @@ test("chart frames cover canvas marks outside their corners, and two dialogs kee
 });
 
 /** Source of one top-level function in web/app.ts, so a pin cannot match a neighbour. */
-const fnBody = (head: string): string => {
-  const from = app.indexOf(head);
+function fnIn(src: string, head: string): string {
+  const from = src.indexOf(head);
   expect(from, head).toBeGreaterThan(-1);
-  return app.slice(from, app.indexOf("\n}\n", from));
-};
+  return src.slice(from, src.indexOf("\n}\n", from));
+}
+const fnBody = (head: string): string => fnIn(app, head);
 
 test("an action outlives the server's longest bound before the page calls it failed", () => {
   // At 120 s the page reported a running 20 min pull as failed and unlocked Release over it.
@@ -944,7 +950,7 @@ test("an action that ends after the pick moved names its machine and leaves the 
 });
 
 test("the machine page never shows another machine's cards, a stale lamp or a stale run", () => {
-  const pick = fnBody("function select(");
+  const pick = fnBody("function open(id");
   expect(pick.indexOf('$("profile-cards").replaceChildren();')).toBeGreaterThan(-1);
   expect(pick.indexOf('$("profile-cards").replaceChildren();')).toBeLessThan(pick.indexOf("watchStats(id)"));
   // The heading takes its name before it takes focus, and its lamp follows every poll.
@@ -1016,7 +1022,7 @@ test("the logo leads to the start page without loading it again", () => {
 
 test("a machine without a checkout reads n/a, not an empty value", () => {
   // `sortie session import` keeps no local path, and `sortie ls` then prints "dir":"".
-  expect(fnBody("function renderFacts(")).toContain('["Checkout", i.dir || na]');
+  expect(machine).toContain('["Checkout", i.dir || na]');
 });
 
 test("totals without one answering machine stay away instead of reading zero", () => {
@@ -1078,10 +1084,12 @@ test("a probe keeps the reader's place in the profile cards and leaves focus tha
   // Focus is read once the answer is in: read at the ask, a slow probe pulled it back from wherever it went.
   const landed = probe.lastIndexOf("if (id !== selected || gen !== probeGen) return;");
   expect(landed).toBeGreaterThan(-1);
-  expect(probe.match(/activeElement/g)).toHaveLength(1);
-  expect(probe.indexOf("activeElement")).toBeGreaterThan(landed);
-  expect(probe).toContain("body.dataset.focusKey = `lines:${c.title}`;");
-  expect(probe.indexOf("places.get(e.dataset.focusKey)")).toBeGreaterThan(probe.indexOf("const places = new Map("));
+  expect(probe.indexOf("page.cards(cards)")).toBeGreaterThan(landed);
+  expect(probe).not.toContain("activeElement");
+  const cards = machine.slice(machine.indexOf("    cards(cards) {"), machine.indexOf("  function cell("));
+  expect(cards.match(/activeElement/g)).toHaveLength(1);
+  expect(machine).toContain("body.dataset.focusKey = `lines:${c.title}`;");
+  expect(cards.indexOf("places.get(e.dataset.focusKey)")).toBeGreaterThan(cards.indexOf("const places = new Map("));
 });
 
 test("a closed launch form reopens with its backend, profile and Keep", () => {
@@ -1186,7 +1194,7 @@ test("the graphics choice holds for the page when storage refuses it", () => {
 
 test("opening a machine ends the desktops wall, as every other way off the summary does", () => {
   // Its previews ran on behind the machine until the next fleet read, up to 15 s.
-  expect(fnBody("function select(")).toContain("void renderDashboard();");
+  expect(fnBody("function open(id")).toContain("void renderDashboard();");
   expect(fnBody("function renderDashboard(")).toContain("if (box.hidden) return hideWall();");
 });
 
@@ -1205,7 +1213,7 @@ test("a sample that lands while End is held down waits, or the press is lost", (
 
 test("the line of a running pull or release stays while other machines are opened", () => {
   // Pull and Release are disabled on those too, and nothing said why.
-  expect(fnBody("function select(")).toContain('if (!acting) setStatus("action-status", "");');
+  expect(fnBody("function open(id")).toContain('if (!acting) setStatus("action-status", "");');
   expect(fnBody("function deselect(")).toContain('if (!acting) setStatus("action-status", "");');
 });
 
@@ -1229,5 +1237,5 @@ test("the styles that arrive with the first dialog change nothing on the page be
   const heads = selectors.flatMap((s) => s.replace(/\([^)]*\)/g, "").split(",")).map((s) => s.trim()).filter((s) => s.startsWith("."));
   expect(heads.length).toBeGreaterThan(20);
   // What may stand alone: names that only the parts in this file have.
-  for (const head of heads) expect(head).toMatch(/^\.(dialog-|dock|tabs?\b|panes?\b|xterm|history-|ops-list|required-marker|lamp(:is|\.queued))/);
+  for (const head of heads) expect(head).toMatch(/^\.(dialog-|dock|tabs?\b|panes?\b|xterm|history-|required-marker|lamp(:is|\.queued))/);
 });

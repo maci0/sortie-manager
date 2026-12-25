@@ -152,65 +152,46 @@
         <button type="button" class="mini" id="back-to-summary" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4l7-7m-7 7 7 7"/></svg>Back to summary</button>
       </div>
       <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
-        <button type="button" data-act="attach" class="primary"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h7"/></svg>Attach</button>
-        <button type="button" data-act="logs">Logs</button>
-        <button type="button" data-act="shell">Shell</button>
-        <button type="button" data-act="session-shell">Session shell</button>
-        <button type="button" data-act="artifacts">Artifacts</button>
-        <button type="button" data-act="desktop">Desktop</button>
-        <button type="button" id="jump-telemetry">Telemetry</button>
-        <button type="button" data-act="pull" data-profile="gauntlet">Pull work</button>
-        <button type="button" data-act="check" data-profile="gauntlet">Check updates</button>
-        <button type="button" data-act="update" data-profile="gauntlet">Update</button>
-        <button type="button" data-act="clone">Clone</button>
+        <div role="group" aria-label="Connect">
+          <button type="button" data-act="attach" class="primary"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h7"/></svg>Attach</button>
+          <button type="button" data-act="shell">Shell</button>
+          <button type="button" data-act="session-shell">Session shell</button>
+          <button type="button" data-act="desktop">Desktop</button>
+        </div>
+        <div role="group" aria-label="Look">
+          <button type="button" data-act="logs">Logs</button>
+          <button type="button" data-act="artifacts">Artifacts</button>
+          <button type="button" id="jump-telemetry">Telemetry</button>
+        </div>
+        <div role="group" aria-label="Take work or settings">
+          <button type="button" data-act="pull" data-profile="gauntlet">Pull work</button>
+          <button type="button" data-act="clone">Clone</button>
+        </div>
+        <div role="group" aria-label="Maintain">
+          <button type="button" data-act="check" data-profile="gauntlet">Check updates</button>
+          <button type="button" data-act="update" data-profile="gauntlet">Update</button>
+        </div>
         <button type="button" data-act="release" class="danger">Release</button>
       </div>
+      <p class="status-line" id="action-status" role="status"></p>
       <p class="visually-hidden" id="machine-action-hint">Attach opens a terminal attached to the run. Shell opens a shell on the machine; Session shell opens one in this session's directory. Desktop shows the machine's graphical desktop over its VNC server. Pull work pulls this machine's commits into your checkout. Clone opens the launch form with this machine's checkout, backend, host and profile. Release stops the run, releases the machine and deletes its deploy key. Kernel log follows the machine's kernel log in a terminal tab.</p>
     </header>
     <p class="status-line" id="totals-note" role="status"></p>
     <div class="dashboard" id="dashboard"></div>
-    <p class="status-line" id="action-status" role="status"></p>
     <div id="machine-body" hidden>
-      <dl class="facts wide" id="facts"></dl>
+      <ul id="troubles" aria-live="polite" aria-label="Needs attention"></ul>
+      <h3 class="section-head" id="profile-title">Run</h3>
+      <div id="run">
+        <div id="run-card" hidden></div>
+        <div id="run-traces" hidden></div>
+        <div id="profile-cards"></div>
+        <div id="paseo-controls" hidden></div>
+      </div>
+      <div class="section-head"><h3 tabindex="-1" id="telemetry-title">Telemetry</h3><p class="hint" id="telemetry-state" role="status">Connecting…</p><button type="button" class="mini" data-act="dmesg">Kernel log</button></div>
+      <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart"></div>
       <details id="job-timeline">
         <summary>Job timeline</summary>
       </details>
-
-      <h3 id="profile-title">Profile</h3>
-      <div class="kpis run-card" id="run-card" hidden></div>
-      <div class="kpis run-card" id="run-traces" hidden></div>
-      <div class="cards" id="profile-cards"></div>
-      <div id="paseo-controls" hidden>
-      </div>
-
-      <div class="titled"><h3 tabindex="-1" id="telemetry-title">Telemetry</h3><p class="hint" id="telemetry-state" role="status">Connecting…</p><button type="button" class="mini" data-act="dmesg">Kernel log</button></div>
-      <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart">
-        <div class="scope-row" data-chart="cpu"><span class="scope-name">CPU</span><span class="scope-value" id="v-cpu">n/a</span></div>
-        <div class="scope-row" data-chart="mem"><span class="scope-name">Memory</span><span class="scope-value" id="v-mem">n/a</span></div>
-        <div class="scope-row" data-chart="net"><span class="scope-name">Network</span><span class="scope-value" id="v-net">n/a</span></div>
-        <div class="scope-row" data-chart="disk"><span class="scope-name">Disk I/O</span><span class="scope-value" id="v-disk">n/a</span></div>
-      </div>
-      <div class="cores" id="cores" role="group" aria-label="Per-core load"></div>
-
-      <div class="readouts">
-        <section>
-          <h3>Kernel</h3>
-          <dl class="facts" id="kernel"></dl>
-          <h3>Pressure and load</h3>
-          <dl class="facts" id="pressure"></dl>
-        </section>
-        <section>
-          <h3>Filesystems</h3>
-          <table class="grid" id="filesystems"><thead><tr><th scope="col">Mount</th><th scope="col">Type</th><th scope="col">Used</th><th scope="col">Size</th></tr></thead><tbody></tbody></table>
-          <h3>Interfaces</h3>
-          <table class="grid" id="ifaces"><thead><tr><th scope="col">Interface</th><th scope="col">In</th><th scope="col">Out</th></tr></thead><tbody></tbody></table>
-        </section>
-        <section>
-          <h3>Busiest processes</h3>
-          <table class="grid" id="processes"><thead><tr><th scope="col">PID</th><th scope="col">Command</th><th scope="col">CPU</th><th scope="col">Mem</th><th scope="col">Age</th><th scope="col"><span class="visually-hidden">End</span></th></tr></thead><tbody></tbody></table>
-        </section>
-      </div>
-
     </div>
     <details id="log-search">
       <summary>Manager logs</summary>

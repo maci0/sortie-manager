@@ -364,10 +364,10 @@ test("a chunk that keeps its name across a source change keeps its bytes", async
 // the routes expect.
 test("a failed distro chunk names the missing mark instead of losing it silently", async () => {
   const { readFileSync } = await import("node:fs");
-  const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../web/machine.ts", import.meta.url), "utf8");
   expect(src).toContain("distro marks failed to load");
-  expect(src).toContain("distro-missing");
-  expect(src).toContain("mark unavailable");
+  // Beside the name of the system, which stays.
+  expect(src).toContain('if (os.isConnected) os.append(el("span", { className: "unit" }, ", mark unavailable"));');
 });
 
 test("bodyless api GETs carry no headers, so the meta preload is reused", async () => {

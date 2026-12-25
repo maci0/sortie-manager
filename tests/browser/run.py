@@ -449,12 +449,12 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#v-mem")).to_contain_text("GiB", timeout=ANSWER_MS)
     page.locator("#machine").evaluate("el => el.scrollIntoView({behavior: 'instant', block: 'start'})")
     capture("09-mobile-detail")
-    expect(page.locator("#run-card .kpi")).to_have_count(8)
-    expect(page.locator("#run-traces .kpi-value")).to_have_text(["1", "2", "1"])
+    expect(page.locator("#run-card .figure")).to_have_count(8)
+    expect(page.locator("#run-traces .trace b")).to_have_text(["1", "2", "1"])
     run = page.request.get(base + "/api/gauntlet?ids=20261101-090000", timeout=ANSWER_MS).json()["machines"]["20261101-090000"]
     rate = run["live"] if run["live"] is not None else run["tokPerS"]
     # The rate may have changed since the page last asked, and it asks once a minute.
-    expect(page.locator("#run-card .kpi-value").first).to_have_text(str(int(rate + 0.5)), timeout=2 * ANSWER_MS)
+    expect(page.locator("#run-card .figure-value").first).to_have_text(str(int(rate + 0.5)), timeout=2 * ANSWER_MS)
     page.locator("#run-card").screenshot(path=output / "10-mobile-metrics.png")
     for width in (320, 390):
         page.set_viewport_size({"width": width, "height": 844})
@@ -725,7 +725,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
             page.set_viewport_size({"width": width, "height": 960})
             assert board.evaluate("el => el.scrollWidth <= el.clientWidth"), (name, width)
             assert board.evaluate("el => el.clientWidth > 280"), (name, width)
-            assert board.locator(".kpis").count() == 0 or board.locator(".kpis").evaluate(
+            assert board.locator(".run-card").count() == 0 or board.locator(".run-card").evaluate(
                 "el => el.scrollWidth <= el.clientWidth"), (name, width)
             if width == 390 and name == "shell":
                 board.screenshot(path=output / "mobile.png")
@@ -1128,6 +1128,13 @@ def races(page: Page, base: str) -> None:
             assert output.evaluate("e => e.scrollTop") == 400, "a probe scrolled its card"
         output.evaluate("e => { e.scrollTop = 400; }")
         output.focus()
+
+    # The next machine of the same profile keeps the room of these cards until its own arrive, so that the telemetry below stays in place.
+    taken = page.locator("#profile-cards").evaluate("e => e.offsetHeight")
+    for name in ("bravo", "delta"):
+        pick.filter(has_text=name).click()
+        expect(page.locator("#profile-cards")).to_have_text("Asking shell on this machine…")
+        assert page.locator("#profile-cards").evaluate("e => e.offsetHeight") == taken > 100, name
 
     # An activity entry keeps focus when another change arrives, and leaves the machine open that it names.
     fleet[-1]["machine"] = "failed"

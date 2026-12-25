@@ -296,7 +296,7 @@ test("the shown tab scrolls into a full strip", () => {
 test("focus rings inside scrolling panels are drawn inside, and a selected tab in forced colors shows focus", () => {
   const css = readFileSync("web/panels.css", "utf8");
   expect(css).toContain("\n.tab :focus-visible { outline-offset: -2px; }");
-  expect(css).toContain("\n#log-search-results:focus-visible { outline-offset: -2px; }");
+  expect(readFileSync("web/machine.css", "utf8")).toContain("\n#log-search-results:focus-visible { outline-offset: -2px; }");
   const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
   expect(forced.slice(0, forced.indexOf("\n}"))).toContain('.tab-select[aria-selected="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }');
 });

@@ -2,11 +2,20 @@ import { defined } from "../defined.ts";
 import { formatBytes } from "./bytes.ts";
 import { meanStep } from "./mean.ts";
 import { dateOf } from "./time.ts";
+import { mountDialog } from "./dialog.ts";
 import styles from "./history.css" with { type: "text" };
 import { adoptStyles, dropPeriod, el, showDialogRestoringFocus } from "./dom.ts";
 import { figure, timeAxis, timeTicks } from "./instrument.ts";
 import { COLORS, GRID_ALPHA, canvasScale, watchScale } from "./viz/model.ts";
 adoptStyles(styles);
+
+const markup = `<dialog id="history" class="history" aria-labelledby="history-title">
+  <div class="dialog-head">
+    <h2 id="history-title">Telemetry history</h2>
+    <form method="dialog"><button class="shut">Close</button></form>
+  </div>
+  <div class="dialog-body"></div>
+</dialog>`;
 
 type Result = {
   sessions: { id: string }[];
@@ -168,9 +177,7 @@ type Row = { name: string; canvas: HTMLCanvasElement; cursor: HTMLElement; readi
 
 /** The sessions as lanes over one time axis, and a playhead that reads all of them at one moment. */
 export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: string) => string = (id) => id): (opener?: HTMLElement | null) => void {
-  const dialog = el("dialog", { className: "history" });
-  const heading = el("h2", { id: "history-title" }, "Telemetry history");
-  dialog.setAttribute("aria-labelledby", heading.id);
+  const dialog = mountDialog("history", markup);
   const named = (id: string): (Node | string)[] => nameOf(id) === id ? [el("b", {}, id)] : [el("b", {}, nameOf(id)), " ", el("span", { className: "session" }, id)];
   const picks = el("div", { className: "picks" });
   const picked = el("span", {});
@@ -191,15 +198,12 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
   const legend = el("p", { className: "hint key", hidden: true });
   const events = el("ul", { className: "history-list events" });
   const alerts = el("section", { hidden: true }, el("h3", {}, "Alerts"), events);
-  const form = el("form", { method: "dialog" },
-    el("div", { className: "map-head" }, heading, el("button", {}, "Close")),
+  defined(dialog.querySelector(".dialog-body")).append(
     el("div", { className: "row history-filters" },
       el("fieldset", { className: "render-mode" }, el("legend", {}, "Range"), ...range.map(({ text, box }) => el("label", {}, box, ` ${text}`))),
       el("label", {}, "Metric ", metric), el("label", {}, "Workload ", workload), refresh),
     el("fieldset", { className: "sessions" }, el("legend", {}, "Sessions ", picked), picks),
     status, graph, legend, alerts);
-  dialog.append(form);
-  document.body.append(dialog);
 
   let revision = 0;
   let paint: (() => void) | undefined;

@@ -129,16 +129,18 @@ test("artifact response failures name the broken field in the log cause", () => 
   expect(artifacts).toContain("artifact download reply is truncated");
 });
 
-// The telemetry chunk load used to cache a rejected import for the page's life
+// The machine page's chunks load together (`loadPage`). The telemetry one used to cache a rejected import for the page's life
 // (telemetryPromise never cleared, telemetryFailed latched), so one transient
 // chunk error read as a permanently broken chart and a retry never re-imported.
 // It now drops the cached promise like dock()/insightsModule() and names the
 // cause; the wall-desktop stoppers likewise name a failed load/stop instead of
 // leaving both endPromise observers unhandled.
-test("telemetry chunk failure retries on next pick and names its cause", () => {
+test("machine page chunk failure retries on next pick and names its cause", () => {
   const app = readFileSync("web/app.ts", "utf8");
-  expect(app).toContain("telemetryPromise = null");
-  expect(app).toContain("telemetry chart import failed");
+  expect(app).toContain("pageLoad = null");
+  expect(app).toContain('"sortie-manager: machine page import failed", e');
+  // The operator reads it too, with what still works.
+  expect(app).toContain("This machine's page did not load. Its actions work;");
   // A second failed pick says so again: a latched flag returned early and left "Opening telemetry…" up.
   expect(app).not.toContain("telemetryFailed");
   // The wall moved to its lazy chunk (web/wall.ts); its stoppers name failures there.

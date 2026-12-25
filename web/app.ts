@@ -1,19 +1,19 @@
-import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { isGone } from "../machinestate.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dd, dropPeriod, el, errMessage, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, svg } from "./dom.ts";
+import { byId, dropPeriod, el, errMessage, keepFocus, keepItems, natural, refocus, svg } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER, nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
-import type { TelemetrySample } from "./telemetry.ts";
+import type { Info, MachinePage, Status } from "./machine.ts";
+import type { Metrics, TelemetryHistory, TelemetryView } from "./telemetry.ts";
 import { lampOf, layout, pickMachine, stepMachine, type Graph, type Lamp, type ScopeView, type TopologyView } from "./viz/model.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
-import { formatBytes, formatCount, formatKiB as kib, formatPct as pct } from "./bytes.ts";
+import { formatCount } from "./bytes.ts";
 import { duration } from "../duration.ts";
 import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
 import { rowLine, sharedLine, sharedTraits, traits } from "./rows.ts";
@@ -35,7 +35,6 @@ const TIP_OFFSET_PX = 14;
 const NO_PICK_TITLE = "Fleet summary";
 const PICK_HINT = "Select a machine for details.";
 
-type Status = { run: string | null; machine: string; machine_error: string | null };
 type Meta = {
   workloadTTL?: boolean;
   sessionName?: boolean;
@@ -50,30 +49,7 @@ type Meta = {
   intervalS: number;
 };
 
-type Metrics = TelemetrySample & {
-  load: [number, number, number];
-  procsRunning: number | null;
-  procsTotal: number | null;
-  stealPct: number | null;
-  corePct: (number | null)[];
-  ctxtPerS: number | null;
-  memCachedKiB: number | null;
-  swapUsedKiB: number | null;
-  ifaces: { name: string; rxBps: number | null; txBps: number | null }[];
-  diskBusyPct: number | null;
-  netBadPerS: number | null;
-  oomKills: number | null;
-  tcpInUse: number | null;
-  tcpRetransPerS: number | null;
-  psi: Record<string, number | null>;
-  fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
-  top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
-};
-type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
-
 const $ = byId;
-
-const tbody = (id: string) => defined($(id).querySelector("tbody"));
 
 class ApiError extends Error {
   readonly kind: string;
@@ -235,17 +211,18 @@ function icon(d: string): SVGElement {
   return mark;
 }
 
-/** One figure with its name, and a line of detail under it. */
-function kpi(value: string, name: string, sub = "", symbol?: string): HTMLElement {
-  return el("div", { className: "kpi" }, el("span", { className: value === na ? "kpi-value missing" : "kpi-value" }, value), el("span", { className: "kpi-name" }, ...(symbol ? [icon(symbol)] : []), name), ...(sub ? [el("span", { className: "kpi-sub" }, sub)] : []));
-}
-
 function setStatus(id: string, text: string, tone: "" | "good" | "bad" = "") {
   const s = $(id);
   s.className = `status-line ${tone}`;
   // Clear first so an identical repeated message re-announces (WCAG 4.1.3).
   if (s.textContent === text) s.textContent = "";
   s.textContent = text;
+  // An action's result shows where the user is: in a toast too, once its line has scrolled away or something covers it.
+  if (text && id.endsWith("action-status") && !inSight(s)) activity.toast(text, tone === "bad" ? "caution" : "plain");
+}
+function inSight(e: HTMLElement): boolean {
+  const { left, top, bottom } = e.getBoundingClientRect();
+  return e.contains(document.elementFromPoint(left + 1, (top + bottom) / 2));
 }
 
 /** A failure no click asked for. It goes to a toast while the line holds an action's message, which may still be running. */
@@ -270,36 +247,27 @@ let selected: string | null = null;
 let lastStatus: Status | undefined;
 let statsWS: WebSocket | null = null;
 let stopProbePoll: (() => void) | null = null;
-type TelemetryModule = typeof import("./telemetry.ts");
-let telemetryMod: TelemetryModule | null = null;
-let telemetryPromise: Promise<void> | null = null;
-let telemetry: InstanceType<TelemetryModule["TelemetryHistory"]> | null = null;
-let telemetryView: ReturnType<TelemetryModule["mountTelemetry"]> | null = null;
-/** Samples that arrived while the telemetry chunk was loading: replayed in order once it lands, so deferring the chunk loses no sample (the first paint is the fleet list, never telemetry). Bounded to the chart's own window (`HISTORY`, `viz/model.ts`): a chunk that never lands (offline, failed load) must not buffer one sample per tick for the page's life, and replaying more than the window would only be shifted out of `TelemetryHistory` anyway. */
-let telemetryBuffer: Metrics[] = [];
-const TELEMETRY_BUFFER_MAX = 150;
-function ensureTelemetry(): Promise<void> {
-  telemetryPromise ??= import("./telemetry.ts").then((mod) => {
-    telemetryMod = mod;
-    telemetry = new mod.TelemetryHistory();
-    telemetryView = mod.mountTelemetry($("scope"));
-    if (selected) {
-      telemetry?.select(selected);
-      const buffered = telemetryBuffer;
-      telemetryBuffer = [];
-      for (const m of buffered) renderMetrics(m);
-    }
-  }, (e: unknown) => {
-    // A rejected chunk load must not cache forever: drop the promise (like
-    // dock()/insightsModule()) so the next pick retries the import instead of
-    // replaying the same rejection. Every failed pick says so: the pick reset
-    // the line to "Opening telemetry…".
-    telemetryPromise = null;
-    telemetryBuffer = [];
-    console.warn("sortie-manager: telemetry chart import failed", e);
-    setStatus("telemetry-state", "Telemetry chart failed to load. Close the machine and open it again to retry.", "bad");
+let telemetry: TelemetryHistory | null = null;
+let telemetryView: TelemetryView | null = null;
+let page: MachinePage | null = null;
+let pageLoad: Promise<void> | null = null;
+/** Why no samples come, while they do not. */
+let streamDown = "";
+/** Loads what draws an open machine, with its sheet. Settles either way: without it a machine still opens, with its actions. */
+function loadPage(): Promise<void> {
+  pageLoad ??= Promise.all([import("./telemetry.ts"), import("./machine.ts")]).then(([{ TelemetryHistory, mountTelemetry }, { mountMachine }]) => {
+    telemetryView = mountTelemetry($("scope"), endButton);
+    page = mountMachine($, { showCommit: (sha) => void term("show", { mode: sha }), since, localTime });
+    telemetry = new TelemetryHistory();
+  }).catch((e: unknown) => {
+    pageLoad = null; // the next pick loads again
+    console.warn("sortie-manager: machine page import failed", e);
   });
-  return telemetryPromise;
+  return pageLoad;
+}
+function renderHead() {
+  const i = current();
+  if (i) page?.head(i, lastStatus, runs[i.id], telemetry?.standing() ?? [], streamDown, telemetry?.summary().samples ?? 0);
 }
 /** Last gauntlet journal answer per running gauntlet machine. */
 let runs: Record<string, Run | { error: string }> = {};
@@ -581,13 +549,8 @@ function hoverTopology(e: MouseEvent) {
 }
 
 function drawScope() {
-  if (!telemetry || !telemetryView || !telemetryMod) return;
+  if (!telemetry) return;
   const charts = telemetry.charts();
-  const { seconds, samples, means } = telemetry.summary();
-  const elapsed = seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds);
-  telemetryView.history.textContent = samples
-    ? `Average over ${elapsed} (${samples} sample${samples === 1 ? "" : "s"}) · CPU ${pct(means.cpu)} · Memory ${pct(means.mem)} · GPU ${pct(means.gpu)} · Network in ${formatBytes(means.rx, "/s")}, out ${formatBytes(means.tx, "/s")} · Disk read ${formatBytes(means.rd, "/s")}, write ${formatBytes(means.wr, "/s")}`
-    : "";
   scope?.render(charts, charts.map((c: { key: string }) => defined(document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`))));
 }
 
@@ -1349,57 +1312,16 @@ async function refreshGauntlet() {
 }
 
 function renderRunCard() {
-  const r = selected ? runs[selected] : undefined;
-  const box = $("run-card");
-  box.hidden = !r;
-  const traces = selected ? agentTraces[selected] : undefined;
-  const traceBox = $("run-traces");
-  const hasTraces = Boolean(r && traces && (traces.reviews !== null || traces.microagentRuns !== null || traces.linkedRuns !== null));
-  traceBox.hidden = !hasTraces;
-  if (hasTraces && traces) {
-    traceBox.replaceChildren(
-      kpi(String(traces.reviews ?? na), "Gauntlet review spans"),
-      kpi(String(traces.microagentRuns ?? na), "microagent runs"),
-      kpi(String(traces.linkedRuns ?? na), "linked microagent runs", "OTLP spans from the last 30 minutes"),
-    );
-  } else {
-    traceBox.replaceChildren();
-  }
-  if (!r) return;
-  if ("error" in r) {
-    box.replaceChildren(el("p", { className: "status-line bad" }, r.error));
-    return;
-  }
-  // Sorted by name: the card's agent list is a pure function of the run's agent set, not of JSON key order.
-  const agents = Object.entries(r.byAgent).sort((a, b) => codepoint(a[0], b[0]));
-  box.replaceChildren(
-    kpi(tok(r.live ?? r.tokPerS), "tok/s", r.live === null ? "over reviews finished in 10 minutes" : "live"),
-    kpi(r.tokPerAgentS === null ? na : tok(r.tokPerAgentS), "tok/s per agent"),
-    kpi(tok(r.tokens), "tokens", `${tok(r.thinking)} thinking`),
-    kpi(String(r.reviews), "reviews done", `${outcomes(r)}${r.truncated ? "; newest reviews only (long journal)" : ""}`),
-    kpi(String(r.inFlight), "in flight"),
-    kpi(linesChanged(r), "lines changed"),
-    kpi(String(agents.length), agents.length === 1 ? "agent" : "agents", keepItems(agents.map(([n, a]) => `${n} ${tok(a.tokens)}`).join(", "))),
-    kpi(r.started ? since(r.started) : na, "run age", r.started ? localTime(r.started).replace(/ (?=[AP]M)/i, "\u00a0") : "no run yet"),
-  );
+  page?.run(selected ? runs[selected] : undefined, selected ? agentTraces[selected] : undefined);
+  renderHead();
 }
 
 function current(): Item | undefined {
   return items.find((i) => i.id === selected);
 }
 
-/** The distro-mark table (22.6 KB raw), imported once: renderFacts runs on every pick/status/fleet redraw, so a fresh import per render re-chains the same loaded chunk. A rejected load clears the cache so the next render retries (and names the missing mark again). */
-let distroPromise: Promise<typeof import("./distro.ts")> | null = null;
-function distroModule(): Promise<typeof import("./distro.ts")> {
-  distroPromise ??= import("./distro.ts").catch((e: unknown) => {
-    distroPromise = null;
-    throw e;
-  });
-  return distroPromise;
-}
-
 function stoppedReason(i: Item): string {
-  return `${shortName(i)} is ${i.machine}; this needs a running machine. Release it instead.`;
+  return `${shortName(i)} is ${i.machine}; this needs a running machine.${i.profile === "gauntlet" ? " Pull work still brings its commits here." : ""}`;
 }
 
 /** Verb + object for each template action, so the accessible name names the page's subject (WCAG 4.1.2).
@@ -1442,25 +1364,25 @@ function syncGauntletActions(i: Item) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${a}"]`);
     if (b) b.hidden = !live;
   }
+  const hintText = [i.repo, i.repo && i.branch, hubOf(i), i.id].filter(Boolean).join(" · ");
+  if ($("machine-hint").textContent !== hintText) $("machine-hint").textContent = hintText;
   // Name each action for this machine (WCAG 4.1.2): the visible label stays short,
   // but a screen reader listing terse verbs (Shell, Clone) cannot tell which machine
-  // they act on. A stopped machine says why the action refuses — in the name itself,
-  // and via aria-describedby (#machine-hint, the visible status line), not only in
-  // `title`, which touch and keyboard users never reach (WCAG 3.3.1/4.1.2).
-  // syncGauntletActions rewrites #machine-hint to the stopped reason so sighted and
-  // AT users read the same words.
+  // they act on. A stopped machine says why the action refuses, in the name and by
+  // aria-describedby (#troubles, the visible reason), not only in `title`, which touch
+  // and keyboard users never reach (WCAG 3.3.1/4.1.2). The press still answers.
   const needsLive = isGone(i.machine) ? stoppedReason(i) : null;
-  const hintText = needsLive ?? [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
-  if ($("machine-hint").textContent !== hintText) $("machine-hint").textContent = hintText;
   for (const actName of Object.keys(MACHINE_ACTIONS) as MachineAction[]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${actName}"]`);
     if (!b) continue;
     const verb = ACTION_VERB[actName];
     const subject = actName === "release" ? `${shortName(i)} (${i.id})` : shortName(i);
-    b.setAttribute("aria-label", `${verb} ${subject}${needsLive && LIVE_ACTIONS.has(actName) ? `. ${needsLive}` : ""}`);
-    if (needsLive && LIVE_ACTIONS.has(actName)) b.setAttribute("aria-describedby", "machine-hint machine-action-hint");
-    else b.setAttribute("aria-describedby", "machine-action-hint");
+    const refused = needsLive !== null && LIVE_ACTIONS.has(actName);
+    b.setAttribute("aria-label", `${verb} ${subject}${refused ? `. ${needsLive}` : ""}`);
+    b.setAttribute("aria-describedby", refused ? "troubles machine-action-hint" : "machine-action-hint");
+    b.ariaDisabled = refused ? "true" : null;
   }
+  $("jump-telemetry").ariaDisabled = needsLive ? "true" : null;
 }
 
 function renderFacts(status?: Status) {
@@ -1470,26 +1392,8 @@ function renderFacts(status?: Status) {
   $("paseo-controls").hidden = i.profile !== "paseo";
   const connect = document.querySelector<HTMLButtonElement>("#paseo-connect");
   if (connect && i.profile === "paseo" && isGone(i.machine)) connect.disabled = true;
-  const rows: [string, string | Node[]][] = [
-    ["Session ID", i.id],
-    ...(i.name ? [["Name", i.name] as [string, string]] : []),
-    ["Labels", i.labels?.length ? i.labels.map((l) => el("span", { className: "label-chip", lang: "und", dir: "auto" }, l)) : na],
-    ["Checkout", i.dir || na],
-    ["Machine", status?.machine_error ? `${i.machine} (status check failed: ${status.machine_error}). The fleet state above is still listed; press Refresh to ask again.` : i.machine],
-    ["Run", status ? status.run ?? na : "asking"],
-    ["Started", `${localTime(i.created)} (${age(i.created)})`],
-    ["Versions", `sortie ${i.sortie_version ?? na}, gauntlet ${i.gauntlet_version ?? na}, microagent ${i.microagent_version ?? na}`],
-  ];
-  $("facts").replaceChildren(
-    ...rows.map(([k, v]) =>
-      el(
-        "div",
-        { className: "fact" },
-        el("dt", {}, k),
-        Array.isArray(v) ? el("dd", { className: "label-chips" }, ...v) : remoteText(dd(v)),
-      ),
-    ),
-  );
+  page?.facts(i, status);
+  renderHead();
 }
 
 /** Bumped per status read: a slow earlier one must not overwrite a newer answer. */
@@ -1515,13 +1419,20 @@ function readStatus(id: string) {
 
 let openerKey: string | undefined;
 
+/** What draws the machine comes first, so nothing on its page moves once it shows. */
 function select(id: string, focusDetail = false) {
+  if (page) open(id, focusDetail);
+  else void loadPage().then(() => open(id, focusDetail));
+}
+
+function open(id: string, focusDetail: boolean) {
   if (id === selected) { deselect(); return; }
   const i = items.find((x) => x.id === id);
   if (!i) return;
   openerKey = document.activeElement?.getAttribute("data-focus-key") ?? undefined;
   selected = id;
-  $<HTMLDetailsElement>("job-timeline").open = false;
+  const timeline = $<HTMLDetailsElement>("job-timeline");
+  timeline.open = false;
   document.getElementById("job-timeline-results")?.replaceChildren();
   const timelineStatus = document.getElementById("job-timeline-status");
   if (timelineStatus) timelineStatus.textContent = "";
@@ -1529,7 +1440,7 @@ function select(id: string, focusDetail = false) {
   // Keyboard selection (map Enter, dashboard/launch flows) moves focus to the detail heading so the
   // new content is in reading order; a plain fleet-row click keeps focus on the row the user is on (WCAG 2.4.3).
   if (focusDetail) $("machine-title").focus();
-  $("machine-body").hidden = false;
+  $("machine-body").hidden = !page;
   $("machine-actions").hidden = false;
   // On a stacked (small-viewport) page the detail sits below the fleet/map: a tap
   // that changes nothing visible reads as a missed tap. Bring it into view; on
@@ -1541,7 +1452,7 @@ function select(id: string, focusDetail = false) {
   $("machine").scrollTop = 0;
   history.replaceState(null, "", `#${id}`);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
-  $("profile-title").textContent = `Profile: ${i.profile}`;
+  $("profile-title").replaceChildren("Run", el("span", { className: "hint" }, `${i.profile} profile`));
   $("profile-cards").replaceChildren(); // the last machine's cards must not stand under this one's name while its probe runs
   for (const b of $("fleet").querySelectorAll<HTMLButtonElement>(".pick")) {
     if (b.dataset.id === id) b.setAttribute("aria-current", "true");
@@ -1550,7 +1461,9 @@ function select(id: string, focusDetail = false) {
   drawTopology();
   lastStatus = undefined;
   renderFacts();
+  timeline.open = isGone(i.machine); // what is left to read about a machine that is gone
   if (!acting) setStatus("action-status", ""); // Pull and Release stay disabled until the running one ends, and its line says why
+  if (!page) report("This machine's page did not load. Its actions work; close the machine and open it again to load the page.");
   readStatus(id);
   renderRunCard();
   watchStats(id);
@@ -1561,7 +1474,6 @@ function select(id: string, focusDetail = false) {
 }
 
 function deselect() {
-  telemetryBuffer = [];
   pendingSample = null;
   statsWS?.close();
   statsWS = null;
@@ -1581,16 +1493,15 @@ function deselect() {
 }
 
 function watchStats(id: string) {
-  telemetryBuffer = [];
   pendingSample = null;
+  streamDown = "";
   statsWS?.close();
   statsWS = null;
-  telemetry?.select(id);
-  void ensureTelemetry().then(() => {
-    if (selected === id && telemetry && telemetryMod) drawScope();
-  });
-  clearLiveTelemetry();
-  $("kernel").replaceChildren();
+  if (!page || !telemetry) return;
+  telemetry.select(id);
+  telemetryView?.clear();
+  page.host(null);
+  renderHead();
   drawScope();
   drawTopology();
   const picked = items.find((i) => i.id === id);
@@ -1600,9 +1511,12 @@ function watchStats(id: string) {
   function disconnected(message: string) {
     live = false;
     pendingSample = null;
+    streamDown = message;
     $("telemetry-state").textContent = message;
     if ((telemetry?.disconnect() ?? false) && picked) activity.toast(`${shortName(picked)}: telemetry disconnected`, "caution");
-    clearLiveTelemetry();
+    telemetryView?.clear(telemetry?.summary());
+    page?.uptime(na);
+    renderHead();
     if (!document.hidden) {
       drawScope();
       drawTopology();
@@ -1622,7 +1536,7 @@ function watchStats(id: string) {
     // A JSON scalar/null frame carries no command; reading .t of null would throw
     // out of the listener (the server twin guards this shape the same way).
     if (typeof msg !== "object" || msg === null) return;
-    if (msg.t === "info" && msg.info) renderInfo(msg.info);
+    if (msg.t === "info" && msg.info) page?.host(msg.info);
     if (msg.t === "m" && msg.m) {
       live = true;
       renderMetrics(msg.m);
@@ -1642,54 +1556,8 @@ function watchStats(id: string) {
   });
 }
 
-function clearLiveTelemetry() {
-  for (const value of $("scope").querySelectorAll(".scope-value")) value.textContent = na;
-  for (const key of ["cores", "pressure"]) $(key).replaceChildren();
-  for (const key of ["filesystems", "processes", "ifaces"]) tbody(key).replaceChildren();
-}
-
-function renderInfo(i: Info) {
-  const osCell = remoteText(dd(i.os || na));
-  $("kernel").replaceChildren(
-    el("dt", {}, "Host"),
-    el("dd", { lang: "und", dir: "auto" }, i.hostname),
-    el("dt", {}, "Kernel"),
-    el("dd", { lang: "und", dir: "auto" }, i.kernel),
-    el("dt", {}, "OS"),
-    osCell,
-    el("dt", {}, "CPU"),
-    el("dd", { lang: "und", dir: "auto" }, `${i.cpus} x ${i.cpuModel ?? "unknown model"}`),
-  );
-  // The distro mark table (~23 KB) loads only when a machine's detail first needs it;
-  // the OS name is already on screen, and the icon swaps in beside it on arrival.
-  if (i.os) {
-    const os = i.os;
-    void distroModule().then(
-      ({ distroIcon }) => {
-        if (osCell.isConnected) osCell.prepend(distroIcon(os));
-      },
-      (e: unknown) => {
-        // A failed chunk must not silently lose the mark: name it beside the OS text.
-        console.warn("sortie-manager: distro marks failed to load", e);
-        if (osCell.isConnected && !osCell.querySelector(".distro-missing")) {
-          const missing = el("span", { className: "distro-missing" }, " (mark unavailable)");
-          osCell.append(missing);
-        }
-      },
-    );
-  }
-}
-
 /** Newest sample received while the tab was hidden; its visible redraw waits for the tab to return. */
 let pendingSample: Metrics | null = null;
-
-/** Percent text for a meter value labeled in words (filesystem used): whole percent, or n/a when missing (never zero). */
-function pctText(v: number): string {
-  if (!Number.isFinite(v)) return na;
-  // `v * 100` overflows for a ratio past ~1e306 (malformed df counters): saturate instead of printing "Infinity% full".
-  const p = v * 100;
-  return `${Math.round(Number.isFinite(p) ? p : v > 0 ? Number.MAX_SAFE_INTEGER : 0)}% full`;
-}
 
 const killing = new Set<string>();
 
@@ -1732,7 +1600,7 @@ async function endProcess(pid: number, started: number, comm: string) {
 
 function endButton(pid: number, started: number, comm: string): HTMLElement {
   // No title: it duplicated the aria-label on hover and is invisible to keyboard/touch (WCAG 4.1.2).
-  const b = el("button", { type: "button", className: "close" }, "×");
+  const b = el("button", { type: "button", className: "close" }, icon("M6 6l12 12M18 6 6 18"));
   b.setAttribute("aria-label", `End ${comm}, pid ${pid}`);
   b.dataset.focusKey = `end-${pid}`;
   if (selected && killing.has(`${selected}:${pid}:${started}`)) setBusy(b, true);
@@ -1741,13 +1609,7 @@ function endButton(pid: number, started: number, comm: string): HTMLElement {
 }
 
 function renderMetrics(m: Metrics, counted = false) {
-  if (!telemetry || !telemetryView || !telemetryMod) {
-    if (!counted) {
-      telemetryBuffer.push(m);
-      if (telemetryBuffer.length > TELEMETRY_BUFFER_MAX) telemetryBuffer.splice(0, telemetryBuffer.length - TELEMETRY_BUFFER_MAX);
-    }
-    return;
-  }
+  if (!page || !telemetry || !telemetryView) return;
   if (!counted) {
     const alerts = telemetry.record(m, { fs: m.fs, psiMemory: m.psi.memory ?? null, oomKills: m.oomKills });
     const i = current();
@@ -1759,87 +1621,15 @@ function renderMetrics(m: Metrics, counted = false) {
     return;
   }
   pendingSample = null;
-  const statsFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  streamDown = "";
   const status = $("telemetry-state");
   const live = meta ? `live, every ${meta.intervalS}s` : "live";
   if (status.textContent !== live) status.textContent = live;
-  telemetryView.show(m);
-  $("cores").replaceChildren(
-    ...m.corePct.map((c, i) => {
-      const box = el("div", { className: `core${c === null ? " missing" : ""}`, role: "meter", "aria-label": `core ${i} CPU`, "aria-valuemin": "0", "aria-valuemax": "100" });
-      if (c === null || !Number.isFinite(c)) box.setAttribute("aria-valuetext", na);
-      else {
-        box.setAttribute("aria-valuenow", String(Math.round(Math.min(100, Math.max(0, c)))));
-        box.setAttribute("aria-valuetext", pct(c));
-      }
-      if (c !== null) {
-        const f = el("span");
-        f.style.height = `${Math.min(100, Math.max(0, c)).toFixed(0)}%`;
-        box.append(f);
-      }
-      return box;
-    }),
-  );
-  const pressure: [string, string][] = [
-    ["Load", m.load.map((x) => (Number.isFinite(x) ? x.toFixed(2) : na)).join(", ")],
-    ["Tasks", m.procsRunning === null || m.procsTotal === null ? na : `${m.procsRunning} running of ${m.procsTotal}`],
-    ["Context switches", m.ctxtPerS === null ? na : `${Math.round(m.ctxtPerS)}/s`],
-    ["CPU pressure", m.psi.cpu === null || m.psi.cpu === undefined ? na : `${m.psi.cpu}% (10s)`],
-    ["Memory pressure", m.psi.memory === null || m.psi.memory === undefined ? na : `${m.psi.memory}% (10s)`],
-    ["I/O pressure", m.psi.io === null || m.psi.io === undefined ? na : `${m.psi.io}% (10s)`],
-    ["Disk busy", pct(m.diskBusyPct)],
-    ["TCP retransmits", m.tcpRetransPerS === null ? na : `${Math.round(m.tcpRetransPerS)}/s`],
-    ["Packet errors and drops", m.netBadPerS === null ? na : `${Math.round(m.netBadPerS)}/s`],
-    ["OOM kills", m.oomKills === null ? na : `${m.oomKills} since boot`],
-    ["Uptime", duration(m.uptimeS)],
-  ];
-  $("pressure").replaceChildren(...pressure.flatMap(([k, v]) => [el("dt", {}, k), dd(v)]));
-  fillRows("filesystems", m.fs.map((f) =>
-    el(
-      "tr",
-      {},
-      el("td", {}, f.mount),
-      el("td", {}, f.type),
-      el("td", { className: missing(kib(f.usedKiB)) }, meter(f.sizeKiB ? f.usedKiB / f.sizeKiB : 0), el("span", { className: "visually-hidden" }, `${pctText(f.sizeKiB ? f.usedKiB / f.sizeKiB : Number.NaN)} `), kib(f.usedKiB)),
-      num(kib(f.sizeKiB)),
-    ),
-  ));
-  const row = statsFocus?.closest<HTMLTableRowElement>("#processes tr")?.sectionRowIndex;
-  fillRows("processes", m.top.map((p) =>
-    el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), num(Number.isFinite(p.cpu) ? `${p.cpu}%` : na), num(p.mem === null || !Number.isFinite(p.mem) ? na : `${p.mem}%`), num(duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm))),
-  ));
-  fillRows("ifaces", m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), num(formatBytes(f.rxBps, "/s")), num(formatBytes(f.txBps, "/s")))));
-  refocus(statsFocus, $("machine"));
-  // Its process has ended: on to the one that took its place in the list.
-  if (row !== undefined && document.activeElement === document.body) {
-    const ends = tbody("processes").querySelectorAll<HTMLElement>("button");
-    (ends[Math.min(row, ends.length - 1)] ?? $("machine-title")).focus({ preventScroll: true });
-  }
+  telemetryView.show(m, telemetry.summary());
+  page.uptime(duration(m.uptimeS));
+  renderHead();
   drawScope();
   drawTopology();
-}
-
-const COMMIT_LINE = /^([0-9a-f]{7,40}) (.*)$/;
-
-/** Card text: `git log --oneline` output as a hash and subject list, a lone "clean" in green, anything else verbatim. */
-function linesBody(lines: string[]): HTMLElement {
-  if (lines.length === 1 && lines[0] === "clean") return el("p", { className: "status-line good" }, "clean");
-  const commits = lines.map((l) => COMMIT_LINE.exec(l));
-  if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits", tabIndex: 0, "aria-label": "Recent commits. Scrollable.", lang: "und", dir: "auto" }, ...commits.map((m) => {
-        const sha = m?.[1] ?? "";
-        const open = el("button", { type: "button", className: "sha" }, sha);
-        open.setAttribute("aria-label", `Show commit ${sha}: ${m?.[2] ?? ""}`);
-        open.dataset.focusKey = `commit-${sha}`;
-        open.addEventListener("click", () => void term("show", { mode: sha }));
-        return el("li", {}, open, m?.[2] ?? "");
-      }),
-    );
-  // Scrollable card text is keyboard-reachable (WCAG 2.1.1), like the peer-table region.
-  // Remote lines carry no known language (WCAG 3.1.2): undetermined + auto direction.
-  const pre = el("pre", { tabIndex: 0, role: "region", "aria-label": "Machine output", lang: "und", dir: "auto" }, lines.join("\n") || "(no output)");
-  // Wrapping would split flags and break the pid columns; the region scrolls sideways instead.
-  if (isProcessList(lines)) pre.style.whiteSpace = "pre";
-  return pre;
 }
 
 /** Bumped per probe ask: the 30 s interval can overlap a slow probe, and only the newest may paint. */
@@ -1848,13 +1638,13 @@ let paseo: ReturnType<typeof import("./paseo.ts").mountPaseo> | undefined;
 
 async function probe(id: string, profile: string) {
   const gen = ++probeGen;
-  const box = $("profile-cards");
   const picked = items.find((i) => i.id === id);
-  if (profile !== "paseo" && picked && isGone(picked.machine) && id === selected) {
-    box.replaceChildren(el("p", { className: "hint" }, `This machine is ${picked.machine}, so its ${profile} profile cannot be read.`));
+  if (!page || !picked) return;
+  if (profile !== "paseo" && isGone(picked.machine)) {
+    if (id === selected) page.note(`This machine is ${picked.machine}, so its ${profile} profile cannot be read.`);
     return;
   }
-  if (id === selected && !box.querySelector(".card")) box.replaceChildren(el("p", { className: "hint" }, `Asking ${profile} on this machine…`));
+  if (id === selected) page.asking(profile);
   try {
     let cards: Card[];
     if (profile === "paseo") {
@@ -1871,46 +1661,10 @@ async function probe(id: string, profile: string) {
     }
     await released(browserTimers);
     if (id !== selected || gen !== probeGen) return;
-    // Read as the answer lands, not at the ask: focus and scroll may have moved in between.
-    const probeFocus = document.activeElement as HTMLElement | null;
-    const keyed = () => [...box.querySelectorAll<HTMLElement>("[data-focus-key]")];
-    const places = new Map(keyed().map((e) => [e.dataset.focusKey, [e.scrollTop, e.scrollLeft] as const]));
-    box.replaceChildren(
-      ...(cards.length
-        ? cards.map((c) => {
-            const card = el("section", { className: "card" }, el("h3", {}, c.title));
-            // Remote profile text is data, not markup; its language is unknown and
-            // may differ from the page (`lang="en"`), so it must not inherit the
-            // page voice (WCAG 3.1.2 — passages in another language need `lang`).
-            // `dir="auto"` lets the browser pick direction per passage; `lang="und"`
-            // marks the language undetermined rather than falsely English.
-            if (c.kind === "kv") card.append(el("dl", { className: "facts" }, ...c.rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", { lang: "und", dir: "auto" }, v)])));
-            if (c.kind === "lines") {
-              const body = linesBody(c.lines);
-              body.dataset.focusKey = `lines:${c.title}`;
-              card.append(body);
-            }
-            if (c.kind === "progress") {
-              const bar = el("div", { className: "progress", role: "progressbar" });
-              bar.setAttribute("aria-valuemin", "0");
-              bar.setAttribute("aria-valuemax", String(c.total));
-              bar.setAttribute("aria-valuenow", String(Math.min(Math.max(c.done, 0), Math.max(c.total, 0))));
-              bar.setAttribute("aria-label", c.label);
-              bar.setAttribute("aria-valuetext", `${bar.getAttribute("aria-valuenow")} of ${bar.getAttribute("aria-valuemax")}`);
-              const fill = el("span", { "aria-hidden": "true" });
-              // Clamp the fill to the bar: done past total (or a negative read) would overflow/hide it.
-              fill.style.width = `${Math.min(100, Math.max(0, (c.done / Math.max(c.total, 1)) * 100)).toFixed(1)}%`;
-              bar.append(fill);
-              card.append(bar, el("p", { className: "hint", lang: "und", dir: "auto" }, c.label));
-            }
-            return card;
-          })
-        : [el("p", { className: "hint" }, "This profile has nothing to show beyond telemetry. Open a shell to look around, or check its logs for output.")]),
-    );
-    for (const e of keyed()) [e.scrollTop, e.scrollLeft] = places.get(e.dataset.focusKey) ?? [0, 0];
-    refocus(probeFocus, box);
+    if (cards.length) page.cards(cards);
+    else page.note("This profile has nothing to show beyond telemetry. Open a shell to look around, or check its logs for output.");
   } catch (e) {
-    if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `Could not read the ${profile} profile: ${errMessage(e)}. It retries every 30 seconds; close the machine and open it again to retry now.`));
+    if (id === selected && gen === probeGen) page.note(`Could not read the ${profile} profile: ${errMessage(e)}. It retries every 30 seconds; close the machine and open it again to retry now.`, true);
   }
 }
 
@@ -2014,7 +1768,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       return;
     case "artifacts":
       try {
-        const [{ openArtifacts }] = await Promise.all([import("./artifacts.ts"), import("./dialog.ts")]);
+        const { openArtifacts } = await import("./artifacts.ts");
         if (current()?.id === i.id) openArtifacts(i.id, opener, browserTimers, nameAndId(i));
       } catch (e) {
         if (current()?.id === i.id) setStatus("action-status", `Could not open artifacts: ${errMessage(e)}. Press Artifacts to try again.`, "bad");
@@ -2200,7 +1954,6 @@ async function boot() {
   for (const [id, path] of Object.entries({
     overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     "open-resources": pulse,
-    "jump-telemetry": pulse,
     "open-provisioning": "M3 6h12M3 12h8M3 18h6M21 15a5 5 0 1 1-10 0 5 5 0 1 1 10 0M16 12v3l2 1",
     "open-profiles": layers,
     "open-doctor": shield,
@@ -2209,6 +1962,8 @@ async function boot() {
     "refresh-fleet": "M21 10a9 9 0 1 0-2 8M21 4v6h-6",
   })) $(id).prepend(icon(path));
   $("jump-telemetry").onclick = () => {
+    const i = current();
+    if (i && isGone(i.machine)) { setStatus("action-status", stoppedReason(i), "bad"); return; }
     const title = $("telemetry-title");
     title.focus({ preventScroll: true });
     const machine = $("machine");

@@ -62,10 +62,16 @@ export function share(fraction: number, tone = ""): HTMLElement {
   return m;
 }
 
-/** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. */
-export function meter(fraction: number): HTMLElement {
+/** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. `kind` adds a class. */
+export function meter(fraction: number, kind = ""): HTMLElement {
   const f = Number.isFinite(fraction) ? fraction : 0;
-  return share(f, f > 0.9 ? "failed" : f > 0.75 ? "caution" : "");
+  return share(f, kind + (f > 0.9 ? "failed" : f > 0.75 ? "caution" : ""));
+}
+
+/** A reading as its bold number and quiet unit ("18 GiB", "74%"). Anything else ("2h 0m", "n/a") stays whole. */
+export function valueUnit(text: string): (Node | string)[] {
+  const m = /^([-+]?[\d.,]+[kMGT]?)( ?)(%|(?<= )[a-zA-Z].*)?$/.exec(text);
+  return m ? [el("b", {}, m[1] ?? ""), ...(m[3] ? [m[2] ?? "", el("span", { className: "unit" }, m[3])] : [])] : [text];
 }
 
 /**

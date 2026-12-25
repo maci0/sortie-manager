@@ -1,9 +1,11 @@
 import { defined } from "../defined.ts";
+import { duration } from "../duration.ts";
 import { troubles, type Health } from "./alerts.ts";
 import { autoscale, COLORS, HISTORY, type Chart, type Series } from "./viz/model.ts";
 import { pctOf } from "../pct.ts";
 import { meanStep } from "./mean.ts";
 import { formatBytes, formatKiB, formatPct } from "./bytes.ts";
+import { dd, el, fillRows, meter, missing, num, refocus, share, valueUnit } from "./dom.ts";
 
 const NET_FLOOR_BPS = 64 * 1024;
 const DISK_FLOOR_BPS = 1024 * 1024;
@@ -30,26 +32,89 @@ export type TelemetrySample = {
   gpuTemperatureC?: number | null;
 };
 
-/** The current values beside each chart. The first is written in the color of the first line, the second in that of the second line, the rest is not drawn. */
-export function readouts(m: TelemetrySample): Record<"cpu" | "mem" | "net" | "disk" | "gpu", string[]> {
+/** One machine sample as the stats stream sends it. */
+export type Metrics = TelemetrySample & {
+  load: [number, number, number];
+  procsRunning: number | null;
+  procsTotal: number | null;
+  corePct: (number | null)[];
+  ctxtPerS: number | null;
+  ifaces: { name: string; rxBps: number | null; txBps: number | null }[];
+  diskBusyPct: number | null;
+  netBadPerS: number | null;
+  oomKills: number | null;
+  tcpRetransPerS: number | null;
+  psi: Record<string, number | null>;
+  fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
+  top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
+};
+
+const na = "n/a";
+const CHARTS = { cpu: "CPU", mem: "Memory", net: "Network", disk: "Disk", gpu: "GPU" } as const;
+export type ChartKey = keyof typeof CHARTS;
+const finite = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
+
+/** The current values above each chart, as value and name. The first is written in the color of the first line, the second in that of the second line. */
+export function readouts(m: TelemetrySample): Record<ChartKey, [string, string][]> {
+  const mib = (v: number | null | undefined): string => formatKiB(finite(v) ? v * 1024 : null);
   return {
-    cpu: [`${formatPct(m.cpuPct)} busy`, `, ${formatPct(m.iowaitPct)} iowait`, `, ${formatPct(m.stealPct)} steal`],
-    mem: [`${formatKiB(m.memUsedKiB)} of ${formatKiB(m.memTotalKiB)}`, "", `, cache ${formatKiB(m.memCachedKiB)}, swap ${formatKiB(m.swapUsedKiB)}`],
-    net: [`in ${formatBytes(m.netRxBps, "/s")}`, `, out ${formatBytes(m.netTxBps, "/s")}`, `, TCP ${m.tcpInUse ?? "n/a"}`],
-    disk: [`read ${formatBytes(m.diskReadBps, "/s")}`, `, write ${formatBytes(m.diskWriteBps, "/s")}`],
-    gpu: gpuReadout(m),
+    cpu: [[formatPct(m.cpuPct), "busy"], [formatPct(m.iowaitPct), "iowait"]],
+    mem: [[formatKiB(m.memUsedKiB), finite(m.memTotalKiB) ? `of ${formatKiB(m.memTotalKiB)}` : "used"]],
+    net: [[formatBytes(m.netRxBps, "/s"), "in"], [formatBytes(m.netTxBps, "/s"), "out"]],
+    disk: [[formatBytes(m.diskReadBps, "/s"), "read"], [formatBytes(m.diskWriteBps, "/s"), "write"]],
+    gpu: [[formatPct(m.gpuPct ?? null), "busy"], [mib(m.gpuMemoryUsedMiB), finite(m.gpuMemoryTotalMiB) ? `of ${mib(m.gpuMemoryTotalMiB)} VRAM` : "VRAM"]],
   };
 }
 
-function gpuReadout(m: TelemetrySample): string[] {
-  // Non-finite readings are missing, never literal "NaN%"/"Infinity °C" text: the
-  // JSON wire can only carry finite numbers, but a nullish-only check let a
-  // computed NaN (for example, an overflowing upstream average) through verbatim.
-  const busy = m.gpuPct === null || m.gpuPct === undefined || !Number.isFinite(m.gpuPct) ? "n/a" : `${m.gpuPct.toFixed(0)}% busy`;
-  const memory = m.gpuMemoryUsedMiB === null || m.gpuMemoryUsedMiB === undefined || m.gpuMemoryTotalMiB === null || m.gpuMemoryTotalMiB === undefined || !Number.isFinite(m.gpuMemoryUsedMiB) || !Number.isFinite(m.gpuMemoryTotalMiB) ? "n/a" : `${Math.round(m.gpuMemoryUsedMiB)}/${Math.round(m.gpuMemoryTotalMiB)} MiB`; // sysfs counts bytes
-  const heat = m.gpuTemperatureC === null || m.gpuTemperatureC === undefined || !Number.isFinite(m.gpuTemperatureC) ? "n/a" : `${m.gpuTemperatureC} °C`;
-  // No reading at all is one n/a, not three.
-  return [busy, memory, heat].every((v) => v === "n/a") ? ["n/a"] : [busy, ` · VRAM ${memory}`, ` · ${heat}`];
+/** Whether the machine reports a GPU at all. */
+export const hasGpu = (m: TelemetrySample): boolean => [m.gpuPct, m.gpuMemoryUsedMiB, m.gpuTemperatureC].some(finite);
+
+/** What stands under a chart: name, value and, where the maximum is real, the filled part of its meter. */
+export type Reading = { name: string; text: string; part?: number; tone?: "" | "caution"; kind?: "wide" | "cache" };
+
+const MEMORY_PRESSURE_CAUTION_PCT = 10;
+const count = (v: number | null | undefined, unit = ""): string => (finite(v) ? `${Math.round(v).toLocaleString()}${unit}` : na);
+const pressure = (v: number | null | undefined, caution = Number.POSITIVE_INFINITY): Reading =>
+  finite(v) ? { name: "Pressure, 10 s", text: `${v}%`, part: v / 100, tone: v >= caution ? "caution" : "" } : { name: "Pressure, 10 s", text: na };
+
+export function readings(m: Metrics, means: Point["values"]): Record<ChartKey, Reading[]> {
+  const free = finite(m.memTotalKiB) && finite(m.memUsedKiB) ? Math.max(0, m.memTotalKiB - m.memUsedKiB) : null;
+  return {
+    cpu: [
+      { name: "Load average", text: m.load.map((x, i) => `${[1, 5, 15][i]} min ${Number.isFinite(x) ? x.toFixed(2) : na}`).join(", "), kind: "wide" },
+      { name: "Average", text: formatPct(means.cpu) },
+      { name: "Tasks", text: finite(m.procsRunning) && finite(m.procsTotal) ? `${m.procsRunning} running of ${m.procsTotal}` : na },
+      { name: "Steal", text: formatPct(m.stealPct) },
+      { name: "Context switches", text: count(m.ctxtPerS, "/s") },
+      pressure(m.psi.cpu),
+    ],
+    mem: [
+      { name: "Available", text: formatKiB(free) },
+      { name: "Average used", text: formatPct(means.mem) },
+      { name: "Cache", text: formatKiB(m.memCachedKiB), kind: "cache" },
+      { name: "Swap used", text: formatKiB(m.swapUsedKiB) },
+      { name: "OOM kills since boot", text: count(m.oomKills), tone: m.oomKills ? "caution" : "" },
+      pressure(m.psi.memory, MEMORY_PRESSURE_CAUTION_PCT),
+    ],
+    net: [
+      { name: "Average in", text: formatBytes(means.rx, "/s") },
+      { name: "Average out", text: formatBytes(means.tx, "/s") },
+      { name: "TCP connections", text: count(m.tcpInUse) },
+      { name: "TCP retransmits", text: count(m.tcpRetransPerS, "/s") },
+      { name: "Errors and drops", text: count(m.netBadPerS, "/s"), tone: m.netBadPerS ? "caution" : "" },
+    ],
+    disk: [
+      { name: "Average read", text: formatBytes(means.rd, "/s") },
+      { name: "Average write", text: formatBytes(means.wr, "/s") },
+      finite(m.diskBusyPct) ? { name: "Busy", text: formatPct(m.diskBusyPct), part: m.diskBusyPct / 100 } : { name: "Busy", text: na },
+      pressure(m.psi.io),
+    ],
+    gpu: [
+      { name: "Average", text: formatPct(means.gpu) },
+      { name: "Average VRAM", text: formatPct(means.vram) },
+      { name: "Temperature", text: finite(m.gpuTemperatureC) ? `${m.gpuTemperatureC} °C` : na },
+    ],
+  };
 }
 
 type Point = { at: number; values: Record<"cpu" | "iowait" | "mem" | "rx" | "tx" | "rd" | "wr" | "gpu" | "vram", number | null> };
@@ -58,7 +123,8 @@ type Key = keyof Point["values"];
 export class TelemetryHistory {
   private readonly sessions = new Map<string, (Point | null)[]>();
   private points: (Point | null)[] = [];
-  private health = new Set<string>();
+  /** What is wrong now, by key. The words outlive a sample without a reading, as the key does. */
+  private health = new Map<string, string>();
   private oomKills: number | null = null;
 
   select(id: string): void {
@@ -99,10 +165,10 @@ export class TelemetryHistory {
     // `networkActivity()` already skip/guard these, but `charts()` hands the raw
     // values to the renderers, which would have to guess. Null here keeps the
     // invariant at the store, like `mem`/`vram` below.
-    const finite = (v: number | null | undefined): number | null => (v !== null && v !== undefined && Number.isFinite(v) ? v : null);
+    const known = (v: number | null | undefined): number | null => (finite(v) ? v : null);
     const point = { at: m.uptimeS, values: {
-      cpu: finite(m.cpuPct), iowait: finite(m.iowaitPct), mem, rx: finite(m.netRxBps), tx: finite(m.netTxBps),
-      rd: finite(m.diskReadBps), wr: finite(m.diskWriteBps), gpu: finite(m.gpuPct),
+      cpu: known(m.cpuPct), iowait: known(m.iowaitPct), mem, rx: known(m.netRxBps), tx: known(m.netTxBps),
+      rd: known(m.diskReadBps), wr: known(m.diskWriteBps), gpu: known(m.gpuPct),
       // Clamp like `mem` above: used past total (a stale/counter-reset read) or a
       // negative used reading must not chart as 150%/-50% VRAM on a 0-100 axis.
       vram: pctOf(m.gpuMemoryUsedMiB, m.gpuMemoryTotalMiB),
@@ -110,14 +176,19 @@ export class TelemetryHistory {
     if (last?.at === m.uptimeS) this.points[this.points.length - 1] = point;
     else this.append(point);
 
-    const active = troubles(health, this.oomKills, this.health);
+    const active = troubles(health, this.oomKills, new Set(this.health.keys()));
     const alerts = [...active].filter(([key]) => !this.health.has(key)).map(([, message]) => message);
-    this.health = new Set(active.keys());
+    this.health = new Map([...active].map(([key, message]) => [key, message || (this.health.get(key) ?? "")]));
     // A null oom read is unknown, not a reset: keep the last count, like the
     // psi carry above and `MetricHistory.sample` (`src/history.ts`), so a kill
     // counted across a missing vmstat frame still toasts.
     if (health.oomKills !== null) this.oomKills = health.oomKills;
     return alerts;
+  }
+
+  /** The conditions that last, for the top of the machine page. */
+  standing(): string[] {
+    return [...this.health.values()].filter(Boolean);
   }
 
   networkActivity(): number | null {
@@ -186,40 +257,147 @@ export class TelemetryHistory {
   }
 }
 
-/** Marks readouts that hold no number ("n/a", "in n/a, out n/a") so they are not painted as measurements. */
-export function markMissing(values: Iterable<{ textContent: string | null; classList: { toggle(name: string, on: boolean): unknown } }>): void {
-  for (const v of values) v.classList.toggle("missing", !/\d/.test(v.textContent ?? ""));
+/** Hidden rows measure nothing, so the renderers skip the chart of a GPU that is not there. */
+const instrument = (key: ChartKey, ...parts: HTMLElement[]): HTMLElement => {
+  const row = el("div", { className: "scope-row" }, el("h4", { className: "scope-name" }, CHARTS[key]), el("span", { className: "scope-value", id: `v-${key}` }, na));
+  row.dataset.chart = key;
+  return el("section", { className: "instrument", "aria-label": CHARTS[key], hidden: key === "gpu" }, row, el("div", { className: "under" }, ...parts, el("dl", { className: "readings" })));
+};
+
+function table(id: string, name: string, columns: string[]): HTMLTableElement {
+  return el("table", { className: "grid", id, "aria-label": name }, el("thead", {}, el("tr", {}, ...columns.map((c) => el("th", { scope: "col" }, c)))), el("tbody"));
 }
 
-export function mountTelemetry(scope: HTMLElement): { show(m: TelemetrySample): void; history: HTMLElement } {
-  const gpuRow = document.createElement("div");
-  gpuRow.className = "scope-row";
-  gpuRow.dataset.chart = "gpu";
-  const name = document.createElement("span");
-  name.className = "scope-name";
-  name.textContent = "GPU";
-  const gpu = document.createElement("span");
-  gpu.className = "scope-value";
-  gpu.textContent = "n/a";
-  gpuRow.append(name, gpu);
-  scope.append(gpuRow);
-  // Readouts are written from several places: watch their text, not each writer.
-  const mark = () => markMissing(scope.querySelectorAll<HTMLElement>(".scope-value"));
-  new MutationObserver(mark).observe(scope, { childList: true, characterData: true, subtree: true });
-  mark();
-  const history = document.createElement("p");
-  history.className = "hint";
-  scope.after(history);
-  const show = (m: TelemetrySample) => {
-    for (const [chart, parts] of Object.entries(readouts(m))) {
-      const value = scope.querySelector(`[data-chart="${chart}"] .scope-value`);
-      value?.replaceChildren(...parts.map((text, i) => {
-        const part = document.createElement("span");
-        part.className = `line-${i + 1}`;
-        part.textContent = text;
-        return part;
-      }));
-    }
+/** Percent text for a meter value labeled in words (filesystem used): whole percent, or n/a when missing (never zero). */
+export function pctText(v: number): string {
+  if (!Number.isFinite(v)) return na;
+  // `v * 100` overflows for a ratio past ~1e306 (malformed df counters): saturate instead of printing "Infinity% full".
+  const p = v * 100;
+  return `${Math.round(Number.isFinite(p) ? p : v > 0 ? Number.MAX_SAFE_INTEGER : 0)}% full`;
+}
+
+/** Heights change in place, so the bars move instead of being drawn anew. */
+function showCores(box: HTMLElement, cores: Metrics["corePct"]): void {
+  if (box.children.length !== cores.length) {
+    box.classList.toggle("many", cores.length > 32);
+    box.replaceChildren(...cores.map((_, i) => el("div", { className: "core", role: "meter", "aria-label": `core ${i} CPU`, "aria-valuemin": "0", "aria-valuemax": "100" }, el("span", { className: "level" }), el("span", { className: "core-id" }, String(i)))));
+  }
+  cores.forEach((c, i) => {
+    const core = defined(box.children[i] as HTMLElement | undefined);
+    const known = finite(c) ? Math.min(100, Math.max(0, c)) : null;
+    core.classList.toggle("missing", known === null);
+    if (known === null) core.removeAttribute("aria-valuenow");
+    else core.setAttribute("aria-valuenow", String(Math.round(known)));
+    core.setAttribute("aria-valuetext", formatPct(known));
+    core.style.setProperty("--level", ((known ?? 0) / 100).toFixed(2));
+  });
+}
+
+/** Figures behind a bar share one width, so the bars above and below start in one line. */
+const behindBar = (bar: HTMLElement, text: string): HTMLElement[] => [bar, el("span", { className: "num" }, text)];
+
+function showReadings(list: HTMLElement, rows: Reading[]): void {
+  list.replaceChildren(...rows.map(({ name, text, part, tone = "", kind = "" }) => {
+    const value = dd(text);
+    if (tone) value.classList.add(tone);
+    if (part !== undefined) value.replaceChildren(...behindBar(share(part, `gauge ${tone}`), text));
+    return el("div", { className: kind }, el("dt", {}, name), value);
+  }));
+}
+
+/** Memory in use, then the part of the rest that holds cache and can be given back. */
+function showMemory(bar: HTMLElement, m: Metrics): void {
+  const used = pctOf(m.memUsedKiB, m.memTotalKiB);
+  const cache = pctOf(m.memCachedKiB, m.memTotalKiB);
+  const parts = [used ?? 0, Math.min(cache ?? 0, 100 - (used ?? 0))];
+  parts.forEach((part, i) => { (bar.children[i] as HTMLElement).style.width = `${part.toFixed(1)}%`; });
+}
+
+type Summary = ReturnType<TelemetryHistory["summary"]>;
+export type TelemetryView = {
+  /** Draws a sample with the averages of its history. */
+  show(m: Metrics, summary: Summary): void;
+  /** Takes the live values off the page, as they are no longer true. With `kept`, the averages of a stream that broke off, what it named stays, so the page keeps its place until the stream is back. */
+  clear(kept?: Summary): void;
+};
+
+const NOTHING: Metrics = {
+  uptimeS: Number.NaN, cpuPct: null, iowaitPct: null, memTotalKiB: null, memUsedKiB: null, memCachedKiB: null, swapUsedKiB: null, stealPct: null, tcpInUse: null, netRxBps: null, netTxBps: null, diskReadBps: null, diskWriteBps: null,
+  load: [Number.NaN, Number.NaN, Number.NaN], procsRunning: null, procsTotal: null, corePct: [], ctxtPerS: null, ifaces: [], diskBusyPct: null, netBadPerS: null, oomKills: null, tcpRetransPerS: null, psi: {}, fs: [], top: [],
+};
+const NO_MEANS: Point["values"] = { cpu: null, iowait: null, mem: null, rx: null, tx: null, rd: null, wr: null, gpu: null, vram: null };
+
+/** Builds the instruments in `scope`, whose canvas draws the charts, and the process table after it. `endButton` makes the button that ends a process. */
+export function mountTelemetry(scope: HTMLElement, endButton: (pid: number, started: number, comm: string) => HTMLElement): TelemetryView {
+  const cores = el("div", { className: "cores", id: "cores", role: "group", "aria-label": "Load per core" });
+  const memory = el("div", { className: "gauge memory", "aria-hidden": "true" }, el("span"), el("span", { className: "cache" }));
+  scope.append(
+    instrument("cpu", cores),
+    instrument("mem", memory),
+    instrument("net", table("ifaces", "Network interfaces", ["Interface", "In", "Out"])),
+    instrument("disk", table("filesystems", "Filesystems", ["Mount", "Type", "Used", "Size"])),
+    instrument("gpu"),
+  );
+  const processes = table("processes", "Busiest processes", ["PID", "Command", "CPU", "Mem", "Age", ""]);
+  defined(processes.querySelector("th:last-child")).append(el("span", { className: "visually-hidden" }, "End"));
+  scope.after(el("div", { className: "sheets" }, el("section", { className: "sheet", id: "busiest" }, el("h4", {}, "Busiest processes"), processes)));
+  const averaged = el("p", { className: "hint", id: "telemetry-window" });
+  document.getElementById("telemetry-state")?.after(averaged);
+  const part = (key: ChartKey) => defined(scope.querySelector<HTMLElement>(`#v-${key}`));
+  const list = (key: ChartKey) => defined(part(key).closest(".instrument")?.querySelector<HTMLElement>(".readings"));
+
+  const gpu = defined(part("gpu").closest<HTMLElement>(".instrument"));
+  let last = NOTHING;
+
+  return {
+    show(m, summary) {
+      gpu.hidden = !hasGpu(m);
+      last = m;
+      draw(m, summary);
+    },
+    clear(kept) {
+      if (!kept) {
+        gpu.hidden = true;
+        last = NOTHING;
+      }
+      draw({
+        ...NOTHING,
+        corePct: last.corePct.map(() => null),
+        ifaces: last.ifaces.map((f) => ({ ...f, rxBps: null, txBps: null })),
+        fs: last.fs.map((f) => ({ ...f, usedKiB: Number.NaN })),
+      }, kept ?? { seconds: 0, samples: 0, means: NO_MEANS });
+    },
   };
-  return { show, history };
+
+  function draw(m: Metrics, { seconds, samples, means }: Summary): void {
+    for (const [key, values] of Object.entries(readouts(m)) as [ChartKey, [string, string][]][]) {
+      part(key).replaceChildren(...values.map(([text, name], i) => el("span", { className: `line-${i + 1} ${missing(text)}` }, ...valueUnit(text), ` ${name}`)));
+    }
+    for (const [key, rows] of Object.entries(readings(m, means)) as [ChartKey, Reading[]][]) showReadings(list(key), rows);
+    averaged.textContent = samples ? `Averages over ${seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds)}, ${samples} sample${samples === 1 ? "" : "s"}` : "";
+    showCores(cores, m.corePct);
+    showMemory(memory, m);
+    fillRows("filesystems", m.fs.map((f) => el("tr", {},
+      el("td", {}, f.mount),
+      el("td", {}, f.type),
+      el("td", { className: missing(formatKiB(f.usedKiB)) }, meter(f.sizeKiB ? f.usedKiB / f.sizeKiB : 0, "gauge "), el("span", { className: "visually-hidden" }, `${pctText(f.sizeKiB ? f.usedKiB / f.sizeKiB : Number.NaN)} `), el("span", { className: "num" }, formatKiB(f.usedKiB))),
+      num(formatKiB(f.sizeKiB)),
+    )));
+    fillRows("ifaces", m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), num(formatBytes(f.rxBps, "/s")), num(formatBytes(f.txBps, "/s")))));
+    const held = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const row = held?.closest<HTMLTableRowElement>("#processes tr")?.sectionRowIndex;
+    const busiest = Math.max(0, ...m.top.map((p) => (Number.isFinite(p.cpu) ? p.cpu : 0)));
+    fillRows("processes", m.top.map((p) => {
+      const load = Number.isFinite(p.cpu) ? `${p.cpu}%` : na;
+      const cpu = num(load);
+      cpu.replaceChildren(...behindBar(share(busiest ? p.cpu / busiest : 0), load));
+      return el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), cpu, num(finite(p.mem) ? `${p.mem}%` : na), num(duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm)));
+    }));
+    refocus(held, processes);
+    // Its process has ended: on to the one that took its place in the list.
+    if (row !== undefined && document.activeElement === document.body) {
+      const ends = processes.querySelectorAll<HTMLElement>("tbody button");
+      (ends[Math.min(row, ends.length - 1)] ?? document.getElementById("machine-title"))?.focus({ preventScroll: true });
+    }
+  }
 }

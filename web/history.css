@@ -1,6 +1,7 @@
 /* Telemetry history: one lane for each session over a shared time axis, read at one moment by the playhead. */
 dialog.history { width: min(76rem, 96vw); }
-.history form { gap: 0.875rem; }
+.history .dialog-body { display: grid; align-content: start; gap: 0.875rem; }
+.history .dialog-body > * { margin: 0; }
 .history h3 { margin: 0; color: var(--text); font-size: var(--step-0); font-weight: 700; letter-spacing: 0; text-transform: none; }
 .history-filters { align-items: flex-end; }
 .history-filters > label { flex: 0 1 14rem; }
@@ -48,8 +49,7 @@ dialog.history { width: min(76rem, 96vw); }
 .events > li + li { border-top: 1px solid var(--seam); }
 .event { width: 100%; display: grid; grid-template-columns: 0.5rem 12rem minmax(8rem, 1fr) minmax(0, 1.6fr); gap: 0 0.75rem; align-items: baseline; min-height: 2rem; padding: 0.25rem 0; text-align: left; background: transparent; border: 0; border-radius: 0; overflow-wrap: anywhere; }
 .event:hover { background: var(--panel-raised); }
-/* What is past does not blink. */
-.event .lamp { margin: 0; align-self: center; animation: none; }
+.event .lamp { margin: 0; align-self: center; }
 .event .when { color: var(--dim); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 48rem) {
