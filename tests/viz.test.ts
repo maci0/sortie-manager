@@ -7,6 +7,7 @@ import { type Camera, Color, type Mesh, type MeshBasicNodeMaterial, NormalBlendi
 import { createGpuScope, createGpuTopology } from "../web/viz/gpu.ts";
 import { PotatoScope, PotatoTopology } from "../web/viz/potato.ts";
 import { advancePhase, band, layout, picture, type Layout, type Point, type TopologyView } from "../web/viz/flow.ts";
+import { traces } from "../web/viz/trace.ts";
 import { canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, type Chart, type Graph, type Lamp, type MachineNode, type ScopeView } from "../web/viz/model.ts";
 
 test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
@@ -1065,6 +1066,20 @@ function scopeRow(head = 20, w = 202, h = 86): HTMLElement {
   } as unknown as HTMLElement;
 }
 const busyChart = (...series: (number | null)[][]): Chart => ({ key: "cpu", max: 100, series: series.map((values, i) => ({ label: "", color: i ? COLORS.trace2 : COLORS.trace, values })) });
+
+test("a plot starts below the first letter of its heading, and its scale ends as far from the right", async () => {
+  await onStage(async () => {
+    for (const inset of [12, 16, 40]) {
+      const row = scopeRow(20, 260);
+      Object.assign(defined(row.children[0]), { getBoundingClientRect: () => ({ left: 20 + inset, bottom: 50 }) });
+      const [chart] = traces([busyChart([1, 2])], [row], { left: 20, top: 30 } as DOMRect, 2);
+      const xs = defined(chart).fills.flatMap(({ p }) => p.filter((_, i) => i % 2 === 0));
+      expect(Math.min(...xs)).toBe(inset);
+      // "100%" stands right of the plot, 8 px away, a percent sign as wide as two letters.
+      expect(Math.max(...xs)).toBeCloseTo(260 - inset - 8 - 5 * 6.6, 5);
+    }
+  });
+});
 
 test("both telemetry renderers paint the same charts: grid, ground, traces, gaps and samples", async () => {
   await onStage(async ({ host, paints, frames, losses, lost }) => {

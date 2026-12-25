@@ -91,7 +91,7 @@ The sign-in page is one drawing: a route that runs to the mark, waits at a stop,
 - **Surfaces:** `night` is the page, fields and chart ground; `panel` the header plate, the list, cards and dialogs; `panel-raised` buttons and row hover.
 - **Lines:** `seam` separates (1.33:1 on `panel`, decoration only). `hair` borders fields and dialogs. `rule` underlines headings of tables and links. `faint` is for scrollbars and handles, at least 3:1 everywhere.
 - **Series:** `cyan`, then `text`. Parts of one whole step through `cyan`, `trace3`, `text`, `idle`, `dim`, always with their names beside them.
-- **Tints:** `--wash` (32% cyan over `panel`) fills measured bars, which end in a 3px cyan edge. `--calm` (55% green over `panel`) fills the running part of a state bar. A failed row has 12% red.
+- **Tints:** `--wash` (32% cyan over `panel`) fills measured bars, which end in a 3px cyan edge; without a reading there is no edge, which would read as zero. `--calm` (55% green over `panel`) fills the running part of a state bar. A failed row has 12% red.
 
 `tests/a11y.test.ts` holds text colors to 4.5:1 and lines that carry meaning to 3:1 on `night`, `panel`, `panel-raised` and `selection`. Under `prefers-contrast: more` the lines step up. Forced colors keep every shape and give the colors to the system.
 
@@ -116,7 +116,7 @@ The list stands on the left edge at `clamp(20rem, 25vw, 25rem)`; the map and the
 
 Terminals open under the map and the detail pane, not under the list, which keeps its height and the row of the open machine. Notices stand in the flow between the detail pane and the terminals, where they take room and cover nothing.
 
-Panes stack and the page scrolls at 60rem wide or 42rem tall and below. On a phone the open machine comes before the map, navigation icons stand over their labels, and dialogs fill the screen. Notices then stand under the header and stay at the top of the window while the page scrolls; terminals come last. Cards answer to their container, not the window: start page at 54, 40 and 18rem, machine page at 82, 40, 30 and 22rem, **Resources** at 60 and 40rem.
+Panes stack and the page scrolls at 60rem wide or 42rem tall and below. On a phone the open machine comes before the map, navigation icons stand over their labels, and dialogs fill the screen. Notices then stand under the header and stay at the top of the window while the page scrolls; terminals come last. Cards answer to their container, not the window: start page at 54, 40 and 18rem, machine page at 82, 58, 40, 30, 28 and 22rem, one instrument at 21.5 and 13.5rem, **Resources** at 60 and 40rem.
 
 Repeated gaps are 0.25, 0.375, 0.5, 0.75 and 1rem. Controls are at least 1.5rem in both directions, 2.75rem on touch and in stacked panes.
 
@@ -142,6 +142,14 @@ Icons are 1.125rem outlines (1.25rem in headings) at a 1.75 stroke with round en
 - **Height:** the same with a machine open as without, so a pick moves nothing. Where no machine reports a rate nothing climbs: rows stand close, and one row at full text takes 14.25rem.
 - **Depth:** Full puts the picture into perspective; its front plane matches Plain to the pixel. The two may differ in depth and motion, never in information or in what can be pressed.
 
+## The page of one machine
+
+It reads from the state to the detail: name, state and origin; actions; what needs attention; the figures of the run; telemetry; the rest of the run; processes and facts; two folded cards. The order is the same in the markup, on a phone and for the keyboard. At 1440 by 900 the first screen ends below the four charts, with their values, scales and times. A machine without figures of a run has telemetry right below its actions.
+
+- **Figures of the run** stand on `night` without a frame, on one grid: two of its columns are as wide as one instrument below. The token rate and the reviews take two columns. The rate stands nowhere else on the page; beside it stand its trend since the start, up to six hours, and its peak.
+- **Nothing moves while the page loads.** What an answer will fill has its height before: a figure shows "…" until the first answer and `n/a` when that fails.
+- **Instruments** stand two, four or, with a GPU, five in a row. A narrow one has its second value under the first. Its tables break and never scroll: Chromium leaves out the canvas behind a panel that scrolls.
+
 ## States
 
 Shape before color, at 0.5rem: a filled disc runs, an open ring is finished or unknown, a diamond failed, a flat bar is stopped. The same four appear in rows, bars, tabs, the queue, the map and the history's alert marks. A queued copy is a `hair` ring, a starting one a `route` ring. No lamp blinks.
@@ -161,7 +169,7 @@ A failed machine is said in the header (`#alarm`, filled red, filters the list o
 - **Empty fleet.** The start page is headed **No machines yet** over three numbered steps. The one primary button is the one in the header.
 - **Terminal tabs.** Lamp, name and cross in one plate. The open tab is `night`, cut at the sweep, under a 2px `route` line.
 - **Toasts.** Lamp, subject in 700, what happened, **Open** or **Open queue**, cross. The same line again, or the next one about the same batch, replaces the old one. They wait while hovered or focused.
-- **Instruments.** A chart on `night` with its live values over it, its scale at the right, time under it, and its readings on `panel` below. Traces are 2px with square samples, 16% fill under the first, lines at each quarter. A chart spans 30, 60 or 150 samples with the newest at the right; a missing sample is a gap. A gauge has a mark at each quarter. Cores are columns side by side, more than 32 are small ones. Cache is a paler part of the memory bar.
+- **Instruments.** A chart on `night` with its live values over it, its scale at the right, time under it, and its readings on `panel` below. Traces are 2px with square samples, 16% fill under the first, lines at each quarter. A chart spans 30, 60 or 150 samples with the newest at the right; a missing sample is a gap. The plot starts under the first letter of its heading. A gauge has a mark at each quarter. Cores are columns side by side, more than 16 are small ones. Cache is a paler part of the memory bar.
 - **Rate over time.** An instrument beside the hero figure, stepped: one tread for each span of ten minutes. It shows one, two, three or six hours, the shortest that holds every known span, so a young fleet fills it. The playhead takes the pointer, the arrow keys and the place of the peak in the line above.
 - **Boards.** One table per workload: the machine with its state, host and id in small, then what the workload says, then the metrics. A cell is a reading in `text` and one small `dim` line that explains it. Figures end at the right with their heading, words begin at the left. Where the columns do not fit, a machine is a block of named readings, its name at the left or, on a phone, over them. **Resources** follows the same plan.
 - **History.** One lane per session on one time axis and one scale. A playhead carries its time over the lanes and reads all of them at once. Shade is the highest reading, gray is no reading.
@@ -176,7 +184,7 @@ Color changes take 140ms, dialogs 180ms, new readings on the map 240ms. The one 
 
 ## Print
 
-`web/shell.css` turns the tokens to dark ink on white. Controls, dividers, filters, notices and terminals go, and what a button says stays only where it is a reading: rows, state counts, names on the map. The map and the charts turn over in lightness and keep their hue.
+`web/shell.css` turns the tokens to dark ink on white. Controls, dividers, filters, notices, terminals and folded sections of a machine go, and what a button says stays only where it is a reading: rows, state counts, names on the map. The map and the charts turn over in lightness and keep their hue.
 
 ## Stylesheets
 

@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { attention, exitCode, isShort, nowLine, type RunAnswer } from "../web/machine.ts";
 import type { Item, Run } from "../web/types.ts";
 
 const item = (over: Partial<Item> = {}): Item => ({ id: "20261211-122115", name: "", repo: "acme/web", branch: "main", dir: "/src/web", profile: "gauntlet", backend: "grok", host: null, machine: "running", created: "2026-12-11T12:21:15Z", labels: [], ...over } as Item);
 const run = (over: Partial<Run> = {}): Run => ({ live: 512, tokPerS: 90, tokPerAgentS: 40, tokens: 1, thinking: 0, reviews: 3, ok: 3, failed: 0, timeouts: 0, skipped: 0, other: 0, inFlight: 2, linesAdded: null, linesRemoved: null, byAgent: {}, started: null, truncated: false, ...over } as Run);
 const status = (state: string | null, machine_error: string | null = null) => ({ run: state, machine: "running", machine_error });
-const words = (...args: Parameters<typeof nowLine>) => { const { word, rest } = nowLine(...args); return [word, ...rest].join(" · "); };
+const words = (...args: Parameters<typeof nowLine>) => { const { word, rest } = nowLine(...args); return word + rest; };
 const texts = (list: ReturnType<typeof attention>) => list.map(({ tone, text }) => `${tone}: ${text}`);
 
 test("the exit code comes from sortie's run state, and from nothing else", () => {
@@ -14,17 +15,20 @@ test("the exit code comes from sortie's run state, and from nothing else", () =>
 });
 
 test("the heading says the state, how long, and what the machine is doing", () => {
-  expect(words(item(), status("running"), run(), "2h 0m")).toBe("Running · for 2h 0m · 2 reviews in flight · 512 tok/s");
-  expect(words(item(), status("running"), run({ inFlight: 1, live: null }), "5m")).toBe("Running · for 5m · 1 review in flight · 90 tok/s");
-  expect(words(item(), status("running"), run({ inFlight: 0, live: 0 }), "5m")).toBe("Running · for 5m · no review in flight · 0 tok/s");
-  // An ended run has no rate to tell, whatever its journal last said.
-  expect(words(item(), status("exited 143"), run(), "5m")).toBe("Running · for 5m · run ended with exit 143");
-  expect(words(item(), status("exited 0"), run(), "5m")).toBe("Running · for 5m · run finished");
-  expect(words(item(), status("disabled"), undefined, "5m")).toBe("Running · for 5m · no profile runs");
+  expect(words(item(), status("running"), run(), "2h 0m")).toBe("Running for 2h 0m · 2 reviews in flight");
+  expect(words(item(), status("running"), run({ inFlight: 1, live: null }), "5m")).toBe("Running for 5m · 1 review in flight");
+  expect(words(item(), status("running"), run({ inFlight: 0, live: 0 }), "5m")).toBe("Running for 5m · no review in flight");
+  // An ended run has no reviews in flight, whatever its journal last said.
+  expect(words(item(), status("exited 143"), run(), "5m")).toBe("Running for 5m · run ended with exit 143");
+  expect(words(item(), status("exited 0"), run(), "5m")).toBe("Running for 5m · run finished");
+  expect(words(item(), status("disabled"), undefined, "5m")).toBe("Running for 5m · no profile runs");
   // Not known yet, or not readable: no claim. A stamp that names no instant gives no age.
-  expect(words(item(), undefined, undefined, "5m")).toBe("Running · for 5m");
+  expect(words(item(), undefined, undefined, "5m")).toBe("Running for 5m");
   expect(words(item(), undefined, { error: "journal is not JSON" }, "n/a")).toBe("Running");
   expect(words(item({ machine: "stopped" }), status("exited 1"), run(), "2d 1h")).toBe("Stopped · launched 2d 1h ago");
+  // "Failed launched 2h ago" would read as a failed launch.
+  for (const machine of ["failed", "finished", "refused", "unknown"]) expect(words(item({ machine }), undefined, undefined, "2h 0m")).toBe(`${machine.charAt(0).toUpperCase()}${machine.slice(1)} · launched 2h 0m ago`);
+  expect(words(item({ machine: "failed" }), undefined, undefined, "n/a")).toBe("Failed");
 });
 
 test("a quiet machine has nothing to list", () => {
@@ -60,7 +64,7 @@ test("a run that is nowhere on its machine is told as such, not as a quiet one",
   const [first, ...more] = attention(item(), status("gone"), run(), [], "");
   expect(more).toEqual([]);
   expect([first?.tone, first?.text]).toEqual(["caution", "This machine has no run: neither a session nor an exit code."]);
-  expect(words(item(), status("gone"), run(), "5h 0m")).toBe("Running · for 5h 0m · no run found");
+  expect(words(item(), status("gone"), run(), "5h 0m")).toBe("Running for 5h 0m · no run found");
   expect(attention(item(), status("unknown (ssh: timed out)"), run(), [], "").map((t) => t.text)).toEqual(["The state of the run could not be read: ssh: timed out."]);
 });
 
@@ -84,4 +88,22 @@ test("a card that says one thing takes one line; commits and lists keep their bo
   expect(isShort({ kind: "lines", title: "Log", lines: ["x".repeat(81)] })).toBe(false);
   expect(isShort({ kind: "kv", title: "Worker", rows: [["a", "1"], ["b", "2"]] })).toBe(false);
   expect(isShort({ kind: "progress", title: "Frames", label: "1 of 2", done: 1, total: 2 })).toBe(false);
+});
+
+test("the page reads from the state to the detail: troubles, the figures of the run, telemetry, then the rest of the run", () => {
+  const html = readFileSync("web/index.html", "utf8");
+  const order = ["machine-title", "machine-actions", "troubles", "run-card", "telemetry-title", "scope", "profile-title", "run-agents", "profile-cards", "job-timeline"].map((id) => html.indexOf(` id="${id}"`));
+  expect(order).not.toContain(-1);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
+test("the machine sheet draws a bar only for a reading, never scrolls a panel over the charts, and prints no control", () => {
+  const css = readFileSync("web/machine.css", "utf8");
+  // Every measured bar has one body and one edge. At no reading the edge would stand at zero.
+  for (const bar of [".bar-meter > span", ".memory > span", ".core .level"]) expect(css, bar).toMatch(new RegExp(`${bar.replaceAll(".", "\\.")} \\{[^}]*background: var\\(--wash\\); border-(right|top): 3px solid var\\(--cyan\\);`));
+  expect(css).toMatch(/\.missing > \.bar-meter > span, [^{]*\.core\.missing \.level \{ display: none; \}/);
+  // Chromium puts a panel that scrolls on a layer of its own and leaves out the canvas behind it.
+  expect(css).toMatch(/\.under \{ overflow: clip;/);
+  const paper = css.slice(css.indexOf("@media print"));
+  for (const control of [".actions", "#back-to-summary", ".section-head button", "#processes", "#job-timeline-refresh", "#log-search-form"]) expect(paper.slice(0, paper.indexOf("display: none")), control).toContain(control);
 });

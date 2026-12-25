@@ -146,8 +146,10 @@
   <section class="machine" id="machine" tabindex="-1" aria-labelledby="machine-title">
     <header class="machine-head">
       <div class="machine-name">
-        <h2 id="machine-title" tabindex="-1">Fleet summary</h2>
-        <p class="hint" id="machine-hint" role="status">Select a machine for details.</p>
+        <div class="who">
+          <h2 id="machine-title" tabindex="-1">Fleet summary</h2>
+          <p class="hint" id="machine-hint" role="status">Select a machine for details.</p>
+        </div>
         <button type="button" class="mini" id="back-to-summary" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4l7-7m-7 7 7 7"/></svg>Back to summary</button>
       </div>
       <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
@@ -179,22 +181,19 @@
     <div class="dashboard" id="dashboard"></div>
     <div id="machine-body" hidden>
       <ul id="troubles" aria-live="polite" aria-label="Needs attention"></ul>
+      <div id="run-card" role="group" aria-label="Figures of the run" hidden></div>
+      <div class="section-head"><h3 tabindex="-1" id="telemetry-title">Telemetry</h3><p class="hint" id="telemetry-state" role="status">Connecting…</p><button type="button" class="mini" data-act="dmesg">Kernel log</button></div>
+      <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart"></div>
       <h3 class="section-head" id="profile-title">Run</h3>
       <div id="run">
-        <div id="run-card" hidden></div>
+        <div id="run-agents" hidden></div>
         <div id="run-traces" hidden></div>
         <div id="profile-cards"></div>
         <div id="paseo-controls" hidden></div>
       </div>
-      <div class="section-head"><h3 tabindex="-1" id="telemetry-title">Telemetry</h3><p class="hint" id="telemetry-state" role="status">Connecting…</p><button type="button" class="mini" data-act="dmesg">Kernel log</button></div>
-      <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart"></div>
-      <details id="job-timeline">
-        <summary>Job timeline</summary>
-      </details>
+      <details class="card" id="job-timeline"><summary><h3>Job timeline</h3></summary></details>
     </div>
-    <details id="log-search">
-      <summary>Manager logs</summary>
-    </details>
+    <details class="card" id="log-search"><summary><h3>Manager logs</h3></summary></details>
   </section>
 
   <div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>

@@ -1,13 +1,15 @@
 /**
- * The page of one machine: what it is doing now, what needs attention, the figures of its run,
- * its profile's cards and its facts. `web/telemetry.ts` builds the instruments between them.
+ * The page of one machine: what it is doing now, what needs attention and the figures of its run;
+ * under the instruments of `web/telemetry.ts` the rest of the run, its profile's cards and its facts.
  * Loaded with `machine.css` before the page is shown, so nothing on it moves when they arrive.
  */
 import { codepoint } from "../codepoint.ts";
 import { isGone } from "../machinestate.ts";
+import { TREND_SPANS } from "../trend.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import { formatCount } from "./bytes.ts";
 import { adoptStyles, dd, el, isProcessList, refocus, remoteText, valueUnit } from "./dom.ts";
+import { sparkline } from "./instrument.ts";
 import styles from "./machine.css" with { type: "text" };
 import type { Card, Item, Run } from "./types.ts";
 import { COLORS, lampOf, type Lamp } from "./viz/model.ts";
@@ -15,6 +17,8 @@ import { COLORS, lampOf, type Lamp } from "./viz/model.ts";
 adoptStyles(styles);
 
 const na = "n/a";
+/** Stands for a figure until the first answer. */
+const asking = "…";
 export type Status = { run: string | null; machine: string; machine_error: string | null };
 export type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
 export type RunAnswer = Run | { error: string };
@@ -28,17 +32,17 @@ export function exitCode(run: string | null | undefined): number | null {
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** What the heading says after the name: the state in one word, then what the machine is doing. */
-export function nowLine(i: Item, status: Status | undefined, run: RunAnswer | undefined, up: string): { word: string; rest: string[] } {
+/** What the heading says after the name: the state in one word, then for how long and what the machine is doing. Its token rate is a figure below. */
+export function nowLine(i: Item, status: Status | undefined, run: RunAnswer | undefined, up: string): { word: string; rest: string } {
   const known = up !== na;
-  if (i.machine !== "running") return { word: capital(i.machine), rest: known ? [`launched ${up} ago`] : [] };
+  if (i.machine !== "running") return { word: capital(i.machine), rest: known ? ` · launched ${up} ago` : "" };
   const code = exitCode(status?.run);
-  const rest = known ? [`for ${up}`] : [];
+  const rest: string[] = [];
   if (code !== null) rest.push(code ? `run ended with exit ${code}` : "run finished");
   else if (status?.run === "disabled") rest.push("no profile runs");
   else if (status?.run === "gone") rest.push("no run found");
-  else if (run && !("error" in run)) rest.push(run.inFlight ? `${plural(run.inFlight, "review")} in flight` : "no review in flight", `${formatCount(run.live ?? run.tokPerS)} tok/s`);
-  return { word: "Running", rest };
+  else if (run && !("error" in run)) rest.push(run.inFlight ? `${plural(run.inFlight, "review")} in flight` : "no review in flight");
+  return { word: "Running", rest: [known ? ` for ${up}` : "", ...rest].join(" · ") };
 }
 
 /** `told`: a toast or the telemetry line has announced it already. */
@@ -68,14 +72,14 @@ export function attention(i: Item, status: Status | undefined, run: RunAnswer | 
   return out.sort((a, b) => rank.indexOf(a.tone) - rank.indexOf(b.tone));
 }
 
-/** One figure: its name, the number with its unit, and a short note. */
+/** One figure: its name, the number with its unit, and a short note, whose line is there without one too. */
 function figure(name: string, text: string, note: (Node | string)[] = [], kind = ""): HTMLElement {
-  const missing = text === na;
-  const [value, ...unit] = missing ? [na] : valueUnit(text);
+  const missing = text === na || text === asking;
+  const [value, ...unit] = missing ? [text] : valueUnit(text);
   return el("div", { className: `figure ${kind}` },
     el("span", { className: "figure-name" }, name),
     el("span", { className: "figure-line" }, el("span", { className: missing ? "figure-value missing" : "figure-value" }, value ?? ""), ...unit),
-    ...(note.length ? [el("span", { className: "figure-note" }, ...note)] : []),
+    el("span", { className: "figure-note" }, ...note),
   );
 }
 
@@ -88,10 +92,10 @@ function outcomes(r: Run): (Node | string)[] {
 /** Shades for the parts of one bar. No lamp color is among them: a red part would read as a failure. */
 const SHADES = [COLORS.trace, COLORS.trace3, COLORS.trace2, COLORS.idle, COLORS.dim];
 
-/** Tokens per agent as parts of one bar. A single agent has no parts to compare. */
-function agentShares(r: Run): HTMLElement {
+/** Tokens per agent as parts of one bar, or `none` in its place. A single agent has no parts to compare. */
+function agentShares(byAgent: Run["byAgent"], none: string): HTMLElement {
   // Name order breaks ties, so the parts are a pure function of the run's agents, not of JSON key order.
-  const agents = Object.entries(r.byAgent).sort((a, b) => b[1].tokens - a[1].tokens || codepoint(a[0], b[0]));
+  const agents = Object.entries(byAgent).sort((a, b) => b[1].tokens - a[1].tokens || codepoint(a[0], b[0]));
   const total = agents.reduce((n, [, a]) => n + a.tokens, 0);
   const color = (k: number) => SHADES[Math.min(k, SHADES.length - 1)] ?? "";
   const bar = el("div", { className: "shares", "aria-hidden": "true" });
@@ -110,7 +114,7 @@ function agentShares(r: Run): HTMLElement {
   return el("div", { className: "figure agents" },
     el("span", { className: "figure-name" }, "Tokens by agent"),
     ...(bar.childElementCount > 1 ? [bar] : []),
-    agents.length ? key : el("span", { className: "missing" }, na),
+    agents.length ? key : el("span", { className: "missing" }, none),
   );
 }
 
@@ -122,6 +126,8 @@ export type PageDeps = {
   /** Elapsed time since a stamp, and the stamp in local words; both n/a when it names no instant. */
   since(iso: string): string;
   localTime(iso: string): string;
+  /** The time of today, else the day: it has room for one line. */
+  shortTime(iso: string): string;
 };
 
 export type MachinePage = {
@@ -131,7 +137,8 @@ export type MachinePage = {
   /** Null takes the last machine's host away until this one has named itself. */
   host(info: Info | null): void;
   uptime(text: string): void;
-  run(r: RunAnswer | undefined, traces: AgentTelemetry | undefined): void;
+  /** The figures of the run. `expected`: this machine has a run to answer for, so its place is kept until it does. */
+  run(expected: boolean, r: RunAnswer | undefined, traces: AgentTelemetry | undefined): void;
   /** Says that the first cards are on their way, in the room that the last machine's cards of this profile took. */
   asking(profile: string): void;
   /** One line in place of the cards. */
@@ -140,7 +147,7 @@ export type MachinePage = {
 };
 
 export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): MachinePage {
-  const { since, localTime } = deps;
+  const { since, localTime, shortTime } = deps;
   const now = el("p", { id: "machine-now" });
   $("machine-title").after(now);
   const session = el("dl", { id: "facts" });
@@ -165,7 +172,7 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
     if (line !== said) {
       said = line;
       now.className = lampOf(i.machine);
-      now.replaceChildren(el("strong", {}, word), ...rest.map((text) => el("span", {}, text)));
+      now.replaceChildren(el("strong", {}, word), rest);
     }
     const all = JSON.stringify([i.id, list]);
     if (all === listed) return;
@@ -223,27 +230,32 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
       if (uptime.textContent !== text) uptime.textContent = text;
     },
 
-    run(r, traces) {
+    run(expected, r, traces) {
       const box = $("run-card");
+      const agents = $("run-agents");
       const traceBox = $("run-traces");
       const known = r && !("error" in r) ? r : undefined;
-      box.hidden = !known;
+      box.hidden = agents.hidden = !expected;
       const spans = known && traces ? [["review span", traces.reviews], ["microagent run", traces.microagentRuns], ["linked microagent run", traces.linkedRuns]] as const : [];
       traceBox.hidden = !spans.some(([, n]) => n !== null);
       traceBox.replaceChildren(...(traceBox.hidden ? [] : [el("span", {}, "Traces, last 30 minutes"), ...spans.map(([name, n]) => el("span", { className: "trace" }, el("b", { className: n === null ? "missing" : "" }, String(n ?? na)), ` ${name}${n === 1 ? "" : "s"}`))]));
-      if (!known) { box.replaceChildren(); return; }
-      const lines = (n: number | null, sign: string) => (n === null ? na : `${sign}${n}`);
-      box.replaceChildren(
-        figure("Token rate", `${formatCount(known.live ?? known.tokPerS)} tok/s`, [known.live === null ? "10 min average" : "live"], "lead"),
-        figure("Per agent", known.tokPerAgentS === null ? na : `${formatCount(known.tokPerAgentS)} tok/s`, ["of working time"]),
-        figure("Tokens", formatCount(known.tokens), [`${formatCount(known.thinking)} thinking`]),
-        figure("Reviews done", String(known.reviews), outcomes(known), "reviews"),
-        figure("In flight", String(known.inFlight)),
-        figure("Lines changed", known.linesAdded === null && known.linesRemoved === null ? na : `${lines(known.linesAdded, "+")} / ${lines(known.linesRemoved, "-")}`),
-        agentShares(known),
-        figure("Run age", known.started ? since(known.started) : na, [known.started ? `since ${localTime(known.started)}` : "no run yet"], "since"),
-        ...(known.truncated ? [el("p", { className: "hint" }, "The journal is long: these figures cover its newest reviews only.")] : []),
-      );
+      const none = r ? na : asking;
+      const say = (text: (k: Run) => string): string => (known ? text(known) : none);
+      const note = (parts: (k: Run) => (Node | string)[]): (Node | string)[] => (known ? parts(known) : []);
+      // From the start of the run, and at least an hour wide.
+      const trend = known?.trend.slice(Math.min(Math.max(0, known.trend.findIndex((v) => v !== null)), TREND_SPANS - 6)) ?? [];
+      const peak = Math.max(0, ...trend.map((v) => v ?? 0));
+      box.replaceChildren(...(expected ? [
+        figure("Token rate", say((k) => `${formatCount(k.live ?? k.tokPerS)} tok/s`), note((k) => [k.live === null ? "10 min average" : "live", ...(peak > 0 ? [`, peak ${formatCount(peak)}`] : [])]), "lead"),
+        figure("Per agent", say((k) => (k.tokPerAgentS === null ? na : `${formatCount(k.tokPerAgentS)} tok/s`)), note((k) => (k.tokPerAgentS === null ? [] : ["of working time"]))),
+        figure("Tokens", say((k) => formatCount(k.tokens)), note((k) => [`${formatCount(k.thinking)} thinking`])),
+        figure("Reviews done", say((k) => k.reviews.toLocaleString()), note(outcomes), "reviews"),
+        figure("Lines changed", say((k) => (k.linesAdded === null ? na : `+${k.linesAdded.toLocaleString()}`)), note((k) => (k.linesRemoved === null ? [] : [`${k.linesRemoved.toLocaleString()} removed`]))),
+        figure("Run age", say((k) => (k.started ? since(k.started) : na)), note((k) => [k.started ? `since ${shortTime(k.started)}` : "no run yet"])),
+        ...(known?.truncated ? [el("p", { className: "hint" }, "The journal is long: these figures cover its newest reviews only.")] : []),
+      ] : []));
+      if (expected && peak > 0) box.querySelector(".figure-line")?.append(sparkline(trend, peak));
+      agents.replaceChildren(...(expected ? [agentShares(known?.byAgent ?? {}, none)] : []));
     },
 
     asking(profile) {

@@ -217,6 +217,15 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The start page and the workload views write a host as the map does, `build-01` for `ssh build-01.example.net`, and whole where two begin alike. The long form was cut short.
 - [Fixed] Large numbers of changed lines have separators: `+12,870 / -5,414`.
 - [Fixed] In a demo fleet of more than 20 machines the later ones showed no processor, memory and disk readings, because their made-up loads passed 100%.
+- [Changed] The page of a machine shows its live charts without scrolling: at 1440 by 900 all four stand on the first screen with their values, scales and times. Above them are the figures of the run in one row; tokens by agent, uncommitted work, commits and agents follow below. A phone has the same order.
+- [Changed] The token rate of a machine stands in one place on its page, and the age of the run in line with the other figures. "1 min" to "15 min" of the load average are now "1m" to "15m".
+- [Changed] All measured bars on the page of a machine look alike: CPU cores and memory were solid cyan beside pale ones with a bright edge. Charts begin below the first letter of their heading, and **Job timeline** and **Manager logs** are cards like the sections around them.
+- [Fixed] The state of a machine that is down reads "Failed · launched 2h 11m ago". It read "Failed launched 2h 11m ago".
+- [Fixed] The page of a machine keeps its place while it loads: neither the first reading nor the answer about the run moves a chart. A figure of the run shows "…" until it is known, and `n/a` with the reason when it could not be read.
+- [Fixed] The figures of a run go as soon as the machine stops. They stayed for up to a minute.
+- [Fixed] A filesystem with a long type no longer makes its table scroll sideways. Mounts, types and interface names break instead.
+- [Fixed] A printed machine page has no buttons, no crosses that end processes and no folded sections.
+- [Added] The token rate on the page of a machine has its trend beside it, up to six hours, and names the peak.
 
 ## [0.17.0] - 2026-12-24
 

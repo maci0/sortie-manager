@@ -5,7 +5,7 @@ import { autoscale, COLORS, HISTORY, type Chart, type Series } from "./viz/model
 import { pctOf } from "../pct.ts";
 import { meanStep } from "./mean.ts";
 import { formatBytes, formatKiB, formatPct } from "./bytes.ts";
-import { dd, el, fillRows, meter, missing, num, refocus, share, valueUnit } from "./dom.ts";
+import { dd, el, fillRows, keepItems, meter, missing, num, refocus, share, valueUnit } from "./dom.ts";
 
 const NET_FLOOR_BPS = 64 * 1024;
 const DISK_FLOOR_BPS = 1024 * 1024;
@@ -81,7 +81,7 @@ export function readings(m: Metrics, means: Point["values"]): Record<ChartKey, R
   const free = finite(m.memTotalKiB) && finite(m.memUsedKiB) ? Math.max(0, m.memTotalKiB - m.memUsedKiB) : null;
   return {
     cpu: [
-      { name: "Load average", text: m.load.map((x, i) => `${[1, 5, 15][i]} min ${Number.isFinite(x) ? x.toFixed(2) : na}`).join(", "), kind: "wide" },
+      { name: "Load average", text: keepItems(m.load.map((x, i) => `${[1, 5, 15][i]}m ${Number.isFinite(x) ? x.toFixed(2) : na}`).join(", ")), kind: "wide" },
       { name: "Average", text: formatPct(means.cpu) },
       { name: "Tasks", text: finite(m.procsRunning) && finite(m.procsTotal) ? `${m.procsRunning} running of ${m.procsTotal}` : na },
       { name: "Steal", text: formatPct(m.stealPct) },
@@ -279,7 +279,7 @@ export function pctText(v: number): string {
 /** Heights change in place, so the bars move instead of being drawn anew. */
 function showCores(box: HTMLElement, cores: Metrics["corePct"]): void {
   if (box.children.length !== cores.length) {
-    box.classList.toggle("many", cores.length > 32);
+    box.classList.toggle("many", cores.length > 16);
     box.replaceChildren(...cores.map((_, i) => el("div", { className: "core", role: "meter", "aria-label": `core ${i} CPU`, "aria-valuemin": "0", "aria-valuemax": "100" }, el("span", { className: "level" }), el("span", { className: "core-id" }, String(i)))));
   }
   cores.forEach((c, i) => {
@@ -309,8 +309,12 @@ function showReadings(list: HTMLElement, rows: Reading[]): void {
 function showMemory(bar: HTMLElement, m: Metrics): void {
   const used = pctOf(m.memUsedKiB, m.memTotalKiB);
   const cache = pctOf(m.memCachedKiB, m.memTotalKiB);
-  const parts = [used ?? 0, Math.min(cache ?? 0, 100 - (used ?? 0))];
-  parts.forEach((part, i) => { (bar.children[i] as HTMLElement).style.width = `${part.toFixed(1)}%`; });
+  const parts = [used, cache === null ? null : Math.min(cache, 100 - (used ?? 0))];
+  parts.forEach((part, i) => {
+    const fill = bar.children[i] as HTMLElement;
+    fill.hidden = part === null; // the edge of a bar at nothing would read as a zero
+    fill.style.width = `${(part ?? 0).toFixed(1)}%`;
+  });
 }
 
 type Summary = ReturnType<TelemetryHistory["summary"]>;
@@ -327,7 +331,7 @@ const NOTHING: Metrics = {
 };
 const NO_MEANS: Point["values"] = { cpu: null, iowait: null, mem: null, rx: null, tx: null, rd: null, wr: null, gpu: null, vram: null };
 
-/** Builds the instruments in `scope`, whose canvas draws the charts, and the process table after it. `endButton` makes the button that ends a process. */
+/** Builds the instruments in `scope`, whose canvas draws the charts, and the process table after the run. `endButton` makes the button that ends a process. */
 export function mountTelemetry(scope: HTMLElement, endButton: (pid: number, started: number, comm: string) => HTMLElement): TelemetryView {
   const cores = el("div", { className: "cores", id: "cores", role: "group", "aria-label": "Load per core" });
   const memory = el("div", { className: "gauge memory", "aria-hidden": "true" }, el("span"), el("span", { className: "cache" }));
@@ -340,7 +344,7 @@ export function mountTelemetry(scope: HTMLElement, endButton: (pid: number, star
   );
   const processes = table("processes", "Busiest processes", ["PID", "Command", "CPU", "Mem", "Age", ""]);
   defined(processes.querySelector("th:last-child")).append(el("span", { className: "visually-hidden" }, "End"));
-  scope.after(el("div", { className: "sheets" }, el("section", { className: "sheet", id: "busiest" }, el("h4", {}, "Busiest processes"), processes)));
+  defined(document.getElementById("run")).after(el("div", { className: "sheets" }, el("section", { className: "sheet", id: "busiest" }, el("h3", {}, "Busiest processes"), processes)));
   const averaged = el("p", { className: "hint", id: "telemetry-window" });
   document.getElementById("telemetry-state")?.after(averaged);
   const part = (key: ChartKey) => defined(scope.querySelector<HTMLElement>(`#v-${key}`));
@@ -374,7 +378,7 @@ export function mountTelemetry(scope: HTMLElement, endButton: (pid: number, star
       part(key).replaceChildren(...values.map(([text, name], i) => el("span", { className: `line-${i + 1} ${missing(text)}` }, ...valueUnit(text), ` ${name}`)));
     }
     for (const [key, rows] of Object.entries(readings(m, means)) as [ChartKey, Reading[]][]) showReadings(list(key), rows);
-    averaged.textContent = samples ? `Averages over ${seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds)}, ${samples} sample${samples === 1 ? "" : "s"}` : "";
+    averaged.textContent = samples ? `Averages over ${seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds)}, ${samples} sample${samples === 1 ? "" : "s"}` : "No samples yet";
     showCores(cores, m.corePct);
     showMemory(memory, m);
     fillRows("filesystems", m.fs.map((f) => el("tr", {},

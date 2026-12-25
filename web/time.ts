@@ -27,6 +27,13 @@ export function when(ms: number, now: number, seconds = false): string {
   });
 }
 
+/** `when` in few words: the time of day if it is today's, else the day. */
+export function whenShort(ms: number, now: number): string {
+  const [at, today] = [dateOf(ms), dateOf(now)];
+  if (!at || !today || at.toDateString() === today.toDateString()) return when(ms, now);
+  return at.toLocaleDateString([], { month: "short", day: "numeric", ...(at.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) });
+}
+
 const HTTP_MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 } as const;
 // RFC 9110 HTTP-date, the only three forms a `Date` header may carry (IMF-fixdate, RFC 850,
 // asctime). `Date.parse` is not used for it: engines accept zone-less and ISO spellings there,

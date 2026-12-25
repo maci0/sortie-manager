@@ -185,8 +185,8 @@ test("a reading under a chart carries a meter only for a known share of a real m
   expect(reading(full, "disk", "Pressure, 10 s")).toEqual({ name: "Pressure, 10 s", text: "n/a" });
   expect(reading(full, "disk", "Busy")).toMatchObject({ text: "18%", part: 0.18 });
   expect(reading({ ...full, diskBusyPct: null }, "disk", "Busy")).toEqual({ name: "Busy", text: "n/a" });
-  expect(reading(full, "cpu", "Load average").text).toBe("1 min 1.00, 5 min 2.50, 15 min 3.00");
-  expect(reading({ ...full, load: [1, Number.NaN, 3] }, "cpu", "Load average").text).toBe("1 min 1.00, 5 min n/a, 15 min 3.00");
+  expect(reading(full, "cpu", "Load average").text).toBe("1m\u00a01.00, 5m\u00a02.50, 15m\u00a03.00");
+  expect(reading({ ...full, load: [1, Number.NaN, 3] }, "cpu", "Load average").text).toBe("1m\u00a01.00, 5m\u00a0n/a, 15m\u00a03.00");
   // Zero is a measurement, missing is not: neither may pass for the other.
   expect(reading(full, "net", "Errors and drops")).toMatchObject({ text: "0/s", tone: "" });
   expect(reading(full, "net", "TCP retransmits").text).toBe("n/a");

@@ -487,7 +487,11 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#v-mem")).to_contain_text("GiB", timeout=ANSWER_MS)
     page.locator("#machine").evaluate("el => el.scrollIntoView({behavior: 'instant', block: 'start'})")
     capture("09-mobile-detail")
-    expect(page.locator("#run-card .figure")).to_have_count(8)
+    expect(page.locator("#run-card .figure")).to_have_count(6)
+    # The figures of the run stand above the charts on a phone too, on one grid.
+    tops = [box["y"] for box in (page.locator(part).first.bounding_box() for part in ("#run-card", "#telemetry-title", ".instrument", "#run-agents")) if box]
+    assert len(tops) == 4 and tops == sorted(tops), tops
+    assert len(set(page.locator("#run-card .figure").evaluate_all("els => els.map(e => e.getBoundingClientRect().left)"))) == 2
     expect(page.locator("#run-traces .trace b")).to_have_text(["1", "2", "1"])
     # The rate may change between two answers, and the page asks once a minute: they agree in the end.
     shown = page.locator("#run-card .figure-value").first
@@ -503,7 +507,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.locator("#run-card").screenshot(path=output / "10-mobile-metrics.png")
     for width in (320, 390):
         page.set_viewport_size({"width": width, "height": 844})
-        for panel in ("#run-card", "#run-traces", "#machine-actions"):
+        for panel in ("#run-card", "#run-agents", "#run-traces", "#machine-actions"):
             assert page.locator(panel).evaluate("el => el.scrollWidth <= el.clientWidth"), (panel, width)
         assert page.locator("#machine-actions button:visible").evaluate_all(
             "buttons => buttons.every(b => b.offsetHeight >= 44 && b.scrollWidth <= b.clientWidth)")
@@ -1502,6 +1506,68 @@ def races(page: Page, base: str) -> None:
     streams[0].send(json.dumps(dict(t="down", message="reset", retryMs=4000)))
     expect(page.locator("#telemetry-state")).to_have_text("Stream lost, retrying in 4s: reset")
     expect(page.locator("#toasts")).to_contain_text("bravo: telemetry disconnected")
+
+    # The page of a gauntlet machine keeps its place from the first frame on: neither the first sample nor the answer about the run moves a chart.
+    # At 1440 by 900 all four charts stand on the first screen, with their values, scale and time.
+    fleet[0]["profile"] = fleet[1]["profile"] = "gauntlet"
+    answers: list[Route] = []
+    page.route("**/api/gauntlet?*", lambda route: answers.append(route))
+    figures = page.locator("#run-card .figure-value")
+    places = """() => ["#machine-now", "#run-card", ".section-head", ".instrument", ".scope-name", ".scope-axis span", ".under"].flatMap(part =>
+        [...document.querySelectorAll(`#machine ${part}`)].filter(e => e.checkVisibility()).map(e => e.getBoundingClientRect()).map(r => [part, r.left, r.top]))
+        .filter(([part, , top]) => part !== ".section-head" || top < innerHeight)"""
+    wide = {"width": 1440, "height": 900}
+    page.set_viewport_size(wide)
+    page.reload()
+    arrived(streams, 2)
+    arrived(answers, 1)
+    expect(page.locator("#scope .scope-axis:visible")).to_have_count(4)
+    expect(figures).to_have_text(["…"] * 6)
+    first = page.evaluate(places)
+    interfaces = [dict(name=name, rxBps=1023 * 1024, txBps=1023 * 1024 ** 2) for name in ("ens4", "br-1a2b3c4d5e6f")]
+    disks = [dict(mount=mount, type="fuse.overlayfs", sizeKiB=9e8, usedKiB=8e8) for mount in ("/", "/var/lib/containers/storage/overlay")]
+    streams[1].send(json.dumps(dict(t="m", m=dict.fromkeys(rates.split(), 1) | dict.fromkeys(("gpuPct", "gpuMemoryUsedMiB", "gpuMemoryTotalMiB", "gpuTemperatureC")) | dict(
+        uptimeS=100, load=[128, 128, 128], psi={}, fs=disks, corePct=[50] * 8, ifaces=interfaces, top=[]))))
+    expect(page.locator("#v-cpu")).to_contain_text("1% busy")
+    moved = [pair for pair in zip(first, page.evaluate(places), strict=True) if pair[0] != pair[1]]
+    assert not moved, moved
+    assert page.locator(".scope-axis:visible").evaluate_all("els => els.every(e => e.lastChild.getBoundingClientRect().bottom < innerHeight)")
+    counts = dict(reviews=3, ok=3, failed=0, timeouts=0, skipped=0, other=0, inFlight=2, tokens=9000, thinking=10, tokPerS=90, live=512, byAgent=dict(codex=dict(reviews=3, tokens=9000)), truncated=False, trend=[None] * 30 + [100, 400, 0, 300, 800, 512])
+    told = dict(counts, started="2026-11-03T09:00:00Z", tokPerAgentS=40, linesAdded=30, linesRemoved=4)
+    answers.pop().fulfill(json=dict(traces={}, machines={fleet[0]["id"]: told}, fleet=dict(counts, machines=1, linesAdded=30, linesRemoved=4)))
+    expect(figures.first).to_have_text("512")
+    expect(page.locator("#run-card .lead")).to_contain_text("live, peak 800")
+    expect(page.locator("#machine-now")).to_contain_text("2 reviews in flight")
+    moved = [pair for pair in zip(first, page.evaluate(places), strict=True) if pair[0] != pair[1]]
+    assert not moved, moved
+    # Long names and numbers stay inside their instrument. A panel that scrolls would hide the charts behind it.
+    for width in (360, 768, 1280, 1440, 1920):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.locator(".under td:visible").evaluate_all("els => els.every(e => e.getBoundingClientRect().right <= e.closest('.under').getBoundingClientRect().right)"), width
+    page.set_viewport_size(wide)
+    # A machine that stops loses the figures of its run with the next list, not with the next answer about runs.
+    fleet[0]["machine"] = "stopped"
+    page.locator("#refresh-fleet").click()
+    expect(page.locator("#machine-now")).to_contain_text("Stopped · launched")
+    expect(page.locator("#run-card")).to_be_hidden()
+    # An answer that failed is told: no figure waits on.
+    fleet[0]["machine"] = "running"
+    page.reload()
+    arrived(answers, 2)  # the list with the stopped machine asked for the other one
+    answers.pop().fulfill(status=502, json=dict(error=dict(kind="remote", message="too many SSH reads")))
+    expect(figures).to_have_text(["n/a"] * 6)
+    expect(page.locator("#troubles")).to_contain_text("The run's figures could not be read: too many SSH reads.")
+    # Paper takes no press.
+    page.emulate_media(media="print")
+    for control in ("#machine-actions", "#back-to-summary", "#log-search", ".section-head button"):
+        expect(page.locator(control).first, control).to_be_hidden()
+    page.emulate_media(media="null")
+    page.unroute("**/api/gauntlet?*")
+    for route in answers:
+        route.abort()
+    fleet[0]["profile"] = fleet[1]["profile"] = "shell"
+    page.set_viewport_size({"width": 1440, "height": 960})
+    page.reload()
 
     # The toast of a machine that fails opens it and hands over the focus. The alarm counts the whole fleet, so it lists what no filter may hide.
     fleet[0]["machine"] = "failed"

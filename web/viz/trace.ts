@@ -9,11 +9,11 @@ const SPANS = [30, 60, HISTORY];
 export const spanOf = (n: number): number => SPANS.find((s) => s >= n) ?? n;
 /** Seconds between time lines, at most five of them on a chart. */
 const TICKS_S = [5, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+/** Between the plot and its scale. */
 const PAD_PX = 8;
 const TIME_PX = 18;
-/** Width of a figure beside the plot: so much for each letter and so much over. */
-const CHAR_PX = 6.4;
-const WIDE_PX = 8;
+/** Width of a letter of the scale. A percent sign takes two. */
+const CHAR_PX = 6.6;
 /** Width of every trace. */
 export const TRACE_PX = 2;
 /** Longest corner of a trace, in half widths: a sharper spike must not point past its reading. */
@@ -22,7 +22,7 @@ export const MITER_LIMIT = 4;
 const SAMPLE_PX = 2.5;
 const NEWEST_PX = 4;
 
-/** The plot of one chart in canvas pixels: inside its row, under the header, left of the scale. */
+/** The plot of one chart in canvas pixels: under the header and as far from the edges, left of the scale. */
 export type Plot = { x: number; y: number; w: number; h: number };
 
 /** Reading at `share` of a chart's height, in its own unit. */
@@ -33,9 +33,10 @@ function plotOf(chart: Chart, row: HTMLElement, base: DOMRect): Plot | null {
   const r = row.getBoundingClientRect();
   const text = textScale();
   const head = scopeHeaderInset(row, r.top);
+  const inset = (row.children[0]?.getBoundingClientRect().left ?? r.left) - r.left; // the name of the chart starts here
   const plot = {
-    x: r.left - base.left + PAD_PX, y: r.top - base.top + head,
-    w: r.width - 3 * PAD_PX - (Math.max(...FIGURES.map((f) => figure(chart, f).length)) * CHAR_PX + WIDE_PX) * text, h: r.height - head - TIME_PX * text,
+    x: r.left - base.left + inset, y: r.top - base.top + head,
+    w: r.width - 2 * inset - PAD_PX - Math.max(...FIGURES.map((f) => figure(chart, f).replace("%", "%%").length)) * CHAR_PX * text, h: r.height - head - TIME_PX * text,
   };
   // A hidden or collapsed row has no plot; `NaN <= 0` is false, so the range alone would let one through.
   return Object.values(plot).every(Number.isFinite) && plot.w > 0 && plot.h > 0 ? plot : null;

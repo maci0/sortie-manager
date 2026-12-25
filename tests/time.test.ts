@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { parseInstantMs } from "../instant.ts";
-import { dateOf, when } from "../web/time.ts";
+import { dateOf, when, whenShort } from "../web/time.ts";
 import { parseJournal, RATE_WINDOW_S, type RunStats } from "../src/gauntlet.ts";
 
 test("parseInstantMs accepts zone-bearing stamps at their instant", () => {
@@ -151,6 +151,10 @@ test("the page names a time by its hour today, by its date too on another day, a
     expect(first).toBe(as(at("2026-11-01T05:30:00Z"), { timeZoneName: "short" }));
     expect(second).toBe(as(at("2026-11-01T06:30:00Z"), {}));
     expect(first).not.toBe(second);
+    expect(whenShort(Date.parse("2026-11-01T17:05:09Z"), now)).toBe(told("2026-11-01T17:05:09Z"));
+    expect(whenShort(Date.parse("2026-10-31T17:05:09Z"), now)).toBe(at("2026-10-31T17:05:09Z").toLocaleDateString([], { month: "short", day: "numeric" }));
+    expect(whenShort(Date.parse("2025-10-31T17:05:09Z"), now)).toBe(at("2025-10-31T17:05:09Z").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }));
+    expect(whenShort(Number.NaN, now)).toBe("n/a");
     expect(when(Number.NaN, now)).toBe("n/a");
     expect(when(now, Number.NaN)).toBe("n/a");
   } finally {

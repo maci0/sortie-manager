@@ -16,7 +16,7 @@ import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
 import { formatCount } from "./bytes.ts";
 import { duration } from "../duration.ts";
-import { browserClocks, parseHttpDateMs, parseInstantMs, ServerClock, when } from "./time.ts";
+import { browserClocks, parseHttpDateMs, parseInstantMs, ServerClock, when, whenShort } from "./time.ts";
 import { rowLine, sharedLine, sharedTraits, traits } from "./rows.ts";
 import { everyMs, REAL_BROWSER_TIMERS, released, withDeadline, type BrowserTimers } from "./timers.ts";
 import type { Card, Item, Run } from "./types.ts";
@@ -252,7 +252,7 @@ let streamDown = "";
 function loadPage(): Promise<void> {
   pageLoad ??= Promise.all([import("./telemetry.ts"), import("./machine.ts")]).then(([{ TelemetryHistory, mountTelemetry }, { mountMachine }]) => {
     telemetryView = mountTelemetry($("scope"), endButton);
-    page = mountMachine($, { showCommit: (sha) => void term("show", { mode: sha }), since, localTime });
+    page = mountMachine($, { showCommit: (sha) => void term("show", { mode: sha }), since, localTime, shortTime: (iso) => whenShort(parseInstantMs(iso) ?? Number.NaN, nowMs()) });
     telemetry = new TelemetryHistory();
   }).catch((e: unknown) => {
     pageLoad = null; // the next pick loads again
@@ -719,6 +719,7 @@ async function refreshFleet(withStats = false) {
     // The run's state was read for the old machine state: a stopped machine must not keep "Run running".
     if (moved) lastStatus = undefined;
     renderFacts(lastStatus);
+    if (moved) renderRunCard(); // a machine that stopped has no figures of a run
     // Only sortie's `status` knows whether the run ended, so an asked-for refresh reads it too.
     if (withStats || moved) readStatus(selected);
     if (moved && isGone(was?.machine ?? "") && !isGone(current()?.machine ?? "")) { // started again
@@ -1236,6 +1237,8 @@ async function refreshGauntlet() {
   } catch (e) {
     if (gen !== gauntletGen) return;
     totalsNote(`Could not read gauntlet stats: ${errMessage(e)}. They retry every minute; if this persists, check the manager logs.`, "bad");
+    for (const id of ids) runs[id] ??= { error: errMessage(e) }; // no answer is on its way
+    if (selected) renderRunCard();
     if (fleetTotals === undefined) {
       fleetTotals = null;
       renderFleet();
@@ -1257,7 +1260,8 @@ async function refreshGauntlet() {
 }
 
 function renderRunCard() {
-  page?.run(selected ? runs[selected] : undefined, selected ? agentTraces[selected] : undefined);
+  const i = current();
+  page?.run(i?.profile === "gauntlet" && i.machine === "running", i && runs[i.id], i && agentTraces[i.id]);
   renderHead();
 }
 
