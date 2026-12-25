@@ -1,7 +1,8 @@
 import { defined } from "../defined.ts";
+import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { parseInstantMs } from "../instant.ts";
-import { dateOf } from "../web/time.ts";
+import { dateOf, when } from "../web/time.ts";
 import { parseJournal, RATE_WINDOW_S, type RunStats } from "../src/gauntlet.ts";
 
 test("parseInstantMs accepts zone-bearing stamps at their instant", () => {
@@ -130,6 +131,39 @@ test("dateOf names only instants a Date can hold, so a broken clock reading degr
   expect(dateOf(8640000000000001)).toBeNull();
   expect(dateOf(0)?.toISOString()).toBe("1970-01-01T00:00:00.000Z");
   expect(dateOf(8640000000000000)).not.toBeNull();
+});
+
+test("the page names a time by its hour today, by its date too on another day, and by its zone only where the clock was moved", () => {
+  const zone = process.env.TZ;
+  // As the reader's own locale writes it, whatever that is where the test runs.
+  const as = (at: Date, options: Intl.DateTimeFormatOptions) => at.toLocaleString([], { hour: "numeric", minute: "2-digit", ...options });
+  try {
+    process.env.TZ = "America/New_York";
+    const now = Date.parse("2026-11-01T20:30:00Z"); // 3:30 PM, on the day the clocks went back
+    const at = (iso: string) => new Date(iso);
+    const told = (iso: string, seconds = false) => when(Date.parse(iso), now, seconds);
+    expect(told("2026-11-01T17:05:09Z")).toBe(as(at("2026-11-01T17:05:09Z"), {}));
+    expect(told("2026-11-01T17:05:09Z", true)).toBe(as(at("2026-11-01T17:05:09Z"), { second: "2-digit" }));
+    expect(told("2026-11-02T17:05:00Z")).toBe(as(at("2026-11-02T17:05:00Z"), { month: "short", day: "numeric" }));
+    expect(told("2025-11-20T17:05:00Z")).toBe(as(at("2025-11-20T17:05:00Z"), { month: "short", day: "numeric", year: "numeric" }));
+    // 1:30 came twice that night. Only the first is an hour off the clock on the wall now.
+    const [first, second] = [told("2026-11-01T05:30:00Z"), told("2026-11-01T06:30:00Z")];
+    expect(first).toBe(as(at("2026-11-01T05:30:00Z"), { timeZoneName: "short" }));
+    expect(second).toBe(as(at("2026-11-01T06:30:00Z"), {}));
+    expect(first).not.toBe(second);
+    expect(when(Number.NaN, now)).toBe("n/a");
+    expect(when(now, Number.NaN)).toBe("n/a");
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
+});
+
+test("every time the page shows as words goes through that one rule", () => {
+  for (const file of new Bun.Glob("**/*.ts").scanSync("web")) {
+    const source = readFileSync(`web/${file}`, "utf8");
+    // The marks of an axis give the date at midnight and the hour elsewhere.
+    if (file !== "time.ts" && file !== "instrument.ts") expect([file, [...source.matchAll(/\.toLocale(Time|Date)?String\([^)]*/g)].map((m) => m[0]).filter((call) => /hour|minute|dateStyle|timeStyle|toLocale(Time|Date)/.test(call))]).toEqual([file, []]);
+  }
 });
 
 test("ServerClock falls back to the wall reading when anchor plus elapsed overflows", () => {

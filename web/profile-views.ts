@@ -11,7 +11,7 @@ import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
 import { lampOf } from "./viz/model.ts";
 import { meanStep } from "./mean.ts";
 import { pctOf } from "../pct.ts";
-import { dateOf } from "./time.ts";
+import { when } from "./time.ts";
 import { REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.ts";
 const REAL_FALLBACK_TIMERS: BrowserTimers = REAL_BROWSER_TIMERS;
 
@@ -521,8 +521,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     // intermediate overflows; a non-finite reading still folds to a non-finite mean.
     const sums = focus.metrics.map(() => ({ mean: 0, count: 0 }));
     function report() {
-      const checked = count === workers.length ? dateOf(context.nowMs()) : null;
-      status.textContent = count !== workers.length ? `Checking ${count} / ${workers.length}` : checked === null ? "Checked" : `Checked ${checked.toLocaleTimeString(undefined, { timeZoneName: "short" })}`;
+      status.textContent = count !== workers.length ? `Checking ${count} / ${workers.length}` : `Checked ${when(context.nowMs(), context.nowMs(), true)}`;
       if (count !== workers.length && history[0]?.length) return;
       // The same number of machines behind every figure is said once.
       const together = sums.every((s) => s.count === sums[0]?.count);

@@ -19,6 +19,8 @@ const MAX_JOBS = 64;
 type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; result?: SortieResult };
 type Job = {
   id: string;
+  /** The folder of the checkout: what the page calls the batch. */
+  from: string;
   key?: string;
   /** Every client key that joined this job in flight; the first is in `key`. A retry under one of
    * them replays the settled job and does not provision a second fleet. */
@@ -33,7 +35,7 @@ type Job = {
   done: Promise<SortieResult[]>;
   resolve: (results: SortieResult[]) => void;
 };
-type ProvisionView = { id: string; copies: { state: Copy["state"]; message?: string; session?: string }[] };
+type ProvisionView = { id: string; from: string; copies: { state: Copy["state"]; message?: string; session?: string }[] };
 
 function failure(kind: string, message: string): SortieResult {
   return { ok: false, kind, message, exitCode: -1 };
@@ -71,7 +73,7 @@ export class Provisioning {
     this.timers = timers ?? REAL_TIMERS;
   }
 
-  submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true, ended?: () => void): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true; joined?: true } | { kind: "full" | "mismatch" | "budget" } {
+  submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true, ended?: () => void, from = ""): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true; joined?: true } | { kind: "full" | "mismatch" | "budget" } {
     let hashMatch: [string, Job] | undefined;
     for (const [id, j] of this.jobs) {
       if (j.settled !== undefined && pastMs(this.now(), j.settled, RETAIN_MS)) {
@@ -101,7 +103,7 @@ export class Provisioning {
     if (queued + count > 80) return { kind: "full" };
     const id = this.mintId();
     const { promise: done, resolve } = Promise.withResolvers<SortieResult[]>();
-    const job: Job = { id, ...(key ? { key } : {}), hash, copies: Array.from({ length: count }, () => ({ state: "queued" })), run, ...(ended ? { ended } : {}), done, resolve };
+    const job: Job = { id, from, ...(key ? { key } : {}), hash, copies: Array.from({ length: count }, () => ({ state: "queued" })), run, ...(ended ? { ended } : {}), done, resolve };
     this.jobs.set(id, job);
     job.timer = this.timers.setTimeout(() => this.cancel(id, "Provisioning queue wait limit reached"), this.waitMs);
     this.pump();
@@ -111,6 +113,7 @@ export class Provisioning {
   list(): ProvisionView[] {
     return [...this.jobs.values()].reverse().map((job) => ({
       id: job.id,
+      from: job.from,
       copies: job.copies.map(({ state, result }) => {
         if (!result) return { state };
         if (!result.ok) return { state, message: result.message };

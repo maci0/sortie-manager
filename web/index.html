@@ -196,19 +196,19 @@
       <summary>Manager logs</summary>
     </details>
   </section>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+
+  <section class="dock" aria-labelledby="dock-title">
+    <div class="dock-bar">
+      <h2 id="dock-title" class="dock-title">Terminals</h2>
+      <div class="tabs" role="tablist" id="tabs" aria-label="Terminals"></div>
+      <button type="button" id="dock-toggle" aria-expanded="false" aria-controls="panes">Show terminals</button>
+    </div>
+    <div class="panes" id="panes" aria-describedby="terminal-hint"></div>
+    <p class="visually-hidden" id="terminal-hint">Terminal output. Press Shift plus Tab in a terminal to leave it and reach the tab strip. Close a tab with its close button. The terminal does not announce its end reliably: the description of its tab says whether it is connected.</p>
+  </section>
 </main>
-
-<section class="dock" aria-labelledby="dock-title">
-  <div class="dock-bar">
-    <h2 id="dock-title" class="dock-title">Terminals</h2>
-    <div class="tabs" role="tablist" id="tabs" aria-label="Terminals"></div>
-    <button type="button" id="dock-toggle" aria-expanded="false" aria-controls="panes">Show terminals</button>
-  </div>
-  <div class="panes" id="panes" aria-describedby="terminal-hint"></div>
-  <p class="visually-hidden" id="terminal-hint">Terminal output. Press Shift plus Tab in a terminal to leave it and reach the tab strip. Close a tab with its close button. The terminal does not announce its end reliably: the description of its tab says whether it is connected.</p>
-</section>
-
-<div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
 
 </body>
 </html>

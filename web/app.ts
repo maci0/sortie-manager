@@ -16,7 +16,7 @@ import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
 import { formatCount } from "./bytes.ts";
 import { duration } from "../duration.ts";
-import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
+import { browserClocks, parseHttpDateMs, parseInstantMs, ServerClock, when } from "./time.ts";
 import { rowLine, sharedLine, sharedTraits, traits } from "./rows.ts";
 import { everyMs, REAL_BROWSER_TIMERS, released, withDeadline, type BrowserTimers } from "./timers.ts";
 import type { Card, Item, Run } from "./types.ts";
@@ -32,7 +32,7 @@ const SORT_KEY = "sortie-manager.sort";
 /** Releases or pulls running at once from a bulk action: each is a sortie process on this computer. */
 const BULK_PARALLEL = 4;
 const BULK_FAILURES_SHOWN = 3;
-const NO_PICK_TITLE = "Fleet summary";
+const noPickTitle = () => fleetLoaded && !items.length ? "No machines yet" : "Fleet summary";
 const PICK_HINT = "Select a machine for details.";
 
 type Meta = {
@@ -189,14 +189,9 @@ function since(iso: string): string {
   return duration(Math.max(0, (serverClock.now(browserClocks.wall(), browserClocks.mono()) - at) / 1000));
 }
 
-/** Local rendering of a stamp's instant, or n/a when the stamp names no instant. The zone
- * abbreviation keeps the fall-back repeated hour readable: 1:30 AM occurs twice that night
- * (EDT then EST) and without it two different instants render identically. */
-function localTime(iso: string): string {
-  const at = parseInstantMs(iso);
-  const d = at === null ? null : dateOf(at);
-  return d === null ? na : d.toLocaleString(undefined, { timeZoneName: "short" });
-}
+const nowMs = () => serverClock.now(browserClocks.wall(), browserClocks.mono());
+/** Local rendering of a stamp's instant, or n/a when the stamp names no instant. */
+const localTime = (iso: string, seconds = false): string => when(parseInstantMs(iso) ?? Number.NaN, nowMs(), seconds);
 const age = (iso: string): string => { const s = since(iso); return s === na ? na : `${s} ago`; };
 
 /** The yes/no question. What has the focus now gets it back, as the dialog may still have to load. */
@@ -621,7 +616,7 @@ let gauntletGen = 0;
 /** Set when boot's meta fetch fails: the startup-failed line owns #fleet-count, so fleet polls stop writing it. */
 let bootFailed = false;
 /** When the rows on the page were read. */
-let fleetRead = na;
+let fleetRead = Number.NaN;
 
 /** The line is read out: each poll writes it only when it changed. */
 function fleetNote(text: string, bad = false) {
@@ -642,7 +637,8 @@ function showFleetCount() {
   const count = (lamp: Lamp) => items.filter((i) => lampOf(i.machine) === lamp).length;
   const [all, running, failed] = [items.length, count("running"), count("failed")];
   const note = !all ? "No machines" : all > 1 && running === all ? `All ${all} running` : `${running} of ${all} running`;
-  fleetNote(`${note.replaceAll(" ", "\u00a0")}${meta ? `\u00a0· v${meta.version}` : ""}`); // a narrow header breaks before the version only
+  // The version is sortie's, as what it can do is what the page offers. A narrow header breaks before it only.
+  fleetNote(`${note.replaceAll(" ", "\u00a0")}${meta ? `\u00a0· sortie\u00a0${meta.version}` : ""}`);
   const alarm = $("alarm");
   if (!failed && alarm === document.activeElement) $("machine-title").focus({ preventScroll: true });
   alarm.hidden = !failed;
@@ -675,9 +671,8 @@ async function refreshFleet(withStats = false) {
     view.value = active;
     fleetLoaded = true;
     fleetFailed = false;
-    const now = dateOf(serverClock.now(browserClocks.wall(), browserClocks.mono()));
-    fleetRead = now?.toLocaleTimeString([], { timeStyle: "short" }) ?? na;
-    $("sync-time").textContent = `Updated ${now?.toLocaleTimeString() ?? na}`;
+    fleetRead = nowMs();
+    $("sync-time").textContent = `Updated ${when(fleetRead, fleetRead, true)}`;
   } catch (e) {
     if (gen < fleetShown) return; // not `!== fleetGen`: while every read hangs, a newer one is always under way
     // A boot failure stops the polls that would retry, so the list must stop
@@ -687,7 +682,7 @@ async function refreshFleet(withStats = false) {
     $("sync-time").textContent = "Refresh failed";
     if (fleetFailed) renderFleet();
     const signedOut = e instanceof ApiError && e.kind === "auth";
-    fleetNote(signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${fleetRead}` : "Fleet unavailable", true);
+    fleetNote(signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${when(fleetRead, nowMs())}` : "Fleet unavailable", true);
     fleetWarn(`${errMessage(e)}${signedOut || !fleetLoaded ? "" : ". Retrying automatically."}`, true); // an empty list says so itself
     return;
   }
@@ -794,7 +789,7 @@ function fleetRow(i: Item): HTMLLIElement {
 }
 
 function emptyFleetText() {
-  if (fleetLoaded) return "sortie ls returned no machines. Launch one to start.";
+  if (fleetLoaded) return "sortie ls returned no machines.";
   if (bootFailed) return "Could not read the fleet because startup failed. Press Retry in the header or reload the page.";
   return fleetFailed ? "Could not read the fleet. Retrying automatically…" : "Reading the fleet…";
 }
@@ -847,12 +842,8 @@ function renderFleet() {
   if (!items.length && hint.textContent === PICK_HINT) hint.textContent = "";
   else if (items.length && !selected && !hint.textContent) hint.textContent = PICK_HINT;
   const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : emptyFleetText());
-  if (fleetLoaded && !items.length) {
-    const launchBtn = el("button", { type: "button", className: "mini" }, "Launch a machine");
-    launchBtn.dataset.focusKey = "launch";
-    launchBtn.addEventListener("click", () => void guard(openLaunch(), "action-status"));
-    emptyNote.append(" ", launchBtn);
-  }
+  // With nothing to sort, group or tick, the summary's first steps are what to do.
+  for (const tools of document.querySelectorAll<HTMLElement>(".fleet-tools, .fleet-head")) tools.hidden = fleetLoaded && !items.length;
   $("fleet-scope").hidden = !(fleetQuery || view.value || stateFilter);
   $("filter-count").textContent = `${shown.length} of ${items.length}${stateFilter ? ` · ${LAMP_NAME[stateFilter]}` : ""}`;
   $("fleet").replaceChildren(...(rows.length ? rows : [emptyNote]));
@@ -924,7 +915,7 @@ function renderDashboard() {
   const box = $("dashboard");
   const scoped = (view.value && view.value !== "gauntlet") || fleetQuery.trim() || stateFilter;
   $("totals-note").hidden = Boolean(scoped) || selected !== null;
-  if (!selected) $("machine-title").textContent = view.value ? `${view.value} overview` : NO_PICK_TITLE;
+  if (!selected) $("machine-title").textContent = view.value ? `${view.value} overview` : noPickTitle();
   box.hidden = selected !== null || !fleetLoaded;
   if (box.hidden || !view.value) stopWorkload();
   if (box.hidden) return hideWall();
@@ -1412,6 +1403,7 @@ function open(id: string, focusDetail: boolean) {
     if (b.dataset.id === id) b.setAttribute("aria-current", "true");
     else b.removeAttribute("aria-current");
   }
+  showRow();
   drawTopology();
   lastStatus = undefined;
   renderFacts();
@@ -1427,6 +1419,18 @@ function open(id: string, focusDetail: boolean) {
   stopProbePoll = everyMs(browserTimers, () => { if (selected === id && !document.hidden) void probe(id, i.profile); }, PROBE_POLL_MS);
 }
 
+/** Scrolls the list, not the page, to the row of the open machine. */
+function showRow() {
+  const list = $("fleet");
+  const row = list.querySelector('[aria-current="true"]')?.closest("li")?.getBoundingClientRect();
+  if (!row) return; // filtered out, or in a folded group
+  const edge = list.getBoundingClientRect().top + list.clientTop;
+  const top = edge + (list.querySelector<HTMLElement>(".group")?.offsetHeight ?? 0); // the group headings stay at the top
+  const bottom = edge + list.clientHeight;
+  if (row.top < top) list.scrollTop -= top - row.top;
+  else if (row.bottom > bottom) list.scrollTop += row.bottom - bottom;
+}
+
 function deselect() {
   wanted = null;
   pendingSample = null;
@@ -1436,7 +1440,7 @@ function deselect() {
   selected = null;
   $("fleet").querySelector("[aria-current]")?.removeAttribute("aria-current");
   $("machine").scrollTop = 0;
-  $("machine-title").textContent = NO_PICK_TITLE;
+  $("machine-title").textContent = noPickTitle();
   $("machine-hint").textContent = PICK_HINT;
   $("machine-body").hidden = true;
   $("machine-actions").hidden = true;
@@ -1885,7 +1889,11 @@ let launchPromise: Promise<ReturnType<(typeof import("./launch.ts"))["mountLaunc
 function launchForm() {
   return launchPromise ??= import("./launch.ts").then(({ mountLaunch }) => mountLaunch({
     api, ask, guard, setStatus, setBusy, storeGet, storeSet, submitKey, clearSubmitKey, releaseSubmitKey, answerLost, needMeta, readCustoms, sshHostOf, refreshFleet, dock, openProvisioning, browserTimers,
-    toast: (text, severity) => { activity.toast(text, severity); },
+    submitted: (job, text) => {
+      setStatus("fleet-action-status", submittedLine = text);
+      void queueWatch().then((q) => { q.submitted(job); });
+    },
+    readQueue: () => void queueWatch().then((q) => q.read()),
     fleet: () => items,
     selected: () => selected,
     select: (id) => { select(id, true); },
@@ -1894,10 +1902,32 @@ function launchForm() {
 }
 const openLaunch = async (opener?: HTMLElement | null) => (await launchForm()).open(opener);
 
+/** What the page says of the batch just submitted, until its result takes the place. */
+let submittedLine = "";
+const watching = (): boolean => !document.hidden || $<HTMLInputElement>("activity-notify").checked;
+let queuePromise: Promise<import("./queue.ts").QueueWatch> | undefined;
+function queueWatch() {
+  return queuePromise ??= import("./queue.ts").then(({ QueueWatch }) => new QueueWatch({
+    button: $("open-provisioning"), read: () => api("provisioning"), active: watching, started: () => void refreshFleet(), storeGet, storeSet, timers: browserTimers,
+    failed: (text, job) => {
+      activity.toast(text, "failed", { key: `queue ${job}`, label: "Open queue", run: () => void guard(openProvisioning(), "fleet-action-status") });
+      activity.notification(text);
+    },
+    ended: (text, bad, seen) => {
+      const line = $("fleet-action-status");
+      if (line.textContent !== submittedLine) return;
+      if (!bad && !seen) { setStatus(line.id, text, "good"); return; }
+      // The toast or the open queue has said it: no second toast.
+      line.className = `status-line ${bad ? "bad" : "good"}`;
+      line.textContent = text;
+    },
+  })).catch((e: unknown) => { queuePromise = undefined; throw e; });
+}
+
 let showProvisioning: ((opener?: HTMLElement | null) => void) | undefined;
 async function openProvisioning(opener?: HTMLElement | null) {
-  const { provisioningPanel } = await import("./provisioning.ts");
-  showProvisioning ??= provisioningPanel(api, () => void refreshFleet(), browserTimers);
+  const [{ provisioningPanel }, watch] = await Promise.all([import("./provisioning.ts"), queueWatch()]);
+  showProvisioning ??= provisioningPanel(api, (jobs) => { watch.take(jobs, true); }, browserTimers);
   showProvisioning(opener);
 }
 
@@ -1947,7 +1977,7 @@ async function boot() {
     if (!logDetails.open && !timelineDetails.open) return;
     logDetails.removeEventListener("toggle", loadOperations);
     timelineDetails.removeEventListener("toggle", loadOperations);
-    void import("./operations.ts").then(({ mountOperations }) => mountOperations(api, () => selected, localTime)).catch((e: unknown) => {
+    void import("./operations.ts").then(({ mountOperations }) => mountOperations(api, () => selected, (iso) => localTime(iso, true))).catch((e: unknown) => {
       setStatus("action-status", `Could not open manager logs or job timeline: ${errMessage(e)}. Close and reopen the panel to try again.`, "bad");
       logDetails.addEventListener("toggle", loadOperations);
       timelineDetails.addEventListener("toggle", loadOperations);
@@ -2190,8 +2220,9 @@ async function boot() {
   // refreshes at once so a long-hidden page never shows a stale fleet. Notify is
   // the exception: a notification is for a page out of sight.
   everyMs(browserTimers, () => {
-    if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet().then(() => { opened ||= bookmarked(); });
+    if (watching()) void refreshFleet().then(() => { opened ||= bookmarked(); });
   }, FLEET_POLL_MS);
+  void guard(queueWatch().then((q) => q.read()), "fleet-action-status"); // launches that failed or go on since the page was last open
   void refreshGauntlet();
   everyMs(browserTimers, () => {
     if (!document.hidden) void refreshGauntlet();

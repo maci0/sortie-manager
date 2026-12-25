@@ -11,7 +11,7 @@ import type { Server, ServerWebSocket, Subprocess } from "bun";
 import { timingSafeEqual } from "node:crypto";
 import { existsSync, statSync, writeSync } from "node:fs";
 import http from "node:http";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { isatty } from "node:tty";
 import { assetResponse as assetResponseBase, FONT_CC, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
@@ -1527,7 +1527,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }), "release" in admission, () => {
         // Copy by copy: `sortie info` counts a started one from here on, and the others need no machine.
         if ("release" in admission) admission.release(1);
-      });
+      }, basename(cwd) || cwd);
       if ("release" in admission) {
         if (job.kind === "ok" && !job.replay) void job.done.then(() => hashClaim?.());
         else { admission.release(); hashClaim?.(); }
@@ -2290,6 +2290,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         d.proc = proc;
         streamProcs.add(d);
         reg.streamStart();
+        // The launch form stays open until this: a refusal or a failed spawn closes the socket without it.
+        if (d.launchScopeKey) ws.send(JSON.stringify({ t: "started" }));
         // A components install can outrun the claim TTL: heartbeat the claim while it runs,
         // or a duplicate terminal admitted past the TTL would race the same renames.
         if (d.coalesceKey) { const coalesceKey = d.coalesceKey; d.claimRefresh = everyMs(timers, () => componentUpdates.refresh(coalesceKey, d.coalesceToken), Math.floor(COMPONENTS_DEDUP_TTL_MS / 3)); }

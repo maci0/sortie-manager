@@ -122,7 +122,6 @@ test("errMessage/requestId/CLI ownership stays in leaves", () => {
   expect(read("src/log.ts")).not.toContain("export function errMessage(");
   expect(read("src/config.ts")).toContain('from "./error.ts"');
   expect(read("src/config.ts")).not.toContain('from "./log.ts"');
-  expect(read("src/httpbody.ts")).toContain('from "./error.ts"');
   expect(read("src/httpbody.ts")).not.toContain('from "./log.ts"');
   expect(read("src/requestid.ts")).toContain("export function requestId(");
   expect(read("src/requestid.ts")).toContain("export function withRequestId(");

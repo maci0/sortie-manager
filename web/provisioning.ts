@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { lamp, mountDialog, stateBar } from "./dialog.ts";
 import { dropPeriod, el, showDialogRestoringFocus } from "./dom.ts";
+import type { Copy, Job } from "./queue.ts";
 import { everyMs, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 const markup = `<dialog id="provisioning" aria-labelledby="provisioning-title">
@@ -18,15 +19,14 @@ const markup = `<dialog id="provisioning" aria-labelledby="provisioning-title">
   </div>
 </dialog>`;
 
-type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; message?: string; session?: string };
-type Job = { id: string; copies: Copy[] };
 type API = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 /** The lamp and the word for each state of a copy, in the order a copy goes through them. */
 const STATES: [Copy["state"], string][] = [["started", "running"], ["running", "busy"], ["queued", "queued"], ["failed", "failed"], ["cancelled", "idle"]];
 const lampOfCopy = Object.fromEntries(STATES) as Record<Copy["state"], string>;
 
-export function provisioningPanel(api: API, changed: () => void, timers: BrowserTimers = REAL_BROWSER_TIMERS): (opener?: HTMLElement | null) => void {
+/** `shown` hears of the jobs each time the open queue has read them. */
+export function provisioningPanel(api: API, shown: (jobs: Job[]) => void, timers: BrowserTimers = REAL_BROWSER_TIMERS): (opener?: HTMLElement | null) => void {
   const dialog = mountDialog("provisioning", markup);
   const list = defined(dialog.querySelector("ol"));
   const status = defined(dialog.querySelector<HTMLElement>("[role=status]"));
@@ -38,7 +38,6 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
   let stopPoll: (() => void) | undefined;
   let pending = false;
   let rendered = "";
-  let started: number | null = null;
   // The last cancel outcome: the 1 s poll rewrites `status` on every tick, so without
   // this remembered line a successful cancel read as silence (and a failure vanished
   // at the next tick before the user could read the retry).
@@ -77,11 +76,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
     try {
       const { jobs } = await api<{ jobs: Job[] }>("provisioning");
       if (!dialog.open) return;
-      const count = jobs.reduce((total, job) => total + job.copies.filter((c) => c.state === "started").length, 0);
-      if (count !== started) {
-        started = count;
-        changed();
-      }
+      shown(jobs);
       const snapshot = JSON.stringify(jobs);
       say(notice || (jobs.length ? "" : "Nothing is being set up."), noticeBad);
       empty.hidden = jobs.length > 0;
@@ -99,7 +94,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
         const outcomes = job.copies.flatMap((copy, index) => copy.message || copy.session ? [el("li", {}, lamp(lampOfCopy[copy.state]), `Copy ${index + 1}`, el("span", { lang: "und", dir: "auto" }, copy.message ?? copy.session ?? ""))] : []);
         const li = el("li", { className: "job" },
           el("div", { className: "job-head" },
-            el("p", {}, el("strong", {}, `${counts("started")} of ${job.copies.length}`), " machines started"),
+            el("p", {}, el("strong", {}, `${counts("started")} of ${job.copies.length}`), " machines from ", el("b", {}, job.from), " started"),
             ...(counts("queued") ? [el("button", { type: "button" }, "Cancel queued copies")] : [])),
           bar,
           // A state nothing is in says nothing: the bar shows that too.

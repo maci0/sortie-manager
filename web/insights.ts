@@ -9,7 +9,7 @@ import { lampOf, type Lamp } from "./viz/model.ts";
 import { adoptStyles, byId, el, svg } from "./dom.ts";
 import { breakdown, head, DASH_ROWS, LAMP_ORDER, LAMP_NAME, type Breakdown } from "./dashboard.ts";
 import { figure, stateBar, timeAxis, timeTicks } from "./instrument.ts";
-import { dateOf, parseInstantMs } from "./time.ts";
+import { parseInstantMs, when } from "./time.ts";
 import styles from "./insights.css" with { type: "text" };
 
 adoptStyles(styles);
@@ -359,9 +359,7 @@ function sessions(items: Item[], ctx: Context): HTMLElement {
   }
   const oldest = Math.max(60, defined(ages[0]));
   const place = (age: number) => 1 - age / oldest;
-  // `timeZoneName: "short"` keeps the fall-back repeated hour readable (1:30 AM EDT vs EST);
-  // without it two instants an hour apart label identically on the axis that night.
-  const label = (age: number) => dateOf(now - age * 1000)?.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" }) ?? "n/a";
+  const label = (age: number) => when(now - age * 1000, now);
   const middle = duration(median(ages) ?? 0);
   const detail = el("p", { className: "hint" }, `Median age ${middle} · ${count} ${count === 1 ? "start" : "starts"}${count === items.length ? "" : ` · ${items.length - count} undated`}`);
   const ticks = timeTicks(now - oldest * 1000, now, 4);
@@ -457,18 +455,17 @@ function sessions(items: Item[], ctx: Context): HTMLElement {
 
 /** The page of a fleet without a machine: what to do first. */
 export function firstSteps(): HTMLElement {
-  const go = (id: string, text: string, className = "") => {
-    const b = el("button", { type: "button", className }, text);
+  const go = (id: string, text: string) => {
+    const b = el("button", { type: "button" }, text);
     b.dataset.focusKey = `first:${id}`;
     b.addEventListener("click", () => byId(id).click());
     return b;
   };
   const step = (title: string, text: string, ...more: HTMLElement[]) => el("li", {}, el("h3", {}, title), el("p", { className: "hint" }, text), ...more);
   return el("section", { className: "first wide" },
-    el("p", { className: "first-title" }, "No machines yet"),
     el("ol", {},
       step("Check a checkout", "Preflight tells whether a backend and profile can start from a repository on this computer.", go("open-doctor", "Open Preflight")),
-      step("Launch a machine", "Pick the checkout, a backend and a profile. The machine starts with a copy of that repository.", go("open-launch", "Launch a machine", "primary")),
+      step("Launch a machine", "Pick the checkout, a backend and a profile. The machine starts with a copy of that repository.", go("open-launch", "Launch a machine")),
       step("Watch it here", "Its rate, state and age appear on this page. Open it for telemetry, a terminal and its files.")));
 }
 

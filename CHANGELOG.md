@@ -191,6 +191,20 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A process that reports a negative memory size shows `n/a`, not 0%.
 - [Changed] The documents are rewritten for the people who read them. The threat model is sorted by boundary and states each control and open risk once, `SECURITY.md` lists what the server promises and what it does not, and [recovery](docs/recovery.md) starts from what you see. It also has a way to restore a deleted preset.
 - [Internal] Comments say what the code cannot show, once and in plain sentences, and several that were wrong are corrected.
+- [Fixed] The launch form stays open until the server has answered. A refusal stands at the field it is about, with the cursor in it, and what you typed is kept. The form used to close at once, and a wrong checkout path left only a small red line at the bottom left.
+- [Changed] A refused launch no longer opens a terminal tab. The tab opens once sortie runs. If you close the form while it waits, the line under the machine list says how the launch went.
+- [Added] **Queue** in the header counts the copies on their way and those that did not start, and a toast names the checkout and the reason. With the queue closed, the page went on saying "Submitted 6 machines" in green when three of them had failed.
+- [Changed] The queue names each batch by the folder it was launched from.
+- [Fixed] Notices no longer lie over the controls of the map. They have a place of their own between the machine and the terminals, on small screens under the header.
+- [Changed] Terminals open beside the machine list and no longer under it. At 1440 by 900 the list kept only 139 px, without the open machine. It now keeps its height, and a machine opened from elsewhere brings its row into view.
+- [Changed] An empty fleet has one heading, **No machines yet**, over the first steps, and only the launch button in the header stands out. Filters that have nothing to filter are gone.
+- [Fixed] The version under the product name says that it is sortie's. It read like the version of this page.
+- [Added] A button looks pressed while it is held down.
+- [Fixed] Print leaves out filters, tick boxes, notices, terminals and the buttons around the list and the map.
+- [Fixed] In forced colors the alarm in the header keeps its diamond.
+- [Fixed] An open **Activity** no longer repeats its newest line in its heading, and the result of an action no longer pushes the page of the machine down.
+- [Changed] Times are written one way on the whole page: the time of day today, with the date on another day, and with the time zone only where the clocks were changed in between.
+- [Fixed] The buttons of the first steps are tall enough for a finger on touch screens.
 
 ## [0.17.0] - 2026-12-24
 

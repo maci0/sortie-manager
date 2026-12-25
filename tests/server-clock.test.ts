@@ -235,7 +235,7 @@ test("a finished launch terminal drops the cached fleet, so the page's next poll
   const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launch?spec=${spec}`, { headers: { ...authed, origin: base } } as unknown as string[]);
   const code = await new Promise((resolve, reject) => {
-    ws.onmessage = (e) => { if (typeof e.data === "string") resolve(JSON.parse(e.data).code); };
+    ws.onmessage = (e) => { if (typeof e.data === "string" && e.data.includes("exit")) resolve(JSON.parse(e.data).code); };
     ws.onerror = () => reject(new Error("launch socket failed"));
   });
   expect(code).toBe(0);

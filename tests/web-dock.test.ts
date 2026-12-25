@@ -398,20 +398,44 @@ test("a terminal the server refuses says why, and only an update it started is s
   expect(ending({ kind: "shell" }, true, 1, { code: 1000, reason: "process exited" })).toEqual(["exited 1", " See the output above; close this tab when done"]);
 });
 
-test("a launch the server refuses as a repeat ends as refused, a lost one without a code", async () => {
+test("a launch that runs already keeps its connection, and one the operator walked away from takes neither keyboard nor page", async () => {
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  const wrote = spyOn(Terminal.prototype, "write").mockImplementation(() => {});
+  const took = spyOn(Terminal.prototype, "focus").mockImplementation(() => {});
+  const seen = spyOn(FakeElement.prototype, "scrollIntoView");
+  const k = dock();
+  const live = new Socket("ws://127.0.0.1:7777/ws/launch");
+  live.fire("open");
+  const code = k.d.open("launch site", "/ws/launch", {}, live as unknown as WebSocket, true);
+  expect(Socket.all).toEqual([live]); // a second connection would be a second launch
+  expect(JSON.parse(live.sent.at(-1) ?? "null")).toMatchObject({ t: "r" }); // the form guessed its size
+  expect(took).not.toHaveBeenCalled();
+  expect(seen).not.toHaveBeenCalled();
+  live.fire("message", { data: new TextEncoder().encode("provisioning").buffer });
+  expect(wrote.mock.lastCall?.[0]).toEqual(new TextEncoder().encode("provisioning"));
+  live.fire("message", { data: JSON.stringify({ t: "exit", code: 0 }) });
+  live.fire("close", { code: 1000, reason: "" });
+  expect(await code).toBe(0);
+  void k.d.open("launch docs", "/ws/launch", {}, live as unknown as WebSocket);
+  expect(took).toHaveBeenCalled();
+  expect(seen).toHaveBeenCalled();
+});
+
+test("a terminal ends with the code of its program, and without one where the connection ended first", async () => {
   openXterm();
   spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
   spyOn(Terminal.prototype, "write").mockImplementation(() => {});
   const k = dock();
   const ended = (close: { code: number; reason: string }, exit?: number) => {
-    const code = k.d.open("tab", "/ws/launch", { idem: "k" });
+    const code = k.d.open("tab", "/ws/term", { kind: "components" });
     const ws = Socket.all.at(-1);
     ws?.fire("open");
     if (exit !== undefined) ws?.fire("message", { data: JSON.stringify({ t: "exit", code: exit }) });
     ws?.fire("close", close);
     return code;
   };
-  expect(await ended({ code: 1008, reason: "launch already in progress or completed under this idempotency-key" })).toBe("refused");
+  expect(await ended({ code: 1008, reason: "components update already in progress" })).toBeNull();
   expect(await ended({ code: 1008, reason: "Local machine budget is 1" }, 2)).toBe(2); // refused before anything ran
   expect(await ended({ code: 1006, reason: "" })).toBeNull();
 });
@@ -678,7 +702,7 @@ test("a desktop that ends while it is being typed into keeps keyboard focus in i
 test("the map's splitter announces the height shown and never moves against its key", () => {
   const { document } = dom;
   Object.assign(document, { createElementNS: (_ns: string, tag: string) => document.createElement(tag) });
-  document.body.insertAdjacentHTML("beforeend", `<a href="#fleet-filter"></a><div class="bar-actions"></div><div class="deck"><div class="fleet"></div><div class="map"><div id="lanes"></div></div><div id="machine-body"></div></div>`);
+  document.body.insertAdjacentHTML("beforeend", `<a href="#fleet-filter"></a><div class="bar-actions"></div><div class="deck"><div class="fleet"></div><div class="map"><div id="lanes"></div></div><div id="machine-body"></div><div class="dock"></div></div>`);
   const deck = document.querySelector(".deck") as FakeElement;
   const map = document.querySelector(".map") as FakeElement;
   const set = new Map<string, string>();
@@ -686,13 +710,18 @@ test("the map's splitter announces the height shown and never moves against its 
   const bar = new Map<string, string>();
   Object.assign(document.body.style, { setProperty: (k: string, v: string) => { bar.set(k, v); } });
   // 1280x900 with a terminal open and no machine picked: by default the map takes more than leaves 260 px below it.
-  let room = 458.40625;
+  let room = 806.40625;
+  let terminals = 348;
   let usual = "264.6";
   let reads = 0;
   deck.getBoundingClientRect = () => { reads++; return { left: 0, right: 0, width: 1280, height: room }; };
+  (document.querySelector(".dock") as FakeElement).getBoundingClientRect = () => ({ left: 0, right: 0, height: terminals });
   map.getBoundingClientRect = () => ({ left: 0, right: 0, width: 960, height: Number.parseFloat(set.get("--rows") || usual) });
   (document.querySelector(".fleet") as FakeElement).getBoundingClientRect = () => ({ left: 0, right: 0, width: Number.parseFloat(set.get("--columns") || "360"), height: room });
   mountPanes();
+  // The dock is in the deck: the map and the machine share what it leaves, and follow when it opens, folds or closes.
+  for (const w of Watcher.all) if (w.on.has(document.querySelector(".dock"))) w.run();
+  expect(set.get("--dock")).toBe("348px");
   const grip = deck.children.find((e) => e.getAttribute("aria-orientation") === "horizontal") as FakeElement;
   const at = () => ["aria-valuenow", "aria-valuemax", "aria-valuetext"].map((k) => grip.getAttribute(k));
   const press = (key: string) => { (grip as unknown as { onkeydown(e: object): void }).onkeydown({ key, preventDefault() {} }); return at()[0]; };
@@ -714,6 +743,7 @@ test("the map's splitter announces the height shown and never moves against its 
   press("Home");
   // A chosen height is no default: in a lower window it still leaves the other panel its room.
   room = 900;
+  terminals = 0;
   expect(["ArrowDown", "PageDown"].map(press)).toEqual(["217", "457"]);
   room = 600;
   for (const w of Watcher.all) w.run();
@@ -732,4 +762,7 @@ test("the map's splitter announces the height shown and never moves against its 
   expect(bar.get("--side")).toBe("790px");
   ([...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Hide Machines panel") as unknown as FakeElement).click();
   expect(bar.get("--side")).toBe("auto");
+  // Without the map its row stays, with no height: what is below keeps its place in the grid.
+  ([...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Hide Topology panel") as unknown as FakeElement).click();
+  expect(set.get("--rows")).toBe("0 minmax(0, 1fr)");
 });

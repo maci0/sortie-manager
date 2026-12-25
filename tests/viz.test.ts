@@ -197,7 +197,7 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
   expect(css).toContain(".lamp.caution { color: var(--amber); background: none; border: 2px solid; }");
   expect(css).toContain(".lamp.failed { color: var(--red); border-radius: 0; transform: rotate(45deg) scale(0.9); }");
   expect(css).toContain(".lamp.idle { color: var(--idle); border-radius: 0; clip-path: inset(0.15625rem 0); }");
-  expect(css).toContain("@media (forced-colors: active) { .lamp.lamp { color: CanvasText; } }");
+  expect(css).toContain("@media (forced-colors: active) { .lamp.lamp, #alarm .lamp { color: CanvasText; } }");
   expect(css).toContain(`.stack .idle { background: var(--idle); }`);
   expect(css).not.toContain(`background: ${COLORS.idle};`);
   expect(css).not.toMatch(/#fff\b/);

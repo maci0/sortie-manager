@@ -287,6 +287,22 @@ test("the same notification again replaces the one on screen, and one that holds
   } finally { dom.restore(); }
 });
 
+test("a notice with an action of its own names it, runs it once, and its next one replaces it", () => {
+  const { dom, activity, toasts } = toastPage();
+  try {
+    let opened = 0;
+    const offer = { key: "queue j1", label: "Open queue", run: () => { opened++; } };
+    activity.toast("site: 1 of 6 machines did not start", "failed", offer);
+    activity.toast("site: 3 of 6 machines did not start", "failed", offer); // the same batch, further on
+    expect(dom.get("toasts").querySelectorAll("p").map((p) => p.textContent)).toEqual(["site: 3 of 6 machines did not start"]);
+    activity.toast("docs: 1 of 2 machines did not start", "failed", { ...offer, key: "queue j2" });
+    expect(dom.get("toasts").querySelectorAll("p")).toHaveLength(2);
+    toasts().find((b) => b.textContent === "Open queue")?.click();
+    expect(opened).toBe(1);
+    expect(dom.get("toasts").querySelectorAll("p")).toHaveLength(1);
+  } finally { dom.restore(); }
+});
+
 test("a toast waits while hovered or focused, and leaves with focus back where the keyboard came from", () => {
   const { dom, timers, activity, toasts } = toastPage();
   try {

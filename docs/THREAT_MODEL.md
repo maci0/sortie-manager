@@ -95,7 +95,7 @@ Origin. The rules are in [4.1](#41-browser-and-server).
 | `GET /api/logs` | Cookie | Searches the last 1,024 log lines |
 | `GET /api/doctor` | Cookie | `sortie doctor` for a checked backend, profile, host, provider and folder |
 | `GET /api/profiles` | Cookie | Built-in names and every custom script in full |
-| `GET /api/provisioning` | Cookie | Launch queue |
+| `GET /api/provisioning` | Cookie | Launch queue, with the folder name of each checkout and never its path. The page reads it every 5 seconds while a copy is pending |
 | `GET /api/nomad` | Cookie | Status or task log of a catalog job |
 | `GET /api/sessions/:id/paseo` | Cookie | Version, agent counts and forward of a Paseo session |
 | `POST /api/perf` | Write | Page timings, checked as numbers and logged at `debug`. Nothing is stored or returned |
@@ -111,7 +111,7 @@ Origin. The rules are in [4.1](#41-browser-and-server).
 | `POST`, `DELETE /api/sessions/:id/paseo` | Write | Starts or ends a loopback forward |
 | `/ws/stats` | Write | Telemetry of one machine, shared by its viewers |
 | `/ws/term` | Write | Terminal: `attach`, `logs`, `shell`, `session-shell`, `components`, `dmesg`, `show` |
-| `/ws/launch` | Write | A launch shown in a terminal |
+| `/ws/launch` | Write | A launch shown in a terminal. A `started` frame says that `sortie` runs; the page keeps its form open until then |
 | `/ws/desktop` | Write | The machine's VNC stream; `viewOnly=1` for previews |
 | Anything else | Cookie or write | 404, after the same checks |
 
@@ -138,7 +138,7 @@ sends the redacted reason, closes with 1008 and starts nothing (`refuseTerm`).
 | Profiles folder (`SORTIE_MANAGER_PROFILES_DIR`) | Scripts and their trash | An existing folder that others can enter stops startup |
 | Metric history (`SORTIE_MANAGER_HISTORY`), opt-in | SQLite database | [6.4](#64-metric-history) |
 | Nomad catalog (`SORTIE_MANAGER_NOMAD`), opt-in | Jobs, maybe a token | [6.1](#61-nomad) |
-| Browser storage | Presets, their trash, the launch form, panel sizes and view settings | Read as untrusted; unreadable presets are not overwritten (`web/launch-presets.ts`) |
+| Browser storage | Presets, their trash, the launch form, panel sizes and view settings, and how many failures of each launch the opened queue has shown | Read as untrusted; unreadable presets are not overwritten (`web/launch-presets.ts`) |
 
 There is no session store on the server: the token and its age live in memory.
 

@@ -540,24 +540,24 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
 
     page.locator("#open-launch").click()
     launch = page.get_by_role("dialog", name="Launch a machine")
-    # A refused launch says why: the browser hides the server's answer to a refused socket.
+    # A refused launch says why, at the field it is about, and the form stays. The browser hides the server's answer to a refused socket.
     launch.get_by_label("Checkout").fill(str(checkout / "missing"))
     launch.locator("#launch-backend").select_option("grok")
     launch.locator("#launch-profile").select_option("shell")
     launch.get_by_role("button", name="Launch", exact=True).click()
-    expect(page.locator("#fleet-action-status")).to_contain_text("Launch failed (exit 2)", timeout=ANSWER_MS)
-    expect(page.locator(".xterm-accessibility-tree")).to_contain_text("Checkout does not exist")
-    page.get_by_role("button", name="Close launch missing").click()
-
-    page.locator("#open-launch").click()
+    expect(launch.get_by_label("Checkout")).to_have_accessible_description(re.compile("^Checkout does not exist: .*missing"), timeout=ANSWER_MS)
+    expect(launch.get_by_label("Checkout")).to_be_focused()
+    expect(launch.locator("#launch-status")).to_have_text("Nothing was launched. Correct the marked field.")
+    expect(page.get_by_role("tab")).to_have_count(0)
     launch.get_by_label("Checkout").fill(str(checkout))
+    expect(launch.locator("#launch-refusal")).to_have_count(0)
     launch.locator("#launch-backend").select_option("grok")
     launch.locator("#launch-profile").select_option("shell")
     launch.locator("#launch-count").fill("2")
     expect(page.locator("#launch-attach")).to_be_disabled()
     launch.get_by_role("button", name="Launch", exact=True).click()
     queue = page.get_by_role("dialog", name="Provisioning queue")
-    expect(queue.get_by_text("2 of 2 machines started")).to_be_visible(timeout=ANSWER_MS)
+    expect(queue.get_by_text(f"2 of 2 machines from {checkout.name} started")).to_be_visible(timeout=ANSWER_MS)
     capture("04-provisioning")
 
     sessions = page.request.get(base + "/api/sessions", timeout=ANSWER_MS).json()
@@ -667,7 +667,10 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     sessions["items"] = []
     page.goto(base + "/")
     expect(page.locator("#lanes")).to_contain_text("Machines you launch appear here.")
-    expect(page.locator("#fleet").get_by_role("button", name="Launch a machine")).to_be_visible()
+    # One heading and one place that says what to do.
+    expect(page.locator("#machine-title")).to_have_text("No machines yet")
+    expect(page.get_by_role("button", name=re.compile("^Launch"))).to_have_count(2)  # the header's and the second step's
+    expect(page.locator("#dashboard button.primary, .fleet-tools:visible")).to_have_count(0)
     sessions["items"] = [
         dict(seed, id=f"20261101-09{n // 60:02}{n % 60:02}", name=f"worker-{n:02}",
              profile="shell" if n < 32 else "custom" if n < 61 else "ghrunner",
@@ -1040,18 +1043,31 @@ def races(page: Page, base: str) -> None:
     page.keyboard.press("Escape")
     assert not launches, "a held Enter launched a machine"
 
-    # A lost launch names the machine that came since. The server refuses the same launch again: that outcome is known.
-    outcome = page.locator("#fleet-action-status")
-    for tries, (code, told) in enumerate(((1001, "Launch outcome unknown: the terminal closed without reporting. New in the fleet since: lost (20261103-090007)."),
-                                          (1008, "Nothing new was launched: the same launch is still running or has just finished.")), 1):
-        page.locator("#open-launch").click()
-        checkout.fill("/tmp/worker")
+    # A launch lost while it runs names the machine that came since. One that has no answer yet keeps the form, and the server refuses the same launch again.
+    outcome, said = page.locator("#fleet-action-status"), page.locator("#launch-status")
+    started = json.dumps(dict(t="started"))
+    page.locator("#open-launch").click()
+    checkout.fill("/tmp/worker")
+    page.locator("#launch-go").click()
+    arrived(launches, 1)
+    expect(checkout).to_be_visible()
+    expect(said).to_have_text("Still waiting for the server. You can close this form: the page says how the launch went.")
+    launches[-1].send(started)
+    expect(checkout).to_be_hidden()
+    expect(page.locator(".pane:visible .xterm-helper-textarea")).to_be_focused()
+    fleet.append(dict(fleet[0], id="20261103-090007", name="lost"))
+    launches[-1].close(code=1001)
+    expect(outcome).to_contain_text("Launch outcome unknown: the terminal closed without reporting. New in the fleet since: lost (20261103-090007).")
+    page.locator("#open-launch").click()
+    for tries, (code, told) in enumerate(((1001, "No answer about the launch from worker, which may be running."),
+                                          (1008, "Nothing new was launched: the same launch is still running or has just finished.")), 2):
         page.locator("#launch-go").click()
         arrived(launches, tries)
-        if code == 1001:
-            fleet.append(dict(fleet[0], id="20261103-090007", name="lost"))
         launches[-1].close(code=code)
-        expect(outcome).to_contain_text(told)
+        expect(said).to_contain_text(told)
+        expect(said).to_be_focused()
+        expect(page.get_by_role("tab", name="launch worker")).to_have_count(1)
+    page.keyboard.press("Escape")
     assert len({re.search(r"idem=([^&]+)", ws.url)[1] for ws in launches}) == 1, "a lost launch changed its key"
     launches.clear()
     fleet.pop()
@@ -1078,8 +1094,11 @@ def races(page: Page, base: str) -> None:
         arrived(launches, tries)
         if code == 0:
             fleet.append(dict(fleet[0], id="20261103-090009", name="charlie"))
-            page.locator("#refresh-fleet").click()
+            page.locator("#refresh-fleet").dispatch_event("click")
+            page.keyboard.press("Escape")  # closed while the launch waits for its answer: the page tells it, and the terminal takes no focus
+            expect(outcome).to_have_text("Launching worker. The server has not answered yet.")
             pick.filter(has_text="charlie").click()
+        launches[-1].send(started)
         if code == 130:  # the rollback did not finish
             fleet.append(dict(fleet[0], id="20261103-090008", name="left"))
         launches[-1].send(json.dumps(dict(t="exit", code=code)))
@@ -1106,6 +1125,7 @@ def races(page: Page, base: str) -> None:
     page.locator("#launch-go").click()
     arrived(launches, 4)
     page.route("**/api/sessions", hold)
+    launches[-1].send(started)
     launches[-1].send(json.dumps(dict(t="exit", code=0)))
     launches[-1].close(code=1000)
     arrived(lists, 1)
@@ -1119,26 +1139,68 @@ def races(page: Page, base: str) -> None:
     expect(page.get_by_role("tab", name=re.compile("^attach delta"))).to_be_visible()
 
     # The same launch is still in the queue and takes this one: the page does not say that a machine was added, and keeps the form to submit again.
-    page.route("**/api/provisioning", lambda route: route.fulfill(status=202, json=dict(id="job", joined=True))
-               if route.request.method == "POST" else route.fulfill(json=dict(jobs=[])))
+    taken = dict(id="job", joined=True)
+    copies = [dict(state="running")] * 3
+    page.route("**/api/provisioning", lambda route: route.fulfill(status=202, json=taken)
+               if route.request.method == "POST" else route.fulfill(json=dict(jobs=[] if "joined" in taken else [dict(id="job", copies=copies, **{"from": "worker"})])))
     page.locator("#open-launch").click()
     count = page.locator("#launch-count")
     count.fill("2")
     page.locator("#launch-go").click()
-    expect(page.locator("#fleet-action-status")).to_contain_text("Nothing added: the same launch is still in progress.")
-    expect(page.get_by_role("dialog", name="Provisioning queue")).to_be_visible()
-    page.keyboard.press("Escape")
-    page.locator("#open-launch").click()
-    expect(count).to_be_visible()  # filled before it shows
+    expect(said).to_contain_text("Nothing was added: the same launch is still in progress.")
     expect(count).to_have_value("2")
     # Without an answer, the copies may be starting: the form is to be sent unchanged, or a new key launches them twice.
-    page.route("**/api/provisioning", lambda route: route.abort() if route.request.method == "POST" else route.fulfill(json=dict(jobs=[])))
+    lost = lambda route: route.abort() if route.request.method == "POST" else route.fallback()
+    page.route("**/api/provisioning", lost)
     page.locator("#launch-go").click()
-    expect(page.locator("#fleet-action-status")).to_contain_text("No answer about this launch, which may be running")
-    page.locator("#open-launch").click()
-    expect(count).to_have_value("2")
-    count.fill("1")
+    expect(said).to_contain_text("No answer about the launch from worker, which may be running")
+    page.unroute("**/api/provisioning", lost)
+
+    # The queue takes it: the form closes and the queue opens. Closed, it still tells of a copy that fails, until it has shown it.
+    taken.pop("joined")
+    count.fill("3")
+    page.locator("#launch-go").click()
+    queue = page.get_by_role("dialog", name="Provisioning queue")
+    expect(queue).to_contain_text("0 of 3 machines from worker started")
+    expect(count).to_be_hidden()
     page.keyboard.press("Escape")
+    expect(outcome).to_have_text("Submitted 3 machines from worker to the queue")
+    expect(page.locator("#open-provisioning")).to_have_accessible_name("Provisioning queue, 3 machines on the way")
+    copies[:] = [dict(state="started"), dict(state="failed", message="quota used up"), dict(state="started")]
+    failed = page.locator("#toasts .toast", has_text="worker: 1 of 3 machines did not start: quota used up")
+    expect(failed).to_be_visible(timeout=10_000)
+    expect(outcome).to_have_text("1 of 3 machines from worker did not start. The queue says why.")
+    expect(page.locator("#open-provisioning")).to_have_accessible_name("Provisioning queue, 1 machine did not start")
+    expect(page.locator("#open-provisioning .lamp.failed")).to_be_visible()
+
+    # With a terminal open and a notice up, no control lies under the notice, and the list keeps its height and the open machine's row.
+    def covered() -> list[str]:
+        return page.evaluate("""() => {
+            const box = (e) => e.getBoundingClientRect();
+            const toasts = [...document.querySelectorAll(".toast")].map(box);
+            return [...document.querySelectorAll("button, select, input, summary, [role=separator], .xterm")].filter((e) => !e.closest(".toast") && e.checkVisibility() && box(e).width)
+                .filter((e) => toasts.some((t) => box(e).left < t.right - 1 && box(e).right > t.left + 1 && box(e).top < t.bottom - 1 && box(e).bottom > t.top + 1))
+                .filter((e) => { const r = box(e); const at = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2); return at && !e.contains(at) && !at.contains(e); })
+                .map((e) => e.id || e.textContent);
+        }""")
+
+    expect(page.locator(".dock.open:not(.folded)")).to_be_visible()
+    for width, height in ((1440, 900), (1024, 768), (2560, 1300), (1440, 600), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("scrollTo(0, 0)")
+        page.wait_for_function("(w) => innerWidth === w", arg=width)
+        expect(failed).to_be_in_viewport()
+        assert not (under := covered()), f"{width}x{height}: under a notice: {under}"
+    page.set_viewport_size({"width": 1440, "height": 900})
+    tall = page.locator("#fleet").bounding_box()["height"]
+    assert tall > 500, f"a terminal leaves the machine list {tall}px"
+    expect(page.locator("#fleet [aria-current=true]")).to_be_in_viewport(ratio=1)
+    failed.get_by_role("button", name="Open queue").click()
+    expect(queue).to_contain_text("quota used up")
+    page.keyboard.press("Escape")
+    expect(page.locator("#open-provisioning")).to_have_accessible_name("Provisioning queue")
+    page.set_viewport_size({"width": 1440, "height": 960})
+    page.unroute("**/api/provisioning")
 
     # A probe keeps the place in a scrolled card, and leaves focus that moved on where it went.
     probes: list[Route] = []
@@ -1169,8 +1231,10 @@ def races(page: Page, base: str) -> None:
     # An activity entry keeps focus when another change arrives, and leaves the machine open that it names.
     fleet[-1]["machine"] = "failed"
     page.locator("#refresh-fleet").click()
+    expect(page.locator(".activity-newest")).to_contain_text("running to failed")
     page.locator("#activity-toggle").click()
     entry = page.locator("#activity-list button", has_text="running to failed")
+    expect(page.locator(".activity-newest")).to_be_hidden()  # the open list starts with it
     entry.focus()
     fleet[0]["machine"] = "stopped"
     page.locator("#refresh-fleet").dispatch_event("click")
@@ -1324,10 +1388,41 @@ def races(page: Page, base: str) -> None:
     page.reload()
     expect(pick).to_have_count(usual + 30)
     assert pick.evaluate_all("els => els.every(e => e.offsetHeight <= e.parentElement.offsetHeight) && els.some(e => e.offsetHeight > 60)")
+    # A machine opened from the map brings its row into view in the list, and moves nothing else.
+    page.set_viewport_size({"width": 1440, "height": 900})
+    last = page.locator("#fleet .row", has_text="long29")
+    expect(last).not_to_be_in_viewport()
+    page.locator("#lanes button[data-machine]", has_text="long29").dispatch_event("click")
+    expect(title).to_contain_text("long29")
+    expect(last).to_be_in_viewport(ratio=1)
+    assert page.evaluate("scrollY") == 0
+    # The result of an action stands in a line that is kept for it.
+    below = page.locator("#machine-body").bounding_box()["y"]
+    page.locator('[data-act="release"]').click()
+    page.locator("#confirm-cancel").click()
+    expect(page.locator("#action-status")).to_contain_text("Release cancelled")
+    assert page.locator("#machine-body").bounding_box()["y"] == below, "the result of an action moved the page"
+    # A pressed button looks pressed, of each kind, and a disabled one does not.
+    for control in ("#open-launch", "#open-resources", "#refresh-fleet", "#prune", '[data-act="release"]', '[data-act="logs"]', "#fleet .pick", ".render-mode label", "#prune:disabled"):
+        if control.endswith(":disabled"):
+            page.locator("#prune").evaluate("e => { e.disabled = true; }")
+        button = page.locator(control).first
+        button.hover()
+        assert button.evaluate("e => getComputedStyle(e).filter") == "none", control
+        page.mouse.down()
+        assert (button.evaluate("e => getComputedStyle(e).filter") == "none") == control.endswith(":disabled"), control
+        page.mouse.move(700, 0)
+        page.mouse.up()
+    page.locator("#prune").evaluate("e => { e.disabled = false; }")
+    pick.filter(has_text="bravo").click()
+    expect(title).to_contain_text("bravo")
     del fleet[usual:]
 
-    # Paper does not scroll: every machine of a long list is on it.
+    # Paper does not scroll: every machine of a long list is on it, and nothing of the frame that could be pressed.
     page.emulate_media(media="print")
+    assert page.evaluate("""() => [...document.querySelectorAll("button, select, input, summary, [role=separator]")]
+        .filter((e) => e.checkVisibility() && !e.closest("#machine, .pick, #lanes, #state-chips, .activity")).map((e) => e.id || e.className)""") == ["alarm"]
+    expect(page.locator("#fleet .pick .lamp").last).to_be_visible()
     for width in (720, 1050):
         page.set_viewport_size({"width": width, "height": 700})
         assert page.locator(".fleet-list").evaluate("el => getComputedStyle(el).overflowY === 'visible' && getComputedStyle(el).maxHeight === 'none'"), width

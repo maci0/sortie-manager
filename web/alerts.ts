@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 /** Fleet change events: what moved between two `sortie ls` polls, the activity strip, toasts and notifications. */
 import { byId, el } from "./dom.ts";
-import { dateOf } from "./time.ts";
+import { dateOf, when } from "./time.ts";
 import { lampOf } from "./viz/model.ts";
 import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
@@ -154,12 +154,16 @@ export class Activity {
     if (focused >= 0) buttons()[focused + events.length]?.focus({ preventScroll: true }); // the same entry, further down
     const lines = toastLines(events);
     for (const line of lines) this.toast(line.text, line.severity, line.id);
-    if (lines.length && this.notify.checked && Notification.permission === "granted") {
-      try {
-        new Notification(TITLE, { body: lines.map((l) => l.text).join("\n") });
-      } catch (e) {
-        console.warn("sortie-manager: notification failed", e);
-      }
+    if (lines.length) this.notification(lines.map((l) => l.text).join("\n"));
+  }
+
+  /** Tells the system too, where the operator has asked for it. */
+  notification(body: string): void {
+    if (!this.notify.checked || Notification.permission !== "granted") return;
+    try {
+      new Notification(TITLE, { body });
+    } catch (e) {
+      console.warn("sortie-manager: notification failed", e);
     }
   }
 
@@ -183,7 +187,7 @@ export class Activity {
     const newest = this.log[0];
     const head = defined(this.toggle.querySelector<HTMLElement>(".activity-newest"));
     const count = defined(this.toggle.querySelector<HTMLElement>(".activity-unseen"));
-    head.replaceChildren(...(newest ? entry(newest) : ["No changes yet"]));
+    head.replaceChildren(...(newest ? entry(newest, this.atMs()) : ["No changes yet"]));
     // The head line is one clipped span (.activity-newest): its full text rides
     // the head itself, like the activity-name span in entry() and every other
     // clipped fleet/dashboard label now carrying a tooltip.
@@ -197,7 +201,7 @@ export class Activity {
       ...this.log.map((l) => {
         const b = document.createElement("button");
         b.type = "button";
-        b.append(...entry(l));
+        b.append(...entry(l, this.atMs()));
         b.disabled = !present.has(l.event.id.normalize("NFC"));
         if (b.disabled) b.setAttribute("aria-label", `${l.event.name}: ${describe(l.event)}, no longer in the fleet`);
         b.addEventListener("click", () => this.select(l.event.id));
@@ -219,12 +223,13 @@ export class Activity {
     t.remove();
   }
 
-  /** `text` starts with what it is about, up to a colon. `id` is the machine it offers to open. */
-  toast(text: string, severity: "failed" | "caution" | "plain" = "plain", id?: string): void {
+  /** `text` starts with what it is about, up to a colon. `offer` is the machine its button opens, or a button of its own: a later toast with the same `key` takes the place of this one. */
+  toast(text: string, severity: "failed" | "caution" | "plain" = "plain", offer?: string | { key: string; label: string; run: () => void }): void {
     const box = byId("toasts");
     const dismissOf = (e: Element | null) => e?.querySelector<HTMLElement>(".shut");
     // Said again, it takes the place of the one still on screen, unless the keyboard is in that one.
-    const said = `${id ?? ""} ${text}`;
+    const own = typeof offer === "string" ? { key: `${offer} ${text}`, label: "Open", run: () => { this.select(offer); } } : offer;
+    const said = own?.key ?? text;
     const twin = [...box.children].find((e) => (e as HTMLElement).dataset.said === said);
     if (twin?.contains(document.activeElement)) return;
     if (twin) this.removeToast(twin as HTMLElement);
@@ -238,7 +243,7 @@ export class Activity {
     const t = el("div", { className: `toast ${severity}` },
       ...(severity === "plain" ? [] : [el("span", { className: `lamp ${severity}`, "aria-hidden": "true" })]),
       el("p", {}, ...(about && rest ? [el("strong", {}, about), rest] : [text])),
-      ...(id === undefined ? [] : [el("button", { type: "button", onclick: () => { this.removeToast(t); this.select(id); } }, "Open")]),
+      ...(own ? [el("button", { type: "button", onclick: () => { this.removeToast(t); own.run(); } }, own.label)] : []),
       dismiss);
     t.dataset.said = said;
     box.append(t);
@@ -274,13 +279,11 @@ export class Activity {
 }
 
 /** The lamp of the new state (stopped when gone), name, change and time, which is clipped first; all text via textContent. An unnameable clock reading (`at` null) shows no time instead of throwing on `toISOString()` mid-render. */
-function entry({ at, event }: Logged): Node[] {
+function entry({ at, event }: Logged, now: number): Node[] {
   const time = document.createElement("time");
   if (at !== null) {
     time.dateTime = at.toISOString();
-    time.textContent = at.toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
-    // The date and zone tell the repeated hour of a fall-back night apart; the order of the list does too.
-    time.title = at.toLocaleString(undefined, { timeZoneName: "short" });
+    time.textContent = when(at.getTime(), now);
   }
   const lamp = document.createElement("span");
   lamp.className = `lamp ${event.kind === "disappeared" ? "idle" : lampOf(event.to)}`;

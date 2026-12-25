@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { formatBytes } from "./bytes.ts";
 import { meanStep } from "./mean.ts";
-import { dateOf } from "./time.ts";
+import { browserClocks, when } from "./time.ts";
 import { mountDialog } from "./dialog.ts";
 import styles from "./history.css" with { type: "text" };
 import { adoptStyles, dropPeriod, el, showDialogRestoringFocus } from "./dom.ts";
@@ -46,7 +46,7 @@ const reading = (metric: string, v: number): string => byteRates.has(metric) ? f
 /** Alerts after which work is lost. The others are warnings. */
 const grave = (kind: Result["events"][number]["kind"]): boolean => kind === "oom" || kind === "disk-full";
 /** The time zone keeps the repeated hour of a clock change readable (1:30 AM EDT, then EST). An unnameable instant reads n/a, never "Invalid Date". */
-const time = (at: number): string => dateOf(at)?.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short" }) ?? "n/a";
+const time = (at: number): string => when(at, browserClocks.wall(), true);
 const span = (ms: number): string => ms < 60_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} ${Math.round(ms / 60_000) === 1 ? "minute" : "minutes"}`;
 
 function options(field: HTMLSelectElement, choices: [string, string][], selected: readonly string[]): void {

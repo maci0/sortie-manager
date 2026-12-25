@@ -53,7 +53,8 @@ test("boot fetches meta in parallel with the first fleet paint, not before it", 
   const firstRead = boot.indexOf("const fleetReady = refreshFleet();");
   expect(firstRead).toBeGreaterThan(-1);
   expect(firstRead).toBeLessThan(boot.indexOf("await metaReady"));
-  expect(app).toContain('${meta ? `\\u00a0· v${meta.version}` : ""}`');
+  // sortie's version, and named as that: under the name of the manager a bare "v0.36.0" read as the manager's.
+  expect(app).toContain('${meta ? `\\u00a0· sortie\\u00a0${meta.version}` : ""}`');
 });
 
 test("the fleet count gains its version whichever of meta and the first fleet read lands last", () => {
@@ -138,7 +139,8 @@ test("act blocks check and update on a machine that is not running", () => {
 test("closing the launch dialog keeps the half-typed spec", () => {
   expect(app).toContain("LAUNCH_DRAFT_KEY");
   expect(app).toContain("storeSet(LAUNCH_DRAFT_KEY, launchDraft())");
-  expect(app).toContain('addEventListener("close", storeLaunchDraft)');
+  // Behaviour: launch-form.test.ts.
+  expect(app).toContain('dialog.addEventListener("close", () => {\n  storeLaunchDraft();');
 });
 
 test("action failures land outside the hidden machine body, so they are visible with no machine picked", () => {
@@ -252,7 +254,7 @@ test("the browser itself stops a launch with an invalid field, on the field", ()
   expect(html).toContain('<form method="dialog" id="launch-form">');
   expect(html).toContain('<button type="submit" value="launch" class="primary" id="launch-go" aria-describedby="launch-plan">');
   const submit = app.slice(app.indexOf('form.addEventListener("submit"'), app.indexOf('$("launch-close").addEventListener'));
-  expect(submit).toContain('launch(f)');
+  expect(submit).toContain('launch(form)');
   // It cannot point at a field in a closed fold.
   expect(app).toContain('form.addEventListener("invalid", (e) => { (e.target as HTMLElement).closest("details")?.setAttribute("open", ""); }, true);');
   expect(submit).not.toContain("checkValidity");
@@ -304,9 +306,8 @@ test("boot failure and refused attach launches name the recovery instead of read
   expect(profiles).toContain("`Delete cancelled. The profile ${name} is kept.");
   expect(profiles).toContain("Close cancelled. The unsaved profile edits are kept.");
   expect(profiles).toContain("`Load cancelled. The unsaved profile edits are kept.");
-  // A launch terminal that throws before any socket existed names itself on the fleet page
-  // instead of vanishing into the submit caller's generic catch.
-  expect(app).toContain('`Could not launch: ${errMessage(e)}. Press Launch to try again.`');
+  // A terminal that cannot open says that its launch goes on without it.
+  expect(app).toContain('`The launch from ${sent.from} is running, but its terminal could not open: ${errMessage(e)}. Look for its machine in the fleet.`');
   // Changing a preflight choice after a run marks the rows stale, not silently current.
   expect(doctor).toContain('"Checks are stale. Press Run checks to check the current choices."');
   expect(doctor).toContain('row.classList.add("stale")');
@@ -388,7 +389,7 @@ test("action failures name the action and the retry, never a bare error line", (
   expect(app).toContain("Could not open History:");
   expect(app).toContain("Could not complete the action:");
   // The header states the fact in a few words; the cause, of any length, goes above the list.
-  expect(app).toContain('fleetNote(signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${fleetRead}` : "Fleet unavailable", true);');
+  expect(app).toContain('fleetNote(signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${when(fleetRead, nowMs())}` : "Fleet unavailable", true);');
   expect(app).toContain('fleetWarn(`${errMessage(e)}${signedOut || !fleetLoaded ? "" : ". Retrying automatically."}`, true);');
   expect(app).not.toContain('errMessage(e), "bad")');
   expect(app).not.toContain("toast(errMessage(error)");
@@ -430,7 +431,7 @@ test("profile probe failure and stats-frame parse failure name their cause, not 
 test("profile panel stamps its Checked time on the server-anchored clock, not the browser wall clock", () => {
   const pv = readFileSync("web/profile-views.ts", "utf8");
   // The browser wall clock (`new Date()`) would stamp the scan by the device's skew/step, hours away from the ages `since` computes on the same panel; `context.nowMs` is `ServerClock` (HTTP Date + monotonic elapsed) from app.ts, evaluated at report time.
-  expect(pv).toContain("dateOf(context.nowMs())");
+  expect(pv).toContain("`Checked ${when(context.nowMs(), context.nowMs(), true)}`");
   expect(pv).not.toContain("new Date(context.nowMs())");
   expect(pv).not.toContain("Checked ${new Date()");
   expect(app).toContain("nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono())");
@@ -475,17 +476,14 @@ test("lanes duplicate labels fold to NFC: NFD and NFC spellings of one label bot
   expect(lanes).not.toContain("labels.has(m.label)");
 });
 
-test("an attach launch whose terminal chunk fails to load says so on the fleet page, not inside the closed dialog", () => {
+test("an attach launch whose terminal chunk fails to load says so in the form, or on the page once that is closed", () => {
   const start = app.indexOf(": terminal import failed");
   // The anchor itself is the finding: absent, slice() would read from a
   // corrupted offset and every assertion below would be about the wrong block.
   expect(start, "terminal-import-failed catch present").not.toBe(-1);
   const block = app.slice(start, app.indexOf("const payload", start));
-  // Submit closes the launch dialog before the terminal chunk loads, so writing
-  // `launch-status` (inside that dialog) read as silence: name it on the fleet page.
-  expect(block).toContain('toast("Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again."');
-  expect(block).toContain('setStatus("fleet-action-status", "Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "bad");');
-  expect(block).not.toContain('setStatus("launch-status"');
+  expect(block).toContain('const text = "Could not launch: the terminal failed to load, so nothing was started. Reload the page, then launch again.";');
+  expect(block).toContain("return explain(sent, text, text);");
 });
 
 test("preset import/delete and the failed status probe name the recovery, not a bare cause", () => {
@@ -550,7 +548,7 @@ test("remaining fleet-page failures name the action and the retry, not a bare ca
   expect(app).toContain("Could not read gauntlet stats:");
   expect(app).toContain("They retry every minute; if this persists, check the manager logs.");
   expect(app).toContain("Could not launch:");
-  expect(app).toContain("Press Launch machine to reopen the form, correct it and submit again.");
+  expect(app).toContain("Press Launch machine to correct the form.");
   expect(app).toContain("Could not prune old sessions:");
   expect(app).toContain("Press Prune old sessions to try again.");
   expect(app).not.toContain("gauntlet stats unavailable:");
@@ -1034,7 +1032,7 @@ test("totals without one answering machine stay away instead of reading zero", (
 
 test("a list rebuild keeps focus on every control in it", () => {
   const render = fnBody("function renderFleet(");
-  for (const key of ["group:${name}", '"launch"']) expect(render, key).toContain(key);
+  expect(render).toContain("group:${name}");
   expect(render).toContain('refocus(listFocus, $("fleet"), $("machine-title"))');
   expect(fnBody("function fleetRow(")).toContain("box.dataset.focusKey = `check:${i.id}`;");
 });
@@ -1182,7 +1180,8 @@ test("a refused telemetry stream reads as one that could not open", () => {
 
 test("with Notify on, a hidden tab still reads the fleet", () => {
   // It stopped reading, so the notification came when the user was back on the page.
-  expect(app).toContain('if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet()');
+  expect(app).toContain('const watching = (): boolean => !document.hidden || $<HTMLInputElement>("activity-notify").checked;');
+  expect(app).toContain("if (watching()) void refreshFleet()");
 });
 
 test("the graphics choice holds for the page when storage refuses it", () => {
@@ -1249,7 +1248,7 @@ test("the sheet of one area names its area in every rule, so it changes nothing 
     ["history", /^((dialog)?\.history(?![\w-])|:where\(\.history\))/],
     // The frame of the page: names that only its parts have.
     ["branches", /^((#|:where\(#lanes\)|\.(bar|map|map-head|map-foot|state-chips|render-mode|topology|topo-tip|deck|machine|machine-head|fleet|fleet-list|activity-list|card|commits|lamp|core|bar-meter|stack|readings)(?![\w-]))|html$|body$)/],
-    ["shell", /^(#|:root$|\.(bar|deck|bulk|activity|activity-[a-z]+|fleet|fleet-tools|fleet-head|search|dash-row|dock)(?![\w-]))/],
+    ["shell", /^(#|:root$|\.(bar|deck|bulk|activity|activity-[a-z]+|fleet|fleet-tools|fleet-head|search|dash-row|dock|lamp|badge)(?![\w-]))/],
     ["desktop", /^\.(dock|desktop-[a-z]+|wall-screen|pane\.desktop)(?![\w-])/],
     ["machine", /^(body:not\(\.potato\) )?(#|:is\(#|:where\(#machine-body\)|\.(actions|machine-head|machine-name|records|field)(?![\w-]))/],
   ];

@@ -10,6 +10,23 @@ export function dateOf(ms: number): Date | null {
   return Number.isFinite(ms) && Math.abs(ms) <= DATE_MAX_MS ? new Date(ms) : null;
 }
 
+/**
+ * An instant as the page writes it: the time of day if it is today's, else with the day, and with the year if that is another one.
+ * `seconds` is for records that can fall in one minute. The zone is named only where the clocks have changed between then and now:
+ * the hour that a night in autumn repeats would read the same twice.
+ */
+export function when(ms: number, now: number, seconds = false): string {
+  const [at, today] = [dateOf(ms), dateOf(now)];
+  if (!at || !today) return "n/a";
+  const year = at.getFullYear() !== today.getFullYear();
+  const day = at.toDateString() !== today.toDateString();
+  return at.toLocaleString([], {
+    ...(day ? { month: "short", day: "numeric" } : {}), ...(year ? { year: "numeric" } : {}),
+    hour: "numeric", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}),
+    ...(at.getTimezoneOffset() === today.getTimezoneOffset() ? {} : { timeZoneName: "short" }),
+  });
+}
+
 const HTTP_MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 } as const;
 // RFC 9110 HTTP-date, the only three forms a `Date` header may carry (IMF-fixdate, RFC 850,
 // asctime). `Date.parse` is not used for it: engines accept zone-less and ISO spellings there,

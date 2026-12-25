@@ -78,7 +78,7 @@ dialog .group[open] .held { visibility: hidden; }
 #launch .step > :is(label, .step-name, .hint) { grid-column: 2; }
 #launch .step > .fields { grid-column: 3; }
 #launch .step::before { content: ""; box-sizing: border-box; width: 0.375rem; height: 0.6875rem; margin: 0.6875rem 0 0 0.25rem; border: solid var(--route); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-#launch .step:has(:invalid)::before { width: 0.625rem; height: 0.625rem; margin: 0.875rem 0 0 0.125rem; border: 2px solid var(--amber); border-radius: 50%; transform: none; }
+#launch .step:has(:invalid, [aria-invalid="true"])::before { width: 0.625rem; height: 0.625rem; margin: 0.875rem 0 0 0.125rem; border: 2px solid var(--amber); border-radius: 50%; transform: none; }
 #launch .group > summary { grid-template-columns: 1rem 11rem minmax(0, 1fr); gap: 0.75rem; }
 #launch .group > .fields { padding-left: 13.5rem; }
 dialog .presets { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; margin: -1.25rem calc(-1 * var(--edge)) 0; padding: 0.625rem var(--edge); border-bottom: 1px solid var(--seam); }
@@ -87,6 +87,9 @@ dialog .presets > label > select { margin: 0; }
 #preset-name-row { padding-block: 0.875rem; border-bottom: 1px solid var(--seam); }
 #preset-name-hint { flex-basis: 100%; margin: 0; }
 #launch-status { flex-basis: 100%; }
+/* The server's reason, at the field it is about. */
+#launch :is(input, select, textarea)[aria-invalid="true"] { scroll-margin-block: 3rem 8rem; }
+#launch-refusal { margin: -0.375rem 0 0; color: var(--red); font-size: var(--step--1); overflow-wrap: anywhere; }
 dialog .plan { flex: 1 1 18rem; margin: 0; color: var(--dim); font-size: var(--step--1); overflow-wrap: anywhere; }
 dialog .plan strong { color: var(--text); }
 #launch-go { min-width: 8rem; min-height: 2.75rem; font-size: var(--step-0); }
@@ -106,9 +109,6 @@ dialog .state-bar > .busy { background: var(--route); }
 dialog .state-bar > .caution { background: var(--amber); }
 dialog .state-bar > .failed { background: var(--red); }
 dialog .state-bar > .idle { background: var(--idle); }
-/* Work that is under way or still to come is an open ring, as nothing is known of its end. */
-.lamp:is(.busy, .queued) { border: 2px solid var(--route); border-radius: 50%; background: none; }
-.lamp.queued { border-color: var(--hair); }
 
 dialog .checks-list { list-style: none; padding: 0; margin: 0; font-size: var(--step--1); }
 dialog .checks-list:empty { display: none; }
@@ -136,6 +136,7 @@ dialog .job:first-child { padding-top: 0; }
 dialog .job:last-child { padding-bottom: 0; }
 dialog .job-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; min-height: 2rem; }
 dialog .job-head p { margin: 0 auto 0 0; color: var(--dim); font-size: var(--step--1); }
+dialog .job-head b { color: var(--text); }
 dialog .job-head strong { margin-right: 0.25rem; color: var(--text); font-size: var(--step-1); font-variant-numeric: tabular-nums; }
 dialog .tally { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 0; color: var(--dim); font-size: var(--step--1); }
 dialog .tally .lamp { margin-right: 0.5rem; }
@@ -229,7 +230,7 @@ dialog .profile-edit textarea { min-height: 20rem; height: 48dvh; }
   #launch .step { grid-template-columns: 1rem minmax(0, 1fr); }
   #launch .step > .fields { grid-column: 2; }
   #launch .step::before { margin-top: 0.125rem; }
-  #launch .step:has(:invalid)::before { margin-top: 0.3125rem; }
+  #launch .step:has(:invalid, [aria-invalid="true"])::before { margin-top: 0.3125rem; }
   #launch .group > summary { grid-template-columns: 1rem auto minmax(0, 1fr); }
   #launch .group > .fields { padding-left: 1.75rem; }
   dialog .presets { padding-block: 0.5rem; }
@@ -283,7 +284,7 @@ dialog .profile-edit textarea { min-height: 20rem; height: 48dvh; }
 .dock:has(.pane:focus-within) .dock-bar { border-bottom-color: var(--amber); }
 .pane:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 /* While a terminal has the keyboard, readings that arrive above it do not push it out of view. */
-body:has(.pane:focus-within) > main { overflow-anchor: none; }
+body:has(.pane:focus-within) > main > :not(.dock) { overflow-anchor: none; }
 .pane .xterm { padding: 0.375rem 0.5rem; }
 /* xterm.css paints this black, which shows through the padding. */
 .pane .xterm .xterm-viewport { background: transparent; }
@@ -291,7 +292,7 @@ body:has(.pane:focus-within) > main { overflow-anchor: none; }
 /* xterm sets the width inline and does not lower it with the columns, which widened the page. */
 .xterm-accessibility { position: absolute; width: 1px; max-width: 100%; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (forced-colors: active) {
-  dialog .state-bar > span, .lamp:is(.busy, .queued) { forced-color-adjust: none; }
+  dialog .state-bar > span { forced-color-adjust: none; }
   .tab-select[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   /* That outline outranks the focus ring, so focus widens it. */
   .tab-select[aria-selected="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }

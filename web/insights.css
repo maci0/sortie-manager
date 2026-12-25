@@ -164,7 +164,6 @@
 :where(.dashboard) .plot + .time-axis { margin-left: calc(2 * var(--step--2) + 0.625rem); }
 
 :where(.dashboard) .first { max-width: 62rem; padding-top: 0.75rem; }
-:where(.dashboard) .first-title { margin: 0 0 1.25rem; font: 700 var(--step-2)/1.2 var(--ui); letter-spacing: -0.03em; }
 :where(.dashboard) .first ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 1.5rem 2.5rem; margin: 0; padding: 0; list-style: none; counter-reset: step; }
 :where(.dashboard) .first li { counter-increment: step; padding-top: 0.75rem; border-top: 1px solid var(--rule); }
 :where(.dashboard) .first h3 { margin: 0; color: var(--text); font-size: var(--step-0); font-weight: 700; letter-spacing: 0; text-transform: none; }
@@ -242,7 +241,7 @@
   :where(.dashboard) .extremes > div:nth-child(-2n + 3) { min-height: 3.0625rem; }
 }
 @media (pointer: coarse) {
-  :where(.dashboard) :is(.wall-open, .wall-bar button) { min-height: 2.75rem; }
+  :where(.dashboard) :is(.wall-open, .wall-bar button, .first button) { min-height: 2.75rem; }
   :where(.dashboard) .readings > :is(select, button) { min-height: 2.75rem; }
 }
 @container (max-width: 54rem) {

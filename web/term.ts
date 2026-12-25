@@ -163,8 +163,6 @@ function drawnSize(size: number): number {
 }
 
 /** `shown` runs when the tab comes to the front; `dispose` ends its connection. */
-/** "refused": the server has taken this launch already, so this request ran nothing. */
-type ExitCode = number | "refused" | null;
 type Tab = { tab: HTMLElement; pane: HTMLElement; shown: (focus?: boolean) => void; dispose: () => void };
 
 export class Dock {
@@ -284,14 +282,17 @@ export class Dock {
     this.activate(n);
   }
 
-  /** Opens a terminal on a server WebSocket path; resolves with the process exit code, null when the connection ended without one. */
-  open(title: string, path: string, params: Record<string, string>): Promise<ExitCode> {
+  /**
+   * Opens a terminal on a server WebSocket path; resolves with the process exit code, null when the connection ended without one.
+   * `live` is a connection that runs already. `quiet` leaves the keyboard and the page where they are.
+   */
+  open(title: string, path: string, params: Record<string, string>, live?: WebSocket, quiet = false): Promise<number | null> {
     let dispose = () => {};
     const { n, pane, entry } = this.addTab(title, () => dispose());
     try {
       return this.openTerm(title, n, pane, entry, path, params, (d) => {
         dispose = d;
-      });
+      }, live, quiet);
     } catch (e) {
       // A setup throw (xterm open, fit, WebSocket construct) must not leave a blank
       // tab whose close button disposes a no-op: the error reaches the caller
@@ -301,7 +302,7 @@ export class Dock {
     }
   }
 
-  private openTerm(title: string, n: number, pane: HTMLElement, entry: Tab, path: string, params: Record<string, string>, setDispose: (d: () => void) => void): Promise<ExitCode> {
+  private openTerm(title: string, n: number, pane: HTMLElement, entry: Tab, path: string, params: Record<string, string>, setDispose: (d: () => void) => void, live: WebSocket | undefined, quiet: boolean): Promise<number | null> {
     // A failed stylesheet leaves the terminal usable but unstyled (xterm layout helpers gone): say so at the top of the pane instead of letting it read as a broken terminal. The hint survives term.open (xterm appends its own nodes, it does not clear the pane).
     if (xtermCssFailed) pane.append(el("p", { className: "hint" }, "Terminal styles failed to load, so this terminal is unstyled. Reload the page to retry."));
     // 13px terminal face is --step--1 (0.8125rem) in the pinned mono, like potato labels; xterm takes a number, so quote the step's px.
@@ -367,12 +368,12 @@ export class Dock {
     });
     view.observe(screen);
     entry.shown = (focus = true) => { if (focus) term.focus(); };
-    this.activate(n);
+    this.activate(n, !quiet, !quiet);
     fit.fit();
     term.write(`Connecting to ${title}…`);
     this.mark(n, "busy", "Connecting");
     const q = new URLSearchParams({ ...params, cols: String(term.cols), rows: String(term.rows) });
-    const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${path}?${q}`);
+    const ws = live ?? new WebSocket(`${location.origin.replace(/^http/, "ws")}${path}?${q}`);
     ws.binaryType = "arraybuffer";
     const resize = () => {
       if (pane.hidden || !inView) return;
@@ -382,7 +383,9 @@ export class Dock {
     const ro = new ResizeObserver(resize);
     let opened = false;
     // The URL carries the size from before the socket opened.
-    ws.addEventListener("open", () => { opened = true; this.mark(n, "running", "Connected"); resize(); });
+    const connected = () => { opened = true; this.mark(n, "running", "Connected"); resize(); };
+    if (live) connected();
+    else ws.addEventListener("open", connected);
     ro.observe(pane);
     setDispose(() => {
       ro.disconnect();
@@ -457,12 +460,12 @@ export class Dock {
         // The server closes with 1008 and no exit frame for a launch it has already taken.
         const refused = code === null && e.code === 1008;
         this.mark(n, lost && !refused ? "caution" : cut || code !== 0 ? "failed" : "idle", refused ? "Refused" : lost ? "Connection lost" : cut ? "Not connected" : `Exited ${code}`);
-        resolve(refused ? "refused" : code);
+        resolve(code);
       });
     });
   }
 
-  private activate(n: number, focusTerm = true) {
+  private activate(n: number, focusTerm = true, show = true) {
     for (const [k, t] of this.tabs) {
       t.pane.hidden = k !== n;
       const sel = t.tab.querySelector<HTMLElement>(".tab-select");
@@ -475,7 +478,7 @@ export class Dock {
     if (box) this.tablist.scrollLeft += Math.min(box.left - strip.left, Math.max(0, box.right - strip.right));
     requestAnimationFrame(() => {
       if (!this.tabs.has(n)) return;
-      this.root.scrollIntoView({ block: "nearest" }); // on a small screen the dock is below the page
+      if (show) this.root.scrollIntoView({ block: "nearest" }); // on a small screen the dock is below the page
       this.tabs.get(n)?.shown(focusTerm);
     });
   }

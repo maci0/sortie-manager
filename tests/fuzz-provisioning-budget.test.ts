@@ -64,9 +64,10 @@ type ModelJob = {
   ran?: number[];
 };
 
-function modelView(jobs: ModelJob[]): { id: string; copies: ModelCopy[] }[] {
+function modelView(jobs: ModelJob[]): { id: string; from: string; copies: ModelCopy[] }[] {
   return [...jobs].reverse().map((j) => ({
     id: j.id,
+    from: "",
     copies: j.copies.map((c) => ({ ...c })),
   }));
 }

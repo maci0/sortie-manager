@@ -729,10 +729,10 @@ test("keyboard focus in the machine panel is not under its sticky header, and th
   expect(css).toMatch(/\n\.machine \{[^}]*scroll-padding-top: min\(16rem, 100% - 2\.5rem\);/);
   expect(css).toContain(".machine:has(#machine-body[hidden]) { scroll-padding-top: 3rem; }");
   // With a terminal open in a window at most 768 pixels high, a map of at least 18.75rem left the fleet summary nothing.
-  expect(css).toContain("clamp(min(16rem, 50%), 43%, 26rem)");
+  expect(css).toContain("clamp(min(16rem, (100% - var(--dock, 0px)) * 0.5), (100% - var(--dock, 0px)) * 0.43, 26rem)");
   // A map someone has resized keeps 170px, and then the header alone was as tall as the machine's panel.
   const branches = readFileSync("web/branches.css", "utf8");
-  const beside = ".deck:has(~ .dock.open:not(.folded))";
+  const beside = ".deck:has(> .dock.open:not(.folded))";
   expect(branches).toContain(`@media (max-height: 48rem) {\n  ${beside} .machine { scroll-padding-top: 0; }\n  ${beside} .machine-head { position: static; }\n}`);
 });
 

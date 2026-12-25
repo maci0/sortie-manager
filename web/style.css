@@ -50,7 +50,7 @@ body {
   display: grid;
   /* An auto column grows to the width of all terminal tabs, and overflow then cuts off what does not fit. */
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   background: var(--night);
   color: var(--text);
@@ -89,6 +89,8 @@ button {
   transition: 140ms cubic-bezier(0.2, 0.8, 0.2, 1); transition-property: border-color, background-color, color;
 }
 button:hover:not(:disabled) { border-color: var(--route); }
+/* Held down, every kind of button goes darker than its hover, words and all. One that cannot act does not. */
+button:active:not(:disabled, [aria-disabled="true"]), .render-mode label:active, summary:active { filter: brightness(0.75); }
 button.primary { color: var(--night); background: var(--route); border-color: var(--route); font-weight: 700; }
 button.primary:hover:not(:disabled) { background: var(--route-hover); border-color: var(--route-hover); }
 button.danger { border-color: var(--red); color: var(--red); background: transparent; }
@@ -220,13 +222,20 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 .deck {
   display: grid; min-width: 0; min-height: 0;
   grid-template-columns: var(--columns, clamp(20rem, 25vw, 25rem) minmax(0, 1fr));
-  grid-template-rows: var(--rows, clamp(min(16rem, 50%), 43%, 26rem) minmax(0, 1fr));
-  gap: var(--gap); padding: var(--gap) var(--gap) 0 0;
+  /* The map and the machine share what an open terminal leaves of the height: panes.ts writes `--dock`. */
+  grid-template-rows: var(--rows, clamp(min(16rem, (100% - var(--dock, 0px)) * 0.5), (100% - var(--dock, 0px)) * 0.43, 26rem) minmax(0, 1fr));
+  gap: 0 var(--gap); padding: var(--gap) var(--gap) 0 0;
 }
+/* Beside the list, from the top: map, machine, notices, terminals. */
+.map, .machine, .toasts, .dock { grid-column: -2 / -1; }
+.machine { grid-row: 2; margin-top: var(--gap); }
+.map[hidden] + .machine { margin-top: 0; }
+.toasts { grid-row: 3; }
+.dock { grid-row: 4; margin-left: calc(-1 * var(--gap)); margin-right: calc(-1 * var(--gap)); }
 .deck:has(> .fleet[hidden]) { padding-left: var(--gap); }
 .fleet, .map, .machine { min-width: 0; min-height: 0; overflow: auto; }
 .fleet {
-  grid-row: 1 / span 2; display: flex; flex-direction: column; gap: 0.75rem;
+  grid-row: 1 / span 4; display: flex; flex-direction: column; gap: 0.75rem;
   margin-top: calc(-1 * var(--gap)); padding-top: 1rem; background: var(--panel); border-right: 1px solid var(--seam);
 }
 .fleet > :not(.fleet-list, .bulk) { margin-inline: 1.125rem; }
@@ -249,6 +258,7 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 #fleet-filter:placeholder-shown { padding-right: 2.5rem; }
 #fleet-filter:not(:placeholder-shown) + kbd { display: none; }
 ::placeholder { color: var(--dim); }
+.fleet-tools[hidden], .fleet-head[hidden] { display: none; }
 .fleet-tools { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 0.25rem; margin-top: -0.25rem; }
 .fleet-tools select {
   width: auto; field-sizing: content; min-width: 0; padding: 0.25rem 1.125rem 0.25rem 0; font-size: var(--step--1); color: var(--dim);
@@ -267,6 +277,9 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 #bulk-cancel:disabled, .fleet > .row:has(#bulk-progress[hidden] + #bulk-cancel:disabled + #bulk-retry[hidden]),
 .fleet > .status-line:empty, #action-status:empty, #totals-note:empty { display: none; }
 .status-line:empty { min-height: 0; margin: 0; }
+/* The line under a machine's actions keeps its place, so that a result moves nothing. */
+#machine-actions:not([hidden]) + #action-status:empty { display: block; min-height: 1lh; }
+#machine-actions:not([hidden]) + #action-status { margin-block: -0.125rem -0.375rem; }
 #bulk-status, #fleet-warnings { margin-block: 0; }
 
 .fleet-list { list-style: none; margin: 0; padding: 0 0 0.5rem; flex: 1; min-height: 8rem; overflow: auto; border-block: 1px solid var(--seam); }
@@ -283,7 +296,7 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 }
 .fleet-list .lamp { grid-area: lamp; align-self: center; margin: 0; }
 /* With a mouse the tick box takes the lamp's place on the row in use, and on all while one is ticked. */
-@media (hover: hover) and (pointer: fine) {
+@media screen and (hover: hover) and (pointer: fine) {
   .fleet-list .row { position: relative; }
   .fleet-list input { position: absolute; z-index: 1; opacity: 0; }
   .fleet-list .pick { padding-left: 0.25rem; }
@@ -310,7 +323,6 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 .group-head .bad { color: var(--red); margin-left: auto; white-space: nowrap; }
 .group-head .lamp { margin-right: 0.375rem; visibility: visible; }
 .fleet-empty { color: var(--dim); padding: 1rem 1.125rem; font-size: var(--step--1); }
-.fleet-empty button { display: block; margin: 0.75rem 0; }
 #fleet-warnings:not(.bad) { color: var(--amber); }
 
 /* One state language, shape before color: filled disc running, open ring finished or unknown, diamond failed, flat bar stopped. */
@@ -323,7 +335,7 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 .lamp.failed { color: var(--red); border-radius: 0; transform: rotate(45deg) scale(0.9); }
 .lamp.idle { color: var(--idle); border-radius: 0; clip-path: inset(0.15625rem 0); }
 /* The shape alone names the state here. */
-@media (forced-colors: active) { .lamp.lamp { color: CanvasText; } }
+@media (forced-colors: active) { .lamp.lamp, #alarm .lamp { color: CanvasText; } }
 
 .topology {
   position: relative; flex: 1; min-height: 4.75rem; overflow: hidden;
@@ -403,7 +415,7 @@ td.missing, dd.missing { color: var(--dim); }
   .bar-actions button { padding-inline: 0.625rem; font-size: var(--step--1); }
   .bar { padding-right: 1rem; gap: 0.625rem; }
 }
-@media (max-width: 88rem) and (pointer: fine) {
+@media (max-width: 94rem) and (pointer: fine) {
   #alarm { grid-row: 1; min-height: 1.5rem; padding-block: 0; }
   .fleet-count { grid-column: 1 / 3; }
 }
@@ -419,7 +431,7 @@ td.missing, dd.missing { color: var(--dim); }
 }
 @media (max-width: 60rem), (max-height: 42rem) {
   body { display: block; overflow: auto; }
-  .deck { --gap: 0.75rem; padding: var(--gap); }
+  .deck { --gap: 0.75rem; gap: var(--gap); padding: var(--gap); }
   .bar {
     display: grid; grid-template: "mark alarm tools launch" "count alarm tools launch" "nav nav nav nav" / auto 1fr auto auto; gap: 0 0.625rem;
     position: relative; padding: 0.625rem 0.75rem 0; background: var(--panel);
@@ -434,14 +446,16 @@ td.missing, dd.missing { color: var(--dim); }
   #open-launch { grid-area: launch; align-self: center; }
   .bar-actions { grid-area: nav; margin: 0.375rem -0.75rem 0; padding: 0 0.75rem; }
   .bar-actions button, #open-launch, #alarm { min-height: 2.75rem; }
-  .deck { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
+  .deck { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .deck > * { grid-area: auto; }
   .fleet-list { flex: auto; max-height: 60vh; display: grid; grid: auto-flow max-content / repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); }
   .fleet-list > :not(.row) { grid-column: 1 / -1; }
   .fleet-tools { justify-content: flex-start; gap: 1.25rem; }
-  .fleet { grid-row: auto; margin: 0; border: 1px solid var(--seam); border-radius: 0.875rem; }
+  .fleet { margin: 0; border: 1px solid var(--seam); border-radius: 0.875rem; }
   .machine-head { position: static; }
   .topology { flex: none; height: 15rem; }
-  .machine { overflow: visible; }
+  .machine { overflow: visible; margin-top: 0; }
+  .dock { order: 2; margin: 0 calc(-1 * var(--gap)) calc(-1 * var(--gap)); }
   .machine-name button.mini { min-height: 2.75rem; }
   .grid td { white-space: normal; }
   .grid td:not(.num) { overflow-wrap: anywhere; }
@@ -467,7 +481,7 @@ td.missing, dd.missing { color: var(--dim); }
 @media (max-width: 30rem) {
   .grid :is(th, td) { padding-inline: 0.125rem; }
   .fleet > :not(.fleet-list, .bulk) { margin-inline: 0.75rem; }
-  .fleet-list .row, .group-head { padding-inline: 0.75rem; }
+  .fleet-list .row, .group-head, .fleet-empty { padding-inline: 0.75rem; }
 }
 
 /* Potato mode keeps the palette and layout and drops what costs frames. */
@@ -492,13 +506,16 @@ td.missing, dd.missing { color: var(--dim); }
 #prune { color: inherit; font-size: inherit; padding-inline: 0; }
 #prune:hover { color: var(--text); }
 
-.toasts {
-  position: fixed; top: 5rem; right: 1rem; z-index: 10;
-  display: grid; gap: 0.5rem; width: min(24rem, calc(100vw - 2rem)); pointer-events: none;
+/* Notices take a strip of their own, so that none lies over a control. */
+.toasts { display: flex; flex-wrap: wrap; gap: 0.5rem; max-height: 9.5rem; overflow: auto; padding-block: 0.5rem 0.75rem; }
+.toasts:empty { position: absolute; padding: 0; }
+@media (max-width: 60rem), (max-height: 42rem) {
+  /* The page scrolls here: the strip is under the header, and stays in view on the way down. */
+  .toasts { order: -1; position: sticky; top: 0; z-index: 4; margin: calc(-1 * var(--gap)) calc(-1 * var(--gap)) 0; padding: 0.5rem var(--gap); background: var(--night); border-bottom: 1px solid var(--seam); }
+  html:has(.toast) { scroll-padding-top: 10rem; }
 }
-@media (max-width: 60rem), (max-height: 42rem) { .toasts { top: auto; bottom: 1rem; } }
 .toast {
-  display: flex; align-items: center; gap: 0.25rem; pointer-events: auto; padding: 0.375rem 0.375rem 0.375rem 1rem;
+  display: flex; align-items: center; gap: 0.25rem; max-width: min(34rem, 100%); padding: 0.375rem 0.375rem 0.375rem 1rem;
   background: var(--panel-raised); border: 1px solid var(--rule); border-radius: 0.75rem; font-size: var(--step--1);
 }
 .toast p { flex: 1; min-width: 0; margin: 0.25rem 0.5rem 0.25rem 0; overflow-wrap: anywhere; }

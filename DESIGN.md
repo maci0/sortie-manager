@@ -100,19 +100,23 @@ The sign-in page is one drawing: a route that runs to the mark, waits at a stop,
 B612, drawn for cockpit displays, for text and figures (its digits share one width). B612 Mono for code, commit ids, logs and terminals, which use 13px. B612 ships in 400 and 700, the mono in 400.
 
 - **Hero figure:** `min(3.5rem, 20cqi)`, 700, `cyan`. One per page.
-- **`step-2`:** the lead figure of a machine, and the start page's line for an empty fleet.
-- **`title`:** the machine's name. **`figure`:** other totals.
+- **`step-2`:** the lead figure of a machine.
+- **`title`:** the machine's name, the heading of the start page. **`figure`:** other totals.
 - **`step-1`:** section and dialog headings, the product name.
 - **`step-0`:** body text, machine names, navigation, card headings (700).
 - **`step--1`:** buttons, labels, hints, tables. **`step--2`:** second lines of rows, axis labels.
 
 Small headings are sentence case, regular weight and `dim`: no uppercase, no letter spacing. A unit stands beside its figure, smaller and `dim`.
 
+**Times** come from `when` in `web/time.ts`: the time of day today, the date before it on another day, the year in another year. Seconds stand where readings follow each other within a minute: operations, the metric history, the time of the last refresh. The zone stands only at a time from before or after the clocks were changed, when an hour comes twice. The marks of a time axis give the hour, and the date at midnight.
+
 ## Layout
 
-The list stands on the left edge at `clamp(20rem, 25vw, 25rem)`; the map and the detail pane share the rest. Dividers move both. The list's right seam goes on through the header, turned at the sweep, so the brand stands on the list's column.
+The list stands on the left edge at `clamp(20rem, 25vw, 25rem)`; the map and the detail pane share the rest. Dividers move both. The list's right seam goes on through the header, turned at the sweep, so the brand stands on the list's column. The line under the product name counts the fleet and names the version of sortie, with its name, as the page has a version of its own.
 
-Panes stack and the page scrolls at 60rem wide or 42rem tall and below. On a phone the open machine comes before the map, navigation icons stand over their labels, and dialogs fill the screen. Cards answer to their container, not the window: start page at 54, 40 and 18rem, machine page at 82, 40, 30 and 22rem.
+Terminals open under the map and the detail pane, not under the list, which keeps its height and the row of the open machine. Notices stand in the flow between the detail pane and the terminals, where they take room and cover nothing.
+
+Panes stack and the page scrolls at 60rem wide or 42rem tall and below. On a phone the open machine comes before the map, navigation icons stand over their labels, and dialogs fill the screen. Notices then stand under the header and stay at the top of the window while the page scrolls; terminals come last. Cards answer to their container, not the window: start page at 54, 40 and 18rem, machine page at 82, 40, 30 and 22rem.
 
 Repeated gaps are 0.25, 0.375, 0.5, 0.75 and 1rem. Controls are at least 1.5rem in both directions, 2.75rem on touch and in stacked panes.
 
@@ -142,18 +146,21 @@ Icons are 1.125rem outlines (1.25rem in headings) at a 1.75 stroke with round en
 
 Shape before color, at 0.5rem: a filled disc runs, an open ring is finished or unknown, a diamond failed, a flat bar is stopped. The same four appear in rows, bars, tabs, the queue, the map and the history's alert marks. A queued copy is a `hair` ring, a starting one a `route` ring. No lamp blinks.
 
+The button of the queue carries a small count: copies on their way with their ring, and copies that failed with the diamond, until the queue has been opened. Its accessible name says the same in words.
+
 A failed machine is said in the header (`#alarm`, filled red, filters the list on press), in its row (tint, diamond, the word), and in **Needs attention** on the start page.
 
 ## Components
 
-- **Buttons.** `panel-raised` with a `seam` border that turns `route` on hover, over 140ms. One primary per view, 700. Danger is red on nothing and fills on hover. Quiet buttons beside a louder one have no frame. Buttons of one purpose join edge to edge; **Release** stands apart. A button that cannot act now stays reachable, loses its fill, and says why.
+- **Buttons.** `panel-raised` with a `seam` border that turns `route` on hover, over 140ms. While pressed, every kind is a quarter darker, a disabled one is not. One primary per view, 700. Danger is red on nothing and fills on hover. Quiet buttons beside a louder one have no frame. Buttons of one purpose join edge to edge; **Release** stands apart. A button that cannot act now stays reachable, loses its fill, and says why.
 - **Fields.** `night` with a `hair` border. Filters over the list have no border at rest. One arrow for all selects. The check mark is a 1rem box in a 1.5rem target.
 - **Machine rows.** `row` tall. Name 700 and rate `cyan` on the first line, origin and age `dim` on the second. A state other than running takes the place of the rate. With a mouse, the tick box takes the lamp's place on hover.
 - **Cards.** `panel`, `seam`, a 700 heading that folds the card, and one chevron.
 - **Dialogs.** A head with the icon of the button that opened it and a cross, a body that scrolls, a foot with the answer at the left and the actions at the right, always in view. The top edge stands at `max(1rem, 6dvh)` and does not move when the content grows. Widths: 30rem to confirm, 44 by default, 47 to launch, 66 for profiles, 82 for resources. They open in 180ms.
-- **Launch form.** A checklist: each step has its mark, its question and its field. Parts seldom used are folded and name what they hold. The foot says in words what **Launch** will do.
+- **Launch form.** A checklist: each step has its mark, its question and its field. Parts seldom used are folded and name what they hold. The foot says in words what **Launch** will do. The form stays until the server has taken the launch. A refusal stands in red under the field it is about, which gets the focus and the ring of an open step; one about no field stands in the foot.
+- **Empty fleet.** The start page is headed **No machines yet** over three numbered steps. The one primary button is the one in the header.
 - **Terminal tabs.** Lamp, name and cross in one plate. The open tab is `night`, cut at the sweep, under a 2px `route` line.
-- **Toasts.** Lamp, subject in 700, what happened, **Open**, cross. The same line again replaces the old one. They wait while hovered or focused.
+- **Toasts.** Lamp, subject in 700, what happened, **Open** or **Open queue**, cross. The same line again, or the next one about the same batch, replaces the old one. They wait while hovered or focused.
 - **Instruments.** A chart on `night` with its live values over it, its scale at the right, time under it, and its readings on `panel` below. Traces are 2px with square samples, 16% fill under the first, lines at each quarter. A chart spans 30, 60 or 150 samples with the newest at the right; a missing sample is a gap. A gauge has a mark at each quarter. Cores are columns side by side, more than 32 are small ones. Cache is a paler part of the memory bar.
 - **History.** One lane per session on one time axis and one scale. A playhead carries its time over the lanes and reads all of them at once. Shade is the highest reading, gray is no reading.
 
@@ -167,7 +174,7 @@ Color changes take 140ms, dialogs 180ms, new readings on the map 240ms. The one 
 
 ## Print
 
-`web/shell.css` turns the tokens to dark ink on white. Controls, dividers and filters go; the map and the charts turn over in lightness and keep their hue.
+`web/shell.css` turns the tokens to dark ink on white. Controls, dividers, filters, notices and terminals go, and what a button says stays only where it is a reading: rows, state counts, names on the map. The map and the charts turn over in lightness and keep their hue.
 
 ## Stylesheets
 

@@ -6,7 +6,7 @@ import { loadConfig } from "../src/config.ts";
 import { startServer } from "../src/server.ts";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 import { until } from "./fixtures/until.ts";
@@ -309,8 +309,10 @@ test("provisioning HTTP routes authenticate, replay submissions and cancel a bat
     expect(await second.json()).toEqual({ id, joined: true }); // not a retry: nothing was added for it
     expect((await fetch(`${url}/${id}`, { method: "DELETE", headers: { ...headers, origin: "http://example.invalid" } })).status).toBe(403);
     expect((await fetch(`${url}/${id}`, { method: "DELETE", headers })).status).toBe(200);
-    const { jobs } = await (await fetch(url, { headers })).json() as { jobs: { copies: { state: string }[] }[] };
+    const { jobs } = await (await fetch(url, { headers })).json() as { jobs: { from: string; copies: { state: string }[] }[] };
     expect(jobs[0]?.copies.map((copy) => copy.state)).toEqual(["running", "running", "running", "running", "cancelled"]);
+    expect(jobs[0]?.from).toBe(basename(dir)); // the folder names the batch; the path stays here
+    expect(JSON.stringify(jobs)).not.toContain(dir);
   } finally {
     server.stopAll();
     rmSync(dir, { recursive: true, force: true });

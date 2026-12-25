@@ -1344,7 +1344,7 @@ test("a launch websocket carries the validated spec with --detach second, and re
     // even when the server never ran the spec, as long as the log check below
     // happened to race ahead of a slow spawn.
     await new Promise<void>((resolve, reject) => {
-      ws.onmessage = () => resolve();
+      ws.onmessage = (e) => { if (e.data !== JSON.stringify({ t: "started" })) resolve(); };
       ws.onerror = () => reject(new Error("launch socket errored before its frame"));
     });
     ws.close();
@@ -1379,7 +1379,7 @@ test("a terminal launch carries the longest message the form accepts, whatever i
     const query = new URLSearchParams({ spec: JSON.stringify({ dir, backend: "grok", profile: "gauntlet", message }) });
     const ws = new WebSocket(`ws://127.0.0.1:${longPort}/ws/launch?${query}`, { headers: { ...authed, origin: `http://127.0.0.1:${longPort}` } } as unknown as string[]);
     const ended = await new Promise<string>((resolve) => {
-      ws.onmessage = (e) => { if (typeof e.data === "string") resolve(e.data); };
+      ws.onmessage = (e) => { if (typeof e.data === "string" && e.data.includes("exit")) resolve(e.data); };
       ws.onclose = (e) => resolve(`closed ${e.code}`);
     });
     expect(ended).toBe(JSON.stringify({ t: "exit", code: 0 }));
@@ -2210,14 +2210,14 @@ test("a terminal closes after its exit code once the page has sent something, bu
     const again = open(launch);
     await until(() => again.got.includes(exit(3)));
     again.ws.close();
-    await until(() => again.got.length === 3);
+    await until(() => again.got.length === 4);
     const refused = open("/ws/term?kind=rm&id=20261211-122115");
     await until(() => refused.got.includes(exit(2)));
     clock.advance(1_999);
     await Bun.sleep(50);
     expect([first.ws.readyState, refused.ws.readyState]).toEqual([WebSocket.OPEN, WebSocket.OPEN]);
     first.ws.send(JSON.stringify({ t: "r", c: 80, r: 24 }));
-    await until(() => first.got.length === 3);
+    await until(() => first.got.length === 4);
     // Input before the exit counts too: that socket closes with no time passing.
     const typed = open("/ws/term?kind=attach&id=20261211-122115");
     await until(() => typed.got.includes("said"));
@@ -2227,13 +2227,14 @@ test("a terminal closes after its exit code once the page has sent something, bu
     expect(refused.ws.readyState).toBe(WebSocket.OPEN);
     clock.advance(1);
     await until(() => refused.got.length === 3);
-    expect(first.got).toEqual(["said", exit(3), "closed 1000 process exited"]);
+    // A launch says that it runs, which a refused one never does: the form of the page stays open until then.
+    expect(first.got).toEqual([JSON.stringify({ t: "started" }), "said", exit(3), "closed 1000 process exited"]);
     expect(refused.got).toEqual(["unknown terminal kind", exit(2), "closed 1008 unknown terminal kind"]);
     // Shutdown does not wait for the close.
     const last = open(launch);
     await until(() => last.got.includes(exit(3)));
     srv.stopAll();
-    await until(() => last.got.length === 3);
+    await until(() => last.got.length === 4);
   } finally {
     restore();
     srv.stopAll();

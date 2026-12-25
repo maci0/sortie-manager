@@ -211,7 +211,7 @@ test("a terminal launch sent again after its machine started is told so, also wh
   };
   try {
     writeFileSync(join(dir, "one"), "");
-    expect((await open("launch-1")).frames).toEqual([JSON.stringify({ t: "exit", code: 0 })]);
+    expect((await open("launch-1")).frames).toEqual([JSON.stringify({ t: "started" }), JSON.stringify({ t: "exit", code: 0 })]);
     // An exit frame would tell the page that nothing ran: it would drop the key and start a second machine.
     const again = { code: 1008, reason: "launch already in progress or completed under this idempotency-key", frames: [] };
     expect(await open("launch-1")).toEqual(again);
@@ -222,7 +222,7 @@ test("a terminal launch sent again after its machine started is told so, also wh
     expect((await open("launch-2")).frames).toEqual([JSON.stringify({ t: "exit", code: 2 })]);
     writeFileSync(join(dir, "sessions"), "");
     writeFileSync(join(dir, "one"), "");
-    expect((await open("launch-2")).frames).toEqual([JSON.stringify({ t: "exit", code: 0 })]);
+    expect((await open("launch-2")).frames).toEqual([JSON.stringify({ t: "started" }), JSON.stringify({ t: "exit", code: 0 })]);
   } finally { end(); }
 });
 

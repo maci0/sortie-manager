@@ -334,7 +334,7 @@ test("the provisioning poll writes its live region only when the text changes", 
 
 test("a pressed Cancel stays on the page until it is released, however the queue changes", async () => {
   const p = provisioning();
-  const jobs = (started: number) => ({ jobs: [{ id: "a", profile: "shell", copies: ["queued", started ? "started" : "running"].map((state) => ({ state })) }] });
+  const jobs = (started: number) => ({ jobs: [{ id: "a", from: "ledger", copies: ["queued", started ? "started" : "running"].map((state) => ({ state })) }] });
   await p.net.answer(jobs(0));
   const cancel = p.dialog.querySelector("[data-cancel]") as FakeElement;
   dom.document.pressed = cancel;
@@ -345,7 +345,7 @@ test("a pressed Cancel stays on the page until it is released, however the queue
   await p.tick();
   await p.net.answer(jobs(1));
   const job = p.dialog.querySelector(".job");
-  expect(job?.querySelector(".job-head")?.textContent).toContain("1 of 2 machines started");
+  expect(job?.querySelector(".job-head")?.textContent).toContain("1 of 2 machines from ledger started");
   expect(job?.querySelector(".tally")?.children.map((s) => s.textContent)).toEqual(["1 started", "1 queued"]);
   // One cell for each copy, in the words of the lamps, and the same for a screen reader.
   const bar = job?.querySelector(".state-bar");
@@ -404,7 +404,7 @@ test("a dead provisioning endpoint is announced once and keeps its retry button 
 
 test("cancelling queued copies keeps keyboard focus in the dialog, whether it lands or fails", async () => {
   const p = provisioning();
-  const jobs = (state: string) => ({ jobs: [{ id: "j1", copies: [{ state }] }] });
+  const jobs = (state: string) => ({ jobs: [{ id: "j1", from: "ledger", copies: [{ state }] }] });
   const cancel = () => p.dialog.querySelector("[data-cancel]") as FakeElement;
   await p.net.answer(jobs("queued"));
   cancel().focus();

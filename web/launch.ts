@@ -1,7 +1,7 @@
 /** The launch form: what to run, where and from which checkout, what the launch will do in words, and the launch itself. */
 import { duration } from "../duration.ts";
 import { defined } from "../defined.ts";
-import { byId, el, errMessage, showDialogRestoringFocus } from "./dom.ts";
+import { byId, dropPeriod, el, errMessage, showDialogRestoringFocus } from "./dom.ts";
 import { nameAndId, shortName } from "./dashboard.ts";
 import { bindDialogKey, describeByStatus, fillSelect, mountDialog, pickOption } from "./dialog.ts";
 import * as launchPresets from "./launch-presets.ts";
@@ -88,7 +88,7 @@ const markup = `<dialog id="launch" aria-labelledby="launch-title">
       </details>
     </div>
     <div class="dialog-foot">
-      <p class="status-line" id="launch-status" role="status"></p>
+      <p class="status-line" id="launch-status" role="status" tabindex="-1"></p>
       <p class="plan" id="launch-plan"></p>
       <button type="submit" value="launch" class="primary" id="launch-go" aria-describedby="launch-plan">Launch</button>
     </div>
@@ -103,7 +103,6 @@ type App = {
   guard: (p: Promise<unknown>, statusId?: string) => Promise<void>;
   setStatus: (id: string, text: string, tone?: "" | "good" | "bad") => void;
   setBusy: (b: HTMLButtonElement, on: boolean) => void;
-  toast: (text: string, severity: "failed") => void;
   storeGet: (key: string) => string | null;
   storeSet: (key: string, value: string) => boolean;
   submitKey: (map: Submit, scope: string, payload: string) => string;
@@ -121,6 +120,10 @@ type App = {
   refreshFleet: () => Promise<void>;
   dock: () => Promise<Dock>;
   openProvisioning: () => Promise<void>;
+  /** A batch is in the queue. The page says so, and later what became of it. */
+  submitted: (job: string, text: string) => void;
+  /** A launch without an answer may be in the queue. */
+  readQueue: () => void;
   browserTimers: BrowserTimers;
 };
 
@@ -147,6 +150,45 @@ export function launchPlan(p: Plan): string[] {
   ].join("")];
 }
 
+/** The form field that a refusal of `launchArgv` or `copyCount` (`src/`) is about, by the words it starts with; "" where it names none. */
+export function refusedField(message: string): string {
+  const fields: [RegExp, string][] = [
+    [/^Checkout\b/, "dir"], [/^SSH host\b/, "host"], [/^Provider(?! option)\b/, "provider"], [/^Backend\b/, "backend"], [/^Machines\b/, "count"],
+    [/^Env file\b/, "envFile"], [/^Container image\b/, "image"], [/^Instructions\b/, "message"], [/^Rendezvous\b/, "rendezvous"], [/^Labels?\b/, "labels"],
+    [/^(A session|Session) name\b/, "name"], [/^((A w|W)orkload lifetime\b|The shell profile has no workload)/, "ttlSeconds"],
+    [/^(Profile argument|The \S+ profile takes no arguments)/, "args"], [/^(Profile|Choose a profile)\b/, "profile"],
+  ];
+  return fields.find(([start]) => start.test(message))?.[1] ?? "";
+}
+
+type Refusal = { refused: string; held: boolean };
+/**
+ * Asks for a launch in a terminal. Resolves with the open connection once sortie runs, and with the server's words when nothing ran:
+ * `held` because it has this launch already. Null is a connection that ended without an answer.
+ */
+export function askLaunch(spec: string, idem: string): Promise<WebSocket | Refusal | null> {
+  const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/launch?${new URLSearchParams({ spec, idem, cols: "80", rows: "24" })}`);
+  ws.binaryType = "arraybuffer";
+  return new Promise((resolve) => {
+    const settled = new AbortController();
+    const { signal } = settled;
+    const settle = (answer: WebSocket | Refusal | null) => { settled.abort(); resolve(answer); };
+    let said = "";
+    let refused = false;
+    // The server keeps a refused connection open until the page has sent its size.
+    ws.addEventListener("open", () => { ws.send(JSON.stringify({ t: "r", c: 80, r: 24 })); }, { signal });
+    ws.addEventListener("message", (e: MessageEvent<unknown>) => {
+      if (typeof e.data !== "string") { said += new TextDecoder().decode(e.data as ArrayBuffer); return; }
+      const frame = JSON.parse(e.data) as { t?: string } | null;
+      if (frame?.t === "started") settle(ws);
+      else if (frame?.t === "exit") refused = true;
+    }, { signal });
+    ws.addEventListener("close", (e) => {
+      settle(refused || e.code === 1011 ? { refused: said || e.reason, held: false } : e.code === 1008 ? { refused: e.reason, held: true } : null);
+    }, { signal });
+  });
+}
+
 /** What a fold holds, or what there is to set in it while that is nothing. */
 export function heldText(fields: { name: string; value: string; lines: boolean }[]): { text: string; set: boolean } {
   const set = fields.filter((f) => f.value.trim());
@@ -161,7 +203,7 @@ export function heldText(fields: { name: string; value: string; lines: boolean }
 }
 
 /** Adds the form to the page. `open` shows it with the last choices, `clone` with those of a machine; both tell whether it opened. */
-export function mountLaunch({ api, ask, guard, setStatus, setBusy, toast, storeGet, storeSet, submitKey, clearSubmitKey, releaseSubmitKey, answerLost, needMeta, readCustoms, sshHostOf, fleet, selected, select, attach: attachTo, refreshFleet, dock, openProvisioning, browserTimers }: App): { open: (opener?: HTMLElement | null) => Promise<boolean>; clone: (i: Item, opener?: HTMLElement | null) => Promise<void> } {
+export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, storeSet, submitKey, clearSubmitKey, releaseSubmitKey, answerLost, needMeta, readCustoms, sshHostOf, fleet, selected, select, attach: attachTo, refreshFleet, dock, openProvisioning, submitted, readQueue, browserTimers }: App): { open: (opener?: HTMLElement | null) => Promise<boolean>; clone: (i: Item, opener?: HTMLElement | null) => Promise<void> } {
   const $ = byId;
   const dialog = mountDialog("launch", markup);
   const form = $<HTMLFormElement>("launch-form");
@@ -307,6 +349,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, toast, storeG
     meta = await needMeta("Launch options did not load. Press Launch again.") ?? undefined;
     if (!meta || open !== launchOpens) return false; // pressed again meanwhile: the newer press fills and shows the form
     const backend = draft.backend || last.backend;
+    unmark();
     fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, backend, "grok"));
     const profile = draft.profile || last.profile;
     const offers = launchProfiles();
@@ -372,29 +415,87 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, toast, storeG
   /** One key per logical submit, held across retries: a lost response retried by pressing Launch again reuses it, and the server replays. */
   const launchSubmit = { key: "", payload: "" };
 
+  const SLOW = "Still waiting for the server. You can close this form: the page says how the launch went.";
+  const SLOW_MS = 2_000;
+  /** A launch as it was sent: from which showing of the form, with what in it, and the folder it is called by. */
+  type Sent = { open: number; draft: string; from: string };
+  /** The launch the server has not answered yet. */
+  let unanswered: Sent | null = null;
+
+  let unmark = () => {};
+  /** Puts a refusal at the field it is about, until that is changed. False when the form shows no such field. */
+  function mark(refusal: string): boolean {
+    const name = refusedField(refusal);
+    const field = name ? form.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null : null;
+    const label = field?.closest("label") ?? null;
+    if (!field || field.disabled || label?.hidden) return false;
+    const nothing = "Nothing was launched. Correct the marked field.";
+    const hints = field.getAttribute("aria-describedby");
+    const why = el("p", { id: "launch-refusal" }, refusal);
+    (label ?? field).after(why);
+    field.setAttribute("aria-invalid", "true");
+    field.setAttribute("aria-describedby", [why.id, hints].filter(Boolean).join(" "));
+    unmark = () => {
+      unmark = () => {};
+      why.remove();
+      field.removeAttribute("aria-invalid");
+      if (hints) field.setAttribute("aria-describedby", hints);
+      else field.removeAttribute("aria-describedby");
+      if ($("launch-status").textContent === nothing) setStatus("launch-status", "");
+    };
+    field.addEventListener("input", () => { unmark(); }, { once: true });
+    field.closest("details")?.setAttribute("open", "");
+    setStatus("launch-status", nothing, "bad");
+    field.focus();
+    return true;
+  }
+
+  /** Says why a launch did not go through: in the form while that is open, else on the page. `refusal` is the server's reason. */
+  function explain(sent: Sent, inForm: string, onPage: string, refusal = ""): void {
+    unanswered = null;
+    if (!dialog.open) { setStatus("fleet-action-status", onPage, "bad"); return; }
+    // The form may have been changed while the server took its time: what was refused is then not what it shows.
+    const same = launchDraft() === sent.draft;
+    if (same && mark(refusal)) return;
+    setStatus("launch-status", inForm, "bad");
+    if (same) $("launch-status").focus();
+  }
+
+  /** The server has taken the launch: closes the form it came from. False when that is closed already, or shown anew. */
+  function closeForm(sent: Sent): boolean {
+    unanswered = null;
+    if (!dialog.open || sent.open !== launchOpens) return false;
+    dialog.close();
+    return true;
+  }
+
   async function launch(f: HTMLFormElement) {
     const go = $<HTMLButtonElement>("launch-go");
     const label = go.textContent;
+    unmark();
+    setStatus("launch-status", "");
+    const spec = launchSpec(f);
+    const sent = unanswered = { open: launchOpens, draft: launchDraft(), from: folder(String(spec.dir)) };
     setBusy(go, true);
     go.textContent = "Launching…";
+    const slow = browserTimers.setTimeout(() => { if (unanswered === sent && dialog.open) setStatus("launch-status", SLOW); }, SLOW_MS);
     try {
-      await launchOnce(f);
+      await launchOnce(f, spec, sent);
     } finally {
+      browserTimers.clearTimeout(slow);
+      unanswered = null;
       setBusy(go, false);
       go.textContent = label;
-      if ($("launch-status").textContent === LAUNCH_RUNNING) setStatus("launch-status", "");
+      if ([LAUNCH_RUNNING, SLOW].includes($("launch-status").textContent ?? "")) setStatus("launch-status", "");
     }
   }
 
-  async function launchOnce(f: HTMLFormElement) {
+  async function launchOnce(f: HTMLFormElement, spec: Record<string, unknown>, sent: Sent) {
     setStatus("fleet-action-status", ""); // "Launch failed" about the last try must not stand over a machine this one starts
-    const spec = launchSpec(f);
     const d = new FormData(f);
-    const attach = d.get("attach") === "on";
     storeSet(LAUNCH_KEY, JSON.stringify(Object.fromEntries(["backend", "profile", ...LAUNCH_REMEMBERED].map((k) => [k, String(d.get(k) ?? "")]))));
     const count = Number(d.get("count"));
-    const draft = launchDraft();
-    if (count > 1 || !attach) return queueLaunch(spec, count, draft);
+    if (count > 1 || d.get("attach") !== "on") return queueLaunch(spec, count, sent);
     const watched = selected();
     const before = new Set(fleet().map((i) => i.id));
     const termDock = await dock().catch((e: unknown) => {
@@ -402,35 +503,39 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, toast, storeG
       return null;
     });
     if (!termDock) {
-      // The launch dialog is closed by submit, so `launch-status` inside it reads as
-      // silence: the fleet-page line (and its toast) is the one the user is looking at.
-      toast("Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "failed");
-      setStatus("fleet-action-status", "Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "bad");
-      return;
+      const text = "Could not launch: the terminal failed to load, so nothing was started. Reload the page, then launch again.";
+      return explain(sent, text, text);
     }
     // One key per submit, held across retries (see `submitKey`): a reconnected or
     // retried socket for this submit is refused server-side instead of provisioning twice.
     const payload = JSON.stringify(spec);
+    const answer = await askLaunch(payload, submitKey(launchSubmit, "launch", payload));
+    if (!answer) {
+      // It may have been taken before the connection broke: the key stays, so that a resubmit cannot provision twice.
+      const lost = `No answer about the launch from ${sent.from}, which may be running. Look for its machine in the fleet. If it is not there`;
+      return explain(sent, `${lost}, press Launch again with the form unchanged, which cannot start it twice.`, `${lost}, press Launch machine and submit the form unchanged, which cannot start it twice.`);
+    }
+    if ("refused" in answer) {
+      if (answer.held) { // the server has this launch already: the key stays, and nothing new ran
+        const text = "Nothing new was launched: the same launch is still running or has just finished. Look for its machine in the fleet. To add another one like it, give it a session name, or launch again in 10 minutes.";
+        return explain(sent, text, text);
+      }
+      clearSubmitKey(launchSubmit, "launch");
+      return refused(sent, answer.refused);
+    }
+    const shown = closeForm(sent);
+    if (!shown) setStatus("fleet-action-status", `Launching ${sent.from}. Its output is in the terminal.`);
     let code: Awaited<ReturnType<Dock["open"]>>;
     try {
-      code = await termDock.open(`launch ${folder(String(spec.dir))}`, "/ws/launch", { spec: payload, idem: submitKey(launchSubmit, "launch", payload) });
+      code = await termDock.open(`launch ${sent.from}`, "/ws/launch", {}, answer, !shown);
     } catch (e) {
-      // The pane never opened. A client-side throw (terminal setup) happened before any
-      // socket existed, so nothing launched and the key may go; a socket that closed
-      // without an exit frame resolves null below and keeps its key there instead.
-      clearSubmitKey(launchSubmit, "launch");
-      toast(`Could not launch: ${errMessage(e)}. Press Launch to try again.`, "failed");
-      setStatus("fleet-action-status", `Could not launch: ${errMessage(e)}. Press Launch to try again.`, "bad");
+      answer.close(); // it runs on without its terminal
+      setStatus("fleet-action-status", `The launch from ${sent.from} is running, but its terminal could not open: ${errMessage(e)}. Look for its machine in the fleet.`, "bad");
       return;
     }
     await refreshFleet();
     const added = fleet().filter((i) => !before.has(i.id));
     if (code !== 0) {
-      // The server has this launch already: the key stays, and nothing new ran.
-      if (code === "refused") {
-        setStatus("fleet-action-status", "Nothing new was launched: the same launch is still running or has just finished. Look for its machine in the fleet. To add another one like it, give it a session name, or launch again in 10 minutes.", "bad");
-        return;
-      }
       // No exit frame (null: the socket closed mid-launch) or a client killed by signal (128 and
       // up: the server's provisioning cap) may still have launched: keep the key so a resubmit
       // cannot provision twice. Any other exit, 130 after Ctrl-C too, is sortie's own answer: the server frees the key as well.
@@ -438,17 +543,18 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, toast, storeG
       const lost = code === null || (code > 127 && !cancelled);
       if (!lost) clearSubmitKey(launchSubmit, "launch");
       // The terminal tab already shows the launch output; name it here too, or a refused
-      // launch reads as nothing happened once the dialog closes.
+      // launch reads as nothing happened.
       setStatus("fleet-action-status", lost ? `Launch outcome unknown: the terminal closed without reporting. ${added.length ? `New in the fleet since: ${added.map(nameAndId).join(", ")}. If that is not it` : "If no new machine is listed"}, press Launch machine and submit the form unchanged, which cannot start it twice.` : `${cancelled ? "Launch cancelled." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`}${added.length ? ` New in the fleet since: ${added.map(nameAndId).join(", ")}. If the terminal says that the cleanup is not complete, release it.` : ""}`, "bad");
       return;
     }
     clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
-    dropLaunchDraft(draft); // the remembered last launch, not this draft, seeds the next open
+    dropLaunchDraft(sent.draft); // the remembered last launch, not this draft, seeds the next open
+    setStatus("fleet-action-status", "");
     const [fresh, other] = added;
     // The queue or another tab can add machines meanwhile and nothing ties one to this launch: never attach to a guess.
     if (other) setStatus("fleet-action-status", "Launched. Other machines appeared too, so pick yours to attach.", "good");
-    // Another machine opened while this one started: leave it open.
-    else if (fresh && selected() !== watched && selected() !== fresh.id) setStatus("fleet-action-status", `Launched ${shortName(fresh)}. Open it to attach.`, "good");
+    // Another machine opened while this one started, or the operator went on to something else: leave it open.
+    else if (fresh && (!shown || selected() !== watched) && selected() !== fresh.id) setStatus("fleet-action-status", `Launched ${shortName(fresh)}. Open it to attach.`, "good");
     else if (fresh) {
       if (selected() !== fresh.id) select(fresh.id); // already picked while it started: select() would toggle it off
       attachTo(fresh);
@@ -456,22 +562,36 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, toast, storeG
     else setStatus("fleet-action-status", "Launched. The machine is not in the list yet. Open it from there to attach.", "good"); // the list could not be read, say
   }
 
-  async function queueLaunch(spec: Record<string, unknown>, count: number, draft: string) {
+  function refused(sent: Sent, reason: string): void {
+    explain(sent, `Nothing was launched: ${dropPeriod(reason)}.`, `Could not launch ${sent.from}: ${dropPeriod(reason)}. Press Launch machine to correct the form.`, reason);
+  }
+
+  async function queueLaunch(spec: Record<string, unknown>, count: number, sent: Sent) {
     const payload = JSON.stringify({ spec, count });
+    let job: { id: string; joined?: true };
     try {
-      const { joined } = await api<{ joined?: true }>("provisioning", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
-      clearSubmitKey(launchSubmit, "launch");
-      if (joined) setStatus("fleet-action-status", "Nothing added: the same launch is still in progress. Submit it again when it has finished.");
-      else {
-        dropLaunchDraft(draft);
-        setStatus("fleet-action-status", `Submitted ${count} ${count === 1 ? "machine" : "machines"} to the provisioning queue`, "good");
-      }
-      void guard(openProvisioning(), "fleet-action-status");
+      job = await api<{ id: string; joined?: true }>("provisioning", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
     } catch (e) {
       releaseSubmitKey(launchSubmit, "launch", e);
-      // The launch dialog already closed, so the next step is reopening it; a network/protocol failure keeps the submit key, so the resubmit replays instead of provisioning twice.
-      setStatus("fleet-action-status", answerLost(e) ? `No answer about this launch, which may be running: ${errMessage(e)}. Look at the provisioning queue. If it is not there, press Launch machine and submit the form unchanged, which cannot start it twice.` : `Could not launch: ${errMessage(e)}. Press Launch machine to reopen the form, correct it and submit again.`, "bad");
+      if (!answerLost(e)) { refused(sent, errMessage(e)); return; }
+      // A network or protocol failure keeps the submit key, so the resubmit replays instead of provisioning twice.
+      const lost = `No answer about the launch from ${sent.from}, which may be running: ${errMessage(e)}. Look at the queue. If it is not there`;
+      explain(sent, `${lost}, press Launch again with the form unchanged, which cannot start it twice.`, `${lost}, press Launch machine and submit the form unchanged, which cannot start it twice.`);
+      readQueue();
+      return;
     }
+    clearSubmitKey(launchSubmit, "launch");
+    if (job.joined) {
+      const text = "Nothing was added: the same launch is still in progress. Submit it again when it has finished.";
+      explain(sent, text, text);
+      return;
+    }
+    const closed = new Promise<unknown>((done) => { dialog.addEventListener("close", done, { once: true }); });
+    const shown = closeForm(sent);
+    if (shown) await closed; // it stores the draft and gives the focus back
+    dropLaunchDraft(sent.draft);
+    submitted(job.id, `Submitted ${count} ${count === 1 ? "machine" : "machines"} from ${sent.from} to the queue`);
+    if (shown) void guard(openProvisioning(), "fleet-action-status");
   }
 
   function syncLaunchCount() {
@@ -548,12 +668,15 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, toast, storeG
   // The browser cannot point at an invalid field in a closed fold.
   form.addEventListener("invalid", (e) => { (e.target as HTMLElement).closest("details")?.setAttribute("open", ""); }, true);
   form.addEventListener("submit", (e) => {
-    const f = e.target as HTMLFormElement;
-    void guard(launch(f), "launch-status");
+    e.preventDefault(); // open until the server has answered
+    void guard(launch(form), "launch-status");
   });
   $("launch-close").addEventListener("click", () => { storeLaunchDraft(); dialog.close(); });
   // Escape closes a native dialog without the click handler: keep the same draft either way out.
-  dialog.addEventListener("close", storeLaunchDraft);
+  dialog.addEventListener("close", () => {
+    storeLaunchDraft();
+    if (unanswered) setStatus("fleet-action-status", `Launching ${unanswered.from}. The server has not answered yet.`);
+  });
   bindDialogKey(dialog, "launch-go");
   return { open: openLaunch, clone };
 }

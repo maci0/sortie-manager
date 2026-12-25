@@ -10,12 +10,20 @@
 .deck [role="separator"] { position: absolute; z-index: 1; color: var(--faint); touch-action: none; }
 .deck [role="separator"]:is(:hover, :focus-visible, :active) { color: var(--route); }
 .deck [role="separator"] > span, .deck [role="separator"]:is(:hover, :focus-visible, :active)::before { content: ""; position: absolute; background: currentColor; }
-.deck [aria-orientation="vertical"] { inset: 0 auto 0 100%; width: 1.5rem; margin-left: -4px; grid-area: 1 / 1 / -1 / 2; cursor: col-resize; }
+.deck [aria-orientation="vertical"] { inset: 0 auto 0 100%; width: 1.5rem; margin-left: -4px; grid-area: 1 / 1 / span 4 / 2; cursor: col-resize; }
 .deck [aria-orientation="vertical"]::before { inset: calc(-1 * var(--gap)) auto 0 3px; width: 1px; }
 .deck [aria-orientation="vertical"] > span { left: 2px; top: calc(50% - 1rem); width: 3px; height: 2rem; }
 .deck [aria-orientation="horizontal"] { inset: 100% 0 auto; height: 1.5rem; margin-top: -4px; grid-area: 1 / -2 / 2 / -1; cursor: row-resize; }
 .deck [aria-orientation="horizontal"]::before { inset: 3px 0.875rem auto; height: 1px; }
 .deck [aria-orientation="horizontal"] > span { top: 2px; left: calc(50% - 1rem); height: 3px; width: 2rem; }
+/* Work that is under way or still to come is an open ring, as nothing is known of its end. */
+.lamp:is(.busy, .queued) { border: 2px solid var(--route); border-radius: 50%; background: none; }
+.lamp.queued { border-color: var(--hair); }
+/* Over the end of the word, in no one's way: the bar moves nothing when it comes and goes. */
+.badge { position: absolute; top: calc(50% - 1.3125rem); right: 0.125rem; display: flex; align-items: center; color: var(--text); font-size: var(--step--2); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.badge[hidden] { display: none; }
+.badge.failed { color: var(--red); }
+.badge .lamp { margin-right: 0.25rem; }
 /* Below the list, so that a tick moves no row. */
 .bulk { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-block: -0.75rem -0.25rem; padding: 0.75rem 1.125rem; background: var(--panel-raised); border-bottom: 1px solid var(--seam); font-size: var(--step--1); }
 #bulk-count, #bulk-why { flex-basis: 100%; margin: 0; }
@@ -33,7 +41,7 @@
 .activity-list button:hover:not(:disabled) { background: var(--panel-raised); }
 .activity time { color: var(--dim); font-size: var(--step--2); margin-left: auto; }
 .activity .lamp { margin-right: 0; }
-.activity-newest time { display: none; }
+.activity-newest time, #activity-toggle[aria-expanded="true"]:has(+ .activity-list > li) > .activity-newest { display: none; }
 .activity-name { flex: none; max-width: 50%; font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
 .activity-what { color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
 
@@ -57,7 +65,8 @@
     color-scheme: light; --night: #ffffff; --panel: #ffffff; --panel-raised: #ffffff; --selection: #ffffff; --seam: #8b93a5; --track: #d5d9e3; --hair: #6b758b; --rule: #6b758b; --grid: #6b758b;
     --text: #0b0e16; --dim: #454d60; --cyan: #00628f; --route: #3a45b5; --route-hover: #3a45b5; --amber: #855500; --red: #b01f38; --green: #0a6b4e; --idle: #59627a;
   }
-  .bar button:not(#alarm), .deck [role="separator"], .fleet-tools, .search, .fleet-head label, .bulk, .activity-foot { display: none; }
+  /* Paper has nothing to press. What a button says stays where it is a reading: rows, names on the map, counts. */
+  .skip-link, .bar button:not(#alarm), .deck [role="separator"], .deck select, .fleet-tools, .search, .fleet-head label, .bulk, .fleet > .row, .fleet-list input, [data-focus-key="wall-toggle"], .first button, .activity-foot, .deck .mini, .deck .render-mode, #refresh-fleet, #renderer, #machine-hint, .toasts, .dock.dock, summary::after, details:not([open], .card) { display: none; }
   .bar #alarm { background: none; color: var(--red); }
   button.primary { background: none; color: var(--route); }
   .fleet-head { margin-block: 0 0.5rem; }

@@ -9,10 +9,14 @@ export function mountPanes(): void {
   const deck = defined(document.querySelector<HTMLElement>(".deck"));
   const actions = defined(document.querySelector<HTMLElement>(".bar-actions"));
   const fleet = defined(document.querySelector<HTMLElement>(".fleet"));
+  const dock = defined(document.querySelector<HTMLElement>(".dock"));
   const compact = matchMedia("(max-width: 60rem), (max-height: 42rem)");
   const tools = el("div", { role: "group", "aria-label": "Layout" });
   actions.after(tools);
   deck.style.position = "relative";
+  /** The terminals stand under the map and the machine, beside the list. */
+  const dockHeight = () => compact.matches ? 0 : dock.getBoundingClientRect().height;
+  const share = () => { deck.style.setProperty("--dock", `${dockHeight()}px`); };
 
   function pane(target: HTMLElement, name: string, side: boolean) {
     const icon = svg("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" });
@@ -59,7 +63,7 @@ export function mountPanes(): void {
       deck.style.removeProperty(template);
       const usual = target.getBoundingClientRect()[axis];
       min = Math.round(Math.min(least, usual));
-      max = Math.round(Math.max(least, deck.getBoundingClientRect()[axis] - (side ? 490 : 260), usual));
+      max = Math.round(Math.max(least, deck.getBoundingClientRect()[axis] - (side ? 490 : 260 + dockHeight()), usual));
       deck.style.setProperty(template, set);
     }
     function layout() {
@@ -76,9 +80,8 @@ export function mountPanes(): void {
       // display:none alone still lists the separator in some virtual cursors until paint.
       grip.tabIndex = gripHidden ? -1 : 0;
       if (gripHidden) grip.setAttribute("aria-hidden", "true"); else grip.removeAttribute("aria-hidden");
-      if (!side) fleet.style.gridRow = hidden && !compact.matches ? "1" : "";
       const set = size > 0 ? `${clamp(size)}px` : "";
-      deck.style.setProperty(template, hidden ? "minmax(0, 1fr)" : set && `${set} minmax(0, 1fr)`);
+      deck.style.setProperty(template, hidden ? `${side ? "" : "0 "}minmax(0, 1fr)` : set && `${set} minmax(0, 1fr)`);
       if (side) defined(actions.parentElement).style.setProperty("--side", hidden ? "auto" : set); // the brand keeps to the list's column
       grip.setAttribute("aria-valuemin", String(min));
       grip.setAttribute("aria-valuemax", String(max));
@@ -121,7 +124,9 @@ export function mountPanes(): void {
       layout();
     };
     grip.onlostpointercapture = save;
-    new ResizeObserver(relayout).observe(deck);
+    const sizes = new ResizeObserver(() => { share(); relayout(); });
+    sizes.observe(deck);
+    sizes.observe(dock);
     // The map's default height differs where nothing climbs (`#lanes.low`).
     if (!side) new MutationObserver(relayout).observe(defined(document.getElementById("lanes")), { attributeFilter: ["class"] });
     compact.addEventListener("change", relayout);
