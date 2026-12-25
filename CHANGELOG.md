@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.18.4] - 2026-12-25
+
 ### Fixed
 
 - [Fixed] `hangupIgnored()` in `src/server.ts` reads `sigaction(SIGHUP)` in-process via `bun:ffi` on non-Linux platforms instead of spawning `/bin/sh` (macOS `posix_spawn` resets `SIGHUP` to `SIG_DFL` in the child probe), so `nohup` and `trap "" HUP` are honored on macOS.

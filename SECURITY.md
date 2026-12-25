@@ -20,7 +20,7 @@ judged and answered by hand.
 ## Supported versions
 
 Only the current release line is supported. `package.json` carries the
-running version (0.18.3). An older checkout gets fixes only by moving to a
+running version (0.18.4). An older checkout gets fixes only by moving to a
 current release. There is no promise to backport.
 
 ## What the server promises
