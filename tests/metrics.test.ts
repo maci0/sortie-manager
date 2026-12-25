@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page } from "../src/metrics.ts";
 import { escLabel } from "../src/promlabel.ts";
@@ -737,6 +738,25 @@ test("the scrape asks gauntlet directly, not through the login's proxy", async (
       const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
       expect({ tool, out, err, code }).toEqual({ tool, out: "up 1\n", err: "", code: 0 });
     }
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("the scrape leaves another user's port alone", async () => {
+  if (!existsSync("/proc/net/tcp") || process.getuid?.() === 0) return;
+  using exporter = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("gauntlet_tokens_total 3000\n") });
+  const home = mkdtempSync(join(tmpdir(), "scrape-user-"));
+  const id = "20261211-120000";
+  const read = async () => {
+    const p = Bun.spawn(["sh", "-c", scrapeScript(id)], { env: { HOME: home, PATH: `${home}:${process.env.PATH}` }, stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { out, err, code };
+  };
+  try {
+    mkdirSync(join(home, ".sortie", id), { recursive: true });
+    writeFileSync(join(home, ".sortie", id, "env"), `OTEL_EXPORTER_PROMETHEUS_PORT=${exporter.port}\n`);
+    expect(await read()).toEqual({ out: "gauntlet_tokens_total 3000\n", err: "", code: 0 });
+    writeFileSync(join(home, "id"), "#!/bin/sh\necho 4242\n", { mode: 0o755 });
+    expect(await read()).toEqual({ out: "", err: `scrape: port ${exporter.port} belongs to another user\n`, code: 1 });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 

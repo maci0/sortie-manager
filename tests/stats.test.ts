@@ -1,7 +1,8 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
-import { hostname } from "node:os";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Sample, type StatsMode } from "../src/stats.ts";
 import { splitFrames } from "../src/frames.ts";
 
@@ -199,11 +200,11 @@ test("collector script refuses a non-integer interval", () => {
   // SLOW_EVERY cadence: df/pids refresh on the 1st, 2nd and every SLOW_EVERY-th sample.
   expect(collectorScript(2)).toContain("if [ $n -lt 2 ] || [ $((n % 5)) -eq 0 ]");
   // Portable timeout: BusyBox timeout rejects `-s`/`-k` on some builds, which
-  // would silently disable the nvidia leg; plain `timeout 1` (TERM) is universal.
+  // would silently disable the nvidia leg; plain `timeout 5` (TERM) is universal.
   for (const s of [collectorScript(1), collectorScript(1, "summary"), collectorScript(1, "watch")]) {
     expect(s).not.toContain("timeout -s");
     expect(s).not.toContain("timeout -k");
-    expect(s).toContain("timeout 1 nvidia-smi");
+    expect(s).toContain("timeout 5 nvidia-smi");
   }
 });
 
@@ -556,22 +557,18 @@ test("collector df leg requires a data row before accepting a fallback (header-o
   const script = collectorScript(1, "summary");
   const at = script.indexOf("echo @@df;");
   const marker = "printf '%s\\n' \"$_df\";";
-  const leg = script.slice(at, script.indexOf(marker) + marker.length);
-  expect(leg).toContain("df -kPT");
-  expect(leg).toContain("df -k /");
+  const fn = script.indexOf("_dfr() {");
+  const leg = script.slice(fn, script.indexOf("fi; };", fn) + 6) + script.slice(at, script.indexOf(marker) + marker.length);
+  expect(leg).toContain("_dfr -kPT");
+  expect(leg).toContain("_dfr -k /");
   // Every df leg and the pid awk leg pin LC_ALL=C (the journalScript precedent):
   // the parser keys columns off a bare `6%` capacity token and strict-decimal
   // numbers, so a remote login locale must not localize df/awk output framing.
-  expect(leg).toContain("LC_ALL=C df -kPT");
-  expect(leg).toContain("LC_ALL=C df -kP");
-  expect(leg).toContain("LC_ALL=C df -k");
+  expect(leg).toContain('LC_ALL=C df "$@"');
+  expect(leg).toContain('LC_ALL=C timeout 2 df "$@"');
   expect(script).toContain("LC_ALL=C awk '");
-  const { mkdtempSync, writeFileSync, chmodSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
   const dir = mkdtempSync(join(tmpdir(), "dfstub-"));
-  writeFileSync(join(dir, "df"), '#!/bin/sh\ncase "$*" in\n  *"-kPT"*) printf \'Filesystem Type 1024-blocks Used Available Capacity Mounted on\\n\'; exit 0 ;;\n  *"-kP"*) exit 1 ;;\n  *) printf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vdc 1000 500 500 50%% /\\n\' ;;\nesac\n');
-  chmodSync(join(dir, "df"), 0o755);
+  writeFileSync(join(dir, "df"), '#!/bin/sh\ncase "$*" in\n  *"-kPT"*) printf \'Filesystem Type 1024-blocks Used Available Capacity Mounted on\\n\'; exit 0 ;;\n  *"-kP"*) exit 1 ;;\n  *) printf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vdc 1000 500 500 50%% /\\n\' ;;\nesac\n', { mode: 0o755 });
   const proc = Bun.spawn(["sh", "-c", leg], { stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
   const out = await new Response(proc.stdout).text();
   expect(await proc.exited).toBe(0);
@@ -579,6 +576,42 @@ test("collector df leg requires a data row before accepting a fallback (header-o
   expect(out).toContain("/dev/vdc 1000 500 500 50% /");
   // Exactly one table: the header-only leg's header never reaches the wire.
   expect(out.match(/Filesystem/g)?.length).toBe(1);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a mount that no longer answers costs its own row, not the telemetry", async () => {
+  if (!Bun.which("timeout")) return; // macOS: a machine without it reads df as it is
+  const script = collectorScript(1);
+  const fn = script.indexOf("_dfr() {");
+  const at = script.indexOf("echo @@df;");
+  const marker = "printf '%s\\n' \"$_df\";";
+  const leg = script.slice(fn, script.indexOf("fi; };", fn) + 6) + script.slice(at, script.indexOf(marker, at) + marker.length);
+  const dir = mkdtempSync(join(tmpdir(), "dfhang-"));
+  try {
+    // statfs on the dead mount: every df but that of the root waits for it.
+    writeFileSync(join(dir, "df"), '#!/bin/sh\nfor a in "$@"; do [ "$a" = / ] && { printf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vdc 1000 500 500 50%% /\\n\'; exit 0; }; done\nexec sleep 20\n', { mode: 0o755 });
+    const start = performance.now();
+    const proc = Bun.spawn(["sh", "-c", leg], { stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+    expect(await new Response(proc.stdout).text()).toBe("@@df\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vdc 1000 500 500 50% /\n");
+    expect(performance.now() - start).toBeLessThan(10_000);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the root of a container is storage, the image under an ostree system is not", () => {
+  const fs = (rows: string[]) => defined(parseSample(new Map([["uptime", ["1.00 1"]], ["loadavg", ["0 0 0 1/2 3"]], ["df", ["header", ...rows]]]), null, 4)).fs;
+  expect(fs(["overlay overlay 1000 400 600 40% /", "tmpfs tmpfs 64 0 64 0% /dev", "/dev/vda1 ext4 2000 100 1900 5% /data"])).toEqual([
+    { mount: "/", type: "overlay", sizeKiB: 1000, usedKiB: 400 }, { mount: "/data", type: "ext4", sizeKiB: 2000, usedKiB: 100 },
+  ]);
+  expect(fs(["overlay 1000 400 600 40% /"])).toEqual([{ mount: "/", type: "", sizeKiB: 1000, usedKiB: 400 }]);
+  expect(fs(["/dev/vda1 ext4 2000 100 1900 5% /", "overlay overlay 2000 100 1900 5% /var/lib/docker/overlay2/ab/merged"]).map((f) => f.mount)).toEqual(["/"]);
+  expect(fs(["composefs overlay 24 24 0 100% /", "/dev/vda4 xfs 2000 100 1900 5% /sysroot"]).map((f) => f.mount)).toEqual(["/sysroot"]);
+});
+
+test("a process that seems to start after now has no age", () => {
+  // An LXC container: lxcfs gives it an uptime of its own, `/proc/<pid>/stat` counts from the host's boot.
+  const at = (uptime: string, ticks: number, prev: Sample | null) => defined(parseSample(new Map([["uptime", [uptime]], ["loadavg", ["0 0 0 1/2 3"]], ["pids", [`5 ${ticks} 0 900000 0 late`, `6 ${ticks} 0 1010 0 rounded`]]]), prev, 4));
+  const a = at("5.00 1", 0, null);
+  expect(at("10.00 1", 100, a).top.map((p) => [p.comm, p.elapsedS])).toEqual([["late", null], ["rounded", 0]]);
 });
 
 test("snap images mounted through FUSE are not storage", () => {

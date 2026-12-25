@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parsePaseoProbe, paseoProbe, PaseoTunnels } from "../src/paseo.ts";
@@ -41,6 +41,47 @@ test("Paseo pid read accepts LF-less and CRLF pid files under sh", async () => {
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("the Paseo probe finds its daemon below a linked home", async () => {
+  const sleep = Bun.which("sleep");
+  if (process.platform !== "linux" || !sleep) return; // `/proc/<pid>/exe`
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-home-"));
+  const home = join(dir, "home");
+  const exe = join(dir, "real/.sortie/paseo-bun", build, "paseo-bun");
+  mkdirSync(join(exe, ".."), { recursive: true });
+  mkdirSync(join(dir, "real/.sortie", id));
+  symlinkSync(join(dir, "real"), home);
+  // busybox and uutils pick the program by its name: give them a copy of bun instead.
+  copyFileSync(process.execPath, exe);
+  const daemon = Bun.spawn([exe, "-e", "setInterval(() => {}, 1000)"], { env: { PASEO_LISTEN: "127.0.0.1:7680" }, stdout: "ignore", stderr: "ignore" });
+  try {
+    writeFileSync(join(home, ".sortie", id, "profile.pid"), `${daemon.pid}\n`);
+    const probe = Bun.spawn(["sh", "-c", paseoProbe(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "inherit" });
+    expect(await new Response(probe.stdout).text()).toBe(`${build} 7680\n`);
+  } finally {
+    daemon.kill("SIGKILL");
+    await daemon.exited;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a Paseo forward that never starts names why in the log", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-silent-"));
+  const sortie = join(dir, "sortie");
+  const { lines, restore } = captureStderr();
+  try {
+    writeFileSync(sortie, "#!/bin/sh\nexit 7\n", { mode: 0o700 });
+    expect(await new PaseoTunnels(sortie).start(id, 6767, async () => 7680)).toBe(false);
+    writeFileSync(sortie, "#!/bin/sh\nexec sleep 30\n");
+    expect(await new PaseoTunnels(sortie, 50).start(id, 6767, async () => 7680)).toBe(false);
+  } finally {
+    restore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const logged = lines.flatMap((l) => l.trim().split("\n")).map((l) => JSON.parse(l) as Record<string, unknown>);
+  expect(logged.find((l) => l.msg === "paseo tunnel exited before it was ready")).toMatchObject({ id, localPort: 6767, exitCode: 7 });
+  expect(logged.find((l) => l.msg === "paseo tunnel not ready in time")).toMatchObject({ id, localPort: 6767, timeoutMs: 50 });
 });
 
 test("Paseo probe accepts only the native release and a valid loopback port", () => {

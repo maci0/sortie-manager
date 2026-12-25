@@ -35,7 +35,9 @@ export function paseoProbe(id: string, agents = false): string {
     'case "$pid" in ""|*[!0-9]*) exit 1;; esac',
     'exe=$(readlink "/proc/$pid/exe" 2>/dev/null || ls -l "/proc/$pid/exe" 2>/dev/null | sed -n "s/.* -> //p") || exit 1',
     `exe=\${exe%" (deleted)"}`,
-    'case "$exe" in "$HOME/.sortie/paseo-bun/"*/paseo-bun) ;; *) exit 1;; esac',
+    // `/proc` names the file itself: compare below the directory a linked home leads to.
+    'root=$(cd "$HOME/.sortie/paseo-bun" 2>/dev/null && pwd -P) || exit 1',
+    'case "$exe" in "$root/"*/paseo-bun) ;; *) exit 1;; esac',
     `build=\${exe%/paseo-bun}`,
     `build=\${build##*/}`,
     'port=$(tr "\\000" "\\n" 2>/dev/null < "/proc/$pid/environ" | sed -n "s/^PASEO_LISTEN=127\\.0\\.0\\.1:\\([0-9][0-9]*\\)$/\\1/p")',
@@ -135,7 +137,11 @@ export class PaseoTunnels {
     const tunnel: Tunnel = { port: local, ready: false, readyPromise: ready.promise, cancel: () => ready.resolve(false) };
     this.tunnels.set(id, tunnel);
     // Identity-checked: a stale timer from a replaced tunnel must not stop its successor.
-    const timer = this.timers.setTimeout(() => { if (this.tunnels.get(id) === tunnel) this.stop(id); }, this.timeout);
+    const timer = this.timers.setTimeout(() => {
+      if (this.tunnels.get(id) !== tunnel) return;
+      if (!tunnel.ready) logLine("warn", "paseo tunnel not ready in time", { ...ridField(), id, localPort: local, timeoutMs: this.timeout }, undefined, this.ts);
+      this.stop(id);
+    }, this.timeout);
     void (async () => {
       try {
         const port = await remote();
@@ -155,10 +161,9 @@ export class PaseoTunnels {
         // rejection arm stops it, so a dead forward cannot linger as ready.
         void proc.exited.then((code) => {
           if (this.tunnels.get(id) !== tunnel) return;
-          // A forward that was ready turning up dead is an outage: name it, or
-          // the session simply loses its Paseo pane with no trace (an exit
-          // before ready is already answered by the startup-line check below).
-          if (tunnel.ready) logLine("warn", "paseo tunnel exited", { ...ridField(), id, localPort: local, remotePort: port, exitCode: code }, undefined, this.ts);
+          // Named here, or the session loses its forward with no trace. One that
+          // ended over its startup line was stopped there and does not get here.
+          logLine("warn", tunnel.ready ? "paseo tunnel exited" : "paseo tunnel exited before it was ready", { ...ridField(), id, localPort: local, remotePort: port, exitCode: code }, undefined, this.ts);
           this.stop(id);
         }, (e: unknown) => {
           logLine("warn", "paseo tunnel exited promise rejected", { ...ridField(), id, ...errFields(e) }, undefined, this.ts);

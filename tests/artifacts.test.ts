@@ -145,6 +145,22 @@ test("artifact listings drop lone-surrogate paths instead of echoing them to the
   expect(result.entries).toEqual([{ path: "good.txt", size: 3 }]);
 });
 
+test("artifacts are listed by a Python whose scandir takes no descriptor (3.6, RHEL 8)", async () => {
+  const id = "20261212-120000";
+  const home = mkdtempSync(join(tmpdir(), "artifacts-old-python-"));
+  try {
+    mkdirSync(join(home, ".sortie", id, "artifacts", "nested"), { recursive: true });
+    writeFileSync(join(home, ".sortie", id, "artifacts", "nested", "log.txt"), "abc");
+    const old = `def paths_only(path="."):\n    if isinstance(path, int):\n        raise TypeError("scandir: path should be string, bytes, os.PathLike or None, not int")\n    return real_scandir(path)\nreal_scandir = os.scandir\nos.scandir = paths_only\ndirectory = os.O_RDONLY`;
+    const result = await readArtifacts(id, new URLSearchParams("mode=list"), async (script, input) => {
+      expect(script.split("directory = os.O_RDONLY")).toHaveLength(2);
+      const p = Bun.spawn(["sh", "-c", script.replace("directory = os.O_RDONLY", old)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdin: new Blob([input]), stdout: "pipe", stderr: "inherit" });
+      return { out: await new Response(p.stdout).text(), code: await p.exited };
+    });
+    expect(result).toEqual({ entries: [{ path: "nested/log.txt", size: 3 }], truncated: false });
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("artifact probe failures carry the bound rid so the response pivots to the log line", async () => {
   const { captureStderr } = await import("./fixtures/capture-stderr.ts");
   const { runInRequest } = await import("../src/requestctx.ts");

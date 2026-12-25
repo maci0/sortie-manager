@@ -33,16 +33,6 @@ const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFin
 /** Sums are clamped: JSON cannot carry Infinity, and a sum past 2^53 invents precision (MAX + MAX reads back 2^54 - 2). */
 const fin = (v: number): number => (Number.isFinite(v) ? Math.min(v, Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER);
 
-/** Epoch seconds for a `date +%s`-style reading in s/ms/µs/ns, or the raw value when it names no plausible instant. Values past 2100 in seconds can only be a finer unit of a real instant; each window ends at 2100 in that unit, so a far-future reading stays raw and ages every stamp out instead of landing in-window. The bounds are that one ceiling scaled per unit, so the four windows cannot drift apart. */
-const EPOCH_2100_S = 4102444800; // 2100-01-01 in epoch seconds
-function epochSeconds(raw: number): number {
-  if (!Number.isFinite(raw) || raw <= EPOCH_2100_S) return raw;
-  if (raw <= EPOCH_2100_S * 1000) return raw / 1000;
-  if (raw <= EPOCH_2100_S * 1e6) return raw / 1e6;
-  if (raw <= EPOCH_2100_S * 1e9) return raw / 1e9;
-  return raw;
-}
-
 /** Newest journals looked at for one that is not another session's: bounds the reads on a server with years of runs. */
 const MAX_RUNS = 100;
 
@@ -146,15 +136,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   if (!s) return null;
   const moved = s.get("moved") ?? [];
   if (moved.length) return { error: `the run's env file sets ${[...new Set(moved)].join(" and ")}, which moves gauntlet's journal from ~/.local/state/gauntlet; not read` };
-  // `date -u +%s` speaks epoch seconds. A value 1000x larger is the same instant in
-  // milliseconds (a remote that switches to `date +%s%3N`): read as seconds it sits
-  // ~56k years ahead, so every stamp looks ancient and tokPerS reads 0 forever with
-  // no error anywhere. Normalize only the unambiguous ranges: past year 2100
-  // (4102444800) up to that date in ms, microseconds, or nanoseconds cannot be a
-  // real seconds stamp from a journal whose events name 4-digit years — a remote
-  // speaking epoch µs (`%s%6N`) or ns read as seconds is equally far-future.
-  const nowRaw = Number(s.get("now")?.[0]);
-  const now = epochSeconds(nowRaw);
+  const now = Number(s.get("now")?.[0]); // `date -u +%s`
   const lines = s.get("journal") ?? [];
   const reviews = s.get("reviews") ?? [];
   for (let i = Math.max(0, reviews.length - MAX_EVENTS); i < reviews.length; i++) lines.push(defined(reviews[i]));

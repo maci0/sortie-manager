@@ -276,7 +276,9 @@ export class Collector {
         if (this.stallProc === proc) this.stall = null;
         if (this.proc !== proc || this.stopped) return;
         stalled = true;
-        logLine("error", "telemetry stream stalled", { ...ridField(), id: this.id, attempt: this.failures + 1, stallMs: this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS) }, undefined, wallClock(this.cfg));
+        this.failures++;
+        // The first of a row: a machine that hangs for a day would log an error each minute.
+        logLine(this.failures > 1 ? "debug" : "error", "telemetry stream stalled", { ...ridField(), id: this.id, attempt: this.failures, stallMs: this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS) }, undefined, wallClock(this.cfg));
         killGroup(proc);
       }, this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS));
     };

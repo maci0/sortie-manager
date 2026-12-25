@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Collector, stallMsFor } from "../src/collector.ts";
 import { Registry } from "../src/registry.ts";
@@ -601,6 +602,33 @@ test("a collector deferred by the streaming cap counts a stats refusal", async (
     c.stop();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a stream that stalls again and again logs one error and counts its attempts", async () => {
+  const fake = fakeTimers();
+  const dir = mkdtempSync(join(tmpdir(), "collector-stalls-"));
+  const stalling = join(dir, "fake-sortie");
+  writeFileSync(stalling, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
+  const c = new Collector({ sortie: stalling, intervalS: 1, stallMs: 100, now: fake.now, timers: fake }, "20261211-122115");
+  let downs = 0;
+  c.subs.add({ send: (s: string) => { if (s.includes("stalled")) downs++; } });
+  const { lines, restore } = captureStderr();
+  try {
+    c.start();
+    for (let i = 1; i <= 3; i++) {
+      fake.advance(100); // the watchdog
+      await until(() => downs === i);
+      fake.advance(5000); // the retry
+    }
+  } finally {
+    restore();
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const stalls = lines.flatMap((l) => l.trim().split("\n")).map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.msg === "telemetry stream stalled");
+  // `debug` lines go out only under a log level that asks for them.
+  expect(stalls.filter((l) => l.level === "error").map((l) => l.attempt)).toEqual([1]);
+  expect((c as unknown as { failures: number }).failures).toBe(3);
 });
 
 test("stall watchdog fires off the injected timers, so one seed replays the stall", async () => {

@@ -274,7 +274,7 @@ test("fuzz: telemetry frame parser never throws and keeps every counter finite",
       for (const t of sample2.top) {
         expect(Number.isFinite(t.cpu), `iter ${i} top cpu`).toBe(true);
         expect(t.mem === null || Number.isFinite(t.mem), `iter ${i} top mem`).toBe(true);
-        expect(Number.isFinite(t.elapsedS), `iter ${i} top elapsed`).toBe(true);
+        expect(t.elapsedS === null || (Number.isFinite(t.elapsedS) && t.elapsedS >= 0), `iter ${i} top elapsed`).toBe(true);
       }
     }
     assertNoPollution(`iter ${i}`);

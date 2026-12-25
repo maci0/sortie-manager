@@ -46,17 +46,17 @@ const INFO_FILTER = [
 const PID_FILTER = '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); c=$0; sub(/^[0-9]+ \\(/,"",c); sub(/\\) [^)]*$/,"",c); print $1, f[12], f[13], f[20], f[22], c}';
 const SECTOR_BYTES = 512; // /proc/diskstats always counts 512-byte sectors
 /** `df` types that are not storage the workload fills. */
-const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "fuse.squashfuse", "fuse.snapfuse", "iso9660", "proc", "sysfs", "overlay", "efivarfs", "ramfs"]);
+const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "fuse.squashfuse", "fuse.snapfuse", "iso9660", "proc", "sysfs", "overlay", "efivarfs", "ramfs", "composefs"]);
 /** Where a running AppImage mounts itself: read-only, always full, its FUSE type named after its file. */
 const APPIMAGE_MOUNT = /\/\.mount_[^/]+$/;
 /** Whole disks only: partitions would double-count their parent's I/O. */
-const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
-/** Not disks, or stacked on disks already counted (device mapper, md RAID). */
-const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
+const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|(nvme\d+n|mmcblk|nbd|rbd|pmem)\d+p\d+)$/;
+/** Not disks, or stacked on disks already counted (device mapper, md RAID, ZFS volumes, bcache). */
+const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr|zd|bcache)\d*/;
 /** One path (`nvme0c0n1`) to a multipath NVMe drive (`nvme0n1`): the kernel lists both. */
 const NVME_PATH = /^(nvme\d+)c\d+(n\d+)$/;
 /** Bridges, container and VM ends, tunnels, bonds and VLANs (`eno1.10` or `vlan10`): another interface carries their outside traffic too. */
-const STACKED_IFACE = /^(veth|docker|podman|br|virbr|lxdbr|vmbr|vnet|lxc|cni|cali|cilium|flannel|vxlan|kube-|nomad|tailscale|tun|tap|wg|zt|dummy|bond|team|vlan|macv)|\.\d+$/;
+const STACKED_IFACE = /^(veth|docker|podman|br|virbr|lxdbr|incusbr|vmbr|fwbr|fwln|fwpr|vnet|lxc|cni|cali|cilium|flannel|vxlan|kube-|nomad|tailscale|tun|tap|wg|zt|dummy|bond|team|vlan|macv)|\.\d+$/;
 
 /**
  * Telemetry stream modes, named once: `full` runs the continuous detailed loop;
@@ -102,14 +102,16 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
   // bare `6%` token and the numbers parse as strict decimals, so a remote login
   // locale must not localize either (fr_FR `df` prints `6 %`). Same pin as
   // journalScript's `ls`/`sort` legs (gauntlet.ts).
-  const df = (path: "" | "/") => `echo @@df; _nl=$(printf '\\nx'); _nl=\${_nl%x}; _df=$(LC_ALL=C df -kPT ${path} 2>/dev/null); case "$_df" in *"$_nl"*) ;; *) _df=$(LC_ALL=C df -kP ${path} 2>/dev/null); case "$_df" in *"$_nl"*) ;; *) _df=$(LC_ALL=C df -k ${path} 2>/dev/null);; esac;; esac; printf '%s\\n' "$_df";`;
-  // Plain `timeout 1`: coreutils `-s KILL` is absent from BusyBox timeout
+  // `df` waits for a mount whose server or FUSE process is gone, and all telemetry with it: after
+  // two seconds (`timeout` reports 124, BusyBox 143) only the root is read.
+  const df = (path: "" | "/") => `echo @@df; _nl=$(printf '\\nx'); _nl=\${_nl%x}; _df=$(_dfr -kPT ${path}); case $? in 124|143) _df=$(_dfr -kP /);; esac; case "$_df" in *"$_nl"*) ;; *) _df=$(_dfr -kP ${path}); case "$_df" in *"$_nl"*) ;; *) _df=$(_dfr -k ${path});; esac;; esac; printf '%s\\n' "$_df";`;
+  // Five seconds: without persistence mode the driver loads anew for each call. Plain `timeout`: coreutils `-s KILL` is absent from BusyBox timeout
   // (Alpine/BusyBox: first signal is TERM by `-s`, and a wedged nvidia-smi
   // ignoring TERM would hang the collector sample — but `gpu=1` is only set
   // when `timeout` exists, and the outer `sortie ssh` probe has its own
   // timeout, so TERM suffices; the old `-s KILL` silently disabled the nvidia
   // leg entirely on BusyBox hosts where `timeout` rejects the flag).
-  const nvidia = 'if [ "$gpu" -eq 1 ]; then if gpu_sample=$(timeout 1 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null); then printf "%s\\n" "$gpu_sample"; fi; fi;';
+  const nvidia = 'if [ "$gpu" -eq 1 ]; then if gpu_sample=$(timeout 5 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null); then printf "%s\\n" "$gpu_sample"; fi; fi;';
   // Shell builtins only. Skip suspended devices so a poll cannot wake an idle GPU.
   const gpu = [
     'echo @@gpu;', nvidia,
@@ -133,6 +135,7 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
   const brief = perFile('BEGIN{s=fn;sub("^/proc/(net/)?","",s);sub("^dev$","netdev",s);print "@@" s} s=="stat"&&$1!="cpu"{next} s=="meminfo"&&!/^Mem(Total|Available):/{next} {print}');
   return [
     `read_gpu() { ${gpu} };`,
+    '_dfr() { if command -v timeout >/dev/null 2>&1; then LC_ALL=C timeout 2 df "$@" 2>/dev/null; else LC_ALL=C df "$@" 2>/dev/null; fi; };',
     'gpu=0; if command -v timeout >/dev/null 2>&1 && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
     ...(mode === "summary" || mode === "watch" ? [
       inputs(["/proc/uptime", "/proc/loadavg", "/proc/stat", "/proc/meminfo", "/proc/net/dev", "/proc/diskstats"]),
@@ -230,7 +233,7 @@ export type Sample = {
   /** The last /proc/<pid>/stat walk and the uptime it was read at. */
   procs: { at: number; byPid: Map<number, Proc> } | null;
   /** `cpu` is the share of one core over the window between two walks; `mem` is null without a page size. `started` is the pid's /proc starttime in ticks: the kill guard's identity for this pid, since a recycled pid is a different process. */
-  top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
+  top: { pid: number; started: number; cpu: number; mem: number | null; /** Null in a container whose uptime is its own: starts count from the host's boot. */ elapsedS: number | null; comm: string }[];
 };
 type Proc = { ticks: number; start: number; rssPages: number; comm: string };
 
@@ -258,6 +261,9 @@ function keepTop(rows: TopRow[], row: TopRow): void {
   rows.splice(i, 0, row);
   if (rows.length > TOP_PROCESSES) rows.pop();
 }
+
+/** Seconds since a process started, or null where its start lies after now (a second of rounding aside). */
+const ageS = (s: number): number | null => (Number.isFinite(s) && s >= -1 ? Math.max(0, Math.round(s)) : null);
 
 function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTotalKiB: number | undefined, pageKiB: number | null, cpuCap: number): Sample["top"] {
   if (!prev || !(cur.at > prev.at)) return [];
@@ -290,7 +296,7 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
       started: p.start,
       cpu,
       mem,
-      elapsedS: Number.isFinite(cur.at - p.start / USER_HZ) ? Math.max(0, Math.round(cur.at - p.start / USER_HZ)) : 0,
+      elapsedS: ageS(cur.at - p.start / USER_HZ),
       comm: p.comm,
     });
     if (rows.length >= TOP_PROCESSES) floor = defined(rows[rows.length - 1]).cpu;
@@ -511,7 +517,9 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const mount = f.slice(hasType ? 6 : 5).join(" ");
     // No type column: a pseudo filesystem shows its name as the device (or the
     // mount, for a tmpfs under /dev/shm whose device column reads `shm`).
-    if (PSEUDO_FS.has(type) || PSEUDO_FS.has(dev) || APPIMAGE_MOUNT.test(mount) || mount === "/dev/shm" || mount === "/dev" || seen.has(dev)) continue;
+    // The root of a container is an overlay, and what its workload fills.
+    const pseudo = (name: string) => PSEUDO_FS.has(name) && !(name === "overlay" && mount === "/");
+    if (pseudo(type) || pseudo(dev) || APPIMAGE_MOUNT.test(mount) || mount === "/dev/shm" || mount === "/dev" || seen.has(dev)) continue;
     seen.add(dev);
     const sizeKiB = numField(size, NaN);
     const usedKiB = numField(used, NaN);

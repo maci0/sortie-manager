@@ -68,7 +68,7 @@ type Metrics = TelemetrySample & {
   tcpRetransPerS: number | null;
   psi: Record<string, number | null>;
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
-  top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
+  top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number | null; comm: string }[];
 };
 type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
 
@@ -1836,7 +1836,7 @@ function renderMetrics(m: Metrics, counted = false) {
     ),
   ));
   fillRows("processes", m.top.map((p) =>
-    el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), num(Number.isFinite(p.cpu) ? `${p.cpu}%` : na), num(p.mem === null || !Number.isFinite(p.mem) ? na : `${p.mem}%`), num(duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm))),
+    el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), num(Number.isFinite(p.cpu) ? `${p.cpu}%` : na), num(p.mem === null || !Number.isFinite(p.mem) ? na : `${p.mem}%`), num(p.elapsedS === null ? na : duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm))),
   ));
   fillRows("ifaces", m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), num(formatBytes(f.rxBps, "/s")), num(formatBytes(f.txBps, "/s")))));
   refocus(statsFocus, $("machine"));

@@ -73,32 +73,41 @@ entries = []
 visited = 0
 truncated = False
 
+def names(fd):
+    try:
+        it = os.scandir(fd)
+    except TypeError:  # Python 3.6 (RHEL 8) takes a path only
+        yield from os.listdir(fd)
+        return
+    with it:
+        for item in it:
+            yield item.name
+
 def scan(fd, prefix, depth):
     global visited, truncated
-    with os.scandir(fd) as it:
-        for item in it:
-            visited += 1
-            if len(entries) >= 250 or visited > 20000:
-                truncated = True
-                return
-            path = prefix + item.name
-            try:
-                if not valid(path):
-                    continue
-                info = item.stat(follow_symlinks=False)
-                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-                    entries.append(dict(path=path, size=info.st_size))
-                if stat.S_ISDIR(info.st_mode):
-                    if depth == 16:
-                        truncated = True
-                        continue
-                    sub = os.open(item.name, directory, dir_fd=fd)
-                    try:
-                        scan(sub, path + "/", depth + 1)
-                    finally:
-                        os.close(sub)
-            except (OSError, UnicodeError):
+    for name in names(fd):
+        visited += 1
+        if len(entries) >= 250 or visited > 20000:
+            truncated = True
+            return
+        path = prefix + name
+        try:
+            if not valid(path):
                 continue
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                entries.append(dict(path=path, size=info.st_size))
+            if stat.S_ISDIR(info.st_mode):
+                if depth == 16:
+                    truncated = True
+                    continue
+                sub = os.open(name, directory, dir_fd=fd)
+                try:
+                    scan(sub, path + "/", depth + 1)
+                finally:
+                    os.close(sub)
+        except (OSError, UnicodeError):
+            continue
 
 def run():
     mode, path = json.loads(sys.stdin.readline(4096))
