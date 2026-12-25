@@ -1,13 +1,10 @@
 /**
- * Write one JSON line per event to stderr. Every tracked response (`/api/*`,
- * `/metrics`, `/healthz`) carries `x-request-id`. Untracked page, login, and
- * WebSocket replies do not, but a failure there (status >= 400) still logs a
- * `request` line with that rid. Access, error, and dependency-failure logs
- * share that ID to correlate metrics and sortie failures. `src/server.ts`
- * binds `enterRequest` from `requestctx.ts` across the request, including
- * probes. There is no tracing: spans per `sortie ssh` cost too much for one
- * loopback process. Levels are `debug` (perf samples, repeat telemetry
- * deaths), `info`, `warn`, and `error`.
+ * Writes one JSON line per event to stderr. Every tracked response (`/api/*`, `/metrics`,
+ * `/healthz`) carries `x-request-id`; page, login and WebSocket replies do not, but a
+ * failure there (status >= 400) still logs a `request` line with its rid. Access, error
+ * and dependency-failure lines share that id, which joins them. There is no tracing: a
+ * span per `sortie ssh` costs too much for one loopback process. Levels are `debug` (perf
+ * samples, repeated telemetry deaths), `info`, `warn` and `error`.
  */
 
 import { DATE_MAX_MS } from "../instant.ts";
@@ -18,19 +15,16 @@ import { currentLogCapture, currentLogClock, currentRegistry, currentRequestId }
 import { replaceLoneSurrogates } from "./text.ts";
 
 export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(`${l}\n`), now?: () => number): void {
-  // Remote text reaches fields (stderr tails, error messages): a lone surrogate would emit a
-  // "\ud800" escape that strict JSON parsers reject or mangle, so clean every string the way
-  // any UTF-8 encoding of the line would.
-  // Logging never masks the operation it reports: a failing sink (broken pipe, throwing
-  // injected sink) must not turn a handled 502/503 into an unhandled throw mid-handler.
+  // Remote text reaches the fields (stderr tails, error messages), and a lone surrogate
+  // in it would print as a "\ud800" escape that strict JSON parsers reject: replace those
+  // in every string.
+  // Logging never masks what it reports: a sink that throws (a broken pipe) must not turn
+  // a handled 502 into an uncaught error.
   try {
-    // Null-prototype row built in one pass: spreading `Object.fromEntries` allocated an
-    // entries array plus a mapped array per call, and `entry[k] = …` on a plain object
-    // would let a `__proto__` key swallow the value instead of logging it as data.
+    // Null prototype, so a `__proto__` field is logged as data.
     const entry: Record<string, LogField> = Object.create(null);
-    // An out-of-range injected/default reading (`Date` throws RangeError past ±8.64e15)
-    // must not drop the line: read it as the null instant the log schema admits, the way
-    // `web/time.ts` ServerClock falls back for an unnameable instant.
+    // `Date` throws RangeError past ±8.64e15 ms. Such a reading must not cost the line:
+    // its stamp is null, which the log schema allows.
     const stamp = (now ?? currentLogClock() ?? (() => Date.now()))();
     entry.ts = Number.isFinite(stamp) && Math.abs(stamp) <= DATE_MAX_MS ? new Date(stamp).toISOString() : null;
     entry.level = level;
@@ -39,20 +33,16 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
       const v: LogField = fields[k] ?? null;
       entry[k] = typeof v === "string" ? redact(replaceLoneSurrogates(v)) : v;
     }
-    // The bound request id is the log<->metric pivot, so a line emitted inside a request
-    // carries it even when the caller forgot the spread (the historical sites spread
-    // `ridField()` or threaded `rid` by hand, and the misses read as pivot-less). An
-    // explicit field wins verbatim, including an explicit empty/null suppression; an
-    // unbound (startup/test) context adds nothing, like `ridField()`. Background work
-    // under the process default (`requestctx.ts`) likewise adds no rid — it has none —
-    // but its line still reaches that server's ring and registry.
+    // A line logged inside a request carries its rid even when the caller did not pass
+    // one. A `rid` field that was passed wins, also an empty or null one. Outside a
+    // request (startup, tests, background work under the process default) there is none
+    // to add.
     if (!Object.hasOwn(entry, "rid")) {
       const bound = currentRequestId();
       if (bound !== null && bound !== "") entry.rid = redact(replaceLoneSurrogates(bound));
     }
-    // The ring capture is a sink like the stderr sink below: a throwing capture must
-    // not drop this line from stderr (the operator channel) — the line stands even
-    // when the ring does not take it. Guard capture alone, never the whole build.
+    // Guarded on its own: when the ring behind `/api/logs` cannot take the line, stderr
+    // still gets it.
     try {
       currentLogCapture()?.(entry as LogEntry);
     } catch {
@@ -64,22 +54,21 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
   }
 }
 
-/* Global capture for escapes no handler claimed: one error line each, ALS rid when present. */
+/* One error line for an uncaught error, with the rid of its request when there is one. */
 export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e: unknown, now?: () => number): void {
-  // Count the escape on the serving registry — the ALS-bound one inside a request, else
-  // the process default (`requestctx.ts`), which is where a collector/timer escape lands
-  // — so a fatal rejection is visible in metrics as well as in the log line below; a
-  // counting failure must not mask the line, so this runs guarded before it.
+  // Counted on the request's registry, else on the process default, where errors from
+  // collectors and timers land (`requestctx.ts`). Guarded, so a counting failure cannot
+  // cost the line.
   try { currentRegistry()?.unhandledEscape?.(kind); } catch { /* best effort: the log line below stands */ }
   try {
     const rid = currentRequestId();
     logLine("error", kind, { ...(rid !== null ? { rid } : {}), ...errFields(e) }, undefined, now);
   } catch {
-    // covered by logLine sink guard for writes; this covers errFields on a hostile error shape
+    // logLine guards its own writes; this covers errFields
   }
 }
 
-/** `err` as log fields: the redacted message only (never a bare String(err)). Redacted like every other field: an error message can carry a remote stderr tail. No stack: the same rows feed the `/api/logs` ring served to the page, and a stack carries absolute install paths and any value the constructor captured beyond the redactor's shapes. Lone surrogates take the same `replaceLoneSurrogates` as the log sink (an Error can be built from parsed JSON text carrying a `"\ud800"` escape, and the ring serves the value without the sink's clean), and a non-Error whose `String()` throws (a throwing `toString`/`Symbol.toPrimitive`) reads as an unnameable error instead of propagating: `logUnhandled`'s catch would otherwise drop the escape line whole. */
+/** A caught value as log fields: its message only, redacted because it can carry a remote stderr tail. No stack: the `/api/logs` ring serves these rows to the page, and a stack holds absolute install paths and values the redactor does not know. Lone surrogates are replaced, as in every log string. A value that cannot be turned into a string reads as `unnameable error`, so `logUnhandled` keeps its line. */
 export function errFields(e: unknown): { error: string } {
   try {
     return { error: redact(replaceLoneSurrogates(errMessage(e))) };
@@ -88,4 +77,3 @@ export function errFields(e: unknown): { error: string } {
   }
 }
 
-/* `errMessage` lives in the `src/error.ts` leaf; `requestId`/`withRequestId` in `src/requestid.ts`. */

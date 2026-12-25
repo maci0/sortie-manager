@@ -25,23 +25,23 @@ export type Config = {
   sortie: string;
   /** Seconds between telemetry samples on each watched machine. */
   intervalS: number;
-  /** Millisecond clock for every elapsed-time read server.ts makes: cache lifetimes, token-rate readings, probe/HTTP durations, process uptime, log-line `ts` stamps, and the failure logs in sortie.ts/copies.ts. Monotonic by default (server.ts), so an NTP step cannot stretch or void a TTL; a test drives it instead. Advancing this clock expires a cache entry; spawn/collector deadlines fire off `timers` (below), and a seeded test drives the two from one queue so the same advance does both. */
+  /** Injected millisecond clock for tests, read for elapsed time and log stamps alike. Without it `src/clock.ts` picks the default for each use: monotonic for durations and TTLs, so an NTP step cannot stretch or void one, and the wall clock for log lines. It expires cache entries only: spawn and collector deadlines fire off `timers`, so a seeded test drives both from one queue. */
   now?: () => number;
-  /** Timer seam for spawned-call deadlines (`collectOutput` timeout/grace in `sortieJSON` and ssh probes), the queue/stall deadlines in `Provisioning`/`Collector`, and every server-scope deadline (terminal/desktop stall teardown, Paseo tunnel readiness, orphan grace, idle-collector park, provisioning-kill and components-claim heartbeat): production real timers by default; a seeded test passes its simulated queue so advancing simulated time fires a timeout instead of waiting real milliseconds — the same queue `cfg.now` reads. */
+  /** Timers behind spawn deadlines (`collectOutput`), the queue and stall deadlines in `Provisioning` and `Collector`, and every deadline in server.ts. Real timers by default; a seeded test passes its simulated queue, the one `now` reads, so advancing simulated time fires a timeout without waiting. */
   timers?: CollectTimers;
-  /** Fresh request-id source for `x-request-id` minting and log correlation. Crypto UUIDs by default (server.ts); a test or simulation passes a counter so a replay carries the same ids. Never a credential: the session token is always minted from `crypto.getRandomValues` in `main`. */
+  /** Source of fresh `x-request-id` values, `Bun.randomUUIDv7` by default (`src/requestid.ts`); a test passes a counter so a replay carries the same ids. Never a credential: `main` mints the session token from `crypto.getRandomValues`. */
   requestId?: () => string;
-  /** Profile-save temp-name source (`src/profiles.ts`): production `pid-<uuid>` by default; a test or simulation passes a counter so a replay names the same tmp path. Never a credential. */
+  /** Source of profile-save temp names (`src/profiles.ts`), `pid-<uuid>` by default; a test passes a counter so a replay names the same path. Never a credential. */
   tmpName?: () => string;
-  /** Provisioning job-id source (`src/provisioning.ts`): production crypto UUIDs by default; a test or simulation passes a counter so a replay lists the same job ids. Never a credential. */
+  /** Source of provisioning job ids (`src/provisioning.ts`), `Bun.randomUUIDv7` by default; a test passes a counter so a replay lists the same ids. Never a credential. */
   jobId?: () => string;
   /** Custom profile script directory. */
   profilesDir: string;
   nomad?: Nomad;
   otlpToken?: string;
-  /** Telemetry stall watchdog (ms) for `Collector`: a stream with no parsed sample for this long is killed and retried. Production default derived from intervalS (collector.ts: at least 60 s, two intervals plus 30 s); a test passes a short value to fire the watchdog in real time. */
+  /** Telemetry stall watchdog (ms) for `Collector`: a stream with no parsed sample for this long is killed and retried. Derived from `intervalS` by default (collector.ts: two intervals plus 30 s, at least 60 s); a test passes a short value to fire it in real time. */
   stallMs?: number;
-  /** Grace (ms) after a keepOnClose terminal socket closes before its still-running local client process is group-killed: a detached launch client exits on its own once provisioned, so a client still alive past the grace is wedged holding its pty and streaming slot. Production default: `PROVISION_RUNTIME_MS` for a launch, ten minutes for an update (server.ts); a test passes a short value to fire it in real time. */
+  /** Grace (ms) between the close of a keepOnClose terminal socket and the group kill of its local client. A detached launch client exits on its own once provisioned, so one still alive past the grace is wedged and holds its pty and streaming slot. Default: `PROVISION_RUNTIME_MS` for a launch, ten minutes for an update (server.ts); a test passes a short value to fire it in real time. */
   orphanMs?: number;
 };
 
@@ -54,14 +54,13 @@ function trimmed(raw: string | undefined): string | undefined {
 }
 
 /**
- * Free-text values (paths, the sortie name) keep an interior invisible only as
- * a silent second spelling: a directory name carrying U+200B is distinct
- * from the same name without it, so a value pasted through a rich-text editor
- * silently relocates profiles, history or the sortie binary while every dump
- * looks right. `intIn` and the OTLP shape check already refuse such a value
- * by failing their grammar; refuse it here by name, like `launch.ts` refuses
- * invisibles in form values. ZWJ/ZWNJ (`hasInvisible` keeps them) stay
- * allowed for path names that carry them.
+ * An invisible character in a free-text value (a path, the sortie name) makes a
+ * second spelling that looks the same: a directory name carrying U+200B is not
+ * the directory without it, so a value pasted from a rich-text editor would
+ * move profiles, history or the sortie binary while every dump looks right.
+ * Refuse it by name, as `launch.ts` does for form values; the grammars of
+ * `intIn` and the OTLP token refuse it already. ZWJ and ZWNJ, which
+ * `hasInvisible` keeps, stay allowed in path names.
  */
 function noInvisible(name: string, raw: string | undefined, v: string): string {
   if (hasInvisible(v)) throw new ConfigError(`${name} contains control or invisible characters, got ${JSON.stringify(raw)}`);
@@ -73,7 +72,8 @@ function intIn(name: string, raw: string | undefined, fallback: number, min: num
   if (v === undefined) return fallback;
   if (!/^\d+$/.test(v)) throw new ConfigError(`${name} must be an integer, got ${JSON.stringify(raw)}`);
   const n = Number(v);
-  // Past 2^53 Number() rounds ("9007199254740993" reads as ...992): out of range here either way, but say so without printing the rounded value as the input.
+  // The error quotes the text typed: past 2^53 Number() rounds ("9007199254740993" reads as
+  // ...992).
   if (!Number.isSafeInteger(n) || n < min || n > max) throw new ConfigError(`${name} must be in ${min}..${max}, got ${v}`);
   return n;
 }
@@ -87,19 +87,17 @@ function absDir(name: string, raw: string | undefined, fallback: string): string
 }
 
 /**
- * A profiles dir naming an existing non-directory (a regular file, a FIFO) is
- * not a directory configuration can redeem: every save fails downstream
- * (`EEXIST`/`ENOTDIR` from mkdir/write) and every list returns empty, so the
- * operator's first symptom is a 500 or a silently empty profile list, days
- * after the typo. Fail at startup naming the variable instead. A path that
- * does not exist yet is fine here: `saveProfile` creates it with mode 0o700.
+ * Refuses at startup, naming the variable, a profiles path that exists and is
+ * not a directory: every save would fail (`EEXIST`/`ENOTDIR`) and every list
+ * read as empty, so the typo would show up days later as a 500 or a missing
+ * profile. A path that does not exist yet is fine: `saveProfile` creates it
+ * with mode 0700.
  */
 function ensureUsableDir(name: string, dir: string): string {
-  // Linux lookups are byte-exact, so an NFD spelling of an NFC-on-disk dir (or the reverse)
-  // misses the real directory and `saveProfile` would create a second, byte-distinct twin
-  // beside it, splitting profiles across two dirs. Like `existing()` in launch.ts and the
-  // doctor dir in server.ts, try the value as given, then NFC, then NFD, and use the first
-  // spelling that exists; a dir in none of them is created later under the given spelling.
+  // Linux looks names up byte for byte, so an NFD spelling of a directory that is NFC on disk (or
+  // the reverse) misses it, and `saveProfile` would create a twin beside it. As in `existing()`
+  // (launch.ts) and the doctor dir (server.ts), take the first of given, NFC and NFD spelling that
+  // exists; with none, the given one is created later.
   for (const candidate of new Set([dir, dir.normalize("NFC"), dir.normalize("NFD")])) {
     let st: import("node:fs").Stats;
     try {
@@ -109,13 +107,10 @@ function ensureUsableDir(name: string, dir: string): string {
       throw new ConfigError(`${name} is not a usable directory, got ${JSON.stringify(dir)}: ${errMessage(e)}`);
     }
     if (!st.isDirectory()) throw new ConfigError(`${name} is not a directory, got ${JSON.stringify(dir)}`);
-    // Files the manager writes are 0700, but a hand-made or restored profile
-    // (0644 is common) is readable by other local users through a 0755 dir, and a
-    // group-writable dir lets them replace the scripts a launch runs.
-    // Refuse at startup naming the variable like the inline-Nomad-token and
-    // history gates, instead of serving readable scripts. A dir that does
-    // not exist yet is created 0700 by `saveProfile` (`mkdir` mode), so only
-    // an existing dir is judged.
+    // The files the manager writes are 0700, but a hand-made or restored profile is often 0644,
+    // which other local users can read through a 0755 directory, and in a group-writable one they
+    // can replace the scripts a launch runs. Refused like an inline Nomad token or a readable
+    // history file.
     if ((st.mode & 0o077) !== 0) throw new ConfigError(`${name} is not a private directory, got ${JSON.stringify(dir)}: mode must have no group/other access`);
     return candidate;
   }
@@ -125,40 +120,29 @@ function ensureUsableDir(name: string, dir: string): string {
 const KNOWN_KEYS = new Set(["SORTIE_MANAGER_MAX_MACHINES", "SORTIE_MANAGER_MAX_TTL_SECONDS", "SORTIE_MANAGER_HISTORY", "SORTIE_MANAGER_HISTORY_WATCH", "SORTIE_MANAGER_ALERT_ROUTES", "SORTIE_MANAGER_OTLP_TOKEN", "SORTIE_MANAGER_NOMAD", "SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR", "XDG_CONFIG_HOME", "HOME"]);
 
 /**
- * The environment selects settings and the optional Nomad catalog. Bun auto-loads `.env` files
- * into `process.env` before this runs (real environment wins), so a stray
- * `.env` beside the checkout silently sets these variables: see README.
+ * Reads the settings and the optional Nomad catalog. Bun loads `.env` files into `process.env`
+ * before this runs (the real environment wins), so a stray `.env` beside the checkout sets these
+ * variables too: see README.
  */
 export function loadConfig(env: Record<string, string | undefined>): Config {
-  // A misspelled or retired SORTIE_MANAGER_* key must abort startup, not be silently ignored
-  // while the server runs on defaults the operator thinks they overrode (`SORTIE_MANAGER_PROT`
-  // would otherwise leave the port at 7777). Empty values count as unset, as everywhere else.
-  // The two non-prefixed keys this loader reads (`XDG_CONFIG_HOME`, `HOME` — the default profiles
-  // dir's sources) get the same exact-spelling rule: `xdg_config_home=/cfg` in a hand-written
-  // `.env` used to be silently ignored while the profiles dir stayed at the homedir default the
-  // operator believed they relocated. An inexact spelling still counts as unset only when its
-  // value is empty/whitespace-only, like every other variable.
+  // A misspelled or retired SORTIE_MANAGER_* key aborts startup: ignored, `SORTIE_MANAGER_PROT`
+  // would leave the port at 7777 while the operator believes it changed. `XDG_CONFIG_HOME` and
+  // `HOME`, from which the default profiles directory comes, follow the same rule. Empty values
+  // count as unset, as everywhere.
   for (const k of Object.keys(env).sort(codepoint)) {
-    // Env names are case-sensitive and these keys are SCREAMING_SNAKE_CASE: a
-    // lower- or mixed-case, Turkish-İ, or padded spelling (`sortie_manager_port=9999`,
-    // `SORTİE_MANAGER_PORT=9999`, `" SORTIE_MANAGER_PORT"=9999` in a hand-written
-    // .env) matches no known key at its exact spelling and would otherwise be
-    // silently ignored while the server runs on defaults the operator thinks
-    // they overrode. One fold (foldedManagerKey) covers all three — and invisible
-    // characters anywhere in the name (a U+200B inside the prefix, a leading
-    // BOM), plus separator variants (`SORTIE__MANAGER_PORT`, `SORTIE-MANAGER-PORT`),
-    // which the same fold drops here and in the child-env strips. The
-    // exact known spellings are the only ones that take effect.
+    // Only the exact spelling takes effect. `foldedManagerKey`, which the child-env strips share,
+    // catches the others: `sortie_manager_port`, `SORTİE_MANAGER_PORT`, a padded name in a
+    // hand-written .env, invisible characters (a U+200B in the prefix, a leading BOM) and separator
+    // variants (`SORTIE__MANAGER_PORT`, `SORTIE-MANAGER-PORT`).
     if (KNOWN_KEYS.has(k) || trimmed(env[k]) === undefined) continue;
     const folded = foldedManagerKey(k);
     if (folded.startsWith("SORTIE_MANAGER_") || folded === "XDG_CONFIG_HOME" || folded === "HOME") {
       throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort(codepoint).join(", ")}; variable names are case-sensitive)`);
     }
   }
-  // XDG_CONFIG_HOME only relocates the default profiles dir: validate it only when that default
-  // is actually used, so an explicit SORTIE_MANAGER_PROFILES_DIR cannot be blocked by it.
-  // The HOME-derived fallback is validated the same way when used: HOME=relative/home otherwise
-  // bypasses the absolute-path check and yields a cwd-relative profiles dir.
+  // XDG_CONFIG_HOME and HOME only place the default profiles dir, so they are checked only when it
+  // is used: an explicit SORTIE_MANAGER_PROFILES_DIR must not be blocked by them. A relative HOME
+  // would put the profiles under the working directory.
   const profilesDirRaw = trimmed(env.SORTIE_MANAGER_PROFILES_DIR);
   let configHome: string;
   if (profilesDirRaw !== undefined) {
@@ -168,25 +152,21 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   } else if (trimmed(env.HOME) !== undefined) {
     configHome = join(absDir("HOME", env.HOME, ""), ".config");
   } else {
-    // homedir() fallback (passwd entry when HOME unset): check the result, not the source.
+    // With HOME unset, homedir() reads the passwd entry: check what it returned.
     configHome = join(homedir(), ".config");
     if (!isAbsolute(configHome)) throw new ConfigError(`HOME must be an absolute path, got ${JSON.stringify(homedir())}`);
   }
   const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
   noInvisible("SORTIE_MANAGER_SORTIE", env.SORTIE_MANAGER_SORTIE, sortie);
-  // `.` and `..` are separators without a separator: left through, they name
-  // the cwd (or its parent) and every spawn fails obscurely downstream.
-  // A NUL would truncate or throw at spawn. Both fail here, naming the variable.
-  // A leading `-` is a flag, not a PATH name: `Bun.spawn(["-rf", ...])` looks
-  // up an option of the spawner, never an executable, so `-rf`/`--help` would
-  // pass every shape check and fail only at the first spawn with a message
-  // blaming the missing binary. An absolute path starts with `/`, never `-`.
-  // A space in a PATH name is a command line (`sortie --verbose`); in an absolute path it is part of the path.
+  // `.` and `..` name the working directory or its parent, a NUL truncates or throws at spawn, and
+  // a leading `-` reads as an option: each would fail only at the first spawn, with a message that
+  // blames a missing binary. A space in a PATH name is a command line (`sortie --verbose`); in an
+  // absolute path it is part of the path.
   if ((/\s/.test(sortie) && !isAbsolute(sortie)) || sortie === "." || sortie === ".." || sortie.startsWith("-") || sortie.includes("\u0000")) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
   }
-  // Both separators, not the host's `sep`: a relative path written with the
-  // other OS's separator must not pass as a PATH name on this host either.
+  // Both separators, whatever the host's: a relative path in the other OS's spelling must not pass
+  // as a PATH name.
   if ((sortie.includes("/") || sortie.includes("\\")) && !isAbsolute(sortie)) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
   }
@@ -199,10 +179,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     if (!isAbsolute(path)) throw new ConfigError(`SORTIE_MANAGER_NOMAD must be an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_NOMAD)}`);
     try { nomad = readNomad(path); }
     catch (e) {
-      // Name the cause (missing, unreadable, invalid catalog) without echoing catalog
-      // contents: readNomad throws bare Errors, so the errno / JSON detail here is
-      // structural, never job or token text. A relative path used to report the same
-      // generic line as a corrupt catalog, sending the operator to debug JSON.
+      // Name the cause (missing, unreadable, invalid catalog) without quoting the catalog:
+      // readNomad throws bare Errors, and the errno or JSON verdict used here never holds job or
+      // token text.
       const code = errnoCode(e);
       const cause = code ?? (e instanceof SyntaxError ? "invalid JSON" : "invalid catalog");
       throw new ConfigError(`SORTIE_MANAGER_NOMAD must point to a valid absolute Nomad catalog file (${cause})`);
@@ -214,23 +193,13 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
   let history: HistoryConfig | undefined;
   try {
-    // ALERT_ROUTES reaches historyConfig untrimmed-value-wise: loadConfig trim
-    // already makes a whitespace-only value empty, and historyConfig names a
-    // separators-only list (`,`/` , `) as no destination. Passing the raw
-    // value when trimmed() collapses it to undefined would default a
-    // spaces-only routes value to `history` — alerts recorded at a destination
-    // the operator never selected — while `,` refused. Pass the trimmed value
-    // only when the raw value is non-empty after trim; an explicitly present
-    // but empty/whitespace routes value passes through as the trimmed-empty
-    // string historyConfig refuses, so both spellings name the variable.
+    // A value that is present but blank goes to historyConfig as "", which it refuses by name. As
+    // undefined it would mean unset: alerts would go to the default route, `history`, which nobody
+    // chose.
     const routesRaw = env.SORTIE_MANAGER_ALERT_ROUTES;
     const routes = routesRaw !== undefined && trimmed(routesRaw) === undefined ? "" : trimmed(routesRaw);
-    // HISTORY_WATCH gets the same present-but-empty/whitespace-only refusal
-    // ALERT_ROUTES does below: trimmed() would collapse it to unset, so a
-    // blanked watch line in `.env` used to collect nothing at startup with
-    // history still on — silently, naming no variable. The raw spelling
-    // passes through untrimmed when present (historyConfig trims each id);
-    // an absent value stays undefined.
+    // The same for a blank watch list, which would otherwise collect nothing with history on and
+    // say nothing. A list with text in it goes on untrimmed: historyConfig trims each id.
     const watchRaw = env.SORTIE_MANAGER_HISTORY_WATCH;
     const watch = watchRaw !== undefined && trimmed(watchRaw) === undefined ? "" : watchRaw;
     history = historyConfig(trimmed(env.SORTIE_MANAGER_HISTORY), watch, routes);

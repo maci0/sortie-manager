@@ -805,7 +805,7 @@ test("a body that is not valid UTF-8, or carries a BOM, is refused instead of si
   const bad = new Uint8Array([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]);
   const r1 = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: bad });
   expect(r1.status).toBe(400);
-  expect(((await r1.json()) as { error: { message: string } }).error.message).toContain("request body is not valid UTF-8:");
+  expect(((await r1.json()) as { error: { message: string } }).error.message).toBe("request body is not valid UTF-8");
   const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(JSON.stringify({ script: "#!\n" }))]);
   const r2 = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: bom });
   expect(r2.status).toBe(400);

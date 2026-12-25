@@ -9,9 +9,8 @@ type TimelineEvent = { time: string; action: string; exit_code: number | null };
 export function timelineItems(data: unknown, id: string): TimelineEvent[] | null {
   const items = typeof data === "object" && data !== null ? (data as { items?: unknown }).items : undefined;
   if (!Array.isArray(items)) return null;
-  // Filter to this session's valid events first, then keep the newest LIMIT: slicing the raw
-  // page first lets other sessions' tail events evict this machine's own latest events, so the
-  // panel showed an older window than the documented "latest lifecycle events" (docs).
+  // This session's valid events first, then the newest LIMIT of them: cut the other way round,
+  // events of other sessions would push out this machine's own latest ones.
   return items.flatMap((item: unknown) => {
     if (typeof item !== "object" || item === null) return [];
     const event = item as Record<string, unknown>;
@@ -19,18 +18,13 @@ export function timelineItems(data: unknown, id: string): TimelineEvent[] | null
       || (event.exit_code !== null && (typeof event.exit_code !== "number" || !Number.isSafeInteger(event.exit_code)))) return [];
     const at = parseInstantMs(event.time);
     if (at === null) return [];
-    // Canonical UTC form: the remote stamp's own offset/precision would otherwise
-    // render the fall-back repeated hour identically in the browser. `at` is a
-    // validated instant, but it can exceed the `Date` range the regex admits
-    // (years 0000-9999 with a large offset stay finite) — still within Date's
-    // ±8.64e15 ms for 4-digit years — so `toISOString` cannot throw here.
+    // In UTC, as two events in the hour a clock change repeats would look the same with the
+    // remote's own offset. `toISOString` cannot throw: four-digit years stay far inside Date's
+    // range, whatever the offset.
     const time = new Date(at).toISOString();
-    // Round-trip loss at the edges: year 0000 with a positive offset canonicalizes
-    // to year -1, and 9999 with a negative one to year 10000, which `toISOString`
-    // spells with a sign or five digits that `parseInstantMs` (the wire parser the
-    // browser ages through) rejects — the event would render as no instant while
-    // the raw stamp named one. Drop it like every other stamp naming no instant
-    // the wire can hold, rather than emitting a form nothing downstream parses.
+    // At the edges the UTC year leaves four digits (year 0000 with a positive offset, 9999
+    // with a negative one), and the browser's `parseInstantMs` rejects that form: drop the
+    // event, like any other without a usable time.
     if (parseInstantMs(time) !== at) return [];
     return [{ time, action: truncateUtf8(redact(event.action), 120), exit_code: event.exit_code }];
   }).slice(-LIMIT);

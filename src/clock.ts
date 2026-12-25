@@ -1,18 +1,18 @@
 /**
- * Injected-clock seams, as a leaf: `wallClock`/`monoClock` take the injected
- * `now` off a structural `{ now? }` (the `Config` shape), so low-level modules
- * (`sortie.ts`, `collector.ts`, `copies.ts`) never value-import `config.ts`
- * — and its `bun:sqlite`/`nomad.ts` load chain — just to read a clock.
+ * Clocks that a test can replace: each takes the injected `now` from any `{
+ * now? }` (the `Config` field), so low-level modules (`sortie.ts`,
+ * `collector.ts`, `copies.ts`) do not load `config.ts` with its `bun:sqlite`
+ * and `nomad.ts` imports to read a clock.
  */
 
 import { uptime } from "node:os";
 
-/** The injected clock's instant source, else the real wall clock. `monoClock` must never stamp a log line: its default counts ms since process start, not an instant `Date` can stamp. */
+/** The injected clock, else the wall clock. Log lines take this one: `monoClock` counts ms since the process started, which `Date` cannot stamp. */
 export function wallClock(cfg: { now?: (() => number) | undefined }): () => number {
   return cfg.now ?? (() => Date.now());
 }
 
-/** The injected clock, else monotonic: the elapsed-time read behind durations and `Registry` uptime. */
+/** The injected clock, else monotonic: for durations and `Registry` uptime. */
 export function monoClock(cfg: { now?: (() => number) | undefined }): () => number {
   return cfg.now ?? (() => performance.now());
 }
@@ -23,12 +23,11 @@ export function bootClock(cfg: { now?: (() => number) | undefined }): () => numb
 }
 
 /**
- * True when `now` is at or past `since + spanMs` in forward time only. A
- * backwards reading (now < since, from a stepped injected wall clock) names
- * no age, so it is never "past": TTL and retention entries survive a step
- * back until the clock passes their stamp + span again. Hit tests pair this
- * with `ageOf`: both read a negative span as age 0, so "fresh" and "not yet
- * expired" agree on either side of a step.
+ * True when `now` is at or past `since + spanMs`. A reading before `since` (a
+ * wall clock stepped back) is never past, so TTL and retention entries
+ * survive the step until the clock passes their stamp plus span again. Hit
+ * tests pair this with `ageOf`, which reads the same step as age 0, so
+ * "fresh" and "not yet expired" agree.
  */
 export function pastMs(now: number, since: number, spanMs: number): boolean {
   const span = now - since;
@@ -41,7 +40,7 @@ export function ageOf(now: number, since: number): number {
   return Number.isFinite(span) && span > 0 ? span : 0;
 }
 
-/** Elapsed whole ms from `since` to `now` for a duration log/metric: `ageOf` rounded. A backwards or non-finite reading names no age, so it reads 0 like every other duration here — never a negative or NaN duration. */
+/** `ageOf` rounded to whole ms, for duration logs and metrics: never negative, never NaN. */
 export function durationMsOf(now: number, since: number): number {
   return Math.round(ageOf(now, since));
 }

@@ -1,14 +1,13 @@
 import { defined } from "./defined.ts";
 
 /**
- * Strict parsing of instants from sortie and gauntlet journals, shared by the
- * server and the browser (`web/time.ts`) so the two cannot
- * drift: a root leaf like `defined.ts`, imported by both; `web/` never
- * reaches into `src/`.
+ * Strict parsing of instants from sortie and gauntlet journals. A root leaf
+ * like `defined.ts`, so that the server and the browser (`web/time.ts`) share
+ * one parser and `web/` never imports `src/`.
  *
- * Require an explicit zone and a date that round-trips, else return `null`.
- * `Date.parse` assumes local time for unzoned timestamps, shifting journal
- * ages across zones and making fall-back hours ambiguous. It also rolls
+ * It requires a zone and a date that exists, else returns `null`. `Date.parse`
+ * takes a stamp without a zone as local time, which shifts journal ages between
+ * zones and makes the hour a clock change repeats ambiguous, and it rolls
  * invalid dates forward (2026-02-29 to 2026-03-01).
  */
 const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?([Zz]|[+-]\d{2}:?\d{2})$/;
@@ -16,10 +15,10 @@ const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const isLeapYear = (y: number): boolean => y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
 
-/** Largest absolute epoch-ms a `Date` can hold (±8.64e15); past it `new Date(v).toISOString()` throws RangeError. */
+/** Largest epoch ms a `Date` can hold, in either direction: past it `toISOString()` throws RangeError. */
 export const DATE_MAX_MS = 8640000000000000;
 
-/** Days from 1970-01-01 for a civil date (Howard Hinnant's days_from_civil); exact across years 0000-9999, no Date mapping quirks. */
+/** Days from 1970-01-01 for a civil date (Howard Hinnant's days_from_civil), exact for years 0000 to 9999. */
 function daysFromCivil(y0: number, mo: number, d: number): number {
   const y = mo <= 2 ? y0 - 1 : y0;
   const era = Math.floor(y / 400);
@@ -43,25 +42,24 @@ export function parseInstantMs(s: unknown): number | null {
   const mi = Number(m[5]);
   const sec = Number(m[6]);
   const frac = m[7];
-  // Compute the instant from the fields, never via Date.parse: the regex also admits forms
-  // (space separator, `+0100`, lowercase `t`/`z`, more than 3 fraction digits) that ECMAScript
-  // leaves implementation-defined, so Date.parse may reject or misread them in another engine
-  // (Bun's JSCore accepts them; a strict engine returns NaN) and the same journal would age
-  // differently on the server and in the browser. Field arithmetic is specified everywhere.
+  // Computed from the fields, never by Date.parse: the regex admits forms (a space separator,
+  // `+0100`, lowercase `t` or `z`, more than 3 fraction digits) that ECMAScript leaves to the
+  // engine. Bun's accepts them and another may return NaN, so one journal would get different
+  // ages on the server and in the browser.
   const zone: string | undefined = m[8];
   const offMs = zone === undefined || zone === "Z" || zone === "z" ? 0 : offsetMs(zone);
   if (offMs === null) return null;
-  // Reject rollovers explicitly (Feb 30, hour 24), as the old round-trip through two Dates did.
+  // No rollover: Feb 30 and hour 24 are no instants.
   if (mo < 1 || mo > 12 || h > 23 || mi > 59 || sec > 59) return null;
   if (d < 1 || d > (mo === 2 && isLeapYear(y) ? 29 : defined(MONTH_DAYS[mo - 1]))) return null;
-  // Sub-second digits beyond milliseconds truncate, as every JS Date does.
+  // Digits past milliseconds are cut, as Date does.
   const fracMs = frac ? Number(frac.slice(0, 3).padEnd(3, "0")) : 0;
   const wallMs = daysFromCivil(y, mo, d) * 86_400_000 + h * 3_600_000 + mi * 60_000 + sec * 1000 + fracMs;
   return Number.isFinite(wallMs) ? wallMs - offMs : null;
 }
 
 function offsetMs(zone: string): number | null {
-  // ISO_INSTANT already pinned the shape (`[+-]HH:MM` or `[+-]HHMM`); slice it instead of re-matching.
+  // ISO_INSTANT has checked the shape: `[+-]HH:MM` or `[+-]HHMM`.
   const sign = zone[0];
   const hh = zone.slice(1, 3);
   const mm = zone.slice(-2);

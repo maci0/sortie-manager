@@ -1,10 +1,10 @@
-/** HTTP request-id helpers: minting/validating the `x-request-id` pivot and stamping it on a response. Leaf, so the server entry (`src/server.ts`) names them without the log sink (`src/log.ts`) — the id is an HTTP boundary value, not a log format. Request-scoped context itself lives in `src/requestctx.ts`. */
+/** HTTP request ids: takes or mints the `x-request-id` and stamps it on a response. The request-scoped context that carries it is in `src/requestctx.ts`. */
 
 /**
- * The request's id: a valid inbound `x-request-id`, else a fresh one. Bounded so a header cannot flood the log.
- * `mint` is the fresh-id source: production defaults to `Bun.randomUUIDv7` (time-ordered log
- * pivot, never a credential — the session token stays on `crypto.getRandomValues`), and a
- * test or simulation passes a counter so a replayed run carries the same ids byte-for-byte.
+ * The request's id: a valid inbound `x-request-id`, else a fresh one. Bounded so a header cannot
+ * flood the log. `mint` makes the fresh id: `Bun.randomUUIDv7` by default (time-ordered, and
+ * never a credential: the session token comes from `crypto.getRandomValues`); a test passes a
+ * counter so a replayed run carries the same ids.
  */
 export function requestId(headers: Headers, mint: () => string = () => Bun.randomUUIDv7()): string {
   const inbound = headers.get("x-request-id") ?? "";

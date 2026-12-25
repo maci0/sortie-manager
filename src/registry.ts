@@ -1,9 +1,8 @@
 import { defined } from "../defined.ts";
 /**
- * This process's Prometheus series for `/metrics`: RED counters, latency
- * histograms and SSH probe gauges. Bounded labels: route, status class, outcome.
- * Kept apart from `log.ts` so the log sink stays a sink and this stays the
- * only `/metrics` surface.
+ * This process's Prometheus series for `/metrics`: request counters, latency histograms and SSH
+ * probe gauges, with labels from closed sets (route, status class, kind, outcome). Apart from
+ * `log.ts`, so the log sink stays a sink.
  */
 import { escLabel } from "./promlabel.ts";
 import { codepoint } from "../codepoint.ts";
@@ -17,26 +16,20 @@ const BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30]; /
 const LE = [...BUCKETS.map(String), "+Inf"];
 type Histogram = { buckets: number[]; sum: number; count: number };
 
-// Bounded probe kinds: which worker asked. Anything else folds to other,
-// so a caller cannot mint a series per script. `SshKind` names the closed set
-// once, at the label-folding sink, so every `sshProbe` caller (`src/server.ts`)
-// is checked against it at compile time: a typo'd kind fails tsc instead of
-// silently folding to `other` in metrics and logs.
+// Which worker asked for a probe. A closed set, so no caller can make a series per script: a
+// wrong kind fails the type check, and at run time anything else counts as `other`.
 export type SshKind = "journal" | "scrape" | "probe" | "components" | "kill" | "artifacts" | "paseo";
 const SSH_KINDS: ReadonlySet<SshKind> = new Set<SshKind>(["journal", "scrape", "probe", "components", "kill", "artifacts", "paseo"]);
-// ssh outcome labels validated per `sshDone` (compiled once here, not per call).
+// Outcome labels `sshOutcome` accepts.
 const SSH_OUTCOME = /^(ok|timeout|spawn|error)$/;
 const SSH_EXIT = /^exit_\d{1,3}$/;
 
-// Bounded sortie/stream/page-failure labels, same folding rule: the label is
-// the sortie command (first non-flag argv, see sortie.ts metricKind) or the socket kind,
-// never a caller-supplied string.
+// The same rule for the other labels: the sortie command (`metricKind` in sortie.ts), the stream
+// kind and the failure label, never a string from outside.
 const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "schema", "info", "history", "nomad", "port"]);
-// Outcome patterns for the sortie/stream counters, compiled once here, not per call (`sortieEnd`
-// runs on every `sortie -o json` finish and `streamEnd` on every stream end).
 const SORTIE_OUTCOME = /^(ok|timeout|spawn|error|usage|remote|internal|protocol|cancelled)$/;
 const STREAM_OUTCOME = /^(ok|ended|spawn|error|refused)$/;
-/** Closed stream-label set, named once: every `streamEnd`/`streamRefused` caller passes one of these, so a typo folds at tsc, not silently to `other` on `/metrics`. `term` is not a stream kind (it is the `TermData` discriminant in `server.ts`); terminal streams label `terminal`. */
+/** Stream kinds, checked at compile time like `SshKind`. `term` is no stream kind (it is the `TermData` discriminant in `server.ts`): terminal streams count as `terminal`. */
 export type StreamKind = "telemetry" | "desktop" | "terminal" | "stats";
 const STREAM_KINDS: ReadonlySet<StreamKind> = new Set<StreamKind>(["telemetry", "desktop", "terminal", "stats"]);
 const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file", "login_refused", "websocket_upgrade"]);
@@ -46,10 +39,9 @@ function folded(set: ReadonlySet<string>, v: string): string {
 }
 
 /**
- * Each server has isolated RED counters, latency histograms and SSH probe gauges, even in
- * multi-server tests. Bound labels to route, status class and outcome. `bindClock` binds
- * uptime once. Without its own clock, a registry passed to `startServer` uses `cfg.now` so
- * tests advance uptime, TTLs and durations together.
+ * The counters, histograms and gauges of one server, so tests can run several side by side.
+ * `bindClock` sets the uptime clock once: a registry made without one and passed to `startServer`
+ * takes `cfg.now`, so tests advance uptime, TTLs and durations together.
  */
 export class Registry {
   private clock: () => number = () => performance.now();
@@ -59,7 +51,7 @@ export class Registry {
   private lat = new Map<string, Histogram>();
   private sshInFlight = 0;
   private sshWait = 0;
-  // Per-kind in-flight, same accounting as the total. So an operator can tell a journal storm queued behind the bound from a scrape storm without a machine label.
+  // The same count per kind: tells a queue full of journal probes from one full of scrapes.
   private sshInFlightByKind = new Map<string, number>();
   private sshWaitByKind = new Map<string, number>();
   private sshTotal = new Map<string, number>();
@@ -71,14 +63,14 @@ export class Registry {
   private logins = new Map<string, number>();
   private streamingLive = 0;
   private streamingRefused = new Map<string, number>();
-  // Last ingest outcomes snapshot (accepted/dropped/deduped cumulative in AgentTraces); rendered
-  // only once a non-disabled route has reported, so a disabled-ingest process stays silent.
+  // Running totals from AgentTraces. Null, so not rendered, until the ingest route has reported:
+  // a server with ingest disabled shows no series.
   private otlpIngest: { accepted: number; dropped: number; ignored: number; deduped: number } | null = null;
-  // Telemetry alerts emitted (history routes=log), by kind. Bounded to the four AlertKinds.
+  // Alerts sent to the log route, by kind (the four AlertKinds).
   private telemetryAlerts = new Map<string, number>();
-  // Fatal escapes captured by the global handlers (`logUnhandled`), by kind. Bounded to the two kinds.
+  // Uncaught errors that `logUnhandled` recorded, by kind (two).
   private unhandled = new Map<string, number>();
-  // Seconds since construction, for sortie_manager_process_uptime_seconds.
+  // Start of the uptime, in ms of `clock`.
   private startedAt: number;
 
   constructor(now?: () => number) {
@@ -88,7 +80,7 @@ export class Registry {
     }
     this.startedAt = this.clock();
   }
-  /** Binds the uptime clock when none was given at construction; re-bases uptime on it. A no-op once bound, so an explicit constructor clock always wins. */
+  /** Sets the uptime clock and restarts uptime on it. Does nothing once a clock is set, so one given to the constructor wins. */
   bindClock(now: () => number): void {
     if (this.bound) return;
     this.bound = true;
@@ -104,7 +96,8 @@ export class Registry {
     return h;
   }
   private observe(map: Map<string, Histogram>, key: string, s: number): void {
-    // Cumulative buckets: bump every bound >= s. An invalid duration is no sample, never a 0 s fast probe.
+    // Buckets are cumulative: raise every bound >= s. An invalid duration is no sample, never one
+    // of 0 s.
     if (!Number.isFinite(s) || s < 0) return;
     const h = this.hist(map, key);
     h.sum += s;
@@ -112,7 +105,7 @@ export class Registry {
     for (let i = 0; i < BUCKETS.length; i++) if (s <= defined(BUCKETS[i])) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
   }
 
-  /** Test-only: drop every series so a suite can assert exact counts from a known-empty registry. Production never calls it. */
+  /** For tests only: drops every series, so a suite can assert exact counts. */
   reset(): void {
     this.startedAt = this.clock();
     this.http.clear();
@@ -136,13 +129,12 @@ export class Registry {
     this.unhandled.clear();
   }
 
-  /** One finished HTTP request. `seconds` is its duration. */
+  /** One finished HTTP request that took `seconds`. An invalid duration still counts as a request. */
   observeHttp(route: string, status: number, seconds: number): void {
     const cls = statusClass(status);
     const key = `${route}\x00${cls}`;
     this.http.set(key, (this.http.get(key) ?? 0) + 1);
     if (status >= 500) this.httpErr.set(key, (this.httpErr.get(key) ?? 0) + 1);
-    // The request counter above still counts the request itself even when the duration is no sample.
     this.observe(this.lat, route, seconds);
   }
 
@@ -171,12 +163,12 @@ export class Registry {
     this.sshOutcome(k0, outcome, seconds);
   }
 
-  /** Counts a probe that never started (queue-full refusal): no in-flight decrement for a start that never happened, and no duration sample: 0 s would land in the fastest bucket and a refusal storm would read as a fleet of instant probes. The counter still moves; `NaN` is the existing no-sample sentinel in `sshOutcome`. */
+  /** Counts a probe that never started (queue full, or its wait ran out). No in-flight decrement, as it never ran, and no duration (`NaN` is no sample): 0 s would land in the fastest bucket, and a burst of refusals would read as fast probes. */
   sshRefused(kind = "other"): void {
     this.sshOutcome(folded(SSH_KINDS, kind), "error", NaN);
   }
 
-  /* One finished non-ssh sortie call (ls/status/pull/rm/prune/doctor/run/up/schema/info/history/nomad). Same bounded outcome rule as SSH probes; a launch's copies each count once, so a 20-copy storm reads as 20 attempts. `cancelled` (shutdown abort) keeps its own label so a drain reads apart from failures. */
+  /* One finished `sortie -o json` call, by command and outcome. Each copy of a launch counts once, so 20 copies read as 20 calls. `cancelled` (aborted by a shutdown) keeps its own label, apart from failures. */
   sortieEnd(kind: string, outcome: string, seconds: number): void {
     const k = folded(SORTIE_KINDS, kind);
     const label = SORTIE_OUTCOME.test(outcome) || SSH_EXIT.test(outcome) ? outcome : "error";
@@ -190,9 +182,8 @@ export class Registry {
   }
 
   streamEnd(kind: StreamKind = "telemetry", outcome = "ended"): void {
-    // A spawn failure never claimed the gauge (streamStart runs only on a successful
-    // spawn), so ending it would steal another stream's live count; the clamp only
-    // hid the theft at zero. Every other outcome ends a stream that did start.
+    // A stream that failed to spawn never ran `streamStart`: ending it here would take another
+    // stream's count.
     if (outcome !== "spawn") this.streamingLive = Math.max(0, this.streamingLive - 1);
     const k = folded(STREAM_KINDS, kind);
     const label = STREAM_OUTCOME.test(outcome) ? outcome : "error";
@@ -200,7 +191,7 @@ export class Registry {
     this.streamTotal.set(key, (this.streamTotal.get(key) ?? 0) + 1);
   }
 
-  /* A refused stream never started: count it without touching the live gauge. Both series move: the cap-refusal counter and streams_total refused. */
+  /* A refused stream never started, so the live gauge stays. It counts in both series, the refusals and `streams_total`. */
   streamRefused(kind: StreamKind): void {
     const k = folded(STREAM_KINDS, kind);
     this.streamingRefused.set(k, (this.streamingRefused.get(k) ?? 0) + 1);
@@ -213,34 +204,32 @@ export class Registry {
     this.pageFailures.set(k, (this.pageFailures.get(k) ?? 0) + 1);
   }
 
-  /* One POST /login attempt: ok | refused. Boundedness is structural (two literals at the call site),
-     so no folding: a guessing burst shows as refused climbing while ok stays flat. Successful logins
-     have no HTTP RED series (the 303 is untracked like the page), so this is their only count. */
+  /* One POST /login attempt. The route is not among the tracked ones, so a successful sign-in is
+   * counted nowhere else; guessing shows as `refused` climbing while `ok` stays flat. */
   login(outcome: "ok" | "refused"): void {
     this.logins.set(outcome, (this.logins.get(outcome) ?? 0) + 1);
   }
 
-  /** Snapshot of cumulative OTLP ingest outcomes (accepted/dropped/ignored/deduped) from AgentTraces. */
+  /** Takes over the running totals of AgentTraces. */
   otlpIngestCounts(c: { accepted: number; dropped: number; ignored: number; deduped: number }): void {
     this.otlpIngest = { accepted: c.accepted, dropped: c.dropped, ignored: c.ignored, deduped: c.deduped };
   }
 
-  /** One emitted telemetry alert, by kind (the four history AlertKinds; anything else folds to `disconnect` so no label can be minted per message). */
+  /** One alert sent to the log route. An unknown kind counts as `disconnect`, so no message can make a label. */
   telemetryAlert(kind: string): void {
     const k = kind === "disk-full" || kind === "memory-pressure" || kind === "oom" ? kind : "disconnect";
     this.telemetryAlerts.set(k, (this.telemetryAlerts.get(k) ?? 0) + 1);
   }
 
-  /** One fatal escape captured by `logUnhandled`, by kind (unhandledRejection | uncaughtException; anything else folds to unhandledRejection so no label can be minted per error). */
+  /** One uncaught error, by kind. An unknown kind counts as `unhandledRejection`, so no error can make a label. */
   unhandledEscape(kind: string): void {
     const k = kind === "uncaughtException" ? "uncaughtException" : "unhandledRejection";
     this.unhandled.set(k, (this.unhandled.get(k) ?? 0) + 1);
   }
 
   private sshOutcome(k: string, outcome: string, seconds: number): void {
-    // Bounded label: the caller already buckets to ok/timeout/spawn/error/exit_<code>, but an
-    // exit code is only ever a small ssh status; anything else folds to `error` so a future
-    // caller cannot mint a series per distinct string.
+    // Callers pass ok, timeout, spawn, error or exit_<code>; anything else counts as `error`, so
+    // no caller can make a series per string.
     const label = SSH_OUTCOME.test(outcome) || SSH_EXIT.test(outcome) ? outcome : "error";
     const totalKey = `${k}\x00${label}`;
     this.sshTotal.set(totalKey, (this.sshTotal.get(totalKey) ?? 0) + 1);
@@ -253,14 +242,15 @@ export class Registry {
       const v = le === "+Inf" ? h.count : (h.buckets[i] ?? 0);
       out.push(`${name}_bucket{${labels}${labels ? "," : ""}le="${le}"} ${v}`);
     });
-    // An overflowed sum renders "Infinity" without the guard, which Prometheus rejects; durations are wall time, so this is unreachable in practice, but the page must stay parseable.
+    // Prometheus rejects "Infinity", which an overflowed sum would print. Wall time never gets
+    // there.
     const sum = Number.isFinite(h.sum) ? Number(h.sum.toFixed(6)) : 0;
     out.push(`${name}_sum{${labels}} ${sum}`, `${name}_count{${labels}} ${h.count}`);
     return out;
   }
 
   renderInto(lines: string[]): void {
-    /** One gauge per kind above zero, sorted for a stable page: a zero series per kind would be five idle gauges. */
+    /** One gauge per kind above zero, sorted for a stable page: idle kinds would only add zero lines. */
     const byKind = (name: string, help: string, counts: ReadonlyMap<string, number>): void => {
       const busy = [...counts].filter(([, n]) => n > 0).sort(([a], [b]) => codepoint(a, b));
       if (busy.length) lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} gauge`, ...busy.map(([kind, n]) => `${name}{kind="${escLabel(kind)}"} ${n}`));
@@ -305,7 +295,7 @@ export class Registry {
       `# TYPE sortie_manager_ssh_probes_in_flight gauge`,
       `sortie_manager_ssh_probes_in_flight ${this.sshInFlight}`,
     );
-    // Under a name of their own: beside the total, `sum()` over one name counts every probe twice.
+    // A name of its own: beside the total, `sum()` over one name would count every probe twice.
     byKind("sortie_manager_ssh_probes_in_flight_by_kind", "sortie ssh probes running now, by kind.", this.sshInFlightByKind);
     if (this.streamTotal.size) {
       lines.push(`# HELP sortie_manager_streams_total Streaming spawns finished, by kind and outcome.`, `# TYPE sortie_manager_streams_total counter`);
@@ -327,9 +317,8 @@ export class Registry {
       }
     }
     const uptimeRaw = (this.clock() - this.startedAt) / 1000;
-    // A stepped or faulty clock (an injected test clock run backwards, NaN) must not emit a
-    // negative or NaN gauge: Prometheus gauges are non-negative durations here, and -5 s reads
-    // as a broken scraper rather than an uptime. Production's monotonic clock never does this.
+    // An injected clock that runs backwards or returns NaN must not print a negative or NaN
+    // uptime. The monotonic clock of production never does.
     const uptime = Number.isFinite(uptimeRaw) && uptimeRaw > 0 ? uptimeRaw : 0;
     lines.push(
       `# HELP sortie_manager_ssh_probes_waiting sortie ssh probes queued behind the concurrency bound.`,
@@ -338,13 +327,12 @@ export class Registry {
     );
     byKind("sortie_manager_ssh_probes_waiting_by_kind", "sortie ssh probes queued behind the concurrency bound, by kind.", this.sshWaitByKind);
     lines.push(
-      // Streaming spawns alive now (`/ws/term`, `/ws/desktop`, collector streams): the saturation
-      // gauge behind the 256 cap, always present like the ssh gauges so a scraper alerting on a
-      // missing series pages instead of going quiet.
+      // The gauge behind the 256 cap. Always present, like the ssh gauges, so an alert on a
+      // missing series fires.
       `# HELP sortie_manager_streams_live Streaming spawns (terminal, desktop, telemetry) alive now.`,
       `# TYPE sortie_manager_streams_live gauge`,
       `sortie_manager_streams_live ${this.streamingLive}`,
-      // Uptime is this process's own lifetime, not a fleet signal: always present so a scraper alerting on a missing series pages on a dead process instead of going quiet.
+      // Always present, so an alert on a missing series fires when the process is dead.
       `# HELP sortie_manager_process_uptime_seconds Seconds since this process started.`,
       `# TYPE sortie_manager_process_uptime_seconds gauge`,
       `sortie_manager_process_uptime_seconds ${Number(uptime.toFixed(6))}`,
@@ -370,7 +358,7 @@ export class Registry {
       }
     }
     if (this.otlpIngest) {
-      lines.push(`# HELP sortie_manager_otlp_spans_total OTLP spans by ingest outcome (accepted stored, dropped unusable, ignored not a review or agent run, deduped re-delivery).`, `# TYPE sortie_manager_otlp_spans_total counter`);
+      lines.push(`# HELP sortie_manager_otlp_spans_total OTLP spans by outcome: accepted, dropped (unusable), ignored (no review or agent run), deduped (delivered again).`, `# TYPE sortie_manager_otlp_spans_total counter`);
       lines.push(`sortie_manager_otlp_spans_total{outcome="accepted"} ${this.otlpIngest.accepted}`);
       lines.push(`sortie_manager_otlp_spans_total{outcome="dropped"} ${this.otlpIngest.dropped}`);
       lines.push(`sortie_manager_otlp_spans_total{outcome="ignored"} ${this.otlpIngest.ignored}`);

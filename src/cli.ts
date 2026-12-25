@@ -1,4 +1,18 @@
-/* Executable-entry surface of bun src/server.ts: argv parsing, help/version text, the ready config line, last-resort global error capture. Extracted from src/server.ts so the entry reads top-down (startServer, then main) and CLI tests import the parser without booting the server module graph. */
+/*
+ * Command line of the one executable entry point (`bun src/server.ts`, `bun start`): argv parsing, help and
+ * version text, the ready line, last-resort error capture. No subcommands and two flags beyond `--help` and
+ * `--version`; every setting is a `SORTIE_MANAGER_*` environment variable (`loadConfig`, `config.example`).
+ *
+ * Exit codes: 0 success (help, version, backup or check done, a stop by SIGINT, SIGTERM or SIGHUP); 1 runtime
+ * failure (sortie missing or schema unreadable, port taken, uncaught escape); 2 usage or configuration
+ * failure (unknown argument, invalid `SORTIE_MANAGER_*` value). Diagnostics are JSON lines on stderr
+ * (`logLine`); stdout carries help or version text or, on a successful start, the sign-in link, the one line
+ * that bears the token (`sortie manager` reads it there). `--help` and `--version` read no configuration and
+ * spawn no `sortie`, so they work with a broken environment and no sortie installed.
+ *
+ * `--help`, `--version` and `--verify-history` write nothing; `--backup-history` writes one snapshot file and
+ * exits. Starting twice is safe: the second start finds the port taken and exits 1.
+ */
 import { codepoint } from "../codepoint.ts";
 import { suggestedFlag } from "./argv.ts";
 import { BIND_HOST, type Config } from "./config.ts";
@@ -8,7 +22,7 @@ import type { Schema } from "./sortie.ts";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
-/** Last-resort capture for escapes no handler claimed: structured line, then Bun's fatal exit. Production only (`main`); tests never install it. `now` is the injected wall clock, so an escape line stamps the same instant a replay fixes; the default keeps the real clock. */
+/** Last resort for errors no handler caught: one log line, then exit 1. Installed by `main` only. `now` is the wall clock that stamps the line. */
 export function installGlobalErrorCapture(now: () => number = () => Date.now()): void {
   process.on("unhandledRejection", (e: unknown) => {
     logUnhandled("unhandledRejection", e, now);
@@ -18,49 +32,27 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
     logUnhandled("uncaughtException", e, now);
     process.exit(1);
   });
-  // A closed stderr (`2>&1 | head`, a dead log collector) fails asynchronously, past `logLine`'s
-  // catch: with no listener here EPIPE is itself an uncaught exception, and the next log line
-  // would end the server through the capture above. Losing the lines is the intended outcome.
+  // A closed stderr (`2>&1 | head`, a dead log collector) fails asynchronously, past `logLine`'s catch: with
+  // no listener here EPIPE is itself an uncaught exception, and the next log line would end the server
+  // through the capture above. The lines are lost, the server stays.
   process.stderr.on("error", () => {});
 }
 
-/**
- * CLI surface of the one executable entry point (`bun src/server.ts` / `bun start`):
- * no subcommands, two flags beyond `--help`/`--version` (`--backup-history
- * <dest>` and `--verify-history <source>`, below); every setting is a
- * `SORTIE_MANAGER_*` environment variable (see `loadConfig`, `config.example`).
- *
- * Exit codes (declared map): 0 success (help, version, graceful SIGINT/SIGTERM/SIGHUP
- * shutdown); 1 runtime failure (sortie missing or schema unreadable, port taken,
- * uncaught escape); 2 usage/config failure (unknown
- * argument, invalid `SORTIE_MANAGER_*` value). Diagnostics are JSON lines on
- * stderr (`logLine`); stdout carries help/version text or, on a successful start,
- * the login link, the one line that bears the token (`sortie manager` reads it
- * there). `--help` and `--version` read no configuration and spawn
- * no `sortie`: they work with a broken env and no sortie installed.
- *
- * Effects: read-only for `--help`/`--version`/`--verify-history`; `--backup-history` writes one
- * snapshot file and exits; serving is long-running and
- * idempotent to start (a second start refuses the taken port, exit 1).
- * `package.json` is the version source; it is read at runtime so `--version`
- * cannot drift from the manifest (`tests/release.test.ts` pins the manifest).
- */
+/** Version from `package.json`, read at run time so it cannot drift from the manifest (`tests/release.test.ts` pins the manifest). A compiled binary carries its own. */
 export function packageVersion(): string {
   if (EMBEDDED_VERSION !== null) return EMBEDDED_VERSION;
   try {
     const pkg = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(import.meta.dir, "..", "package.json")))) as { version?: unknown };
-    // A manifest that parses but carries no usable version is a broken
-    // install, not an unknown one: name both spellings on stderr instead
-    // of silently printing "unknown" as if the version were merely absent.
+    // A manifest that parses without a usable version is a broken install: say so on stderr, as a bare
+    // "unknown" reads as a version nobody set.
     if (!(typeof pkg.version === "string" && pkg.version)) {
       logLine("error", "package.json carries no usable version", { path: "package.json" });
       return "unknown";
     }
     return pkg.version;
   } catch (e) {
-    // Name the read that failed: a bare "unknown" version gives the operator
-    // no way to tell a renamed manifest from corrupt JSON or a permission
-    // error without inspecting this source.
+    // Name the read that failed: "unknown" alone does not tell a renamed manifest from corrupt JSON or a
+    // permission error.
     logLine("error", "cannot read package.json version", { path: "package.json", ...errFields(e) });
     return "unknown";
   }
@@ -154,7 +146,7 @@ export const signInText = (link: string, version: string, screen: Screen = PIPE)
     : `${line}\n`;
 };
 
-/** Result of parsing the server's argv, before any config is loaded. `usage` carries the full stderr line naming the offending argument (or the missing value), so the caller prints it plus help to stderr and exits 2. `backup` carries the validated snapshot destination of `--backup-history <dest>`. */
+/** Result of parsing the server's argv, before any config is loaded. `usage` names the offending argument or the missing value: the caller prints it with `usageText` on stderr and exits 2. `dest` and `source` are absolute paths without a NUL. */
 export type CliParse =
   | { kind: "run" }
   | { kind: "help" }
@@ -166,57 +158,49 @@ export type CliParse =
 export function parseCliArgs(args: string[]): CliParse {
   const arg = args[0];
   if (arg === undefined) return { kind: "run" };
-  // Exactly one flag, nothing after it: `--help extra` is a usage error
-  // (exit 2), not help exit 0, so scripts probing garbage fail loudly.
-  // The usage line names the actual problem (unknown flag, trailing
-  // garbage after a known flag, or a missing/invalid backup destination),
-  // never the known flag itself as if it were unknown.
+  // One flag, nothing after it: `--help extra` is a usage error (exit 2), so a
+  // script that passes garbage fails. The message names the actual problem,
+  // never a known flag as unknown.
   if ((arg === "-h" || arg === "--help") && args.length === 1) return { kind: "help" };
   if ((arg === "-V" || arg === "--version") && args.length === 1) return { kind: "version" };
   if (arg === "-h" || arg === "--help" || arg === "-V" || arg === "--version") return { kind: "usage", message: `sortie-manager: ${arg} takes no other arguments` };
-  // `=`-joined spellings name their flag instead of reading as unknown:
-  // `--backup-history=<dest>` is one known flag in the wrong form, and
-  // `--help=`/`--version=` are known boolean flags handed a value.
+  // A value joined with `=` is a known flag in the wrong form, so the message names that flag.
   if (arg.startsWith("--backup-history=")) return { kind: "usage", message: "sortie-manager: --backup-history takes a separate destination argument (not --backup-history=<dest>)" };
   if (arg.startsWith("--verify-history=")) return { kind: "usage", message: "sortie-manager: --verify-history takes a separate source argument (not --verify-history=<source>)" };
   if (arg.startsWith("--help=") || arg.startsWith("--version=")) return { kind: "usage", message: `sortie-manager: ${arg.slice(0, arg.indexOf("="))} takes no value` };
   if (arg === "--backup-history") {
-    // Offline operator snapshot of the configured history database (see
-    // docs/recovery.md): the only non-serving mode besides help/version,
-    // so a cron backup can run in a separate process without a live
-    // server. Exactly one absolute destination, nothing after it.
+    // Snapshot of the configured history database without a running server, so
+    // a cron job can take it (docs/recovery.md).
     const dest = args[1];
     if (dest === undefined || !isAbsolute(dest) || dest.includes("\u0000")) return { kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" };
     if (args.length !== 2) return { kind: "usage", message: "sortie-manager: --backup-history takes exactly one destination path" };
     return { kind: "backup-history", dest };
   }
   if (arg === "--verify-history") {
-    // Offline restore proof (docs/recovery.md): read-only check that a
-    // snapshot (or the live DB) is exactly as restorable as the open
-    // path would demand, without touching it. The scheduled job runs
-    // this against the newest off-host copy so a copy that landed
-    // unopenable alerts there, not at the next disaster. Exactly one
-    // absolute source, nothing after it; no config is consulted, so the
-    // proof runs even when the serving env is broken.
+    // Read-only check that a snapshot, or the live database, passes what the
+    // server demands on open (docs/recovery.md). It reads no configuration, so
+    // it also works while the serving environment is broken: a scheduled job
+    // can run it on the newest off-host copy and find a bad one before it is
+    // needed.
     const source = args[1];
     if (source === undefined || !isAbsolute(source) || source.includes("\u0000")) return { kind: "usage", message: "sortie-manager: --verify-history requires an absolute source path" };
     if (args.length !== 2) return { kind: "usage", message: "sortie-manager: --verify-history takes exactly one source path" };
     return { kind: "verify-history", source };
   }
-  // `--` alone is not a separator here: the server takes no positional
-  // arguments, so it is an unknown argument like any other, never a
-  // silent serve. An empty argument names itself (a trailing space in a
-  // script's word list), and a near-miss flag suggests the intended one.
+  // The server takes no positional arguments, so a bare `--` is an unknown
+  // argument too and must not start it. An empty argument (a trailing space in
+  // a script's word list) is named as such, and a near miss suggests the flag
+  // that was meant.
   if (arg === "") return { kind: "usage", message: "sortie-manager: unknown argument: (empty)" };
   const hint = suggestedFlag(arg);
   return { kind: "usage", message: hint ? `sortie-manager: unknown argument: ${arg} (did you mean ${hint}?)` : `sortie-manager: unknown argument: ${arg}` };
 }
 
 /**
- * Effective-config fields for the `ready` line (secrets excluded: no session
- * token, no OTLP token, no Nomad token — only whether ingest is on).
- * Every optional logs explicitly (`null`/`false`), never by omission, so a
- * `.env` that silently dropped a setting reads differently from one that set it.
+ * Settings in effect, for the `ready` line. Secrets stay out: no session token,
+ * no OTLP token, no Nomad token, only whether each is set. An unset option is
+ * logged as `null` or `false`, so a `.env` that dropped a setting reads
+ * differently from one that set it.
  */
 export function readyFields(cfg: Config, port: number, schema: Schema): Record<string, string | number | boolean | null> {
   return {
@@ -234,11 +218,9 @@ export function readyFields(cfg: Config, port: number, schema: Schema): Record<s
     alertRoutes: cfg.history ? [...cfg.history.routes].sort(codepoint).join(",") : null,
     nomadJobs: cfg.nomad ? cfg.nomad.jobs.map((j) => j.ID).join(",") : null,
     nomadManaged: cfg.nomad ? cfg.nomad.managed === true : null,
-    // Port, transport and token-auth state — booleans only, never the token or any
-    // path or key material: `nomadJobs`/`nomadManaged` alone left the ready line
-    // unable to prove the operator's belief that Nomad runs on 4646 over pinned
-    // HTTPS with an ACL token, the exact belief a stray `.env` used to falsify
-    // silently (wrong port, plaintext downgrade, token dropped) downstream.
+    // Booleans for TLS and the token, never the token, a path or key material:
+    // a stray `.env` can change the port, drop to plain HTTP or lose the token,
+    // and nothing else in this line would show it.
     nomadPort: cfg.nomad?.port ?? null,
     nomadTls: cfg.nomad ? cfg.nomad.tls !== undefined : null,
     nomadTokenAuth: cfg.nomad ? cfg.nomad.token !== undefined : null,

@@ -13,19 +13,19 @@ import { lastLines } from "./text.ts";
 
 const MAX_COPIES = 20;
 
-/** Launch `count` as an integer from 1 to `MAX_COPIES` (20), or a `LaunchError` naming the range. */
+/** The number of copies: a whole number from 1 to `MAX_COPIES`, or a `LaunchError`. */
 export function copyCount(v: unknown): number {
   if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > MAX_COPIES) throw new LaunchError(`Machines must be a whole number from 1 to ${MAX_COPIES}`);
   return v;
 }
 
-/** `argv` with `--detach` inserted after the command (argv[0]); options precede the profile. An empty argv has no command to detach: refuse it here instead of spawning a bare `--detach` with no `run`. */
+/** `argv` with `--detach` after the command (argv[0]), as options precede the profile. */
 export function detachedArgv(argv: string[]): string[] {
   if (argv.length === 0) throw new LaunchError("launch argv must name a command");
   return [...argv.slice(0, 1), "--detach", ...argv.slice(1)];
 }
 
-/** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. An abort lets `sortie` end the launch itself: killed, it would leave the machine it had requested, and its deploy key. Rid and registry come from the ALS request context (`enterRequest`), as for every other sortie call. */
+/** Runs one copy; `argv` is that of `launchArgv`. A copy that throws is reported as its own failed result, so it never fails the batch. An abort (SIGTERM) lets `sortie` end the launch itself: killed, it would leave behind the machine it had requested, and its deploy key. */
 export async function launchCopy(cfg: SortieConfig, argv: string[], cwd: string, i: number, opts?: { signal: AbortSignal; timeoutMs: number }): Promise<SortieResult> {
   const detached = detachedArgv(argv);
   const now = monoClock(cfg);
@@ -36,17 +36,15 @@ export async function launchCopy(cfg: SortieConfig, argv: string[], cwd: string,
     logLine("warn", "launch copy failed", { ...rid, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: durationMsOf(now(), started), ...extra }, undefined, ts);
   try {
     const r = await sortieJSON(cfg, detached, cwd, { ...opts, abortWith: "SIGTERM" });
-    // `cancelled` is a shutdown abort, not a copy failure (see logSortieFailure).
+    // `cancelled` is an abort at shutdown, no failure of the copy.
     if (!r.ok && r.kind !== "usage" && r.kind !== "cancelled") {
       failLog(r.kind, r.exitCode, { error: lastLines(redactedTail(r.message, 1000), 1) || null });
     }
-    // The copy result is displayed remote text like every other line redact cleans
-    // (probes, journal, doctor): a credential sortie printed rides neither to the
-    // browser (the data/message below) nor past the logLine redaction on failure.
+    // The page shows this remote text: a credential that sortie printed must not reach the browser.
     if (r.ok) return { ...r, data: redactDeep(r.data) };
     return { ...r, message: redactDeep(r.message) as string };
   } catch (e) {
-    // The failure detail names the binary path (`posix_spawn '<path>'`); the page sees the bare form, the log keeps the detail via errFields below.
+    // The page gets this text; the detail, which names the binary's path, goes to the log only.
     const message = "cannot run sortie";
     failLog("spawn", -1, errFields(e));
     return { ok: false, kind: "spawn", message, exitCode: -1 } satisfies SortieResult;

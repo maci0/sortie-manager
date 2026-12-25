@@ -1,9 +1,8 @@
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 
-/** `release(n)` gives back `n` of the reserved machines, `release()` all that are left. */
 type Refusal = { status: 429 | 503; message: string };
-/** `log` names the reason; the caller logs only a refusal it answers with, since a repeated launch can still join its job. */
+/** `release(n)` gives back `n` of the reserved machines, `release()` all that are left. `log` writes the reason of a refusal: the caller logs only one it answers with, as a repeated launch can still join its job. */
 type Admission = { release: (n?: number) => void } | Refusal & { log: () => void };
 
 export class LocalLaunchBudget {
@@ -13,9 +12,7 @@ export class LocalLaunchBudget {
 
   private readonly ts: () => number;
 
-  // `ts` stamps this budget's log lines (wall clock; an ALS-bound per-request clock still
-  // wins inside a request via logLine). Production wires the server's injected `ts` so a
-  // replay stamps the same instant; the default keeps the real wall clock.
+  // Clock for the log lines: the server's, so a replayed run stamps the same instant.
   constructor(ts: () => number = () => Date.now()) {
     this.ts = ts;
   }
@@ -26,32 +23,27 @@ export class LocalLaunchBudget {
       const line = { ...ridField(), count, max, reserved: this.reserved, ...fields };
       return { ...admission, log: () => logLine("warn", "launch budget refused", line, undefined, this.ts) };
     };
-    // A caller that reaches the aggregate with a non-count (0, negative, fractional, NaN) must
-    // not mint headroom (`reserved -= count` on release) or understate its claim (`0.5` machines
-    // admitted at a full store). Refuse like a full budget rather than admitting it.
+    // A count that is no count (0, negative, fractional, NaN) would add room when released, or
+    // claim too little: refuse it as over the budget.
     if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(max) || max < 1 || count > max) return refuse(full, { reason: "invalid count" });
     if (this.waiting >= 16) return refuse({ status: 429, message: "Machine budget checks are busy. Try again shortly." }, { reason: "busy", waiting: this.waiting });
     this.waiting++;
     const previous = this.tail;
     const { promise, resolve } = Promise.withResolvers<void>();
     this.tail = promise;
-    // Name a bearer whose tail rejected so the stall pivots on the first failure.
-    await previous.catch((e: unknown) => {
-      logLine("warn", "launch budget predecessor failed", { ...ridField(), ...errFields(e) }, undefined, this.ts);
-    });
+    // One reservation at a time: wait for the one before, which ends its turn in `finally`.
+    await previous;
     try {
-      // A launch that settles while info is running may be absent from its snapshot.
+      // A launch that settles while the count is read may be missing from it, so its
+      // reservation counts as of now.
       const reserved = this.reserved;
-      // A throwing count probe blocks the launch below; name its cause here instead of
-      // swallowing it into the same bare 503 a plain sortie failure answers.
+      // Logged, as the 503 below reads the same for every cause.
       const current = await localCount().catch((e: unknown) => {
         logLine("warn", "launch budget count failed", { ...ridField(), ...errFields(e) }, undefined, this.ts);
         return null;
       });
-      // A non-count current (negative, fractional, NaN/Infinity, or past safe-integer range,
-      // from a probe that coerced one) must fail closed like a null read: `current + reserved +
-      // count > max` alone admits it — a negative or NaN current makes the sum pass at a full
-      // store, understating saved sessions the budget exists to count.
+      // Anything but a count fails like an unreadable one: a negative or NaN number would pass
+      // the sum below with every place taken.
       if (current === null || !Number.isSafeInteger(current) || current < 0) return refuse({ status: 503, message: "Cannot read the local sortie session count. Launch blocked by the machine budget." }, { reason: "count unreadable", current: current === null ? null : "invalid" });
       if (current + reserved + count > max) return refuse(full, { reason: "full", current });
       this.reserved += count;

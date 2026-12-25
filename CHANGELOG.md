@@ -186,6 +186,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **Open** in a notification moves the keyboard focus to the machine it opens. The progress bar of a bulk action goes when the action ends. Text selected under **Session and host** stays selected while the page refreshes. A machine that starts again has its profile read at once.
 - [Fixed] A machine that stops while the gauntlet stats are read is no longer counted among those that gave none. **Resources** says when a filter narrows what it samples, and no longer calls a machine that did not answer "not running".
 - [Fixed] A view-only desktop preview goes on after a clipboard message of more than 4 KiB. The filter waited for the rest of the message and passed on no more requests for updates.
+- [Fixed] A request body that is not JSON or not UTF-8 is refused without the parser's own message, which quoted a piece of the body.
+- [Fixed] In a fleet of more than 512 machines the token rates of those not read for the longest are dropped first. The first ones ever read went, also while they were read every minute.
 - [Internal] Comments say what the code cannot show, once and in plain sentences, and several that were wrong are corrected.
 
 ## [0.17.0] - 2026-12-24

@@ -1,4 +1,3 @@
-import { errMessage } from "./error.ts";
 import { LaunchError } from "./launcherror.ts";
 import { releaseReader } from "./spawn.ts";
 
@@ -9,19 +8,17 @@ export const MAX_BODY_BYTES: number = 512 * 1024;
 export const MAX_DIM: number = 1000;
 
 /** The dimension `v` names, or `fallback`. Decimal digits only: `Number()` also reads hex
- * (`0x10`), binary and exponent spellings the page never sends, so a crafted value would
- * size the terminal instead of falling back. */
+ * (`0x10`), binary and exponent spellings, which the page never sends. */
 export function dim(v: string | null, fallback: number): number {
 	if (v === null || !/^\d+$/.test(v)) return fallback;
 	const n = Number(v);
 	return n > 0 && n <= MAX_DIM ? n : fallback;
 }
 
-/** The last `name` cookie in the header, or `undefined`. Last match wins: another loopback app
- * can plant a same-name cookie (cookies are not port-scoped), and browsers order equal-path
- * cookies by creation time, so a plant made before login precedes the login cookie forever.
- * The login set is the later writer, so the last value is ours; a wrong last value still
- * fails the digest compare (fail-closed). */
+/** The last `name` cookie in the header, or `undefined`. Another loopback app can plant a
+ * cookie of the same name (cookies ignore the port), and browsers send cookies of equal path
+ * in order of creation: one planted before the sign-in always comes before ours. A wrong last
+ * value fails the digest compare. */
 export function cookieOf(
 	header: string | null,
 	name: string,
@@ -36,10 +33,9 @@ export function cookieOf(
 
 /**
  * The request body as parsed JSON (`{}` for an empty or `null` body). Bytes are counted as
- * they arrive and decoded with a fatal UTF-8 decoder, so an oversized or non-UTF-8 body is
- * refused before it buffers without bound; chunk splits inside a multi-byte sequence decode
- * exactly as one shot. Refusals are `LaunchError`s naming the class, never a raw decoder or
- * `SyntaxError` leak.
+ * they arrive, so an oversized body is refused before all of it is buffered, and decoded as
+ * fatal UTF-8; a sequence split across chunks decodes as in one piece. Every refusal is a
+ * `LaunchError` that names the kind of fault, without the parser's message, which would quote the body.
  */
 export async function parseBody(req: Request): Promise<unknown> {
 	const reader = req.body?.getReader();
@@ -47,8 +43,8 @@ export async function parseBody(req: Request): Promise<unknown> {
 	const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 	let text = "";
 	let bytes = 0;
-	// The lock is released on every exit, success included: a reader left locked pins
-	// the request body stream (and the connection behind it) past this handler.
+	// Release the lock on every exit: a locked reader keeps the body stream, and its connection,
+	// past this handler.
 	try {
 		for (;;) {
 			const { done, value } = await reader.read();
@@ -60,16 +56,16 @@ export async function parseBody(req: Request): Promise<unknown> {
 			}
 			try {
 				text += decoder.decode(value, { stream: true });
-			} catch (e) {
+			} catch {
 				await reader.cancel().catch(() => {});
-				throw new LaunchError(`request body is not valid UTF-8: ${errMessage(e)}`);
+				throw new LaunchError("request body is not valid UTF-8");
 			}
 		}
 		try {
 			text += decoder.decode();
-		} catch (e) {
+		} catch {
 			await reader.cancel().catch(() => {});
-			throw new LaunchError(`request body is not valid UTF-8: ${errMessage(e)}`);
+			throw new LaunchError("request body is not valid UTF-8");
 		}
 	} finally {
 		releaseReader(reader);
@@ -78,10 +74,9 @@ export async function parseBody(req: Request): Promise<unknown> {
 	if (text.startsWith("\uFEFF"))
 		throw new LaunchError("request body is not JSON");
 	try {
-		// A literal `null` body names no fields: hand back the empty object every
-		// route's missing-field guard already answers, never a null to dereference.
+		// `null` becomes the empty object, which every route's missing-field check answers.
 		return (JSON.parse(text) as unknown) ?? {};
-	} catch (e) {
-		throw new LaunchError(`request body is not JSON: ${errMessage(e)}`);
+	} catch {
+		throw new LaunchError("request body is not JSON");
 	}
 }

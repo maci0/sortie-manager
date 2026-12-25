@@ -1,15 +1,11 @@
 /**
- * Run `run` for 0..count-1 with at most `parallel` active. Return results in index order. On
- * first failure stop scheduling, await all running items, then throw that failure.
+ * Runs `run` for 0..count-1 with at most `parallel` at a time and returns the results in index
+ * order. After the first failure it starts nothing new, waits for what is running, then throws
+ * that failure.
  */
 export async function bounded<T>(count: number, parallel: number, run: (i: number) => Promise<T>): Promise<T[]> {
-  // A count or parallelism that is not a positive integer could never settle or would run unbounded:
-  // `parallel: 0` starts no worker and the batch hangs forever, `parallel: Infinity` starts `count`
-  // workers, and a fractional count truncates differently in the worker loop and the result length.
-  // An unsafe integer (`2**53`) passes `isInteger` but its `next++`/`i >= count` loop never
-  // settles within any bound and `Array.from({ length: Math.min(parallel, count) })` can throw
-  // a raw `RangeError`: refuse it like the sibling aggregates (`Provisioning`, `DedupLedger`)
-  // that already require a safe integer.
+  // `parallel: 0` would start no worker and return an empty list, `Infinity` would start `count`
+  // of them, and with a count past 2^53 `next++` never gets there.
   if (!Number.isSafeInteger(count) || count < 0) throw new Error(`count must be a non-negative integer, got ${count}`);
   if (!Number.isSafeInteger(parallel) || parallel < 1) throw new Error(`parallel must be a positive integer, got ${parallel}`);
   const out: T[] = [];

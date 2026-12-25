@@ -1,35 +1,28 @@
 /**
- * Shared executable-argv helpers, as a leaf: kernel-separator recovery
- * (`expandSeparator`/`rawArgv`) and near-miss flag suggestion
- * (`suggestedFlag`) for the two shipped entry points (`src/server.ts` via
- * `src/cli.ts`, and `scripts/sbom.ts`). Keeping them out of `cli.ts` stops the
- * SBOM generator importing the server config/history graph (config -> history
- * sqlite, nomad) for two pure helpers, and stops it re-growing a weaker copy
- * of the suggestion fold.
+ * Argument helpers shared by the entry points: `src/server.ts` (through
+ * `src/cli.ts`), `scripts/sbom.ts` and `scripts/compile.ts`. A leaf, so the
+ * scripts do not load the server's config, history and Nomad modules for them.
  */
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * Closest known flag for a mistyped one, by edit distance on the
- * case-folded spelling, or null when nothing is close. `--hlep`,
- * `--verson` and `-v` (for `-V`) each name the flag the operator meant
- * in the usage line instead of leaving a bare "unknown argument".
- * The fold is the fleet fold's (`src/log-search.ts`, `web/app.ts`), minus
- * the well-formed/lone-surrogate clean argv never needs: NFC first (an NFD
- * spelling of a flag folds like the NFC one instead of costing an extra
- * combining-mark edit), then full case folding via upper+lower twice (long
- * s and dotless i fold to s/i, so `--VERſION` reads as `--version`, where
- * bare `toLowerCase` left the long s; dotted capital I still folds to
- * i+combining dot, never plain i).
+ * Closest known flag for a mistyped one, by edit distance on the folded
+ * spelling, or null when nothing is close: `--hlep`, `--verson` and `-v` (for
+ * `-V`) name the flag that was meant.
+ * The fold is the fleet search's (`src/log-search.ts`, `web/app.ts`) without
+ * the invisible-character and lone-surrogate steps: NFC first, so an NFD
+ * spelling costs no extra edit, then full case folding by upper and lower
+ * twice, so `--VERſION` reads as `--version` (`toLowerCase` alone keeps the
+ * long s; a dotted capital I folds to i plus a combining dot, never to a plain
+ * i).
  */
 export function suggestedFlag(arg: string, known: readonly string[] = ["--help", "--version", "--backup-history", "--verify-history", "-h", "-V"]): string | null {
   const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
   if (fold(arg) === "-v" && known.includes("-V")) return "-V";
-  // Edit distance over code points, not UTF-16 units: an astral typo (`--hep\u{1F600}`,
-  // `--versoin\u{1F600}`) is within the limit in code points, but each astral character
-  // counts twice in units and pushed the distance past it, so the suggestion vanished.
+  // Over code points: in UTF-16 units each astral character counts twice, and `--hep\u{1F600}`
+  // would be too far from `--help` to be suggested.
   const distance = (a: string, b: string): number => {
     const ac = [...a];
     const bc = [...b];
@@ -55,16 +48,12 @@ export function suggestedFlag(arg: string, known: readonly string[] = ["--help",
 }
 
 /**
- * Raw user argv, recovering a leading separator that Bun strips before the
- * script sees process.argv (verified on the pinned Bun: a leading separator
- * before a flag reaches the script as the bare flag, and a bare separator
- * as no arguments at all, so without this a separator the parser declares
- * unknown would silently serve). The kernel cmdline still carries the
- * untouched words, so when it exists and its tail matches the script-visible
- * argv exactly, a lost leading separator is restored. Every other form (no
- * kernel cmdline readable, tail differing) falls back to the visible argv
- * unchanged: no worse than before, never a guessed serve. The parser below
- * stays pure over its input; only the entry point expands argv through here.
+ * The user's argv with a leading `--` put back. Bun strips it before the script
+ * sees process.argv (verified on the pinned Bun: `-- --flag` arrives as the
+ * bare flag, and a bare `--` as no arguments, so a separator the parser refuses
+ * would start the server). The kernel's command line still has it: when that is
+ * readable and its tail equals the visible argv, the lost separator is
+ * restored; otherwise the visible argv is returned unchanged.
  */
 export function expandSeparator(rawCmdline: string[] | null, visible: string[]): string[] {
   if (rawCmdline === null) return visible;
@@ -79,9 +68,6 @@ export function expandSeparator(rawCmdline: string[] | null, visible: string[]):
 export function rawArgv(): string[] | null {
   if (process.platform === "darwin") return darwinArgv();
   try {
-    // Platform path join, not a hand-joined "/": on a host whose separator
-    // differs the literal would name nothing and the separator recovery
-    // above would silently never fire.
     const parts = readFileSync(join("/proc", "self", "cmdline"), "utf8").split("\u0000").filter((part) => part !== "");
     return parts.length > 0 ? parts : null;
   } catch {

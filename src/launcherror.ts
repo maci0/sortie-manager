@@ -1,2 +1,2 @@
-/** The launch/HTTP-boundary refusal error type, as a leaf: `launch.ts` (form validation), `httpbody.ts` (body parse) and `copies.ts` throw/catch it without the HTTP boundary importing the launch-form builder (or vice versa) just for the class. */
+/** A refused launch form or request body, with a message for the user. A leaf, so `httpbody.ts` does not import the launch form (`launch.ts`) for the class. */
 export class LaunchError extends Error {}

@@ -9,7 +9,7 @@ import { redact } from "./redact.ts";
 import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { tailChars } from "./text.ts";
 
-/** Past sortie's own limits for a launch, an hour and two minutes to undo a failed one: a client killed sooner leaves its machine and deploy key behind. */
+/** Longer than sortie's own limits for a launch, an hour plus two minutes to undo a failed one: a client killed sooner leaves its machine and deploy key behind. */
 export const PROVISION_RUNTIME_MS: number = 65 * 60_000;
 /** How long a copy may wait for a free slot. */
 const QUEUE_WAIT_MS = 10 * 60_000;
@@ -20,9 +20,8 @@ type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; 
 type Job = {
   id: string;
   key?: string;
-  /** Every client key that joined this job in flight (the first key in `key`): a
-   * same-hash retry under a second key replays the settled job instead of
-   * provisioning a second fleet when its own key was never stored. */
+  /** Every client key that joined this job in flight; the first is in `key`. A retry under one of
+   * them replays the settled job and does not provision a second fleet. */
   keys?: Set<string>;
   hash: string;
   copies: Copy[];
@@ -40,7 +39,7 @@ function failure(kind: string, message: string): SortieResult {
   return { ok: false, kind, message, exitCode: -1 };
 }
 
-/** A settled copy that already logged its cause in the thrown arm (`logged`). */
+/** `logged`: the cause of this failure is in the log already. */
 type Settled = SortieResult & { logged?: boolean };
 
 export class Provisioning {
@@ -55,19 +54,14 @@ export class Provisioning {
   private active = 0;
   private readonly claims = new Set<string>();
 
-  // `now`/`mintId` are the injectable seams (mirroring `Config.now`/`Config.jobId`): production
-  // defaults keep real monotonic time and crypto UUIDs; a test or simulation passes its clock
-  // and a counter so retention expiry and listed job ids replay byte-for-byte. Neither is a credential.
-  // `ts` is the wall clock stamping log lines — `now` above measures retention on a monotonic
-  // clock and must never stamp a log line (see clock.ts); it defaults to the real wall clock
-  // (ALS-bound per-request `ts` still wins inside a request via logLine's bound clock).
+  // Clocks and ids a test can replace (`Config.now`, `Config.jobId`), so retention and listed job
+  // ids repeat exactly; the ids are no credentials. `now` measures retention and is monotonic, so
+  // it must never stamp a log line (see clock.ts): `ts`, the wall clock, does.
   constructor(parallel = 4, waitMs: number = QUEUE_WAIT_MS, now: () => number = () => performance.now(), mintId: () => string = () => Bun.randomUUIDv7(), ts: () => number = () => Date.now(), timers?: CollectTimers) {
-    // The slot cap and the queue-wait bound are this aggregate's own invariants, guarded here
-    // like `bounded()` guards its parallel: a NaN parallel admits unlimited terminal slots
-    // (`active >= NaN` never holds), a fractional one admits its ceiling, and a non-positive
-    // or NaN wait cancels every queued copy on the first timer tick instead of after the wait.
+    // A NaN `parallel` would admit any number of launches (`active >= NaN` is never true), and a
+    // wait of zero or NaN would cancel every queued copy on the first timer tick.
     if (!Number.isSafeInteger(parallel) || parallel < 1) throw new Error("provisioning parallel must be a positive integer");
-    // Past `MAX_TIMER_MS` the one queue-wait timer clamps to 1 ms and cancels queued copies at once.
+    // Past `MAX_TIMER_MS` a timer fires after 1 ms, which would cancel them too.
     if (!Number.isSafeInteger(waitMs) || waitMs < 1 || waitMs > MAX_TIMER_MS) throw new Error("provisioning wait must be a positive integer");
     this.parallel = parallel;
     this.waitMs = waitMs;
@@ -84,9 +78,9 @@ export class Provisioning {
         this.jobs.delete(id);
         continue;
       }
-      // Check key identity across every live/retained job first so a reused key with a
-      // different hash always returns `mismatch`, never shadowed by an unrelated in-flight
-      // job that happens to share the new hash.
+      // The key is compared with every job, settled ones included, before any match by hash
+      // counts: a key used again with another hash must answer `mismatch`, also when a job in
+      // flight has the new hash.
       if (key && (j.key === key || j.keys?.has(key))) {
         if (j.hash !== hash) return { kind: "mismatch" };
         return { kind: "ok", id, done: j.done, replay: true };
@@ -102,9 +96,6 @@ export class Provisioning {
     }
     if (!admitted) return { kind: "budget" };
     if (!Number.isInteger(count) || count < 1 || count > 20 || this.controller.signal.aborted || this.jobs.size >= MAX_JOBS) return { kind: "full" };
-    // Queued-copy headroom counted in place: routing it through `list()` built the whole
-    // view (reversed copy, per-copy map, session-id test) on every submit so a lone
-    // `.filter` could count the queued states.
     let queued = 0;
     for (const j of this.jobs.values()) for (const c of j.copies) if (c.state === "queued") queued++;
     if (queued + count > 80) return { kind: "full" };
@@ -132,7 +123,7 @@ export class Provisioning {
     }));
   }
 
-  /** How many queued copies this cancelled, or null for an unknown job. */
+  /** Cancels the queued copies of a job. Returns how many, or null for an unknown job. */
   cancel(id: string, message = "Cancelled before provisioning started"): number | null {
     const job = this.jobs.get(id);
     if (!job) return null;
@@ -149,9 +140,10 @@ export class Provisioning {
     return cancelled;
   }
 
-  /** Claim `hash` in flight synchronously, before any await, so a concurrent duplicate on another transport cannot also pass its guard during the claimant's awaits. `release` is idempotent; a hash is claimable again once released. */
+  /** Claims `hash` before the caller awaits anything, so the same launch over the other transport cannot pass its own check meanwhile. Null when the hash is taken. The returned release may be called twice. */
   claimHash(hash: string, joinable = false): (() => void) | null {
-    // An in-flight job (same spec still running) is joinable via submit()'s replay, not a duplicate: handing back a no-op release for it lets the HTTP caller join instead of 409ing. Only a bare claim (a claimant still in reserveLaunch, no job yet) refuses. A terminal launch cannot join a job, so its caller passes joinable=false and an in-flight job refuses.
+    // An HTTP launch (`joinable`) joins a job in flight through `submit`, so it gets a release
+    // that does nothing. A terminal launch cannot join a job and is refused.
     let inFlight = false;
     for (const job of this.jobs.values()) if (job.hash === hash && job.settled === undefined) { inFlight = true; break; }
     if (inFlight) return joinable ? () => {} : null;
@@ -166,14 +158,13 @@ export class Provisioning {
   }
 
   terminalSlot(): (() => void) | null {
-    // Checked and claimed in this synchronous turn (see claimHash).
+    // No await between the check and the claim.
     if (this.active >= this.parallel || this.controller.signal.aborted) return null;
     this.active++;
     let released = false;
     return () => {
-      // Idempotent: the WS open/close/exited paths can each reach this release for one
-      // terminal; a second decrement would drive `active` negative and admit more than
-      // `parallel` streams (the same guard the launch budget's release carries).
+      // Several ways to end a terminal reach this release: a second decrement would let more than
+      // `parallel` launches run.
       if (released) return;
       released = true;
       this.active--;
@@ -203,25 +194,20 @@ export class Provisioning {
         copy.state = "running";
         this.active++;
         void Promise.resolve().then(() => {
-          // A settled job deleted its run: a queued copy of it must fail visibly
-          // (decrementing the lease below) instead of throwing on defined() and
-          // silently leaking the slot. The catch names it like every worker error.
+          // `settle` deletes `run`. Should a copy still be queued then, it fails here and gives
+          // its slot back.
           const run = job.run;
           if (!run) throw new Error("provisioning worker missing after job settled");
           return run(index, this.controller.signal);
         }).catch((e: unknown) => {
-          // A thrown worker error is the copy's answer, but its cause must not vanish: surface
-          // it in the per-copy message (redacted, bounded like every remote line) and log it
-          // with the job/copy so the operator can pivot from the UI state to the cause.
+          // The cause goes into the copy's message, redacted and cut like every remote text, and
+          // into the log with job and copy.
           const cause = tailChars(redact(errMessage(e)), 500);
           logLine("warn", "provisioning copy failed", { ...ridField(), job: job.id, copy: index, ...errFields(e) }, undefined, this.ts);
           const failed: Settled = { ...failure("internal", cause ? `Provisioning worker failed: ${cause}` : "Provisioning worker failed"), logged: true };
           return failed;
         }).then((result: Settled) => {
-          // A worker may return an ordinary failed SortieResult without throwing
-          // or logging (a bare test worker); count it here so every failed copy
-          // reads on /metrics, pivoting by job/copy from this line. The thrown
-          // arm above already named its cause, so it logs once.
+          // A worker can return a failure without throwing: that one is logged here.
           const { logged, ...copyResult } = result;
           if (!copyResult.ok && !logged) logLine("warn", "provisioning copy failed", { ...ridField(), job: job.id, copy: index, kind: copyResult.kind, exitCode: copyResult.exitCode }, undefined, this.ts);
           copy.result = copyResult;

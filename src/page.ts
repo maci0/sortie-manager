@@ -1,27 +1,26 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 /**
- * Building the browser page (`buildPage`): Bun bundling of `web/`, content-hash chunk renaming,
- * font pinning. Extracted from `src/server.ts` beside `src/assets.ts` (serving those bytes):
- * the entry file owns auth, routing and wiring, not the bundler. No imports from `server.ts`.
+ * Builds the browser page: bundles `web/`, renames chunks by content hash, pins the fonts.
+ * `src/assets.ts` serves the result. Imports nothing from `server.ts`.
  */
 import { basename, join } from "node:path";
 import { IS_EMBEDDED, loadEmbeddedAssets } from "./embedded.ts";
 
 /**
- * The built document and its chunks by file name. Built on the first request for the page and kept.
+ * The built document, and its chunks and fonts by file name. Built on the first request for
+ * the page and kept.
  *
- * Bun's chunk hash is not a content hash: the same source built from a different
- * directory gets different chunk names (verified by building from two paths and
- * diffing: contents equal modulo the embedded names). Rename every chunk to
- * `chunk-<hash[:8]>.<ext>`, hashed over the canonical content (every chunk reference,
- * file name or bare hash in the preload table, replaced by one placeholder) and the
- * hashes of the chunks it references, transitively. Names depend only on source content,
- * and a name never outlives its bytes: chunks are served `immutable`, so an importer of
- * a renamed chunk must be renamed too. Two chunks that would share a name fail the build.
+ * Bun's chunk hash is not a content hash: the same source built in another directory gets
+ * other chunk names, with contents that differ only in those names. So every chunk is renamed
+ * to `chunk-<hash[:8]>.<ext>`, hashed over its content (every reference to a chunk, by file
+ * name or by bare hash in the preload table, replaced by one placeholder) and over the hashes
+ * of the chunks it references, transitively. A name then depends on source content only, and
+ * it never outlives its bytes: chunks are served `immutable`, so a chunk that imports a
+ * renamed one must be renamed too. Two chunks with the same name fail the build.
  *
- * Font outputs are the exception: they are served under the pinned file name in
- * `/fonts/`, so the HTML preloads are rewritten to it and share the CSS request.
+ * Fonts keep their pinned file name under `/fonts/`; the preloads in the HTML are rewritten to
+ * it, so they share the CSS request.
  */
 export type BuiltPage = { html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> };
 
@@ -37,14 +36,14 @@ export async function buildPage(): Promise<BuiltPage> {
     target: "browser",
     minify: true,
     splitting: true,
-    // Pin sourcemaps off: Bun defaults differ by entry kind/version, and an
-    // emitted map would embed absolute source paths and ship them as chunks.
+    // Off by name, as Bun's default differs by entry kind and version: a map would hold
+    // absolute source paths and be served as a chunk.
     sourcemap: "none",
   });
   if (!result.success) throw new Error(`page build failed: ${result.logs.map((l) => l.message).join("; ")}`);
-  // Keyed by decoded byte length of the pinned @fontsource woff2 files (web/fonts/*.woff2,
-  // byte-identical to node_modules copies). A size miss after a fontsource bump must fail
-  // the build, not silently ship inline base64: the handler below throws on a miss.
+  // By decoded size of the pinned @fontsource files (web/fonts/*.woff2, the same bytes as in
+  // node_modules). A size that is not here (after a fontsource update) fails the build below,
+  // or the font would ship as inline base64.
   const fontFiles: Record<number, string> = { 21160: "b612-latin-400-normal.woff2", 13244: "b612-latin-700-normal.woff2", 19048: "b612-mono-latin-400-normal.woff2" };
   const raw = new Map<string, string>();
   const fonts = new Map<string, Uint8Array>();
@@ -53,25 +52,22 @@ export async function buildPage(): Promise<BuiltPage> {
   for (const out of result.outputs) {
     const name = basename(out.path);
     if (name.endsWith(".woff2")) {
-      // Font preloads are emitted as hashed assets; serve them byte-exact under the canonical
-      // /fonts/<file> name instead of renaming them to chunk-* (no route serves those) or
-      // decoding binary as text (lossy: invalid sequences become U+FFFD).
+      // A font preload comes out as a hashed asset: serve its bytes under /fonts/<file>. No
+      // route serves a font as chunk-*, and decoding it as text would destroy it.
       const file = Object.values(fontFiles).find((f) => name === f || name.startsWith(`${f.slice(0, -6)}-`));
       if (!file) throw new Error(`page build: unexpected font asset ${name}; update fontFiles in buildPage`);
       fonts.set(file, new Uint8Array(await out.arrayBuffer()));
       fontNames.set(name, file);
       continue;
     }
-    // Fatal UTF-8, explicit like every other own-file boundary (`src/nomad.ts`,
-    // `scripts/sbom.ts`): `out.text()` silently rewrites invalid bytes as U+FFFD, so a
-    // binary build output that is not a woff2 (a future image asset import) would
-    // ship corrupt under a 200 instead of failing this build loud, the way an
-    // unpinned font size already does below.
+    // Fatal UTF-8: `out.text()` would turn invalid bytes into U+FFFD, so a binary output that
+    // is no woff2 would ship corrupt with a 200. This fails the build.
     let text = new TextDecoder("utf-8", { fatal: true }).decode(await out.arrayBuffer());
     if (name.endsWith(".css")) {
-      // Bun inlines small font url()s as base64; serve the woff2 files instead so the CSS stays cacheable text and fonts cache separately.
-      // @fontsource also ships a woff fallback per face (142 KB inlined base64 no woff2-capable
-      // browser ever reads): drop it, leaving one woff2-only @font-face per family/weight.
+      // Bun inlines small fonts as base64: point at the woff2 files, so the CSS stays small
+      // and the fonts cache on their own. @fontsource adds a woff fallback per face (142 KB as
+      // base64) that no browser with woff2 reads: drop it, which leaves one @font-face per
+      // family and weight.
       text = text.replace(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g, (_m, b64: string) => {
         const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
         const size = Math.ceil((b64.length * 3) / 4) - padding;
@@ -94,11 +90,9 @@ export async function buildPage(): Promise<BuiltPage> {
   const REF = "__REF__";
   const hash8 = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex").slice(0, 8);
   const bareHash = (name: string) => name.match(/-([a-z0-9]+)\./)?.[1];
-  // Longest names first, as in `rewrite` below: a shorter chunk name that is
-  // a substring of a longer one must not be replaced inside it first, or the
-  // canonical form (hence the content-hash name) depends on Bun output order.
-  // Length ties break by codepoint: JS sort is stable, so a length-only key
-  // leaves the order to Bun's output sequence, which no spec pins.
+  // Longest names first, as in `rewrite`: a shorter name inside a longer one must not be
+  // replaced first, or the hash would depend on Bun's output order. Names of one length go by
+  // codepoint for the same reason.
   const byLength = [...raw.keys()].sort((a, b) => b.length - a.length || codepoint(a, b));
   const refTarget = new Map<string, string>(byLength.map((name) => [name, name]));
   for (const name of [...raw.keys()].sort(codepoint)) {
@@ -130,8 +124,7 @@ export async function buildPage(): Promise<BuiltPage> {
   if (new Set(names.values()).size !== names.size) throw new Error("page build produced colliding chunk names");
   const rewrite = (text: string): string => {
     let t = text;
-    // Longest names first, so a shorter name can never be a prefix the split eats first.
-    // Length ties break by codepoint, as in `canonical` above: never Bun output order.
+    // In `byLength` order, so a name inside a longer one is not replaced first.
     for (const name of byLength) t = t.split(name).join(defined(names.get(name)));
     for (const name of [...raw.keys()].sort(codepoint)) {
       const from = bareHash(name);
@@ -143,16 +136,12 @@ export async function buildPage(): Promise<BuiltPage> {
   const assets = new Map<string, Uint8Array>();
   for (const name of chunks) assets.set(defined(names.get(name)), new TextEncoder().encode(rewrite(defined(raw.get(name)))));
   let html = rewrite(defined(raw.get("index.html")));
-  // The entry stylesheet is render-blocking on every paint, but Bun emits its link
-  // without fetchpriority (default priority), so on a contended connection it can
-  // queue behind the low-priority meta fetch preload and the lazy modulepreloads the
-  // server inserts beside the entry script. `fetchpriority="high"` names it critical
-  // like the entry script's modulepreload and the 400-face font preload already are;
-  // the attribute only reorders the browser's own queue, so an unsupported browser
-  // ignores it and keeps discovery order. One link, one name: the hashed CSS chunk
-  // is the single stylesheet the built document carries.
+  // The entry stylesheet blocks the first paint, but Bun writes its link without a priority,
+  // so on a slow connection it can wait behind the meta fetch preload and the module preloads
+  // the server adds. The attribute only changes the order of the browser's queue; a browser
+  // without support ignores it. The document has one stylesheet.
   html = html.replace(/<link rel="stylesheet"([^>]*)>/, '<link rel="stylesheet"$1 fetchpriority="high">');
-  // Point each font preload at the /fonts/<file> URL the CSS requests, so one fetch serves both.
+  // Preload the URL the CSS requests, so one fetch serves both.
   for (const [name, file] of fontNames) html = html.split(name).join(`fonts/${file}`);
   return { html, assets, fonts };
 }

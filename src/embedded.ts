@@ -1,13 +1,13 @@
 /**
- * Compile-time embedded bundle hook for Bun 1.5 AOT standalone executables (`scripts/compile.ts`).
+ * The page and static files inside the compiled executable (`scripts/compile.ts`).
  *
- * In source mode (`bun src/server.ts`, tests), `IS_EMBEDDED` is `false` and `EMBEDDED_VERSION`
- * is `null`: the server builds `web/` on demand and reads static assets from disk.
- * In an AOT standalone build, `scripts/compile.ts` replaces the stub block below via a
- * `Bun.build` plugin with `IS_EMBEDDED = true`, the package version, and a lazy loader over
- * one zstd-19 embedded pack file (`with { type: "file" }`). Because `IS_EMBEDDED` is a
- * compile-time constant, Bun dead-code-eliminates `Bun.build()` and `Bun.resolveSync()` from
- * the executable so `compile.trim` strips the bundler and transpiler out of the binary.
+ * Run from source (`bun src/server.ts`, tests), `IS_EMBEDDED` is `false` and `EMBEDDED_VERSION`
+ * is `null`: the server builds `web/` when asked and reads static files from disk. For the
+ * executable, `scripts/compile.ts` replaces the stub block below with `IS_EMBEDDED = true`, the
+ * package version and a lazy loader over one zstd-19 pack file (`with { type: "file" }`).
+ * `IS_EMBEDDED` must stay a compile-time constant: Bun then drops the code behind `Bun.build()`
+ * and `Bun.resolveSync()`, and `compile.trim` leaves the bundler and transpiler out of the
+ * binary.
  */
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";

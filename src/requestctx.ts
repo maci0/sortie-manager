@@ -1,28 +1,25 @@
 /**
- * `src/server.ts` binds one store per request via `enterRequest`; `runInRequest` binds one
- * for a callback only, for tests. Deep calls (`sshProbe`, `sortieJSON`) can log failures with the response’s
- * `x-request-id` and count completed local calls in the serving registry without passing
- * either through helpers. Never share log context: a request store carries its rid and
- * clock, so two requests' lines never merge. Around that, one process-level default
- * (`bindProcessContext`, this process's one server) supplies the registry, the
- * log ring and the wall clock for work that outlives or precedes any request —
- * collector/terminal/desktop stream callbacks, provisioning retries, the global
- * escape handlers — which otherwise counted nothing, reached no ring a
- * `/api/logs` pivot could find, and stamped the real wall clock a seeded replay
- * cannot fix. The default adds no rid: background lines stay rid-less, named by
- * their own fields (`id`, `kind`, `job`). Startup before `startServer` and tests
- * without a server keep the old null context.
+ * Request-scoped context. `src/server.ts` binds one store per request with `enterRequest`;
+ * `runInRequest` binds one for a callback only, for tests. Deep calls (`sshProbe`,
+ * `sortieJSON`) can then log failures with the response's `x-request-id` and count calls in
+ * the serving registry without either being passed through helpers. Each request has its own
+ * store, so the lines of two requests never mix.
  *
- * A leaf module: it names the registry only through the structural
- * `SortieCounter` surface `sortie.ts` actually calls, so the log sink
- * (`log.ts`) and every other low-level consumer depend on this context,
- * never on the concrete `Registry` in `registry.ts` (its `sortie_manager_*`
- * series surface). `Registry` satisfies `SortieCounter` structurally.
+ * Work outside any request (collector, terminal and desktop stream callbacks, the global
+ * escape handlers) uses the process default that `bindProcessContext` sets for this process's
+ * one server: the registry, the log ring and the wall clock. Without it those calls would
+ * count nothing, their lines would be missing from `/api/logs`, and a replayed run would stamp
+ * them with the real clock. The default carries no rid: background lines are found by their
+ * own fields (`id`, `kind`, `job`). Startup before `startServer`, and tests without a server,
+ * have no context at all.
+ *
+ * A leaf: it knows the registry only as `SortieCounter`, the calls it needs, so `log.ts` and
+ * the other low-level modules do not depend on `registry.ts`.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { LogEntry } from "./logtypes.ts";
 
-/** The one registry call dependency instrumentation makes: count one finished `sortie -o json` call. */
+/** The registry calls made through this context: one finished `sortie -o json` call, one uncaught escape. */
 interface SortieCounter {
   sortieEnd(kind: string, outcome: string, seconds: number): void;
   unhandledEscape?(kind: string): void;
@@ -31,13 +28,12 @@ interface SortieCounter {
 type CaptureLog = (entry: LogEntry) => void;
 const requestContext = new AsyncLocalStorage<{ rid: string; reg: SortieCounter | null; captureLog?: CaptureLog; now?: () => number }>();
 
-// This process's one server's registry + log ring + wall clock, bound once by `startServer` and cleared
-// by its `stopAll`. Only a fallback: an ALS store (even a rid-less re-entered one) always wins.
+// The process default. Only a fallback: a request store always wins, even one without a rid.
 let processReg: SortieCounter | null = null;
 let processCapture: CaptureLog | undefined;
 let processNow: (() => number) | undefined;
 
-/** Bind the process default registry/ring/clock for background work (see module doc). Rebinding replaces it; `clearProcessContext` (server stop) drops it so a stopped server's counters never absorb a later process's lines. */
+/** Sets the process default (see above), replacing an earlier one. `clearProcessContext` drops it when the server stops, so a stopped server's registry never counts later work. */
 export function bindProcessContext(reg: SortieCounter | null, captureLog?: CaptureLog, now?: () => number): void {
   processReg = reg;
   processCapture = captureLog;
@@ -45,7 +41,7 @@ export function bindProcessContext(reg: SortieCounter | null, captureLog?: Captu
 }
 
 export function clearProcessContext(reg?: SortieCounter | null, captureLog?: CaptureLog, now?: () => number): void {
-  // Identity-checked: a stop of an older server must not clear a successor's bind.
+  // An older server that stops must not clear its successor's default.
   if (reg !== undefined && processReg !== reg) return;
   if (captureLog !== undefined && processCapture !== captureLog) return;
   if (now !== undefined && processNow !== now) return;
@@ -55,17 +51,14 @@ export function clearProcessContext(reg?: SortieCounter | null, captureLog?: Cap
 }
 
 export function currentLogCapture(): CaptureLog | undefined {
-  // An ALS store suppresses the process default even when it names no capture (the
-  // `/api/logs` self-exclusion, a `runInRequest` lane): only a store-less execution
-  // (background callback, escape handler) falls back, mirroring `currentRegistry`.
+  // A request store without a capture (`/api/logs`, which keeps its own lines out;
+  // `runInRequest`) means none: only code outside any store falls back to the process default.
   const store = requestContext.getStore();
   return store ? store.captureLog : processCapture;
 }
 
-/** Snapshot of the current request store as a callback that re-enters it (`AsyncLocalStorage.snapshot`), for work handed to a queue from inside a request (`provisioning.submit` in `src/server.ts`): the job body then logs/counts under the asking request, not the process default. The store itself stays private to this leaf; callers name only the snapshot. */
+/** Captures the current request store and returns a function that runs a callback inside it, for work queued from a request (`provisioning.submit` in `src/server.ts`): the job then logs and counts under the request that asked for it. */
 export function snapshotRequestContext(): <T>(fn: () => T) => T {
-  // Static `AsyncLocalStorage.snapshot()` (Bun/Node expose no instance method):
-  // it captures the current store for every ALS instance, this leaf's included.
   return AsyncLocalStorage.snapshot();
 }
 
@@ -73,7 +66,7 @@ export function runInRequest<T>(rid: string, reg: SortieCounter | null, fn: () =
   return requestContext.run({ rid, reg, ...(now ? { now } : {}) }, fn);
 }
 
-/** The wall clock bound for this request, when the server bound one: deep `logLine` calls that cannot take `ts` still stamp the injected instant, so one seed replays every line. Outside a request store the process default (`bindProcessContext`) supplies it, so background lines replay too; an ALS store without a clock still wins (no clock), mirroring `currentRegistry`. */
+/** The wall clock for log lines whose caller cannot pass one, so a replayed run stamps every line alike. Falls back to the process default as `currentLogCapture` does. */
 export function currentLogClock(): (() => number) | undefined {
   const store = requestContext.getStore();
   return store ? store.now : processNow;
@@ -84,22 +77,21 @@ export function currentRequestId(): string | null {
 }
 
 export function currentRegistry(): SortieCounter | null {
-  // An ALS store with an explicit null reg (a re-entered test lane) suppresses the default:
-  // only a store-less execution (background callback, escape handler) falls back.
+  // As in `currentLogCapture`: a store with a null registry counts nowhere.
   const store = requestContext.getStore();
   return store ? store.reg : processReg;
 }
 
 /**
- * `enterWith` twin of `runInRequest`, for the one monolithic `fetch` handler in `src/server.ts`:
- * binds rid + registry for the handler's own async execution and every continuation it spawns
- * (probes, timers, spawned-process callbacks), which is exactly the request's lifetime.
+ * Binds the context for the rest of the calling async execution and everything it starts
+ * (probes, timers, process callbacks): the lifetime of one request in the `fetch` handler of
+ * `src/server.ts`.
  */
 export function enterRequest(rid: string, reg: SortieCounter | null, captureLog?: CaptureLog, now?: () => number): void {
   requestContext.enterWith({ rid, reg, ...(captureLog ? { captureLog } : {}), ...(now ? { now } : {}) });
 }
 
-// Bound rid as a log field, or nothing outside a request: WS streams and stream callbacks share one shape instead of re-spreading the null check per site. Empty rid (re-entered test lane) counts as unbound.
+// The bound rid as a log field, or nothing outside a request. An empty rid counts as none.
 export function ridField(): { rid: string } | Record<string, never> {
   const rid = currentRequestId();
   return rid !== null && rid !== "" ? { rid } : {};

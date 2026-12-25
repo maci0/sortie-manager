@@ -1,9 +1,9 @@
 import { hasInvisible } from "../invisible.ts";
 import { MAX_TTL_SECONDS, NO_ARGS_PROFILES } from "../launchlimits.ts";
 /**
- * Validate every untrusted form field for `sortie run`. Pass each as one argv element without a
- * shell to prevent extra flags. Terminal argv (`termArgv`, `src/termargv.ts`) is a separate
- * builder beside this one, not in it.
+ * Checks every form field for `sortie run`, none of which is trusted, and passes each as one
+ * argv element without a shell, so a value cannot add a flag. `src/termargv.ts` builds the
+ * argv of terminals.
  */
 import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -28,9 +28,8 @@ export function validateHost(host: string): string {
   const checked = text("SSH host", host);
   if (checked === undefined) throw new LaunchError("SSH host is required");
   if (/\s/.test(checked)) throw new LaunchError("SSH host must not contain spaces");
-  // ZWJ/ZWNJ are allowed inside a value (scripts that need them), but at a host's edge they
-  // join nothing and render as nothing: a leading one shows as no host at all while sortie
-  // receives a different host string. Interior ones stay.
+  // A ZWJ or ZWNJ may stand inside a value, but at the edge of a host it joins nothing and
+  // shows as nothing, while sortie would receive another host.
   if (checked.startsWith("\u200C") || checked.startsWith("\u200D") || checked.endsWith("\u200C") || checked.endsWith("\u200D")) {
     throw new LaunchError("SSH host must not start or end with a zero-width joiner");
   }
@@ -40,19 +39,17 @@ export function validateHost(host: string): string {
 function text(name: string, v: unknown, allowEmpty = false): string | undefined {
   if (v === undefined || v === null || (v === "" && !allowEmpty)) return undefined;
   if (typeof v !== "string") throw new LaunchError(`${name} must be text`);
-  // Graphemes, not UTF-16 units or code points: an astral character, a flag pair,
-  // a ZWJ sequence and a combining sequence are each one character. The cheap
-  // UTF-16 length gate keeps the segmenter off short fields; it can only skip
-  // the exact count when units exceed the limit, never admit past it.
-  // `headGraphemes(v, MAX_FIELD)` falls short of `v` exactly when `v` holds more
-  // than MAX_FIELD graphemes (its code-point fallback on segmenter-less runtimes
-  // is stricter still), so this is the same gate `src/text.ts` counts with.
+  // Counted in graphemes: an emoji, a flag, a ZWJ sequence and a letter with its accents are
+  // one character each. A value within the limit in UTF-16 units is within it in graphemes
+  // too, which spares the segmenter; `headGraphemes` falls short of `v` exactly when `v` has
+  // more than MAX_FIELD (its fallback without a segmenter counts code points, which is
+  // stricter).
   if (v.length > MAX_FIELD && headGraphemes(v, MAX_FIELD).length !== v.length) throw new LaunchError(`${name}: longer than ${MAX_FIELD} characters`);
   if (hasInvisible(v)) throw new LaunchError(`${name}: control or invisible characters are not allowed`);
   return v;
 }
 
-/** The cloud agent message is prose: line feeds and tabs stay, as `sortie run --message` takes them, and a CRLF break becomes LF. Every other control is refused like in any field. */
+/** The instructions for a cloud agent are prose: line feeds and tabs stay, as `sortie run --message` takes them, and CRLF becomes LF. Any other control character is refused, as in every field. */
 function messageText(v: unknown): string | undefined {
   if (typeof v !== "string") return text("Instructions", v);
   const lf = v.replaceAll("\r\n", "\n");
@@ -66,10 +63,10 @@ function messageText(v: unknown): string | undefined {
 export function existing(name: string, path: string | undefined, kind: "dir" | "file"): string | undefined {
   if (path === undefined) return undefined;
   if (!isAbsolute(path)) throw new LaunchError(`${name} must be an absolute path`);
-  // Linux lookups are byte-exact, so an NFD input for an NFC-on-disk dir (or the reverse) only
-  // opens in the stored form: try the value as given, then NFC, then NFD, and return the first
-  // that exists so the cwd handed to spawn opens. APFS lookups ignore normalization, so there
-  // the input spelling opens as given.
+  // Linux looks names up byte for byte, so an NFD input misses a directory that is NFC on disk
+  // (or the reverse). Try the value as given, then NFC, then NFD, and return the first that
+  // exists, so that the spawn finds its working directory. APFS ignores normalization: there
+  // the input opens as given.
   let denied: unknown;
   for (const candidate of [path, path.normalize("NFC"), path.normalize("NFD")]) {
     let st: import("node:fs").Stats;
@@ -78,9 +75,9 @@ export function existing(name: string, path: string | undefined, kind: "dir" | "
       // `stat` accepts a directory without search permission, and the spawn then fails naming sortie.
       if (kind === "dir" && st.isDirectory()) accessSync(candidate, constants.X_OK);
     } catch (e) {
-      // A missing entry is "does not exist"; a permission failure on an existing
-      // path (EACCES/EPERM, ENOTDIR past a file) is not: naming it missing sends
-      // the operator to recreate a directory that is really unreadable.
+      // Only ENOENT means missing. A permission failure (EACCES, EPERM, ENOTDIR past a file)
+      // reported as missing would send the operator to create a directory that exists and
+      // cannot be read.
       const code = errnoCode(e);
       if (code !== "ENOENT") denied = e;
       continue;
@@ -96,9 +93,8 @@ function list(name: string, item: string, v: unknown, re?: RegExp): string[] {
   if (v === undefined) return [];
   if (!Array.isArray(v) || v.length > MAX_ARGS) throw new LaunchError(`${name} must be a list of at most ${MAX_ARGS} items`);
   return v.map((x, i) => {
-    // A null/number/object item is no argument: `text` with allowEmpty folds null to ""
-    // (its absent-value spelling for scalar fields), which would forward an empty-string
-    // argv element the caller never named (sortie reads it as an empty profile argument).
+    // `text` turns null into undefined, which the next line would turn into "": sortie would
+    // read an empty profile argument that nobody typed.
     if (typeof x !== "string") throw new LaunchError(`${item} ${i + 1} must be text`);
     const s = text(`${item} ${i + 1}`, x, true) ?? "";
     if (re && !re.test(s)) throw new LaunchError(`${item} ${i + 1} must be KEY=VALUE`);
@@ -106,7 +102,7 @@ function list(name: string, item: string, v: unknown, re?: RegExp): string[] {
   });
 }
 
-/** A boolean form field (`keep`): absent is no; a present non-boolean is refused, never read as no. `keep: 1`/`"true"` from a JSON client asks to keep the VM: reading it as false launches an ephemeral machine and destroys the checkout the operator asked to preserve, the same silent-drop every other field here refuses (`text`/`list`/`copyCount`). Presence with null counts as present-and-wrong, like a null list item. */
+/** A boolean form field (`keep`): absent is no, anything but a boolean is refused, null included. A JSON client that sends `keep: 1` wants to keep the VM; read as no, it would lose the checkout with the machine. */
 function flag(name: string, v: unknown): boolean {
   if (v === undefined) return false;
   if (typeof v !== "boolean") throw new LaunchError(`${name} must be a boolean`);
@@ -114,15 +110,14 @@ function flag(name: string, v: unknown): boolean {
 }
 
 function workloadTTL(spec: Record<string, unknown>, schema: Schema, limit: number | undefined, terminal: boolean): number | undefined {
-  // A configured limit outside the global ceiling (or non-integer/NaN) must not widen it:
-  // clamp to the global max so `ttlSeconds` alone can never outrun `MAX_TTL_SECONDS`.
+  // The limit can only lower MAX_TTL_SECONDS: one above it, or not a whole number, counts as
+  // the maximum.
   const configured = limit ?? MAX_TTL_SECONDS;
   const maximum = Number.isSafeInteger(configured) && configured >= 1 ? Math.min(configured, MAX_TTL_SECONDS) : MAX_TTL_SECONDS;
   const requested = spec.ttlSeconds;
   const seconds = requested === undefined ? limit : requested;
   if (seconds === undefined) return undefined;
-  // Default TTL (no explicit ttlSeconds) comes from the clamped limit, so a limit above the
-  // global ceiling still defaults to the ceiling, not beyond it.
+  // Without ttlSeconds the lifetime is the limit, clamped as above.
   const effective = requested === undefined ? maximum : seconds;
   if (typeof effective !== "number" || !Number.isSafeInteger(effective) || effective < 1 || effective > maximum) {
     throw new LaunchError(`Workload lifetime must be a whole number of seconds from 1 to ${maximum}`);
@@ -163,9 +158,8 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   if (providerOpts.length && backend !== "provider") throw new LaunchError("Provider options apply to the provider backend only");
   for (const o of providerOpts) argv.push(`--provider-opt=${o}`);
   const profileIn = text("Profile", r.profile);
-  // Enum identity folds to NFC like every other identity here (`existing` paths, preset/profile
-  // names): an NFD spelling of a schema profile (macOS-typed) matches, and argv carries the
-  // schema's own spelling, never the caller's variant sortie would refuse.
+  // Compared in NFC, as every name here is, so a profile typed in NFD on macOS matches; the
+  // argv carries the schema's own spelling.
   const profile = profileIn !== undefined ? schema.profiles.find((p) => p.normalize("NFC") === profileIn.normalize("NFC")) : undefined;
   const profilePath = existing("Profile file", text("Profile file", r.profileFile), "file");
   // `listProfiles` offers a symlink to a script, but sortie opens the script without following
@@ -173,8 +167,8 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   const profileFile = profilePath !== undefined && lstatSync(profilePath).isSymbolicLink() ? realpathSync(profilePath) : profilePath;
   if (profileIn !== undefined && profileFile !== undefined) throw new LaunchError("Choose a profile or a profile file, not both");
   if (profileIn !== undefined && profile === undefined) throw new LaunchError(`Profile must be one of ${schema.profiles.join(", ")}`);
-  // Sortie rejects --image for gauntlet, shell and docker, and --env-file for shell.
-  // Refuse them here with the reason instead of forwarding a launch sortie will refuse.
+  // sortie refuses --image for gauntlet, shell and docker, and --env-file for shell: refuse
+  // them here and say why.
   const scriptProfile = profileFile !== undefined || (profile !== undefined && profile !== "gauntlet" && profile !== "shell");
   const envFile = existing("Env file", text("Env file", r.envFile), "file");
   if (envFile !== undefined) {
@@ -228,14 +222,13 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   }
   if (flag("keep", r.keep)) argv.push("--keep");
   if (ttlSeconds !== undefined) argv.push(`--ttl=${ttlSeconds}s`);
-  // No detach here: every caller launches detached already (`/ws/launch` and the copies runner
-  // insert --detach after the command), so a spec flag would only duplicate it.
+  // No --detach here: both callers insert it after the command (`detachedArgv`).
   const args = list("Profile arguments", "Profile argument", r.args);
   if (args.length && profile !== undefined && NO_ARGS_PROFILES.has(profile)) {
     throw new LaunchError(`The ${profile} profile takes no arguments`);
   }
-  // run: options, then PROFILE, then the profile's arguments verbatim. sortie takes a PROFILE
-  // containing / as a script; profileFile is absolute, so it always has one.
+  // run: options, then PROFILE, then the profile's arguments as they are. sortie takes a
+  // PROFILE with a / in it as a script, and profileFile is absolute.
   const positional = profile ?? profileFile;
   if (positional === undefined) throw new LaunchError("Choose a profile or a profile file");
   return { argv: ["run", ...argv, positional, ...args], cwd };
