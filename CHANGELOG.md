@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-25
+
 ### Fixed
 
 - [Fixed] `watchHistory()` and `/ws/stats` promote parked or active `watch` collectors with `detail` instead of `next`, so history watchers keep sampling continuously instead of stalling after one brief snapshot. Unwatched `summary=watch` scans stay in `watch` mode even when metric history is enabled.
