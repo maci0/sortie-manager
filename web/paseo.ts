@@ -81,12 +81,14 @@ export function mountPaseo(
         ? { method: "POST", body: JSON.stringify({ localPort: input.valueAsNumber }) }
         : { method: "DELETE" });
       paseoPending.delete(i.id);
-      invalidateProbe(); // a poll that read the old state must not land over this one
-      if (current()?.id === i.id) connection(result.localPort);
+      if (current()?.id === i.id) {
+        invalidateProbe(); // a poll that read the old state must not land over this one
+        connection(result.localPort);
+      }
     } catch (e) {
       paseoPending.delete(i.id);
-      invalidateProbe();
       if (current()?.id === i.id) {
+        invalidateProbe();
         // The forward may be live after all. If its state cannot be read either, both buttons stay off until a poll reads it.
         let localPort: number | null | undefined;
         let recovery: string | undefined;

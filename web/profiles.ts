@@ -151,10 +151,7 @@ export function mountProfiles({ api, ask, guard, setStatus, describeByStatus, su
       // (save) or re-deleting (delete) past the restore point.
       releaseSubmitKey(submits, name, e);
       setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile: ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
-      // Validation-style failures name the field: mark it invalid and move focus there (WCAG 3.3.1, 3.3.3).
-      // Delete: focus was on the clicked Delete button, which the catch re-enables
-      // below; leaving it there keeps the retry one press away, so only save moves.
-      if (!remove) nameInvalid(true);
+      // The name was checked above, so the server refused something else: the focus stays on the button for the retry.
       unbusy();
       return;
     }

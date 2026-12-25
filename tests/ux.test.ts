@@ -152,8 +152,9 @@ test("a closed telemetry socket says how to reopen even after an SSH retry", () 
   const close = app.slice(app.indexOf('ws.addEventListener("close"'));
   expect(close).toContain("if (ws !== statsWS) return;");
   expect(close).not.toContain('startsWith("Stream lost")');
-  // Picking the open machine again closes it, so the way back is two steps.
-  expect(close).toContain("Telemetry stream closed. Close the machine and open it again to reconnect");
+  // Picking the open machine again closes it, so the way back is two steps, and the first is a button with that name.
+  expect(close).toContain("Telemetry stream closed. Press Back to summary, then open the machine again");
+  expect(html).toContain(">Back to summary</button>");
   expect(app).not.toMatch(/pick (the|this) machine again/i);
 });
 
@@ -166,7 +167,7 @@ test("selecting a machine scrolls its detail into view only on the stacked small
 test("a typed value in a now-hidden launch field warns at typing time", () => {
   expect(app).toContain("const syncLaunchStale");
   expect(app).toContain('addEventListener("input", syncLaunchStale)');
-  expect(app).toContain("Switch back to send them, or clear them now");
+  expect(app).toContain("Switch back to send them."); // the fields are hidden, so there is nothing to clear
 });
 
 test("editing a profile names its unsaved state", () => {
@@ -745,7 +746,7 @@ test("profile and stored-choice identities fold to NFC at every select/path comp
   const apply = app.slice(app.indexOf("function applyPreset"), app.indexOf("function savePresetAs"));
   expect(apply).toContain('v.normalize("NFC") === p.form[k].normalize("NFC")');
   expect(apply).toContain("instanceof HTMLSelectElement");
-  expect(apply).toContain('.value.normalize("NFC") !== p.form[k].normalize("NFC")');
+  expect(fnBody("function notOffered(")).toContain('list.value.normalize("NFC") !== value.normalize("NFC")');
   expect(apply).not.toContain("value !== p.form[k]");
   expect(app).toContain('`custom:${c.name}`.normalize("NFC") === profile.normalize("NFC")');
   expect(app).not.toContain("`custom:${c.name}` === profile");
@@ -910,8 +911,9 @@ test("an action that ends after the pick moved names its machine and leaves the 
   expect(act.match(/deselect\(\)/g)).toHaveLength(1);
   expect(act).toContain("`Released ${shortName(i)}`");
   expect(act).toContain("`Could not release ${shortName(i)}. Force it?`");
-  // The answer was lost, so the release may be running: forcing it now would skip sortie's check for unpushed work.
-  expect(act).toContain("if (answerLost(e) || !(await ask(`Could not release ");
+  // Force is for sortie's refusal alone. After a lost answer, a time limit or an ended session, sortie has not looked for unpushed work.
+  expect(act).toContain('if (!(e instanceof ApiError && e.kind === "internal" && e.status === 502) || !(await ask(`Could not release ');
+  expect(act).toContain('if (e instanceof ApiError && e.kind === "not_found") { setStatus("action-status", `${shortName(i)} was released already.`);');
   expect(act).toContain("`No answer about releasing ${shortName(i)}: ");
   // A pull that failed silently could be followed by a release that loses its work.
   expect(act).toContain('`Pulled ${r.refs.length === 1 ? "1 ref" : `${r.refs.length} refs`} from ${shortName(i)}: ');
@@ -933,7 +935,12 @@ test("the machine page never shows another machine's cards, a stale lamp or a st
   expect(pick.indexOf("syncGauntletActions(i)")).toBeLessThan(pick.indexOf('$("machine-title").focus()'));
   expect(fnBody("function syncGauntletActions(")).toContain('$("machine-title").replaceChildren(');
   expect(fnBody("function renderFacts(")).toContain("syncGauntletActions(i)");
-  expect(fnBody("async function refreshFleet(")).toContain("if (withStats || (was?.id === selected && was.machine !== current()?.machine)) readStatus(selected);");
+  const refresh = fnBody("async function refreshFleet(");
+  expect(refresh).toContain("const moved = was?.id === selected && was.machine !== current()?.machine;");
+  expect(refresh).toContain("if (withStats || moved) readStatus(selected);");
+  // Dropped before the facts are drawn: `status` may fail, and the old run would stand beside the new state for good.
+  expect(refresh.indexOf("if (moved) lastStatus = undefined;")).toBeGreaterThan(-1);
+  expect(refresh.indexOf("if (moved) lastStatus = undefined;")).toBeLessThan(refresh.indexOf("renderFacts(lastStatus);"));
 });
 
 test("select() toggles, so a launch or a reload never re-selects the machine already picked", () => {
@@ -963,7 +970,8 @@ test("a new launch clears the line about the last one", () => {
 
 test("reopening Launch or cloning drops the last launch's name, copies and lifetime", () => {
   const open = fnBody("async function openLaunch(");
-  expect(open).toContain('input.value = draft[k] || last[k] || (k === "count" ? "1" : "");');
+  // An emptied field stays empty: `||` put the last launch's env file, of another project, back into a clone.
+  expect(open).toContain('input.value = k === "count" ? draft[k] || "1" : draft[k] ?? last[k] ?? "";');
   const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
   expect(clone).toContain('count: "1",');
   expect(clone).toContain('ttlSeconds: "",');
@@ -1058,12 +1066,13 @@ test("a probe keeps the reader's place in the profile cards and leaves focus tha
 test("a closed launch form reopens with its backend, profile and Keep", () => {
   expect(fnBody("function launchDraft(")).toContain('["backend", "profile", ...LAUNCH_DRAFT_FIELDS]');
   const open = fnBody("async function openLaunch(");
-  expect(open).toContain('draft.backend || last.backend, "grok"');
+  expect(open).toContain("const backend = draft.backend || last.backend;");
+  expect(open).toContain('pickOption(meta.backends, backend, "grok")');
   expect(open).toContain("const profile = draft.profile || last.profile;");
   expect(open).toContain('profile, "gauntlet"');
   // Keep the VM too: without it a cloud machine is removed when its profile ends.
   expect(fnBody("function launchDraft(")).toContain('namedItem("keep") as HTMLInputElement).checked) d.keep = "on";');
-  expect(open).toContain('if (draft.keep) (form.elements.namedItem("keep") as HTMLInputElement).checked = true;');
+  expect(open).toContain('(form.elements.namedItem("keep") as HTMLInputElement).checked = draft.keep === "on";');
 });
 
 test("a launch form that could not read the custom profiles says so and keeps the chosen one", () => {
@@ -1071,7 +1080,10 @@ test("a launch form that could not read the custom profiles says so and keeps th
   const open = fnBody("async function openLaunch(");
   expect(open).toContain("unread = `Could not read your profiles: ${errMessage(e)}.");
   expect(open).toContain('if (unread && profile?.startsWith("custom:")) offers.push([profile, profile.slice(7)]);');
-  expect(open).toContain('setStatus("launch-status", unread, unread ? "bad" : "");');
+  expect(open).toContain('if (unread) setStatus("launch-status", unread, "bad");');
+  // A choice that is gone (a script deleted, a backend removed) is named, or the form launches gauntlet in its place.
+  expect(open).toContain("const gone = notOffered({ backend, profile });");
+  expect(open).toContain("No longer offered: ${gone}. Check what is selected instead before you launch.");
 });
 
 test("saving a preset hands focus back to the button that opened its name field", () => {
@@ -1119,7 +1131,7 @@ test("Select all visible leaves out the machines of a folded group", () => {
 test("a profile that could not be read is not called removed by Clone or a preset", () => {
   const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
   expect(clone).toContain(": unread || `${script ? ");
-  expect(fnBody("function applyPreset(")).toContain('gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ');
+  expect(fnBody("function applyPreset(")).toContain('gone && ((notOffered({ profile }) && unread) || `Preset ${name}: ${gone} no longer offered`)');
 });
 
 test("a fleet list that never comes is told although newer reads are already waiting", () => {

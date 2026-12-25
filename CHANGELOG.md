@@ -50,7 +50,12 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Printing includes every group of the default map and all rows of a readings table.
 - [Fixed] In a high-contrast theme with a light background, the k0s diagram and the small trend charts keep their dark plate, on which their text can be read.
 - [Fixed] The review counts of a gauntlet machine in the readings table add up: skipped and other reviews are listed.
-- [Fixed] **Force release** is offered only when sortie refused the release. It also came up when the answer was lost, where the release may have been running, and skipped sortie's check for work that was not pushed. The question now says what is dropped.
+- [Fixed] **Force release** is offered only when sortie refused the release. It also came up when the answer was lost, where the release may have been running, after a time limit and with an ended session, and skipped sortie's check for work that was not pushed. The question now says what is dropped. A machine that was released elsewhere in the meantime is reported as released.
+- [Fixed] A field that was emptied in the launch form stays empty when the form is opened again, and so does the box that keeps the VM. The last launch's value came back, such as the env file of another project.
+- [Fixed] The launch form names a profile or backend that is no longer offered, such as a deleted script. It showed another one in its place without a word. So does a preset that was deleted in another tab.
+- [Fixed] A queued launch whose answer was lost says that it may be running and how to send it again without starting it twice. It asked to correct the form, which starts a second one.
+- [Fixed] A stopped machine that is opened no longer raises an error notice about its telemetry, and one that is started again gets its telemetry back. Its run state is not kept from before the change.
+- [Fixed] Keyboard focus stays on the page when the open machine leaves the fleet, and in the bulk bar when **Cancel** or **Retry** goes away. A preset or profile that cannot be saved marks the field that is wrong, not always the name.
 - [Fixed] A machine whose agent has finished, and one that sortie could not ask, can be opened, read and updated as long as it answers. Only running machines could; `stopped`, `failed` and `refused` ones still say why an action is not possible.
 - [Fixed] A launch that ends while you look at another machine leaves that machine open and says what was launched. A form filled in meanwhile is kept.
 - [Fixed] **Refresh** reads the run state of the open machine again. It stayed as it was when the machine was opened.

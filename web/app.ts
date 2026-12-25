@@ -80,9 +80,12 @@ const tbody = (id: string) => defined($(id).querySelector("tbody"));
 
 class ApiError extends Error {
   readonly kind: string;
-  constructor(message: string, kind: string) {
+  /** 0 when there was no answer to read. */
+  readonly status: number;
+  constructor(message: string, kind: string, status = 0) {
     super(message);
     this.kind = kind;
+    this.status = status;
   }
 }
 
@@ -138,7 +141,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   // A JSON scalar/null body ("null", "42") parses fine but is not the envelope every
   // caller reads fields off: name it here instead of a TypeError downstream.
   if (typeof body !== "object" || body === null) throw new ApiError(`${path}: HTTP ${res.status} with a non-object JSON body`, "protocol");
-  if (!res.ok || body.error) throw new ApiError(body.error?.message ?? `HTTP ${res.status}`, body.error?.kind ?? "http");
+  if (!res.ok || body.error) throw new ApiError(body.error?.message ?? `HTTP ${res.status}`, body.error?.kind ?? "http", res.status);
   return body;
 }
 
@@ -844,7 +847,9 @@ async function refreshFleet(withStats = false) {
   }
   activity.update(items.map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })));
   if (selected && !current()) {
+    const held = $("machine").contains(document.activeElement);
     deselect();
+    if (held) $("machine-title").focus({ preventScroll: true }); // what had the focus went with the machine
     // The machine vanished mid-watch (released elsewhere, pruned, or a failed poll that dropped it):
     // say so where the detail was, instead of silently landing on the summary.
     const name = was ? shortName(was) : "That machine";
@@ -853,10 +858,13 @@ async function refreshFleet(withStats = false) {
   }
   renderFleet();
   if (selected) {
-    renderFacts(lastStatus);
+    const moved = was?.id === selected && was.machine !== current()?.machine;
     // The run's state was read for the old machine state: a stopped machine must not keep "Run running".
+    if (moved) lastStatus = undefined;
+    renderFacts(lastStatus);
     // Only sortie's `status` knows whether the run ended, so an asked-for refresh reads it too.
-    if (withStats || (was?.id === selected && was.machine !== current()?.machine)) readStatus(selected);
+    if (withStats || moved) readStatus(selected);
+    if (moved && isGone(was?.machine ?? "") && !isGone(current()?.machine ?? "")) watchStats(selected); // started again
   }
   if (withStats) await refreshGauntlet();
 }
@@ -1162,10 +1170,14 @@ function syncBulk() {
   for (const [btn, off] of [[pull, bulking || gauntlet.length === 0], [check, bulking || runningGauntlet.length === 0], [update, bulking || runningGauntlet.length === 0], [release, bulking || ticked.length === 0]] as const) {
     btn.setAttribute("aria-disabled", String(off));
   }
-  $<HTMLButtonElement>("bulk-cancel").disabled = !bulkCancel || bulkCancel.signal.aborted;
+  const cancel = $<HTMLButtonElement>("bulk-cancel");
   const retry = $<HTMLButtonElement>("bulk-retry");
-  retry.hidden = !bulkRetry;
-  retry.disabled = bulking || !bulkRetry || bulkTargets(bulkRetry.verb, bulkRetry.targets).length === 0;
+  const held = document.activeElement === cancel || document.activeElement === retry;
+  cancel.disabled = !bulkCancel; // which hides it
+  cancel.setAttribute("aria-disabled", String(bulkCancel?.signal.aborted ?? false));
+  retry.hidden = !bulkRetry || bulkTargets(bulkRetry.verb, bulkRetry.targets).length === 0; // none left: released elsewhere
+  retry.setAttribute("aria-disabled", String(bulking));
+  if (held) (!cancel.disabled ? cancel : !retry.hidden ? retry : all).focus();
   // Only selected machines expose the bulk buttons. The dynamic gate reason goes
   // in the aria-describedby hint (read by AT + touch), never `title` alone
   // (WCAG 3.3.1); mouse hover gets the same hint text. Gate reasons also live in
@@ -1421,7 +1433,7 @@ function distroModule(): Promise<typeof import("./distro.ts")> {
 
 /** Check/Update need a running gauntlet machine (the same gate the bulk bar uses); kept in sync from both select() and the 15 s poll, so a machine that stops loses them without a reselect. */
 function stoppedReason(i: Item): string {
-  return `${shortName(i)} is ${i.machine}; this needs a running machine. ${i.profile === "gauntlet" ? "Pull its work or release" : "Release"} it instead.`;
+  return `${shortName(i)} is ${i.machine}; this needs a running machine. Release it instead.`;
 }
 
 /** Verb + object for each template action, so the accessible name names the page's subject (WCAG 4.1.2).
@@ -1606,6 +1618,7 @@ function watchStats(id: string) {
   telemetryBuffer = [];
   pendingSample = null;
   statsWS?.close();
+  statsWS = null;
   telemetry?.select(id);
   void ensureTelemetry().then(() => {
     if (selected === id && telemetry && telemetryMod) drawScope();
@@ -1616,6 +1629,7 @@ function watchStats(id: string) {
   drawTopology();
   const picked = items.find((i) => i.id === id);
   setStatus("telemetry-state", picked && isGone(picked.machine) ? `Telemetry unavailable while machine is ${picked.machine}` : "Opening telemetry…");
+  if (picked && isGone(picked.machine)) return;
   function disconnected(message: string) {
     pendingSample = null;
     $("telemetry-state").textContent = message;
@@ -1653,7 +1667,7 @@ function watchStats(id: string) {
   ws.addEventListener("open", () => { opened = true; });
   ws.addEventListener("close", () => {
     if (ws !== statsWS) return;
-    disconnected(opened ? "Telemetry stream closed. Close the machine and open it again to reconnect" : "Telemetry stream could not open. Close the machine and open it again to retry");
+    disconnected(opened ? "Telemetry stream closed. Press Back to summary, then open the machine again" : "Telemetry stream could not open. Press Back to summary, then open the machine again");
   });
 }
 
@@ -2107,11 +2121,14 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
         try {
           await release("{}");
         } catch (e) {
-          // Force is for a release sortie refused. One whose answer was lost may still be running, and Release joins it.
-          if (answerLost(e) || !(await ask(`Could not release ${shortName(i)}. Force it?`, `${errMessage(e)}. Forcing drops work you have not pulled, and forgets a machine that cannot be reached.`, "Force release", true))) throw e;
+          // Force is for a release sortie refused, which it reports as `internal` (and the server as 502). After any other failure it has
+          // not looked for work that is nowhere else, or its answer was lost and it may still be running.
+          if (!(e instanceof ApiError && e.kind === "internal" && e.status === 502) || !(await ask(`Could not release ${shortName(i)}. Force it?`, `${errMessage(e)}. Forcing drops work you have not pulled, and forgets a machine that cannot be reached.`, "Force release", true))) throw e;
           await release(JSON.stringify({ force: true }));
         }
       } catch (e) {
+        // Another tab or `sortie rm` was faster.
+        if (e instanceof ApiError && e.kind === "not_found") { setStatus("action-status", `${shortName(i)} was released already.`); void refreshFleet(); return; }
         setStatus("action-status", answerLost(e) ? `No answer about releasing ${shortName(i)}: ${errMessage(e)}. If it is still listed, press Release to ask again.` : `Could not release ${shortName(i)}: ${errMessage(e)}. Press Release to try again.`, "bad");
         return;
       } finally {
@@ -2255,6 +2272,15 @@ function savedFields(key: string): Record<string, string> {
   return Object.fromEntries(Object.entries(saved ?? {}).filter((e): e is [string, string] => typeof e[1] === "string"));
 }
 
+/** What a select has no option for, and so does not show: a removed backend or saved script, a rendezvous of a newer sortie. */
+function notOffered(wanted: Partial<Record<"backend" | "profile" | "rendezvous", string | undefined>>): string {
+  return Object.entries(wanted).filter(([k, value]) => {
+    const list = $<HTMLSelectElement>(`launch-${k}`);
+    return value && !list.closest("label")?.hidden && list.value.normalize("NFC") !== value.normalize("NFC");
+  }).map(([k, value]) => `${k} ${value?.replace(/^custom:/, "")}`).join(", ");
+}
+
+const LAUNCH_RUNNING = "A launch is still running in the terminal. The next one can start when it has ended.";
 let launchOpens = 0;
 async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   const open = ++launchOpens;
@@ -2276,7 +2302,7 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
     // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
     console.warn("sortie-manager: invalid launch choices", e);
   }
-  // A draft from a previous close reopens verbatim; the remembered last launch fills only what the draft leaves empty.
+  // A draft from a previous close reopens verbatim. After a launch there is none, and the remembered last one fills the form.
   let draft: Record<string, string> = {};
   try {
     draft = savedFields(LAUNCH_DRAFT_KEY);
@@ -2284,7 +2310,8 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
     console.warn("sortie-manager: invalid launch draft", e);
   }
   if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad"); return false; }
-  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, draft.backend || last.backend, "grok"));
+  const backend = draft.backend || last.backend;
+  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, backend, "grok"));
   const profile = draft.profile || last.profile;
   const offers = launchProfiles();
   // A failed read does not say the script is gone. Keep the choice, which the server refuses without its file, or closing the form would forget it.
@@ -2303,16 +2330,19 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   for (const k of LAUNCH_DRAFT_FIELDS) {
     const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!input) continue;
-    // A non-empty draft value reopens verbatim; an emptied draft field falls back to the remembered
-    // launch, then to blank: the page still holds the last launch's session name, which sortie refuses twice.
-    input.value = draft[k] || last[k] || (k === "count" ? "1" : "");
+    // A field emptied in the draft stays empty: the last launch's env file belongs to another project. Without either it is
+    // cleared, as the page still holds the last launch's session name, which sortie refuses twice.
+    input.value = k === "count" ? draft[k] || "1" : draft[k] ?? last[k] ?? "";
   }
-  // A page reload unticks the box: a form that comes back whole but for it would let the machine go with its profile.
-  if (draft.keep) (form.elements.namedItem("keep") as HTMLInputElement).checked = true;
+  (form.elements.namedItem("keep") as HTMLInputElement).checked = draft.keep === "on";
   syncLaunchFields();
   fillPresets("");
   syncLaunchCount();
-  setStatus("launch-status", unread, unread ? "bad" : "");
+  const gone = notOffered({ backend, profile });
+  if (unread) setStatus("launch-status", unread, "bad");
+  else if (gone) setStatus("launch-status", `No longer offered: ${gone}. Check what is selected instead before you launch.`, "bad");
+  else if ($("launch-go").getAttribute("aria-busy") === "true") setStatus("launch-status", LAUNCH_RUNNING);
+  else if (!refuseCorruptPresets()) setStatus("launch-status", "");
   const dialog = $<HTMLDialogElement>("launch");
   showDialogRestoringFocus(dialog, opener);
   (form.elements.namedItem("dir") as HTMLInputElement).focus();
@@ -2403,6 +2433,7 @@ async function launch(f: HTMLFormElement) {
   } finally {
     setBusy(go, false);
     go.textContent = label;
+    if ($("launch-status").textContent === LAUNCH_RUNNING) setStatus("launch-status", "");
   }
 }
 
@@ -2454,7 +2485,7 @@ async function launchOnce(f: HTMLFormElement) {
     if (!lost) clearSubmitKey(launchSubmit, "launch");
     // The terminal tab already shows the launch output; name it here too, or a refused
     // launch reads as nothing happened once the dialog closes.
-    setStatus("fleet-action-status", lost ? "Launch outcome unknown: the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch to resubmit; resubmitting keeps the same key and will not start it twice." : cancelled ? "Launch cancelled." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`, "bad");
+    setStatus("fleet-action-status", lost ? "Launch outcome unknown: the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch machine and submit the form unchanged, which cannot start it twice." : cancelled ? "Launch cancelled." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`, "bad");
     return;
   }
   clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
@@ -2468,6 +2499,7 @@ async function launchOnce(f: HTMLFormElement) {
     if (selected !== fresh.id) select(fresh.id, true); // already picked while it started: select() would toggle it off
     void term("attach", {}, fresh);
   }
+  else setStatus("fleet-action-status", "Launched. The machine is not in the list yet. Open it from there to attach.", "good"); // the list could not be read, say
 }
 
 let showProvisioning: ((opener?: HTMLElement | null) => void) | undefined;
@@ -2491,7 +2523,7 @@ async function queueLaunch(spec: Record<string, unknown>, count: number, draft: 
   } catch (e) {
     releaseSubmitKey(launchSubmit, "launch", e);
     // The launch dialog already closed, so the next step is reopening it; a network/protocol failure keeps the submit key, so the resubmit replays instead of provisioning twice.
-    setStatus("fleet-action-status", `Could not launch: ${errMessage(e)}. Press Launch machine to reopen the form, correct it and submit again.`, "bad");
+    setStatus("fleet-action-status", answerLost(e) ? `No answer about this launch, which may be running: ${errMessage(e)}. Look at the provisioning queue. If it is not there, press Launch machine and submit the form unchanged, which cannot start it twice.` : `Could not launch: ${errMessage(e)}. Press Launch machine to reopen the form, correct it and submit again.`, "bad");
   }
 }
 
@@ -2521,7 +2553,12 @@ function applyPreset(name: string) {
   const { parsePresets, presetName, PRESET_TEXT_FIELDS, PRESET_OPTIONAL_TEXT_FIELDS } = launchPresets;
   $<HTMLButtonElement>("preset-delete").disabled = !name;
   const p = parsePresets(storeGet(PRESETS_KEY)).find((x) => presetName(x.name) === presetName(name));
-  if (!name || !p) { setStatus("launch-status", ""); return; }
+  if (!name) { setStatus("launch-status", ""); return; }
+  if (!p) { // deleted in another tab, or the store is damaged
+    fillPresets("");
+    if (!refuseCorruptPresets()) setStatus("launch-status", `Preset ${name} is no longer saved. The form is unchanged.`, "bad");
+    return;
+  }
   const form = $<HTMLFormElement>("launch-form");
   // Selects (backend/profile) take the offered spelling when the preset's value matches
   // NFC-folded: a hand-edited or imported preset spelling the profile NFD would otherwise
@@ -2542,12 +2579,9 @@ function applyPreset(name: string) {
   if (ttl) ttl.value = p.form.ttlSeconds === undefined ? "" : String(p.form.ttlSeconds);
   syncLaunchCount();
   syncLaunchFields();
-  // a select keeps no value it has no option for: a removed backend or custom profile, a rendezvous of a newer sortie
-  const gone = (["backend", "profile", "rendezvous"] as const).filter((k) => {
-    const list = $<HTMLSelectElement>(`launch-${k}`);
-    return p.form[k] && !list.closest("label")?.hidden && list.value.normalize("NFC") !== p.form[k].normalize("NFC");
-  });
-  setStatus("launch-status", gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ${gone.map((k) => `${k} ${p.form[k]}`).join(", ")} no longer offered` : "", gone.length ? "bad" : "");
+  const { backend, profile, rendezvous } = p.form;
+  const gone = notOffered({ backend, profile, rendezvous });
+  setStatus("launch-status", gone && ((notOffered({ profile }) && unread) || `Preset ${name}: ${gone} no longer offered`), gone ? "bad" : "");
 }
 
 // Point a field at its status line without dropping a static hint it already carries
@@ -2569,7 +2603,7 @@ function savePresetAs() {
   const { savePreset, presetName } = launchPresets;
   const nameEl = $<HTMLInputElement>("preset-name");
   const name = nameEl.value.trim();
-  if (refuseCorruptPresets() || refuseCorruptTrash()) { nameEl.setAttribute("aria-invalid", "true"); describeByStatus(nameEl, "launch-status"); nameEl.focus(); return; }
+  if (refuseCorruptPresets() || refuseCorruptTrash()) return;
   try {
     const list = storedPresets().list;
     const next = savePreset(list, name, presetForm());
@@ -2583,9 +2617,13 @@ function savePresetAs() {
     if (!storeSet(PRESETS_KEY, JSON.stringify(next))) throw new Error("browser storage is unavailable");
   } catch (e) {
     setStatus("launch-status", `Could not save the preset: ${errMessage(e)}. Press Save preset to try again.`, "bad");
-    nameEl.setAttribute("aria-invalid", "true");
-    describeByStatus(nameEl, "launch-status");
-    nameEl.focus();
+    // The field the message is about, if it is about one.
+    const wrong = launchPresets.validName(name) ? [$<HTMLInputElement>("launch-count"), document.getElementById("launch-ttl") as HTMLInputElement | null].find((x) => x && !x.checkValidity()) : nameEl;
+    if (wrong === nameEl) {
+      nameEl.setAttribute("aria-invalid", "true");
+      describeByStatus(nameEl, "launch-status");
+    } else nameEl.removeAttribute("aria-invalid");
+    wrong?.focus();
     return;
   }
   nameEl.removeAttribute("aria-invalid");
@@ -2972,7 +3010,7 @@ async function boot() {
       return elx?.closest("label")?.hidden && (elx as HTMLInputElement).value.trim();
     });
     const shown = { host: "SSH host", provider: "Provider", rendezvous: "Rendezvous", envFile: "Env file", image: "Container image", message: "Instructions", args: "Profile arguments" } as const;
-    if (stale.length) setStatus("launch-status", `Not sent on launch (hidden for this choice): ${stale.map((k) => shown[k]).join(", ")}. Switch back to send them, or clear them now.`, "bad");
+    if (stale.length) setStatus("launch-status", `Not sent on launch (hidden for this choice): ${stale.map((k) => shown[k]).join(", ")}. Switch back to send them.`, "bad");
     else if ($("launch-status").textContent?.startsWith("Not sent on launch")) setStatus("launch-status", "");
   };
   for (const f of ["launch-backend", "launch-profile"] as const) $(f).addEventListener("change", syncLaunchStale);

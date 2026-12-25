@@ -771,10 +771,18 @@ def races(page: Page, base: str) -> None:
         route.fulfill(status=502, json=dict(error=dict(kind="remote", message="ssh timed out")))
     expect(page.locator("#toasts")).to_contain_text("Could not read this machine's status: ssh timed out")
     expect(status).to_contain_text("Releasing alpha")
-    held.pop().fulfill(status=502, json=dict(error=dict(kind="remote", message="host down")))
+    held.pop().fulfill(status=502, json=dict(error=dict(kind="internal", message="machine unreachable")))
     expect(page.locator("#confirm-title")).to_have_text("Could not release alpha. Force it?")
     page.keyboard.press("Escape")
     expect(release).to_be_focused()
+
+    # Only sortie's refusal asks for force: after a time limit nobody has looked for unpushed work.
+    release.click()
+    page.locator("#confirm-ok").click()
+    expect(status).to_contain_text("Releasing alpha")
+    held.pop().fulfill(status=502, json=dict(error=dict(kind="error", message="sortie rm timed out after 600000 ms")))
+    expect(status).to_contain_text("Could not release alpha: sortie rm timed out after 600000 ms. Press Release to try again.")
+    expect(page.locator("#confirm")).to_be_hidden()
 
     # A release that ends after the pick moved names its machine and keeps the new pick.
     release.click()
@@ -900,10 +908,31 @@ def races(page: Page, base: str) -> None:
     page.unroute("**/api/profiles")
     page.route("**/api/profiles", lambda route: route.fulfill(json=mine))
     page.locator("#open-launch").click()
+    expect(page.locator("#launch-profile")).to_be_visible()  # filled before it shows
     expect(page.locator("#launch-profile")).to_have_value("custom:mine")
+    page.keyboard.press("Escape")
+
+    # Once the script is deleted, the form says that another profile is selected in its place.
+    page.unroute("**/api/profiles")
+    page.locator("#open-launch").click()
+    expect(page.locator("#launch-status")).to_have_text("No longer offered: profile mine. Check what is selected instead before you launch.")
     page.locator("#launch-profile").select_option("shell")
     page.keyboard.press("Escape")
-    page.unroute("**/api/profiles")
+
+    # A field that was emptied stays empty: the env file of the last launch belongs to another project.
+    stored = page.evaluate("[localStorage.getItem('sortie-manager.launch'), localStorage.getItem('sortie-manager.launch-draft')]")
+    page.evaluate("""() => {
+        localStorage.setItem("sortie-manager.launch", JSON.stringify({ backend: "grok", profile: "gauntlet", envFile: "/home/you/other.env" }));
+        localStorage.setItem("sortie-manager.launch-draft", JSON.stringify({ backend: "grok", profile: "gauntlet", dir: "/tmp/worker", envFile: "" }));
+    }""")
+    page.locator("#open-launch").click()
+    expect(page.locator("#launch [name=envFile]")).to_be_visible()
+    expect(page.locator("#launch [name=envFile]")).to_have_value("")
+    page.keyboard.press("Escape")
+    page.evaluate("""([last, draft]) => {
+        for (const [key, value] of [["sortie-manager.launch", last], ["sortie-manager.launch-draft", draft]])
+            value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);
+    }""", stored)
 
     # Keep the VM comes back with the rest of the form after a page reload.
     keep = page.locator("#launch [name=keep]")
@@ -998,6 +1027,12 @@ def races(page: Page, base: str) -> None:
     page.locator("#open-launch").click()
     expect(count).to_be_visible()  # filled before it shows
     expect(count).to_have_value("2")
+    # Without an answer, the copies may be starting: the form is to be sent unchanged, or a new key launches them twice.
+    page.route("**/api/provisioning", lambda route: route.abort() if route.request.method == "POST" else route.fulfill(json=dict(jobs=[])))
+    page.locator("#launch-go").click()
+    expect(page.locator("#fleet-action-status")).to_contain_text("No answer about this launch, which may be running")
+    page.locator("#open-launch").click()
+    expect(count).to_have_value("2")
     count.fill("1")
     page.keyboard.press("Escape")
 
@@ -1046,6 +1081,18 @@ def races(page: Page, base: str) -> None:
     page.locator("#refresh-fleet").click()
     expect(status).to_have_text("")
 
+    # A state change drops the run that was read before it, also while the new one cannot be read.
+    run = page.locator("#facts .fact", has=page.get_by_text("Run", exact=True))
+    expect(run).to_contain_text("running")
+    page.route("**/api/sessions/*", refuse)
+    fleet[0]["machine"] = "stopped"
+    page.locator("#refresh-fleet").click()
+    expect(run).to_contain_text("n/a")
+    page.unroute("**/api/sessions/*", refuse)
+    fleet[0]["machine"] = "running"
+    page.locator("#refresh-fleet").click()
+    expect(run).to_contain_text("running")
+
     # A machine whose session file sortie cannot read has no row: the list says why, for as long as it holds.
     warnings.append("session 20261103-090009 is corrupt: bad rendezvous")
     page.locator("#refresh-fleet").click()
@@ -1083,6 +1130,16 @@ def races(page: Page, base: str) -> None:
     page.unroute("**/api/profiles")
     fleet[0]["profile"] = "shell"
     page.locator("#refresh-fleet").click()
+
+    # A machine that leaves the fleet takes the focused button with it: focus goes to the title, not to the top of the page.
+    release.focus()
+    gone = fleet.pop(0)
+    wake()
+    expect(title).to_have_text("Fleet summary")
+    expect(title).to_be_focused()
+    fleet.insert(0, gone)
+    page.locator("#refresh-fleet").click()
+    pick.filter(has_text="bravo").click()
 
     # A long message with a path in it neither covers the machine list nor makes the page scroll sideways.
     denied = "open /home/you/src/customer_checkout_service_integration_tests/.sortie/state.json: permission denied"
