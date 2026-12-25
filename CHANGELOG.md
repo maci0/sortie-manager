@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-25
+
 ### Fixed
 
 - [Fixed] `hangupIgnored()` in `src/server.ts` probes inherited `SIGHUP` via POSIX `/bin/sh` on non-Linux platforms instead of `ps -o sigignore=` (which Apple's `ps(1)` does not support), so closing a terminal stops the server on macOS as it does on Linux while still honoring `nohup`.

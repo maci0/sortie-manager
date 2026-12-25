@@ -6,7 +6,7 @@ right to start billed machines and the right to change profile scripts. Two
 things follow. The token must not leave the operator's browser, and nothing a
 machine prints may be trusted.
 
-This file was checked against the code at release 0.18.1. Each control names the
+This file was checked against the code at release 0.18.2. Each control names the
 file that implements it, so that the check can be repeated. A change to a route
 or a control also changes this file. The repository names no owner and no review
 interval for it: set both before you rely on it.
