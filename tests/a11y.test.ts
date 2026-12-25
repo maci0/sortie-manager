@@ -10,7 +10,8 @@ const html = readFileSync("web/index.html", "utf8");
 const css = readFileSync("web/style.css", "utf8");
 const panelsCss = readFileSync("web/panels.css", "utf8");
 const insightsCss = readFileSync("web/insights.css", "utf8");
-const app = readFileSync("web/app.ts", "utf8");
+/** The page: `app.ts`, and the preset row of its launch form, which loads with that form. */
+const app = readFileSync("web/app.ts", "utf8") + readFileSync("web/launch-presets.ts", "utf8").replace(/^ {2}/gm, "");
 const insights = readFileSync("web/insights.ts", "utf8");
 const dashboard = readFileSync("web/dashboard.ts", "utf8");
 const disclosure = readFileSync("web/disclosure.ts", "utf8");

@@ -91,9 +91,9 @@ test("page build failure is logged once by the awaiting route, not twice", () =>
 // the user to re-export a good file. It now names the read failure; only a
 // null merge verdict means invalid backup.
 test("preset import names a file read failure apart from an invalid backup", () => {
-  const app = readFileSync("web/app.ts", "utf8");
-  expect(app).toContain("that file could not be read");
-  expect(app).toContain("importRefusal(raw,");
+  const row = readFileSync("web/launch-presets.ts", "utf8");
+  expect(row).toContain("that file could not be read");
+  expect(row).toContain("importRefusal(raw,");
 });
 
 // Three silent discards named nothing on their failure paths: the profile-views

@@ -94,6 +94,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] With a terminal open, the bottom bar of the map is whole again instead of cut to a strip.
 - [Fixed] Prints no longer hold the handles that resize the panels, and show the state dots and the filled part of meters.
 - [Changed] **Full** graphics draw old telemetry samples as bright as new ones, as **Plain** does. They faded to a quarter.
+- [Internal] The preset row of the launch form loads with that form (`web/launch-presets.ts`). The first load of the page is 1.8 kB smaller.
 
 ## [0.17.0] - 2026-12-24
 

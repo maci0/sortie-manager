@@ -918,6 +918,7 @@ def races(page: Page, base: str) -> None:
     expect(page.locator("#launch-status")).to_have_text("No longer offered: profile mine. Check what is selected instead before you launch.")
     page.locator("#launch-profile").select_option("shell")
     page.keyboard.press("Escape")
+    page.wait_for_function("JSON.parse(localStorage.getItem('sortie-manager.launch-draft')).profile === 'shell'")  # stored a moment after the key
 
     # A field that was emptied stays empty: the env file of the last launch belongs to another project.
     stored = page.evaluate("[localStorage.getItem('sortie-manager.launch'), localStorage.getItem('sortie-manager.launch-draft')]")

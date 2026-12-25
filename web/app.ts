@@ -11,7 +11,6 @@ import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
 import type { TelemetrySample } from "./telemetry.ts";
 import { lampOf, layout, pickMachine, stepMachine, type Graph, type Lamp, type ScopeView, type TopologyView } from "./viz/model.ts";
-import type { Preset, PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
 import { formatBytes, formatCount, formatKiB as kib, formatPct as pct } from "./bytes.ts";
@@ -29,8 +28,6 @@ const MODE_KEY = "sortie-manager.graphics";
 const GROUP_KEY = "sortie-manager.group";
 const SORT_KEY = "sortie-manager.sort";
 const LAUNCH_KEY = "sortie-manager.launch";
-const PRESETS_KEY = "sortie-manager.presets";
-const PRESET_TRASH_KEY = "sortie-manager.presets.trash";
 /** Releases or pulls running at once from a bulk action: each is a sortie process on this computer. */
 const BULK_PARALLEL = 4;
 const BULK_FAILURES_SHOWN = 3;
@@ -162,51 +159,6 @@ function storeSet(k: string, v: string): boolean {
     console.warn(`sortie-manager: cannot save ${k}`, e);
     return false;
   }
-}
-
-/**
- * Stored presets, or a loud refusal when storage holds unreadable data. A corrupt
- * or wrong-shaped stored value used to parse as "no presets" everywhere, so Save
- * overwrote a damaged-but-recoverable list as if it were empty and Export
- * downloaded an empty backup over the real one — silent data loss behind a
- * console warning only the developer tools showed. Reads that fail here surface
- * in the launch status the user is looking at; the missing key stays quiet.
- */
-function storedPresets(): { list: ReturnType<typeof import("./presets.ts")["parsePresets"]>; corrupt: boolean } {
-  const { parsePresets } = launchPresets;
-  const raw = storeGet(PRESETS_KEY);
-  if (raw === null) return { list: [], corrupt: false };
-  const list = parsePresets(raw);
-  // `[]` (with optional whitespace) is a valid empty store; anything else that parses to empty is corrupt data.
-  const corrupt = list.length === 0 && !/^\[\s*\]$/.test(raw.trim());
-  if (corrupt) console.warn(`sortie-manager: stored presets for ${PRESETS_KEY} are unreadable; refusing to treat them as empty`);
-  return { list, corrupt };
-}
-
-/** Refuse a preset write (save/delete/export/import-merge) while stored data is unreadable:
- * overwriting it would destroy the only copy the recovery docs name. Returns true when refused. */
-function refuseCorruptPresets(): boolean {
-  if (!storedPresets().corrupt) return false;
-  setStatus("launch-status", "Stored presets are unreadable in this browser, so nothing was changed. Your saved presets were not overwritten or emptied. Check site data/storage, then reload.", "bad");
-  return true;
-}
-
-/** Stored preset trash, refusing writes while unreadable (`storedTrash` in
- * `web/presets.ts` corrupt rule): a corrupt trash parsed as empty used to be
- * overwritten with `[victim]` alone, destroying every older restore copy. */
-function storedTrash(): { list: ReturnType<typeof import("./presets.ts")["parseTrash"]>; corrupt: boolean } {
-  const { trashCorrupt, parseTrash } = launchPresets;
-  const raw = storeGet(PRESET_TRASH_KEY);
-  const corrupt = trashCorrupt(raw);
-  if (corrupt) console.warn(`sortie-manager: stored preset trash for ${PRESET_TRASH_KEY} is unreadable; refusing to treat it as empty`);
-  return { list: parseTrash(raw), corrupt };
-}
-
-/** Refuse while the trash a write must preserve into is unreadable. */
-function refuseCorruptTrash(): boolean {
-  if (!storedTrash().corrupt) return false;
-  setStatus("launch-status", "Stored preset trash is unreadable in this browser, so nothing was changed. Your saved presets and their restore copies were not overwritten. Check site data/storage, then reload.", "bad");
-  return true;
 }
 
 /**
@@ -2266,7 +2218,8 @@ function dropLaunchDraft(submitted: string): void {
   if (storeGet(LAUNCH_DRAFT_KEY) === submitted) storeSet(LAUNCH_DRAFT_KEY, "{}");
 }
 
-let launchPresets: typeof import("./presets.ts");
+let launchPresets: typeof import("./launch-presets.ts");
+let presetRow: ReturnType<(typeof launchPresets)["mountPresets"]> | undefined;
 
 /** The text fields of a stored form; anything else in there is not ours. Throws on text that is not JSON. */
 function savedFields(key: string): Record<string, string> {
@@ -2324,11 +2277,12 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
     fillSelect(rdvSel, [["", "Default"], ...meta.rendezvous.map((v) => [v, v] as [string, string])], "");
   }
   const form = $<HTMLFormElement>("launch-form");
-  launchPresets = await import("./presets.ts");
+  launchPresets = await import("./launch-presets.ts");
   if (open !== launchOpens) return false; // pressed again meanwhile: the newer press fills and shows the form
   // The budget setup creates the TTL input, so it runs before the draft fill below can
   // restore a saved lifetime into it (and must not clear a restored value).
   launchPresets.setupLaunchBudget(form, meta, syncLaunchCount);
+  presetRow ??= launchPresets.mountPresets({ ask, guard, setStatus, describeByStatus, storeGet, storeSet, fillSelect, notOffered, syncLaunchCount, syncLaunchFields, unread: () => unread, browserTimers });
   for (const k of LAUNCH_DRAFT_FIELDS) {
     const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!input) continue;
@@ -2338,13 +2292,13 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   }
   (form.elements.namedItem("keep") as HTMLInputElement).checked = draft.keep === "on";
   syncLaunchFields();
-  fillPresets("");
+  presetRow.fillPresets("");
   syncLaunchCount();
   const gone = notOffered({ backend, profile });
   if (unread) setStatus("launch-status", unread, "bad");
   else if (gone) setStatus("launch-status", `No longer offered: ${gone}. Check what is selected instead before you launch.`, "bad");
   else if ($("launch-go").getAttribute("aria-busy") === "true") setStatus("launch-status", LAUNCH_RUNNING);
-  else if (!refuseCorruptPresets()) setStatus("launch-status", "");
+  else if (!presetRow.refuseCorruptPresets()) setStatus("launch-status", "");
   const dialog = $<HTMLDialogElement>("launch");
   showDialogRestoringFocus(dialog, opener);
   (form.elements.namedItem("dir") as HTMLInputElement).focus();
@@ -2529,200 +2483,12 @@ async function queueLaunch(spec: Record<string, unknown>, count: number, draft: 
   }
 }
 
-function presetForm(): PresetForm {
-  const { PRESET_TEXT_FIELDS, PRESET_OPTIONAL_TEXT_FIELDS } = launchPresets;
-  const d = new FormData($<HTMLFormElement>("launch-form"));
-  const s = (k: string) => String(d.get(k) ?? "");
-  const optional = Object.fromEntries(PRESET_OPTIONAL_TEXT_FIELDS.flatMap((k) => (s(k) ? [[k, s(k)]] : []))) as Partial<Record<(typeof PRESET_OPTIONAL_TEXT_FIELDS)[number], string>>;
-  return {
-    ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, s(k)])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>),
-    ...optional,
-    keep: d.get("keep") === "on",
-    count: Number(d.get("count")),
-    attach: $<HTMLInputElement>("launch-attach").checked,
-    ...(s("ttlSeconds") ? { ttlSeconds: Number(s("ttlSeconds")) } : {}),
-  };
-}
-
-function fillPresets(chosen: string) {
-  const { list: all } = storedPresets();
-  fillSelect($("launch-preset"), [["", "None"], ...all.map((p) => [p.name, p.name] as [string, string])], chosen);
-  $<HTMLButtonElement>("preset-delete").disabled = !$<HTMLSelectElement>("launch-preset").value;
-  $("preset-name-row").hidden = true;
-}
-
-function applyPreset(name: string) {
-  const { parsePresets, presetName, PRESET_TEXT_FIELDS, PRESET_OPTIONAL_TEXT_FIELDS } = launchPresets;
-  $<HTMLButtonElement>("preset-delete").disabled = !name;
-  const p = parsePresets(storeGet(PRESETS_KEY)).find((x) => presetName(x.name) === presetName(name));
-  if (!name) { setStatus("launch-status", ""); return; }
-  if (!p) { // deleted in another tab, or the store is damaged
-    fillPresets("");
-    if (!refuseCorruptPresets()) setStatus("launch-status", `Preset ${name} is no longer saved. The form is unchanged.`, "bad");
-    return;
-  }
-  const form = $<HTMLFormElement>("launch-form");
-  // Selects (backend/profile) take the offered spelling when the preset's value matches
-  // NFC-folded: a hand-edited or imported preset spelling the profile NFD would otherwise
-  // set the select to "" and silently launch whichever profile the empty value names.
-  for (const k of PRESET_TEXT_FIELDS) {
-    const elx = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
-    const offered = elx instanceof HTMLSelectElement ? [...elx.options].map((o) => o.value).find((v) => v.normalize("NFC") === p.form[k].normalize("NFC")) : undefined;
-    elx.value = offered ?? p.form[k];
-  }
-  for (const k of PRESET_OPTIONAL_TEXT_FIELDS) {
-    const elx = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
-    if (elx) elx.value = p.form[k] ?? "";
-  }
-  (form.elements.namedItem("keep") as HTMLInputElement).checked = p.form.keep;
-  $<HTMLInputElement>("launch-count").value = String(p.form.count ?? 1);
-  $<HTMLInputElement>("launch-attach").checked = p.form.attach ?? true;
-  const ttl = form.elements.namedItem("ttlSeconds") as HTMLInputElement | null;
-  if (ttl) ttl.value = p.form.ttlSeconds === undefined ? "" : String(p.form.ttlSeconds);
-  syncLaunchCount();
-  syncLaunchFields();
-  const { backend, profile, rendezvous } = p.form;
-  const gone = notOffered({ backend, profile, rendezvous });
-  setStatus("launch-status", gone && ((notOffered({ profile }) && unread) || `Preset ${name}: ${gone} no longer offered`), gone ? "bad" : "");
-}
-
 // Point a field at its status line without dropping a static hint it already carries
 // (WCAG 3.3.1/1.3.1): a plain set would overwrite e.g. #profile-name-hint.
 function describeByStatus(field: HTMLElement, statusId: string): void {
   const ids = new Set((field.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean));
   ids.add(statusId);
   field.setAttribute("aria-describedby", [...ids].join(" "));
-}
-
-/** Puts what `next` drops or replaces into the preset trash. False when the browser cannot store it. */
-function trashLost(live: Preset[], next: Preset[]): boolean {
-  const kept = launchPresets.parseTrash(storeGet(PRESET_TRASH_KEY));
-  const trash = launchPresets.trashLost(kept, live, next);
-  return trash === kept || storeSet(PRESET_TRASH_KEY, JSON.stringify(trash));
-}
-
-function savePresetAs() {
-  const { savePreset, presetName } = launchPresets;
-  const nameEl = $<HTMLInputElement>("preset-name");
-  const name = nameEl.value.trim();
-  if (refuseCorruptPresets() || refuseCorruptTrash()) return;
-  try {
-    const list = storedPresets().list;
-    const next = savePreset(list, name, presetForm());
-    // Preserve the version an overwrite would destroy, like a profile save (src/profiles.ts):
-    // a same-name save replaces the stored form with no other copy, so a fat-fingered or buggy
-    // overwrite is unrecoverable past this point. A failed trash write refuses the save with the
-    // prior preset still listed (docs/recovery.md); an identical re-save trashes nothing.
-    if (!trashLost(list, next)) {
-      throw new Error("browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data");
-    }
-    if (!storeSet(PRESETS_KEY, JSON.stringify(next))) throw new Error("browser storage is unavailable");
-  } catch (e) {
-    setStatus("launch-status", `Could not save the preset: ${errMessage(e)}. Press Save preset to try again.`, "bad");
-    // The field the message is about, if it is about one.
-    const wrong = launchPresets.validName(name) ? [$<HTMLInputElement>("launch-count"), document.getElementById("launch-ttl") as HTMLInputElement | null].find((x) => x && !x.checkValidity()) : nameEl;
-    if (wrong === nameEl) {
-      nameEl.setAttribute("aria-invalid", "true");
-      describeByStatus(nameEl, "launch-status");
-    } else nameEl.removeAttribute("aria-invalid");
-    wrong?.focus();
-    return;
-  }
-  nameEl.removeAttribute("aria-invalid");
-  const ids = (nameEl.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "launch-status");
-  if (ids.length) nameEl.setAttribute("aria-describedby", ids.join(" "));
-  else nameEl.removeAttribute("aria-describedby");
-  fillPresets(presetName(name)); // as it is stored, or the list would show None
-  $("preset-save").focus(); // fillPresets hid the name row that held it
-  setStatus("launch-status", `Saved preset ${name}`, "good");
-}
-
-async function deleteChosenPreset() {
-  const name = $<HTMLSelectElement>("launch-preset").value;
-  if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes. It stays in the browser trash for restore.", "Delete", true))) { if (name) setStatus("launch-status", `Delete cancelled. Preset ${name} is still listed. Press Delete preset to delete it.`); return; }
-  const delBtn = $<HTMLButtonElement>("preset-delete");
-  delBtn.disabled = true;
-  delBtn.setAttribute("aria-busy", "true");
-  try {
-    if (refuseCorruptPresets() || refuseCorruptTrash()) return;
-    const list = storedPresets().list;
-    const next = launchPresets.deletePreset(list, name);
-    // Soft-delete first, like a profile trash move: if the trash write
-    // fails the delete refuses and the preset stays listed, never gone
-    // past its only in-browser restore point (docs/recovery.md).
-    if (!trashLost(list, next)) {
-      setStatus("launch-status", "Could not delete the preset: browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
-      return;
-    }
-    if (!storeSet(PRESETS_KEY, JSON.stringify(next))) {
-      setStatus("launch-status", "Could not delete the preset: browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again.", "bad");
-      return;
-    }
-    fillPresets("");
-    $("launch-preset").focus(); // Delete stays disabled: nothing is chosen now
-    setStatus("launch-status", `Deleted preset ${name}`);
-  } finally {
-    delBtn.disabled = !$<HTMLSelectElement>("launch-preset").value;
-    delBtn.removeAttribute("aria-busy");
-  }
-}
-
-function exportPresets() {
-  if (refuseCorruptPresets()) return;
-  // Exporting an empty list downloads `[]`, which import reads as a no-op merge:
-  // the "Exported presets" line looked like a completed backup with nothing in it.
-  // Name the empty state instead, like every other empty surface in the dialog.
-  const list = storedPresets().list;
-  if (!list.length) { setStatus("launch-status", "No presets to export. Save a preset first, then Export presets."); return; }
-  launchPresets.downloadPresets(list, browserTimers);
-  setStatus("launch-status", "Exported presets as sortie-manager-presets.json.");
-}
-
-// Presets live only in this browser's localStorage; an exported file is the
-// off-browser backup (docs/recovery.md). Import merges by name through the
-// same parse gate as stored data, so a corrupt file refuses loudly instead
-// of silently restoring nothing.
-async function importPresets(file: File) {
-  const { decodePresetBytes, importRefusal, mergePresets, parseTrash, presetName } = launchPresets;
-  if (refuseCorruptPresets() || refuseCorruptTrash()) return;
-  let merged: ReturnType<typeof mergePresets>;
-  let raw: string | null;
-  try {
-    // Fatal UTF-8 (`decodePresetBytes`), not `file.text()`: the latter decodes
-    // lossily, so a latin-1 backup merged as U+FFFD names instead of refusing.
-    raw = decodePresetBytes(new Uint8Array(await file.arrayBuffer()));
-    merged = mergePresets(storedPresets().list, raw);
-  } catch (e) {
-    // `mergePresets` never throws (it returns null on a bad backup); the only
-    // throw left is reading the chosen file. Naming it
-    // as an invalid backup sent the user to re-export a good file while the
-    // real fault — an unreadable file handle — stayed hidden.
-    setStatus("launch-status", `Could not import presets: that file could not be read (${errMessage(e)}). Pick the backup file again, then Import it.`, "bad");
-    return;
-  }
-  if (!merged) {
-    setStatus("launch-status", importRefusal(raw, storedPresets().list, parseTrash(storeGet(PRESET_TRASH_KEY))), "bad");
-    return;
-  }
-  // Preserve the live form an import overwrites (import wins by name): trash it
-  // first, and refuse the import whole if that write fails (docs/recovery.md).
-  // Identical forms trash nothing.
-  const existingBefore = storedPresets().list;
-  const before = new Set(existingBefore.map((p) => presetName(p.name)));
-  if (!trashLost(existingBefore, merged)) {
-    setStatus("launch-status", "Could not import presets: browser storage is unavailable, so no restore copy of the presets being replaced could be kept. Nothing was changed; allow this site to store data, then Import again.", "bad");
-    return;
-  }
-  if (!storeSet(PRESETS_KEY, JSON.stringify(merged))) {
-    setStatus("launch-status", "Could not import presets: browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");
-    return;
-  }
-  fillPresets("");
-  // The merged count alone read as "this file added N" for a backup that only
-  // restated what is already saved; naming how many names were new (merge by
-  // name, lib presets.ts `mergePresets`) says what the import actually did.
-  const added = merged.filter((p) => !before.has(presetName(p.name))).length;
-  setStatus("launch-status", `Imported presets: ${merged.length} saved (${added} added).`, "good");
 }
 
 function syncLaunchCount() {
@@ -3002,7 +2768,6 @@ async function boot() {
   }), "fleet-action-status"));
   $("open-launch").addEventListener("click", (e) => void guard(openLaunch(e.currentTarget as HTMLElement), "action-status"));
   $("launch-count").addEventListener("input", syncLaunchCount);
-  $<HTMLSelectElement>("launch-preset").addEventListener("change", (e) => applyPreset((e.target as HTMLSelectElement).value));
   // A hidden-only field left filled when the backend/profile changes is dropped by launchSpec:
   // name it (and clear it when resolved) instead of surfacing the loss only as a server-side error at launch.
   const syncLaunchStale = () => {
@@ -3020,47 +2785,6 @@ async function boot() {
     const elx = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
     elx?.addEventListener("input", syncLaunchStale);
   }
-  // Toggle like the dashboard overflow/wall siblings: pressing Save as preset with the
-  // name row already open folded it instead of silently discarding the typed name and
-  // kidnapping focus back to the (now stale) preset select value. Cancel names the
-  // fold and returns focus to that opener (disclosure.ts restore pattern), instead of
-  // stranding focus on a control the hide just removed from the tab order.
-  $("preset-save").addEventListener("click", () => {
-    const row = $("preset-name-row");
-    if (!row.hidden) {
-      row.hidden = true;
-      setStatus("launch-status", "Preset save cancelled. Nothing saved. Press Save as preset to save again.");
-      return;
-    }
-    row.hidden = false;
-    const input = $<HTMLInputElement>("preset-name");
-    input.removeAttribute("aria-invalid"); // left by a refused name from last time
-    input.value = $<HTMLSelectElement>("launch-preset").value;
-    input.focus();
-  });
-  $("preset-name-save").addEventListener("click", savePresetAs);
-  document.getElementById("preset-name-cancel")?.addEventListener("click", () => { $("preset-name-row").hidden = true; setStatus("launch-status", "Preset save cancelled. Nothing saved. Press Save as preset to save again."); $<HTMLButtonElement>("preset-save").focus(); });
-  $("preset-name").addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || e.isComposing) return;
-    e.preventDefault(); // Enter saves the preset, never launches: see bindDialogKey.
-    savePresetAs();
-  });
-  $("preset-delete").addEventListener("click", () => void guard(deleteChosenPreset(), "launch-status"));
-  $("preset-export").addEventListener("click", () => { void guard(Promise.resolve().then(exportPresets), "launch-status"); });
-  // The file input is visually hidden (the button above is the control): keyboard and
-  // touch users need a focusable, 24px+ target that opens the picker (WCAG 2.1.1,
-  // 2.5.8). Clicking the button forwards to the input; the input keeps its
-  // aria-labelledby so AT names it the same way. The input itself stays out of the
-  // tab order (tabIndex -1 below) so a keyboard user meets one Import stop, not two.
-  const presetImport = $<HTMLInputElement>("preset-import");
-  presetImport.tabIndex = -1;
-  $("preset-import-button").addEventListener("click", () => presetImport.click());
-  $<HTMLInputElement>("preset-import").addEventListener("change", (e) => {
-    const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = "";
-    if (file) void guard(importPresets(file), "launch-status");
-  });
   $<HTMLFormElement>("launch-form").addEventListener("submit", (e) => {
     const f = e.target as HTMLFormElement;
     void guard(launch(f), "launch-status");

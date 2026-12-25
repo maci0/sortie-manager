@@ -8,7 +8,8 @@ import { formatKiB } from "../web/bytes.ts";
 // reintroduce them. Static source pins (the harness has no DOM), in the style
 // of a11y.test.ts / alerts.test.ts.
 
-const app = readFileSync("web/app.ts", "utf8");
+/** The page: `app.ts`, and the preset row of its launch form, which loads with that form. */
+const app = readFileSync("web/app.ts", "utf8") + readFileSync("web/launch-presets.ts", "utf8").replace(/^ {2}/gm, "");
 const html = readFileSync("web/index.html", "utf8");
 const ops = readFileSync("web/operations.ts", "utf8");
 const prov = readFileSync("web/provisioning.ts", "utf8");
@@ -790,11 +791,11 @@ test("second Save as preset folds the name row, preset cancel returns focus", ()
   // focus in the field, reading as a no-op instead of a fold; pressing the row's
   // Cancel hid the focused control and cleared the last outcome, stranding focus
   // and naming nothing (every sibling cancel names what did not happen and the way back).
-  const toggle = app.slice(app.indexOf('  $("preset-save").addEventListener'), app.indexOf('  $("preset-name-save")'));
+  const toggle = app.slice(app.indexOf('\n$("preset-save").addEventListener'), app.indexOf('\n$("preset-name-save")'));
   expect(toggle).toContain("if (!row.hidden) {");
   expect(toggle).toContain("row.hidden = true;");
   expect(toggle).toContain('"Preset save cancelled. Nothing saved. Press Save as preset to save again."');
-  const cancel = app.slice(app.indexOf('document.getElementById("preset-name-cancel")'), app.indexOf('  for (const el of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("#profiles-form'));
+  const cancel = app.slice(app.indexOf('document.getElementById("preset-name-cancel")'), app.indexOf('\n$("preset-name").addEventListener("keydown"'));
   expect(cancel).toContain('"Preset save cancelled. Nothing saved. Press Save as preset to save again."');
   expect(cancel).toContain('$<HTMLButtonElement>("preset-save").focus()');
 });
@@ -1130,7 +1131,7 @@ test("Select all visible leaves out the machines of a folded group", () => {
 test("a profile that could not be read is not called removed by Clone or a preset", () => {
   const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
   expect(clone).toContain(": unread || `${script ? ");
-  expect(fnBody("function applyPreset(")).toContain('gone && ((notOffered({ profile }) && unread) || `Preset ${name}: ${gone} no longer offered`)');
+  expect(fnBody("function applyPreset(")).toContain('gone && ((notOffered({ profile }) && unread()) || `Preset ${name}: ${gone} no longer offered`)');
 });
 
 test("a fleet list that never comes is told although newer reads are already waiting", () => {

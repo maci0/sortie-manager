@@ -8,7 +8,7 @@ export { NO_ARGS_PROFILES };
 /**
  * Named presets store the full launch form as localStorage JSON. Treat other tabs, older
  * builds and hand edits as untrusted. Invalid JSON or shape yields no presets here; the
- * entry (`storedPresets` in `app.ts`) treats a non-empty stored value that parses empty
+ * form (`storedPresets` in `launch-presets.ts`) treats a non-empty stored value that parses empty
  * as unreadable and refuses writes over it.
  */
 
@@ -80,7 +80,7 @@ function parseEntries(raw: string | null, max: number): Preset[] {
   } catch (e) {
     // Corrupt JSON reads as no presets, but name it: a silently emptied list
     // reads as "no presets saved" when the store is actually unreadable (the
-    // entry in `app.ts` refuses writes over a non-empty unreadable value, so
+    // entry in `launch-presets.ts` refuses writes over a non-empty unreadable value, so
     // the operator must be able to tell the two apart from the console).
     console.warn("sortie-manager: stored presets unreadable, treating as none", e);
     return [];
@@ -189,7 +189,7 @@ export function trashLost(trash: Preset[], live: Preset[], next: Preset[]): Pres
 /** Parse a stored trash value with the live list's shape checks, allowing the
  * several copies of one name `trashPreset` keeps: a corrupt
  * trash reads as empty through this pure parse (its only job is restoring
- * deletes), but the entry (`storedTrash` in `app.ts`) treats a non-empty
+ * deletes), but the entry (`storedTrash` in `launch-presets.ts`) treats a non-empty
  * stored value that parses empty as corrupt and refuses writes over it, so
  * a save/delete/import never replaces a damaged-but-recoverable trash with
  * `[victim]` alone and silently destroys the older restore copies. */
