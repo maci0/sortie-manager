@@ -109,6 +109,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A profile name that Windows reserves (`con`, `aux`, `com1`) is refused with that reason.
 - [Fixed] Saving a profile that is a symbolic link writes the file behind it. The link was replaced by a file.
 - [Fixed] Started with `make run` or `bun start`, the manager passes your `LC_ALL` and `TZ` on, so terminals and tmux sessions that sortie starts have your language and time. They got `C` and UTC.
+- [Fixed] A launch that is sent again with its key joins its job without a `launch budget refused` line in the log. The line was there although nothing was refused.
+- [Fixed] When too many machines are read at once, each one says "too many SSH reads at once, try again". The page said "cannot run sortie".
+- [Fixed] A failed `sortie ls` is logged once. After a pause the log had it twice, the second time as a cached answer.
+- [Fixed] The help text of `sortie_manager_page_failures_total` on `/metrics` names what it counts: refused sign-ins and failed websocket upgrades too.
 - [Changed] `--verify-history` refuses a snapshot that its owner cannot write: a restore needs mode `0600`.
 - [Internal] The preset row of the launch form loads with that form (`web/launch-presets.ts`). The first load of the page is 1.8 kB smaller.
 - [Internal] Two comments in the map code say what it draws today.

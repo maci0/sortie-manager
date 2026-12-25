@@ -315,7 +315,7 @@ export class Registry {
       }
     }
     if (this.pageFailures.size) {
-      lines.push(`# HELP sortie_manager_page_failures_total Page, asset and internal failures answered 503/500 outside the /api RED series.`, `# TYPE sortie_manager_page_failures_total counter`);
+      lines.push(`# HELP sortie_manager_page_failures_total Failures by label: pages and assets that could not be built or served, refused sign-ins, failed websocket upgrades, internal errors.`, `# TYPE sortie_manager_page_failures_total counter`);
       for (const [label, n] of [...this.pageFailures].sort(([a],[b])=>codepoint(a,b))) {
         lines.push(`sortie_manager_page_failures_total{label="${escLabel(label)}"} ${n}`);
       }

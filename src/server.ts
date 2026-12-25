@@ -73,10 +73,12 @@ const JOURNAL_TTL_MS = 45_000;
 const MAX_FLEET_IDS = 512;
 /** `sortie ssh` probes running at once: a 200-machine fleet asks for 400 per refresh, and each is an SSH handshake. */
 const SSH_PARALLEL = 16;
-/** Probes queued behind SSH_PARALLEL: a journal and a scrape for each machine of one full `/api/gauntlet` ask. Past this a probe is refused at once (a spawn-shaped failure, so TTL caches evict it) instead of queueing without bound: queued probes hold HTTP handlers, and a wedged fleet would pile them up for the server's lifetime. */
+/** Probes queued behind SSH_PARALLEL: a journal and a scrape for each machine of one full `/api/gauntlet` ask. Past this a probe is refused at once instead of queueing without bound: queued probes hold HTTP handlers, and a wedged fleet would pile them up for the server's lifetime. */
 const SSH_MAX_WAITING = 2 * MAX_FLEET_IDS;
-/** How long a queued probe waits for a free ssh slot before it is refused (spawn-shaped, like the full-queue refusal). The queue is FIFO, so a waiter behind a full queue of probes at the 60 s probe bound could otherwise wait an hour holding its HTTP handler; the bound turns that into a prompt spawn-shaped answer the TTL caches evict, and the slot accounting below removes the timed-out waiter from the queue so no slot is ever handed to a dead waiter. */
+/** How long a queued probe waits for a free ssh slot before it is refused like one that finds the queue full. The queue is FIFO, so a waiter behind a full queue of probes at the 60 s probe bound could otherwise wait an hour holding its HTTP handler; the bound turns that into a prompt answer, and the slot accounting below removes the timed-out waiter from the queue so no slot is ever handed to a dead waiter. */
 const SSH_WAIT_TIMEOUT_MS = 60_000;
+/** Answer of a refused probe. Not `spawn`: nothing is wrong with the sortie binary. */
+const SSH_REFUSED = { out: "", err: "too many SSH reads at once, try again", code: -1 } as const;
 /** Output tail shown for non-interactive component updates. */
 const COMPONENTS_LINES = 20;
 const COMPONENTS_BYTES = 4096;
@@ -496,11 +498,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (sshFree > 0 && sshWaitingCount() === 0) sshFree--;
     else if (sshWaitingCount() >= SSH_MAX_WAITING) {
       // Refused, not queued: the caller still gets a prompt answer (callers render a failed probe),
-      // and no handler is held for a wedged fleet's backlog. Spawn-shaped so TTL caches evict it
-      // and the next ask retries promptly instead of caching the refusal.
+      // and no handler is held for a wedged fleet's backlog. TTL caches evict every failure, so the
+      // next ask retries.
       reg.sshRefused(kind);
       logLine("warn", "ssh probe refused: queue full", { ...probeRid, id, kind, waiting: sshWaitingCount() }, undefined, ts);
-      return { out: "", err: "cannot run sortie: ssh probe queue full", code: -1, spawn: true };
+      return SSH_REFUSED;
     } else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
       reg.sshQueued(kind);
@@ -508,7 +510,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // other deadline): a waiter whose slot never frees (every running probe wedged to
       // its own 60 s bound, back to back) would otherwise hold its HTTP handler for the
       // queue's drain time. A timed-out waiter removes itself from the queue before
-      // answering spawn-shaped, so the finally below can never hand it a slot it no
+      // answering, so the finally below can never hand it a slot it no
       // longer owns and strand that slot on a probe that already answered.
       const timersImpl = timers;
       const granted = await new Promise<boolean>((go) => {
@@ -539,7 +541,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (!granted) {
         reg.sshRefused(kind);
         logLine("warn", "ssh probe refused: queue wait timed out", { ...probeRid, id, kind, waiting: sshWaitingCount() }, undefined, ts);
-        return { out: "", err: "cannot run sortie: ssh probe queue full", code: -1, spawn: true };
+        return SSH_REFUSED;
       }
     }
     const started = now();
@@ -788,10 +790,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   function lsCached(): Promise<SortieResult> {
     // Was this ask served from an already-settled cache entry? Captured synchronously, before ttlCached can settle a fresh probe under this same call.
     const replay = (lsCache.get("ls") as { settled?: boolean } | undefined)?.settled === true;
-    const answer = ttlCached(lsCache, "ls", LS_TTL_MS, lsFresh, (r) => !r.ok && r.kind === "spawn");
+    let fresh = false; // a settled entry past its TTL is replaced, not replayed
+    const answer = ttlCached(lsCache, "ls", LS_TTL_MS, () => { fresh = true; return lsFresh(); }, (r) => !r.ok && r.kind === "spawn");
     // A cached non-spawn failure (remote/internal/protocol) replays for LS_TTL_MS with no fresh probe and no fresh sortie line: each replay re-logs under the asking request's rid so its 502 pivots to the cause (the fresh serve already logged inside sortieJSON under the probing request's rid; a falsy replay joins that flight and adds nothing). Spawn failures evict at once and never replay.
     return answer.then((r) => {
-      if (replay && !r.ok && r.kind !== "spawn") {
+      if (replay && !fresh && !r.ok && r.kind !== "spawn") {
         logLine("warn", "sortie command failed", { ...ridField(), cmd: "ls", kind: r.kind, exitCode: r.exitCode, durationMs: 0, error: redactedTail(r.message, 1000) || null, cached: true }, undefined, ts);
       }
       return r;
@@ -1693,7 +1696,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if ("release" in admission) {
         if (job.kind === "ok" && !job.replay) void job.done.then(() => hashClaim?.());
         else { admission.release(); hashClaim?.(); }
-      } else { hashClaim?.(); if (job.kind === "budget") return bad(admission.message, admission.status); }
+      } else { hashClaim?.(); if (job.kind === "budget") { admission.log(); return bad(admission.message, admission.status); } }
       if (job.kind !== "ok") {
         if (job.kind === "mismatch") return bad("a different launch already used this idempotency-key", 409);
         logLine("warn", "provisioning refused", { rid, reason: "queue full" }, undefined, ts);
@@ -2063,7 +2066,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           let admission: Awaited<ReturnType<typeof reserveLaunch>>;
           srv.timeout(req, 0); // `sortie info` may take longer than the idle timeout
           try { admission = await reserveLaunch(1); } catch (e) { unclaim(); throw e; }
-          if (!("release" in admission)) { unclaim(); return refuse(admission.message, admission.status); }
+          if (!("release" in admission)) { unclaim(); admission.log(); return refuse(admission.message, admission.status); }
           const slot = provisioning.terminalSlot();
           if (!slot) {
             admission.release();

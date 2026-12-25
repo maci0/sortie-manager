@@ -32,6 +32,7 @@ test("Registry counts logins by outcome and login_refused page failures", () => 
   expect(text).toContain('sortie_manager_logins_total{outcome="ok"} 1');
   expect(text).toContain('sortie_manager_logins_total{outcome="refused"} 2');
   expect(text).toContain('sortie_manager_page_failures_total{label="login_refused"} 1');
+  expect(text).toMatch(/# HELP sortie_manager_page_failures_total [^\n]*refused sign-ins/);
   r.reset();
   const after: string[] = [];
   r.renderInto(after);

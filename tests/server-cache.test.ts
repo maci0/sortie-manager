@@ -90,7 +90,7 @@ test("a fleet scrape does not wait for machines that a provider may have recycle
 
 test("a queued ssh probe whose slot never frees is refused at the wait bound, not queued for the drain", async () => {
   // 16 running probes (SSH_PARALLEL) park on a fake sortie that sleeps; a 17th queues.
-  // The wait bound (SSH_WAIT_TIMEOUT_MS off cfg.timers) must refuse it spawn-shaped
+  // The wait bound (SSH_WAIT_TIMEOUT_MS off cfg.timers) must refuse it
   // while the 16 still run, and the freed slots must afterwards serve fresh probes
   // (the timed-out waiter removed itself, so no slot is handed to a dead waiter).
   const dir = mkdtempSync(join(tmpdir(), "sortie-sshwait-"));
@@ -115,27 +115,46 @@ exec sleep 60
     const startedFile = join(dir, "started");
     await until(() => existsSync(startedFile) && readFileSync(startedFile, "utf8").length >= 16);
     // The 17th probe is queued behind the 16: firing the wait bound refuses it
-    // spawn-shaped (the gauntlet answer carries the per-machine error) while the
+    // (the gauntlet answer carries the per-machine error) while the
     // 16 parked probes are still running — no handler waits out the drain.
     advance(60_000);
     const many = await Promise.all(pending);
     // No queued handler hung: every answer settled at the
     // shared fake-clock bound (the 16 parked collects hit their own 60 s bound
     // on the same advance; the queued waiters hit SSH_WAIT_TIMEOUT_MS and were
-    // refused spawn-shaped, which the gauntlet route folds — all-spawn — to
-    // its 502 form, per-machine error otherwise).
+    // refused, each with its own error: sortie itself runs, so no answer says it cannot).
+    const errors: unknown[] = [];
     for (const r of many) {
-      const body = (await r.json()) as { error?: { kind?: string }; machines?: Record<string, { error?: string }> };
-      if (r.status === 502) expect(body.error?.kind).toBe("spawn");
-      else {
-        expect(r.status).toBe(200);
-        for (const m of Object.values(body.machines ?? {})) expect(typeof m.error).toBe("string");
-      }
+      expect(r.status).toBe(200);
+      const body = (await r.json()) as { machines?: Record<string, { error?: string }> };
+      errors.push(...Object.values(body.machines ?? {}).map((m) => m.error));
     }
+    expect(errors).toHaveLength(17);
+    expect(errors).toContain("too many SSH reads at once, try again");
+    expect(errors.join("\n")).not.toContain("cannot run sortie");
   } finally {
     local.stop(true);
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a failed ls that replaces an expired answer is logged once, as itself and not as a cached one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-lsttl-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, `#!/bin/sh\n[ -e "${dir}/down" ] && { echo '{"error":{"kind":"remote","message":"boom"}}' >&2; exit 1; }\necho '{"items":[]}'\n`, { mode: 0o700 });
+  const clock = fakeTimers();
+  const local = startServer({ port: 0, sortie, intervalS: 2, profilesDir: dir, timers: clock, now: clock.now }, schema, token);
+  const ask = async (rid: string) => (await fetch(`http://127.0.0.1:${local.port}/api/sessions`, { headers: { cookie: `sortie_manager=${token}`, "x-request-id": rid } })).status;
+  const cap = captureStderr();
+  try {
+    expect(await ask("good")).toBe(200);
+    writeFileSync(join(dir, "down"), "");
+    clock.advance(16_000);
+    expect(await ask("fails")).toBe(502);
+    expect(await ask("replayed")).toBe(502);
+    const lines = cap.lines.flatMap((l) => l.trim().split("\n")).filter((l) => l.includes("sortie command failed")).map((l) => JSON.parse(l) as { rid: string; cached?: boolean });
+    expect(lines.map((l) => [l.rid, l.cached ?? false])).toEqual([["fails", false], ["replayed", true]]);
+  } finally { cap.restore(); local.stop(true); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a session file sortie cannot read is named to the page while it lasts, and logged once", async () => {

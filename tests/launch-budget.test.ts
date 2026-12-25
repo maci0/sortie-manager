@@ -72,7 +72,9 @@ test("machine admission serializes counts, holds reservations and fails closed",
   expect(await budget.reserve(1, 2, async () => null)).toMatchObject({ status: 503 });
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
-    expect(await budget.reserve(1, 2, async () => { throw new Error("info exploded"); })).toMatchObject({ status: 503 });
+    const blind = await budget.reserve(1, 2, async () => { throw new Error("info exploded"); });
+    expect(blind).toMatchObject({ status: 503 });
+    if ("log" in blind) blind.log();
   } finally { restoreStderr(); }
   const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
   const failed = objs.find((o) => o.msg === "launch budget count failed");
@@ -178,6 +180,25 @@ test("the same launch sent twice while the machines are counted joins one job", 
   } finally { end(); }
 });
 
+test("a launch sent again with its key logs no budget refusal, a new one does", async () => {
+  const { dir, server, end } = budgetServer(1);
+  const base = `http://127.0.0.1:${server.port}`;
+  const send = (key: string) => fetch(`${base}/api/provisioning`, { method: "POST", headers: { origin: base, cookie: "sortie_manager=test-token", "idempotency-key": key }, body: JSON.stringify({ count: 1, spec: { ...spec, dir } }) });
+  const saved = () => readFileSync(join(dir, "sessions"), "utf8").length;
+  const { lines: seen, restore } = captureStderr();
+  try {
+    writeFileSync(join(dir, "one"), "");
+    const first = await send("launch-1");
+    await until(() => saved() > 0);
+    const again = await send("launch-1");
+    expect([first.status, again.status]).toEqual([202, 202]);
+    expect(await again.json()).toMatchObject({ id: ((await first.json()) as { id: string }).id });
+    expect(seen.join("")).not.toContain("launch budget refused");
+    expect((await send("launch-2")).status).toBe(429);
+    expect(seen.join("").match(/launch budget refused/g)).toHaveLength(1);
+  } finally { restore(); end(); }
+});
+
 test("a terminal launch sent again after its machine started is told so, also when the budget is spent", async () => {
   const { dir, server, end } = budgetServer(1);
   const base = `127.0.0.1:${server.port}`;
@@ -225,7 +246,9 @@ test("a full launch budget refusal logs once with counts", async () => {
   const budget = new LocalLaunchBudget();
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
-    expect(await budget.reserve(1, 1, async () => 1)).toMatchObject({ status: 429 });
+    const full = await budget.reserve(1, 1, async () => 1);
+    expect(full).toMatchObject({ status: 429 });
+    if ("log" in full) full.log();
   } finally { restoreStderr(); }
   const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
   const refused = objs.filter((o) => o.msg === "launch budget refused");

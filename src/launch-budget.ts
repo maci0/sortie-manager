@@ -2,7 +2,9 @@ import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 
 /** `release(n)` gives back `n` of the reserved machines, `release()` all that are left. */
-type Admission = { release: (n?: number) => void } | { status: 429 | 503; message: string };
+type Refusal = { status: 429 | 503; message: string };
+/** `log` names the reason; the caller logs only a refusal it answers with, since a repeated launch can still join its job. */
+type Admission = { release: (n?: number) => void } | Refusal & { log: () => void };
 
 export class LocalLaunchBudget {
   private reserved = 0;
@@ -20,11 +22,9 @@ export class LocalLaunchBudget {
 
   async reserve(count: number, max: number, localCount: () => Promise<number | null>): Promise<Admission> {
     const full = { status: 429, message: `Local machine budget is ${max} saved sessions including pending launches` } as const;
-    // Every refusal below logs once with rid + counts: the 429/503 alone left an
-    // operator with no line naming why launches were refused or how full the budget was.
-    const refuse = (admission: typeof full | { status: 429 | 503; message: string }, fields: Record<string, unknown>): Admission => {
-      logLine("warn", "launch budget refused", { ...ridField(), count, max, reserved: this.reserved, ...fields }, undefined, this.ts);
-      return admission;
+    const refuse = (admission: Refusal, fields: Record<string, unknown>): Admission => {
+      const line = { ...ridField(), count, max, reserved: this.reserved, ...fields };
+      return { ...admission, log: () => logLine("warn", "launch budget refused", line, undefined, this.ts) };
     };
     // A caller that reaches the aggregate with a non-count (0, negative, fractional, NaN) must
     // not mint headroom (`reserved -= count` on release) or understate its claim (`0.5` machines
