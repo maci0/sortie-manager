@@ -97,6 +97,13 @@ const walkNovnc = async (rel: string): Promise<void> => {
 };
 for (const top of ["core", "vendor"]) await walkNovnc(top);
 
+const flight = new Map<string, Uint8Array>();
+const flightDir = join(root, "flight", "dist");
+for (const file of ["index.html", "flight.css", "boot.js", "flight.js", "flight_bg.wasm"].sort(codepoint)) {
+  const f = Bun.file(join(flightDir, file));
+  if (await f.exists()) flight.set(file, await f.bytes());
+}
+
 const packed = packEmbeddedAssets({
   html: page.html,
   assets: page.assets,
@@ -104,6 +111,7 @@ const packed = packEmbeddedAssets({
   xtermCss,
   novncVersion,
   novnc,
+  flight,
 });
 
 const stage = mkdtempSync(join(tmpdir(), "sortie-manager-aot-"));

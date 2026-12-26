@@ -19,6 +19,7 @@ export type EmbeddedAssets = {
   xtermCss: Uint8Array;
   novncVersion: string;
   novnc: Map<string, Uint8Array>;
+  flight: Map<string, Uint8Array>;
 };
 
 type Span = readonly [number, number];
@@ -30,6 +31,7 @@ type PackManifest = {
   fonts: NamedSpan[];
   xtermCss: Span;
   novnc: NamedSpan[];
+  flight: NamedSpan[];
 };
 
 /** Pack built page assets, fonts, xterm.css and noVNC modules into one deterministic zstd-19 blob. */
@@ -57,6 +59,7 @@ export function packEmbeddedAssets(input: EmbeddedAssets): Uint8Array {
     fonts: appendMap(input.fonts),
     xtermCss: append(input.xtermCss),
     novnc: appendMap(input.novnc),
+    flight: appendMap(input.flight),
   };
   const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
   const header = new Uint8Array(4);
@@ -89,6 +92,7 @@ export function unpackEmbeddedPack(packed: Uint8Array): EmbeddedAssets {
     fonts: toMap(manifest.fonts),
     xtermCss: slice(manifest.xtermCss[0], manifest.xtermCss[1]),
     novnc: toMap(manifest.novnc),
+    flight: toMap(manifest.flight),
   };
 }
 

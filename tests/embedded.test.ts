@@ -14,6 +14,7 @@ test("a pack is the same bytes whatever the order of its files, and unpacks to w
   const font = new Uint8Array([0, 1, 0, 2, 255]);
   const xtermCss = new TextEncoder().encode(".xterm{color:#fff}");
   const rfb = new TextEncoder().encode("export default class RFB {}");
+  const flightHtml = new TextEncoder().encode("<!doctype html><canvas id=flight></canvas>");
 
   const first = packEmbeddedAssets({
     html,
@@ -22,6 +23,7 @@ test("a pack is the same bytes whatever the order of its files, and unpacks to w
     fonts: new Map([["b612.woff2", font]]),
     xtermCss,
     novnc: new Map([["core/rfb.js", rfb]]),
+    flight: new Map([["index.html", flightHtml]]),
   });
   const second = packEmbeddedAssets({
     html,
@@ -30,6 +32,7 @@ test("a pack is the same bytes whatever the order of its files, and unpacks to w
     fonts: new Map([["b612.woff2", font]]),
     xtermCss,
     novnc: new Map([["core/rfb.js", rfb]]),
+    flight: new Map([["index.html", flightHtml]]),
   });
 
   expect(Buffer.compare(first, second)).toBe(0);
@@ -42,6 +45,7 @@ test("a pack is the same bytes whatever the order of its files, and unpacks to w
   expect(unpacked.fonts.get("b612.woff2")).toEqual(font);
   expect(unpacked.xtermCss).toEqual(xtermCss);
   expect(unpacked.novnc.get("core/rfb.js")).toEqual(rfb);
+  expect(unpacked.flight.get("index.html")).toEqual(flightHtml);
 });
 
 test("unpackEmbeddedPack rejects truncated and out-of-range packs", () => {
@@ -56,6 +60,7 @@ test("unpackEmbeddedPack rejects truncated and out-of-range packs", () => {
     fonts: [],
     xtermCss: [0, 0],
     novnc: [],
+    flight: [],
   }));
   const hdr = new Uint8Array(4);
   new DataView(hdr.buffer).setUint32(0, badManifest.byteLength, true);

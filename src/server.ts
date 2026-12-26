@@ -1737,28 +1737,34 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const isDoc = url.pathname === "/flight" || url.pathname === "/flight/";
         const no = denied(req, false);
         if (no) return finish(isDoc ? refusedVisit(req, no) : no);
-        if (IS_EMBEDDED) {
-          return finish(bad("Flight deck is not included in the standalone binary.", 404));
-        }
         const entry = FLIGHT_FILES.get(url.pathname);
         if (!entry) return finish(bad("not found", 404));
-        const diskPath = join(import.meta.dir, "..", "flight", "dist", entry.file);
-        const diskFile = Bun.file(diskPath);
         let bytes: Uint8Array;
-        try {
-          const st = await diskFile.stat();
-          const cached = flightBytes.get(entry.file);
-          if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-            bytes = cached.bytes;
-          } else {
-            bytes = await diskFile.bytes();
-            flightBytes.set(entry.file, { mtimeMs: st.mtimeMs, size: st.size, bytes });
+        if (IS_EMBEDDED) {
+          let embedded: Awaited<ReturnType<typeof loadEmbeddedAssets>>;
+          try { embedded = await loadEmbeddedAssets(); }
+          catch (e) { return fail500("flight asset unavailable", e, "flight_asset"); }
+          const hit = embedded?.flight.get(entry.file);
+          if (!hit) return finish(bad("Flight deck is not included in this build.", 404));
+          bytes = hit;
+        } else {
+          const diskPath = join(import.meta.dir, "..", "flight", "dist", entry.file);
+          const diskFile = Bun.file(diskPath);
+          try {
+            const st = await diskFile.stat();
+            const cached = flightBytes.get(entry.file);
+            if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+              bytes = cached.bytes;
+            } else {
+              bytes = await diskFile.bytes();
+              flightBytes.set(entry.file, { mtimeMs: st.mtimeMs, size: st.size, bytes });
+            }
+          } catch (e) {
+            if (errnoCode(e) === "ENOENT") {
+              return finish(bad("Flight deck is not built yet. Run `bun scripts/flight.ts`.", 404));
+            }
+            return fail500("flight asset unavailable", e, "flight_asset");
           }
-        } catch (e) {
-          if (errnoCode(e) === "ENOENT") {
-            return finish(bad("Flight deck is not built yet. Run `bun scripts/flight.ts`.", 404));
-          }
-          return fail500("flight asset unavailable", e, "flight_asset");
         }
         return finish(await guarded("page asset failed", async () => {
           const res = await assetResponse(assetCache, req, bytes, entry.type, isDoc ? "no-cache" : REVALIDATE_CC, 9, `flight:${entry.file}`, ts);

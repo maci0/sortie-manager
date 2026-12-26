@@ -38,4 +38,4 @@ __pycache__/
 .scratch/
 .claude/
 flight/target/
-flight/dist/
+!flight/dist/

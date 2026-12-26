@@ -113,7 +113,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 
 ### `scripts/`
 
-- `compile.ts`: `make build` single binary `dist/sortie-manager` (Bun 1.5 AOT: `aot: true`, `trim`, `disallowCodeGenerationFromStrings: "strict"`) embedding page, fonts, `xterm.css`, noVNC.
+- `compile.ts`: `make build` single binary `dist/sortie-manager` (Bun 1.5 AOT: `aot: true`, `trim`, `disallowCodeGenerationFromStrings: "strict"`) embedding page, fonts, `xterm.css`, noVNC, and `flight/dist/`.
 - `demo-sortie`: synthetic `sortie` for `make demo`.
 - `flight.ts`: builds experimental Rust/egui WASM cockpit (`flight/`) into `flight/dist/` (`--quick` for dev, default release LTO + `wasm-opt`).
 - `sbom.ts`: `make sbom` CycloneDX inventory from `bun.lock` (`Bun.JSONC.parse`).

@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Changed] Ship prebuilt release Flight deck assets (`flight/dist/`, built with fat-LTO and `wasm-opt -Oz`) in the repository and embed them in the standalone AOT executable (`src/embedded.ts`, `scripts/compile.ts`, `src/server.ts`) so `/flight` works out of the box without building Rust/WASM locally.
+
 ## [0.22.1] - 2026-12-26
 
 - [Fixed] Hardened the experimental Flight deck (`flight/`) and `/flight` server route: cached `/flight/*` assets by `mtime`/`size` through `assetResponse` (`ETag`, `304`, compression, `guarded()` error handling, `IS_EMBEDDED` 404, tightened `style-src-attr 'unsafe-inline'` CSP), eliminated WebSocket `Closure::forget()` leaks, fixed nested server error JSON parsing, added `AbortController` timeouts, request generation guards, HTTP 401 session-expiry handling, and `?profile=` on `/api/sessions/:id/probe`, fixed Linux/Windows `Ctrl+<key>` and focus-lock handling plus batched `LayoutJob` rendering and bracketed paste in `flight/src/term.rs`, added `.confirm()` to the destructive `AlertDialog`, fixed detail-panel actions to target only the selected machine (`Op::AskSelected`), fixed `Core::ingest` outbox slot remapping and `NaN`/`Inf`/UTF-8/NUL guards, fixed `Trail::draw` span rounding and `scale()`/`Lens` bounds, clamped WebGL2 render targets to `max_texture_dimension_2d` with MSAA feature checks and `Targets::drop` `.destroy()`, fixed WGSL `w=0`/OOB/near-clip hazards and back-to-front trail sorting, restored fallback fonts in `theme.rs`, surfaced WebGPU/WebGL2 startup errors in `#flight-status`, and hardened `scripts/flight.ts` (`--locked`, immutable commit pin, atomic `wasm-opt`, tool checks).

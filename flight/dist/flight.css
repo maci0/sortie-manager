@@ -1,0 +1,38 @@
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0e16;
+  color: #f2f5ff;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+#flight {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+  touch-action: none;
+}
+#flight-status {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  color: #a6b0c6;
+  pointer-events: none;
+}
+#flight-status.hidden {
+  display: none;
+}
+#flight-status.error {
+  color: #ff8896;
+  padding: 24px;
+  text-align: center;
+  pointer-events: auto;
+  user-select: text;
+}
