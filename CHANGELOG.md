@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Added] Optional Windows 2000 theme based on `win2kcss` 0.3.1, toggled from the header (**Win2K**) and persisted in browser storage. The theme stylesheets load lazily only when selected, keeping the default dark theme's first-load size unchanged.
+
 ## [0.19.1] - 2026-12-25
 
 - [Added] The top-left header line shows both the sortie version and the sortie-manager version (`sortie X.Y.Z · manager A.B.C`), served as `managerVersion` on `GET /api/meta`.

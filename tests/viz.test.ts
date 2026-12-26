@@ -533,8 +533,8 @@ test("the page has flat paint, two weights, and text sizes from its scale", () =
   expect(readFileSync("web/machine.css", "utf8")).toContain(".figure-value { font: 700 1.375rem/1.5 var(--num);");
   expect(css).toContain("font: var(--step-0)/1.45 var(--ui);");
   expect(css).toContain(".fleet-list .repo { grid-area: repo; font-weight: 700; font-size: var(--step-0);");
-  // A text size is a step of the scale, or one of the display sizes DESIGN.md names.
-  const sizes = [...new Bun.Glob("**/*.css").scanSync("web")].filter((file) => file !== "xterm.css").flatMap((file) =>
+  // A text size is a step of the scale, or one of the display sizes DESIGN.md names (vendored xterm and win2kcss sheets keep their own).
+  const sizes = [...new Bun.Glob("**/*.css").scanSync("web")].filter((file) => file !== "xterm.css" && !file.startsWith("win2k/")).flatMap((file) =>
     [...readFileSync(`web/${file}`, "utf8").matchAll(/font(?:-size)?:[^;}]*?([\d.]+(?:rem|px|em)\b)/g)].map((m) => m[1]));
   expect([...new Set(sizes)].sort()).toEqual(["1.375rem", "1.5rem", "3.5rem"]);
 });

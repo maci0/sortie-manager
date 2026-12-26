@@ -216,6 +216,10 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 .bar-actions button:focus-visible { outline-offset: -3px; }
 #open-launch { min-height: 2.375rem; padding-inline: 1rem; white-space: nowrap; }
 #open-launch .icon { stroke-width: 2.25; }
+.bar [aria-label="Layout"] { display: flex; align-items: center; gap: 0.25rem; }
+#theme-toggle { margin: 0; color: var(--dim); min-height: 2.125rem; background: transparent; border-color: transparent; white-space: nowrap; }
+#theme-toggle:hover { color: var(--text); background: var(--panel-raised); }
+#theme-toggle[aria-pressed="true"] { color: var(--route); border-color: var(--route); }
 .deck {
   display: grid; min-width: 0; min-height: 0;
   grid-template-columns: var(--columns, clamp(20rem, 25vw, 25rem) minmax(0, 1fr));
@@ -421,7 +425,7 @@ td.missing, dd.missing { color: var(--dim); }
 }
 /* With Nomad there are seven of them. */
 @media (min-width: 34rem) and (max-width: 82rem) { .bar-actions:has(#open-nomad:not([hidden])) .icon { display: none; } }
-@media (max-width: 77rem) { .bar-actions .icon, #open-launch span { display: none; } }
+@media (max-width: 77rem) { .bar-actions .icon, #open-launch span, #theme-toggle span { display: none; } #theme-toggle .icon { margin: 0; } }
 @media (max-width: 67rem) {
   .bar { gap: 0.375rem; padding-right: 0.75rem; }
   .bar-actions { margin-left: -0.75rem; padding-left: 1.875rem; }
@@ -446,7 +450,8 @@ td.missing, dd.missing { color: var(--dim); }
   .bar [aria-label="Layout"] { grid-area: tools; align-self: center; }
   #open-launch { grid-area: launch; align-self: center; }
   .bar-actions { grid-area: nav; margin: 0.375rem -0.75rem 0; padding: 0 0.75rem; }
-  .bar-actions button, #open-launch, #alarm { min-height: 2.75rem; }
+  .bar-actions button, #open-launch, #alarm, #theme-toggle { min-height: 2.75rem; }
+  #theme-toggle { min-width: 2.75rem; }
   .deck { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   .deck > * { grid-area: auto; }
   .fleet-list { flex: auto; max-height: 60vh; display: grid; grid: auto-flow max-content / repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); }
@@ -481,9 +486,10 @@ td.missing, dd.missing { color: var(--dim); }
 }
 /* A phone with large text: the buttons go under the name, and a machine's rate under its name. */
 @media (max-width: 19rem) {
-  .bar { grid-template: "mark mark" "count count" "launch tools" "alarm alarm" "nav nav" / 1fr auto; }
+  .bar { grid-template: "mark" "count" "launch" "tools" "alarm" "nav" / minmax(0, 1fr); }
   .fleet-count { overflow-wrap: break-word; }
-  #open-launch { justify-self: start; }
+  #open-launch, .bar [aria-label="Layout"] { justify-self: start; }
+  .bar [aria-label="Layout"] { flex-wrap: wrap; }
   .bar-actions button { min-width: 0; padding-inline: 0.25rem; }
   .bar-actions button[aria-current] { padding-inline: 0.75rem; }
   .search kbd { display: none; }

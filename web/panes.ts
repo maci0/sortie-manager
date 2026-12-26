@@ -12,8 +12,9 @@ export function mountPanes(): void {
   const dock = defined(document.querySelector<HTMLElement>(".dock"));
   const toasts = document.querySelector<HTMLElement>(".toasts");
   const compact = matchMedia("(max-width: 60rem), (max-height: 42rem)");
-  const tools = el("div", { role: "group", "aria-label": "Layout" });
-  actions.after(tools);
+  const existing = document.querySelector<HTMLElement>('.bar [aria-label="Layout"]');
+  const tools = existing ?? el("div", { role: "group", "aria-label": "Layout" });
+  if (!existing) actions.after(tools);
   deck.style.position = "relative";
   /** The notices and terminals stand under the map and the machine, beside the list. */
   const dockHeight = () => compact.matches ? 0 : dock.getBoundingClientRect().height + (toasts?.getBoundingClientRect().height ?? 0);

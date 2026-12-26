@@ -567,6 +567,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#machine-title")).to_have_text("Fleet summary")
     expect(view).to_have_value("")
     page.locator("#fleet-filter").fill("acme/ledger")
+    expect(page.locator("#fleet .pick")).to_have_count(1)
     page.locator("#fleet .pick").click()
     page.get_by_text("Job timeline", exact=True).click()
     expect(page.locator("#job-timeline-results")).to_contain_text("started", timeout=ANSWER_MS)

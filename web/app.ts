@@ -29,6 +29,7 @@ const PROBE_POLL_MS = 30_000;
 /** Faster polls reread the server's 45 s journal cache. */
 const GAUNTLET_POLL_MS = 60_000;
 const MODE_KEY = "sortie-manager.graphics";
+const THEME_KEY = "sortie-manager.theme";
 const GROUP_KEY = "sortie-manager.group";
 const SORT_KEY = "sortie-manager.sort";
 /** Releases or pulls running at once from a bulk action: each is a sortie process on this computer. */
@@ -263,6 +264,42 @@ let mode = storeGet(MODE_KEY) === "potato" ? "potato" : "auto";
 /** The choice holds for this page even where storage is full or blocked. */
 const setMode = (to: string) => { mode = to; storeSet(MODE_KEY, to); };
 const gpuAllowed = () => mode === "auto" && (topo?.renderer ?? "") !== "Canvas 2D";
+
+type Theme = "dark" | "win2k";
+let theme: Theme = storeGet(THEME_KEY) === "win2k" ? "win2k" : "dark";
+let themeGen = 0;
+const win2kTheme = lazyModule(() => import("./win2k.ts"));
+
+function syncThemeButton() {
+  $("theme-toggle").setAttribute("aria-pressed", String(theme === "win2k"));
+}
+
+async function applyTheme(next: Theme, persist = true): Promise<void> {
+  const gen = ++themeGen;
+  theme = next;
+  if (persist) storeSet(THEME_KEY, next);
+  syncThemeButton();
+  if (next === "win2k") {
+    try {
+      const { loadWin2kTheme } = await win2kTheme();
+      if (gen !== themeGen) return;
+      loadWin2kTheme();
+      document.documentElement.dataset.theme = "win2k";
+      document.documentElement.classList.add("win2k-accessible");
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#d4d0c8");
+    } catch (e) {
+      if (gen !== themeGen) return;
+      theme = "dark";
+      syncThemeButton();
+      console.warn("sortie-manager: Windows 2000 theme failed to load", e);
+      report(`Windows 2000 theme failed to load: ${errMessage(e)}`);
+    }
+  } else {
+    delete document.documentElement.dataset.theme;
+    document.documentElement.classList.remove("win2k-accessible");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#0b0e16");
+  }
+}
 
 /** Counts the mountGraphics calls: a mount that a later one overtook while it waited for a module must not publish. */
 let graphicsGen = 0;
@@ -795,7 +832,7 @@ function fleetRow(i: Item, sinceText: string, group: string): HTMLLIElement {
     }
     lastTicked = i.id;
     if (range.length > 1) renderFleet();
-    else syncBulk();
+    else { lastFleetSnap = ""; syncBulk(); }
   });
   const b = el("button", { type: "button", className: "pick" });
   b.setAttribute("aria-label", `${i.name || i.repo || i.id}, ${i.id}, ${i.machine}, ${rate !== null && lamp === "running" ? `${tok(rate)} tok/s, ` : ""}${i.profile}, ${memo.hub}, started ${sinceText === na ? na : `${sinceText} ago`}${i.branch ? `, branch ${i.branch}` : ""}${i.labels?.length ? `, labels ${i.labels.join(", ")}` : ""}`);
@@ -1997,6 +2034,9 @@ async function openProvisioning(opener?: HTMLElement | null) {
 
 async function boot() {
   keepFocus();
+  syncThemeButton();
+  if (theme === "win2k") void applyTheme("win2k", false);
+  $("theme-toggle").onclick = () => { void applyTheme(theme === "win2k" ? "dark" : "win2k"); };
   const pulse = "M2 12h5l3-9 4 18 3-9h5";
   const layers = "M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5";
   const shield = "M12 3 4 6v5q0 6 8 10 8-4 8-10V6z M8.5 11.5l2.5 2.5 5-5";

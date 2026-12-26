@@ -1099,6 +1099,7 @@ test("the sheet of one area names its area in every rule, so it changes nothing 
     ["shell", /^(#|:root$|\.(bar|deck|bulk|activity|activity-[a-z]+|fleet|fleet-tools|fleet-head|search|dash-row|dock|lamp|badge)(?![\w-]))/],
     ["desktop", /^\.(dock|desktop-[a-z]+|wall-screen|pane\.desktop)(?![\w-])/],
     ["machine", /^(body:not\(\.potato\) )?(#|:is\(#|:where\(#machine-body\)|\.(actions|machine-head|machine-name|records|field)(?![\w-]))/],
+    ["win2k", /^(:root)?\[data-theme="win2k"\]/],
   ];
   for (const [sheet, own] of areas) {
     // The ink of a printed page is the whole page's.
@@ -1128,4 +1129,21 @@ test("runs replacements keep visibleMemo sound, updateSubmits clears on any exit
   expect(app).toContain("if (!pollDue(fleetPoll)) return;");
   expect(app).toContain("if (!document.hidden && pollDue(gauntletPoll)) void refreshGauntlet();");
   expect(app).toContain("if (selected === id && !document.hidden && pollDue(probePoll)) void probe(id, i.profile);");
+});
+
+test("Windows 2000 theme loads lazily, toggles data-theme, and carries its vendored notice", () => {
+  expect(html).toContain('id="theme-toggle"');
+  expect(html).toContain('aria-pressed="false"');
+  expect(app).toContain('const THEME_KEY = "sortie-manager.theme"');
+  expect(app).toContain('import("./win2k.ts")');
+  expect(app).toContain('document.documentElement.dataset.theme = "win2k"');
+  expect(app).toContain("delete document.documentElement.dataset.theme");
+  const loader = readFileSync("web/win2k.ts", "utf8");
+  expect(loader).toContain("./win2k/win2k.min.css");
+  expect(loader).toContain("./win2k/native.min.css");
+  expect(loader).toContain("./win2k.css");
+  const license = readFileSync("web/win2k/LICENSE", "utf8");
+  expect(license).toContain("MIT License");
+  const notice = readFileSync("NOTICE", "utf8");
+  expect(notice).toContain("win2kcss");
 });

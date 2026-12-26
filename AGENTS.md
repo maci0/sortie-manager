@@ -166,6 +166,7 @@ Browser cockpit for sortie. A Bun server (`src/`, entry `src/server.ts`) calls s
 - `viz/gpu.ts`: the renderer of Full graphics, three.js.
 - `viz/potato.ts`: the renderer of Plain graphics, Canvas 2D. In Full it paints first (`mountPotato` in the entry) and stays if the other fails.
 - `wall.ts`: the desktops on the start page.
+- `win2k.ts`: lazy loader for the optional Windows 2000 theme (`win2k.css` and vendored `win2k/`).
 
 ### `web/`, types and styles
 
@@ -174,7 +175,8 @@ Browser cockpit for sortie. A Bun server (`src/`, entry `src/server.ts`) calls s
 - `agent-telemetry.ts`: the answer about traces, a copy too.
 - `css.d.ts`, `novnc.d.ts`: types of what ships none.
 - `style.css`: the first load, with `index.html`.
-- `shell.css`, `branches.css`, `insights.css`, `machine.css`, `history.css`, `panels.css` (dialogs and terminals), `desktop.css`: attached by their modules through `adoptStyles`. A sheet stays on the page, so every rule names its area (`tests/ux.test.ts`).
+- `shell.css`, `branches.css`, `insights.css`, `machine.css`, `history.css`, `panels.css` (dialogs and terminals), `desktop.css`, `win2k.css` (scoped to `[data-theme="win2k"]`): attached by their modules through `adoptStyles`. A sheet stays on the page, so every rule names its area (`tests/ux.test.ts`).
+- `win2k/`: vendored `win2kcss` 0.3.1 stylesheets (`win2k.min.css`, `native.min.css`, MIT `LICENSE`), bundled only into the lazy `win2k.ts` chunk.
 - `xterm.css`, `fonts/`: copies of the pinned packages, compared byte for byte in `tests/release.test.ts`.
 
 ## Invariants
