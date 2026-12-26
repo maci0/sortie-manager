@@ -4,7 +4,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
-- [Added] Optional Windows 2000 theme based on `win2kcss` 0.3.1, toggled from the header (**Win2K**) and persisted in browser storage. The theme stylesheets load lazily only when selected, keeping the default dark theme's first-load size unchanged.
+- [Added] Optional Windows 2000 theme based on `win2kcss` 0.4.0, toggled from the header (**Win2K**) and persisted in browser storage. The theme stylesheets load lazily only when selected, keeping the default dark theme's first-load size unchanged.
 
 ## [0.19.1] - 2026-12-25
 
