@@ -188,10 +188,7 @@ test("a history file with foreign-key orphans is refused at open, backup and ver
   try {
     const store = new MetricHistory(cfg, () => {});
     store.sample(a, t, metrics());
-    // An orphan workload row passes quick_check. A partial restore or another
-    // writer with foreign keys off leaves one. It is inserted through a second
-    // connection while the healthy store is open, so backup() copies it, its
-    // own check must refuse, and the partial destination must be gone.
+    // Insert orphan workload row via FK-off connection: backup() must reject it and unlink partial dest.
     const { Database: Sqlite } = require("bun:sqlite") as typeof import("bun:sqlite");
     const raw = new Sqlite(file);
     raw.exec("PRAGMA foreign_keys = OFF; PRAGMA busy_timeout = 5000");
@@ -380,10 +377,7 @@ test("malformed incident readings count as missing: they clear no guard and are 
     store.sample(a, t, m);
     expect(logged).toEqual(["disk-full", "memory-pressure"]);
     logged.length = 0;
-    // `parseSample` never emits these values. NaN and negative PSI read as
-    // cleared, Infinity as pressure, a fractional OOM count as an increase, and
-    // a negative, NaN or infinite uptime as a reboot or a new reboot baseline.
-    // The next proper sample must still belong to the same incident.
+    // Malformed PSI/OOM/uptime readings must not falsely clear, fire, or corrupt active incidents.
     for (const bad of [
       { ...m, psi: { memory: Number.NaN } },
       { ...m, psi: { memory: Number.POSITIVE_INFINITY } },
@@ -481,10 +475,7 @@ test("a failed history write neither notifies nor suppresses the alert on redeli
 });
 
 test("the OOM baseline after a restart comes from the newest alert", () => {
-  // The query returns the newest row per (session, kind, detail) and the last
-  // one wins. Without ORDER BY seq the counts 9, 10, 100 come as 10, 100, 9:
-  // the baseline is 9, and the true count of 100 alerts again after every
-  // restart.
+  // `ORDER BY seq` preserves numeric newest OOM baseline (9, 10, 100 -> 100, not lexicographic 9).
   const dir = mkdtempSync(join(tmpdir(), "manager-history-oom-order-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
   const m = metrics();
@@ -587,10 +578,7 @@ test("history rejects invalid filters and private file violations", () => {
   try {
     const load = (overrides: Record<string, string>) => loadConfig({ SORTIE_MANAGER_HISTORY: file, ...overrides });
     expect(load({ SORTIE_MANAGER_HISTORY_WATCH: `${a}, ${a}` }).history?.watch).toEqual([a]);
-    // Empty segments (a trailing or doubled comma) are no ids, and duplicates
-    // are dropped before the cap of 16, so 16 ids and a repeat of the first
-    // load. A routes list of separators alone selects no destination and fails:
-    // alerts would be recorded nowhere.
+    // Deduplicate watch IDs before 16-item cap; reject empty/separator-only watch or routes lists.
     expect(load({ SORTIE_MANAGER_HISTORY_WATCH: `${a},,${b},` }).history?.watch).toEqual([a, b]);
     // A watch list that is present and names no session is refused by name,
     // like the alert routes below: a blanked `.env` line collected nothing

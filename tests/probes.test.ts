@@ -146,10 +146,7 @@ test("the gauntlet probe lists agents by command name, with bounded command line
 });
 
 test("every awk of the process list runs with LC_ALL=C", () => {
-  // In a UTF-8 locale `[0-9]` is a collation range, and `substr` counts
-  // characters in gawk but bytes in mawk and BusyBox, so the start of the
-  // arguments would depend on the machine. There are three forms: etimes, pid
-  // and args, bare ps.
+  // Pin `LC_ALL=C` across all 3 pslist awk legs (avoids UTF-8 `[0-9]` collation and gawk/mawk `substr` divergence).
   for (const profile of ["gauntlet", "k0s", "blender"]) {
     const script = defined(probeScript(profile, "20261211-122115"));
     expect(script.match(/LC_ALL=C awk '\$1 ~ /g), profile).toHaveLength(3);
@@ -630,9 +627,7 @@ test("credentials escaped in JSON are redacted after the parse", () => {
 });
 
 test("every finite remote script runs under POSIX sh, not only under bash", async () => {
-  // These scripts run in the login shell of the machine, which can be dash or BusyBox sh. A
-  // bashism would fail there without an error, as empty cards. Each script that ends runs
-  // here under the sh on PATH, with a stub HOME (on macOS, /bin/sh is bash in POSIX mode).
+  // Run probe scripts under POSIX `sh` (dash/BusyBox-compatible; catches bashisms).
   const sh = Bun.which("sh") ?? Bun.which("dash");
   if (!sh) throw new Error("test prerequisite missing from PATH: sh (POSIX-shell leg)");
   const id = "20261211-122115";

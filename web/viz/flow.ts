@@ -9,12 +9,7 @@ export type Group = { name: string; machines: MachineNode[]; chars?: number; cap
 /** Rise over run of the edge of the mark, about 52 degrees: every turn of a route. */
 export const SWEEP: number = 14 / 11;
 
-/**
- * How much one machine shows, largest first: `lines` of text under its airway. The other figures are
- * the least pixels at the usual text size: width of a machine and of a station's name, height above
- * and below the airway. `best` is the width and height a machine looks best at, `most` the highest climb,
- * `char` the width of a letter in a station's name.
- */
+/** Machine label density tiers (3..0 lines below airway) with min cell/station px, `best` aspect, max climb `most`, and station `char` width. */
 const LEVELS = [
   { lines: 3, char: 8.6, pitch: 112, station: 118, climb: 44, block: 70, best: [150, 160], most: 170, fin: [14, 28], mark: 5.5, hub: 11 },
   { lines: 2, char: 7.6, pitch: 84, station: 108, climb: 32, block: 45, best: [110, 96], most: 96, fin: [10, 18], mark: 5, hub: 9 },
@@ -58,10 +53,7 @@ export type Layout = {
   machines: Map<string, Spot>;
 };
 
-/**
- * Printing sends no resize, and the pictures are placed in pixels: `host` takes the size that the print
- * rules of `branches.css` give it, and `draw` runs, before the page is laid out for paper. Returns the end of it.
- */
+/** Temporarily sizes `host` to print dimensions and runs `draw` before print layout (printing emits no resize). */
 export function onPaper(host: HTMLElement, draw: () => void, height = ""): () => void {
   const size = (width: string, tall: string, flex: string) => () => {
     Object.assign(host.style, { width, height: tall, flex });
@@ -104,11 +96,7 @@ function seat(sizes: number[], cols: number, station: number, gap: number, own: 
   return { rows: used.length, seats };
 }
 
-/**
- * Every machine inside `wIn` by `hIn` CSS pixels, however many there are: the most text per machine that
- * fits, then the shape of cell closest to the best one. `own` gives each station a row of its own, unless
- * names have room only where stations share one. `still`: no machine here will report a rate to climb by.
- */
+/** Packs all machines into `wIn`×`hIn` CSS px at highest fitting label tier (`own`: 1 row/station if labels fit; `still`: no climb rates). */
 export function layout(groups: Group[], wIn: number, hIn: number, text = 1, own = false, still = false): Layout {
   // `NaN <= 0` is false: a range check alone would let a non-finite size through to every point.
   const w = Number.isFinite(wIn) ? Math.max(1, wIn) : 1;
@@ -420,12 +408,7 @@ export function picture(L: Layout, g: Pick<Graph, "selected">, traced: string | 
   return { under, climbs, tops, traffic, routes, over };
 }
 
-/**
- * Pulse phase in cycles, accumulated in JS double precision and kept in [0, 1) so the
- * float32 uniform's step never grows with session length (a shader `time` in seconds
- * loses a millisecond of phase after about 2.3 hours, a frame after about 36).
- * `cyclesPerSecond` is the pulse speed before the per-link pulse count is folded in.
- */
+/** Advances pulse phase in [0, 1) using JS float64 (avoids float32 shader time drift after ~2.3 h). */
 export function advancePhase(phase: number, dtMs: number, cyclesPerSecond: number, pulsesPerLink: number): number {
   const wrapped = Number.isFinite(phase) ? ((phase % 1) + 1) % 1 : 0;
   if (!Number.isFinite(dtMs) || !Number.isFinite(cyclesPerSecond) || !Number.isFinite(pulsesPerLink) || dtMs <= 0) return wrapped;

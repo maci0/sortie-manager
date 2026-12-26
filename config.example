@@ -1,53 +1,40 @@
-# Settings of sortie-manager, with example values. Nothing reads this file. Copy the
-# lines you need into your shell or into a .env file beside the checkout: Bun loads .env
-# from the working directory before the server starts, and the real environment wins.
-# An invalid value or an unknown SORTIE_MANAGER_* name stops the start and is named.
-# SORTIE_MANAGER_OTLP_TOKEN is the only secret here. The session token is not a setting:
-# each start makes a new one and never reads it from the environment.
+# Example configuration (not loaded directly). Copy needed lines to your env or cwd `.env`
+# (real env overrides `.env`). Unknown `SORTIE_MANAGER_*` names or invalid values abort startup.
+# Only `SORTIE_MANAGER_OTLP_TOKEN` is a secret; session tokens generate per start in memory.
 
-# Port on 127.0.0.1, 1 to 65535. Default 7777.
+# Loopback port on 127.0.0.1 (1-65535, default 7777).
 SORTIE_MANAGER_PORT=7777
 
-# The sortie program: a name on PATH or an absolute path. Default "sortie".
+# `sortie` binary (PATH name or absolute path, default "sortie").
 SORTIE_MANAGER_SORTIE=sortie
 
-# Seconds between two telemetry readings of a machine, 1 to 60. Default 2.
+# Telemetry sample interval in seconds (1-60, default 2).
 SORTIE_MANAGER_INTERVAL=2
 
-# Directory of your launch scripts, an absolute path. Default:
-# $XDG_CONFIG_HOME/sortie-manager/profiles. If it exists, it must be a directory that
-# only you can read (mode 0700). Deleted profiles are in its .trash, so back up all of
-# it (docs/recovery.md). Leave this line out to use the default: a copied
-# "/home/you/..." would create and use that path.
+# Custom launch scripts dir (absolute path, mode 0700; default $XDG_CONFIG_HOME/sortie-manager/profiles).
+# Includes `.trash/` for backups (docs/recovery.md). Keep commented to avoid using placeholder path.
 #SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
 
-# Moves the default directory above, and has no effect on it while
-# SORTIE_MANAGER_PROFILES_DIR is set. An absolute path. Default $HOME/.config, and then
-# HOME must be an absolute path. sortie inherits it too, and reads its config.yaml from
-# $XDG_CONFIG_HOME/sortie.
+# Relocates default profiles dir when SORTIE_MANAGER_PROFILES_DIR is unset (absolute; default $HOME/.config).
+# Inherited by `sortie` ($XDG_CONFIG_HOME/sortie/config.yaml).
 #XDG_CONFIG_HOME=/home/you/.config
 
-# The features below are off until you set them.
+# Optional features (disabled until set):
 
 # Nomad job catalog (docs/nomad.md).
 #SORTIE_MANAGER_NOMAD=/absolute/path/to/jobs.json
 
-# Secret that lets agents send traces (docs/agents.md): 43 to 128 base64url characters.
-# This makes one: openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
-# Never commit a real one. To change it, replace it here, then restart the manager and
-# every exporter that sends it.
+# OTLP trace ingest bearer (43-128 base64url chars, docs/agents.md). Never commit a real token.
+# Generate: openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' (rotate by restarting manager + exporters).
 #SORTIE_MANAGER_OTLP_TOKEN=<43-to-128-base64url-characters>
 
-# Metric history, a SQLite file in a private directory (docs/metric-history.md).
+# SQLite metric history in private dir (docs/metric-history.md).
 #SORTIE_MANAGER_HISTORY=/home/you/.local/state/sortie-manager/metrics.sqlite
-# Session IDs to record also without a browser, up to 16, separated by commas.
+# Background-watched session IDs (comma-separated, max 16) and alert routes (history, log, or history,log).
+# Both require SORTIE_MANAGER_HISTORY and abort if set empty (leave commented instead).
 #SORTIE_MANAGER_HISTORY_WATCH=20261211-122115
-# Where alerts go: history (the default), log, or history,log.
 #SORTIE_MANAGER_ALERT_ROUTES=history
-# Both need SORTIE_MANAGER_HISTORY. If one is set to nothing, the start stops: leave the
-# line out instead.
 
-# Launch budgets (docs/launch-budgets.md): the most machines, and the longest lifetime
-# in seconds, which every launch then gets.
+# Launch budgets (docs/launch-budgets.md): max saved+pending machines and default/max TTL seconds.
 #SORTIE_MANAGER_MAX_MACHINES=100
 #SORTIE_MANAGER_MAX_TTL_SECONDS=86400

@@ -1,9 +1,4 @@
-/**
- * Timers of the page, as `CollectTimers` (`src/timers.ts`) are for the server; `web/` never imports
- * `src/`. The page passes the real ones. A test passes a simulated queue and replays deadlines and
- * polls without waiting. A queue without `setInterval` and `clearInterval` repeats through
- * `setTimeout` (see `everyMs`).
- */
+/** Injectable browser timers (mirrors server `src/timers.ts`); queues lacking `setInterval` fall back to chained `setTimeout` via `everyMs`. */
 export interface BrowserTimers {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimeout: (timer: ReturnType<typeof setTimeout>) => void;
@@ -65,12 +60,7 @@ export function pollTimer(timers: BrowserTimers, isLive: () => boolean, run: () 
   return { arm, disarm };
 }
 
-/**
- * Resolves once nothing on the page is pressed. A list rebuilt between press and release has another element
- * under the pointer, and the browser then sends no click. Release events wake the check immediately (deferred
- * by a task so `click` dispatches after `pointerup`); a single two-second safety timeout ends the wait if a
- * browser leaves `:active` set after a context menu.
- */
+/** Resolves once no element is `:active` (prevents poll rebuilds swallowing clicks; 2 s safety timeout). */
 export async function released(timers: BrowserTimers): Promise<void> {
   if (!document.querySelector(":active")) return;
   await new Promise<void>((done) => {
@@ -104,11 +94,7 @@ export async function released(timers: BrowserTimers): Promise<void> {
   });
 }
 
-/**
- * `AbortSignal.timeout(ms)` on the given timers; the native one runs on the real clock, which a
- * test cannot advance. It aborts with any of `signals` too. Call `disarm` once the work has
- * settled. The `reason` of a timeout is a `TimeoutError` DOMException where that exists.
- */
+/** Timer-injectable `AbortSignal.timeout(ms)` merged with optional `signals`; call `disarm` on settlement. */
 export function withDeadline(timers: BrowserTimers, ms: number, ...signals: AbortSignal[]): { signal: AbortSignal; disarm: () => void } {
   const ctl = new AbortController();
   const timer = timers.setTimeout(() => {

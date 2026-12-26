@@ -1,38 +1,16 @@
-# Builds and tests use a fixed locale, time zone and timestamp base, so the host's settings do not reach them.
-# Every build and gate command also passes `bun --no-env-file`: Bun loads `.env*` from the current
-# directory, and a stray file beside the checkout could set `NODE_ENV`, `BUN_ENV`, `BUN_CONFIG_REGISTRY`,
-# `TZ` or `LC_ALL` for the gate itself. Variables of the real environment still apply, and `bun start`
-# keeps loading the operator's `.env`, as documented.
-# `run` and `demo` get back what the shell had: sortie may start the user's own tmux server, which would keep the pins.
+# Pin locale/TZ/epoch and pass `--no-env-file` on gates so host settings or cwd `.env*` cannot skew builds/tests.
+# `run`/`demo` restore caller env (`USER_ENV`) so `sortie` tmux servers never inherit pins, and keep `.env` loading.
 USER_ENV := env -u LC_ALL -u TZ -u SOURCE_DATE_EPOCH $(foreach v,LC_ALL TZ SOURCE_DATE_EPOCH,$(if $($(v)),'$(v)=$($(v))'))
 export LC_ALL := C
 export TZ := UTC
-# NODE_ENV and BUN_ENV are not exported: they select which env files Bun reads, and an export would put
-# `make run` and `make demo` on .env.test* instead of the operator's values. The test recipes set
-# NODE_ENV=test BUN_ENV=test inline, as the package.json test scripts do. The epoch defaults to 0 like
-# package.json (`${SOURCE_DATE_EPOCH:-0}`), so `make` and `bun run` stamp the same artifacts from one
-# checkout. An empty value counts as unset there but as defined for make's `?=`, so it is set to 0 here.
+# Keep NODE_ENV/BUN_ENV unexported (test recipes set them inline) so `run`/`demo` do not load `.env.test*`.
+# Empty SOURCE_DATE_EPOCH counts as unset (matching `${SOURCE_DATE_EPOCH:-0}` in package.json).
 ifeq ($(strip $(SOURCE_DATE_EPOCH)),)
 export SOURCE_DATE_EPOCH := 0
 endif
-# .bun-version alone pins Bun (bun, mise and asdf support it natively; reading it needs no python3 or jq), and
-# tests/release.test.ts checks that package.json's packageManager agrees. check-bun runs before every
-# target that calls Bun. The uv and Python pins of the browser harness come from .tool-versions (the
-# mise/asdf file); test-browser refuses to run without them.
-#
-# check-deps names `make install` when node_modules is missing. Without it the type check, the page-building
-# suites and the vendored-asset suites fail on unresolved imports (`Could not resolve "@fontsource/..."`),
-# and `run` and `demo` answer every page request with 503. `make test-one` has a check of its own: it runs
-# the pure suites (tests/text.test.ts, tests/frames.test.ts, tests/session.test.ts, tests/childenv.test.ts,
-# tests/termargv.test.ts) before an install and refuses the others.
-#
-# check-tools names the host tools the full suites spawn, before a test fails on one of them: python3 (JSON-depth
-# fixture, desktop fallback, browser-harness CLI checks), curl (wire fetch of the reproducibility test in
-# tests/release.test.ts), openssl (mTLS fixture in tests/nomad.test.ts), bash (the probe, journal, scrape and
-# component sections run under `bash -c`, the sortie stand-ins start with `#!/usr/bin/env bash`, the shell
-# lint runs `bash -n`) and git (the changelog-touch and version-tag tests in tests/release.test.ts read
-# `git log` and `git tag`; without git they print SKIP and pass here, and first run in CI, which fetches
-# the full history).
+# Pins: `.bun-version` (Bun), `.tool-versions` (uv, Python).
+# Guards: `check-bun` (version), `check-deps` (node_modules; `test-one` allows pure suites pre-install),
+# `check-tools` (python3, curl, openssl, bash, git needed by full suites/CI parity).
 .DEFAULT_GOAL := help
 PINNED_BUN := $(shell cat .bun-version 2>/dev/null)
 PINNED_UV := $(shell sed -n 's/^uv //p' .tool-versions 2>/dev/null)
@@ -79,13 +57,8 @@ help:
 	  'make clean       remove sbom.cdx.json, dist/sortie-manager and .scratch gate/browser state (node_modules stays)'
 
 install: check-bun
-# The install is always frozen. CI sets MAKE_INSTALL_FROZEN_ONLY=1 (step "Install dependencies"); any value
-# but unset, empty or "1" is refused, so a mistyped one cannot read as permission to resolve anew. There is
-# no unfrozen retry: it would drift from the committed lock and store the drifted packages in CI's install
-# cache under that lock's key. A mismatch fails and names the command that regenerates the lock.
-# node_modules goes first because a frozen install never prunes undeclared extras (a stray `@webgpu/types`
-# survives `--frozen-lockfile` and even `--force`), and only the installed-packages test would notice one.
-# The rebuild comes from the install cache (`~/.bun`), not from the network; CI starts with an empty tree.
+# Always frozen (MAKE_INSTALL_FROZEN_ONLY must be unset/empty or 1); wipe node_modules first because
+# `--frozen-lockfile` never prunes undeclared extras. Rebuilds from `~/.bun` cache.
 	@case "$$MAKE_INSTALL_FROZEN_ONLY" in ""|1) ;; *) echo "install: MAKE_INSTALL_FROZEN_ONLY must be unset or 1, found '$$MAKE_INSTALL_FROZEN_ONLY'; refusing to guess unfrozen" >&2; exit 2 ;; esac
 	@rm -rf node_modules
 	@_t0=$$(date +%s); bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || _rc=$$?; echo "gate-step: install $$(( $$(date +%s) - _t0 ))s" >&2; test $${_rc:-0} -eq 0 || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock. Regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit $$_rc; }
@@ -99,13 +72,12 @@ run: check-bun check-deps
 check: check-bun check-deps check-tools
 	bun --no-env-file run check
 
-# Runs the gates one after another, also under make -j: together they are what CI runs.
+# Sequential gate chain (safe under make -j); mirrors CI.
 verify: check-bun check-deps check-tools
 	$(MAKE) check && $(MAKE) validate && $(MAKE) sbom
 
 test: check-bun check-deps check-tools
-	# Prints its own time, like the package.json scripts, so a grown suite shows in a bare `make test` log.
-	# --timeout only bounds a hang: bun's own 5 s per test is short on a busy host. A later --timeout in TEST_ARGS wins.
+	# 60s per-test timeout overrides Bun's 5s default on busy hosts; later --timeout in TEST_ARGS wins.
 	@_t0=$$(date +%s); NODE_ENV=test BUN_ENV=test bun --no-env-file test --timeout 60000 $(TEST_ARGS) || _rc=$$?; echo "gate-step: test $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
 test-one: check-bun
@@ -136,26 +108,18 @@ fmt: check-bun
 demo: check-bun check-deps
 	$(USER_ENV) SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
 
-# The scripts both shell lints read: `make shellcheck` here and `bun run check` in package.json, which
-# repeats the list. tests/release.test.ts fails when the two differ.
+# Kept in sync with package.json `check` (verified by tests/release.test.ts).
 SHELL_SCRIPTS := scripts/demo-sortie tests/fixtures/fake-sortie tests/browser/sortie
 
 shellcheck:
 	@_t0=$$(date +%s); _rc=0; for f in $(SHELL_SCRIPTS); do LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bash -n "$$f" || { _rc=1; break; }; done; if test $$_rc -eq 0; then if command -v shellcheck >/dev/null 2>&1; then LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} shellcheck $(SHELL_SCRIPTS) || _rc=$$?; else echo "SKIP shell lint: shellcheck not on PATH (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; fi; echo "gate-step: shell lint $$(( $$(date +%s) - _t0 ))s" >&2; exit $$_rc
 
-# CycloneDX inventory from the frozen lockfile (scripts/sbom.ts, no network). check-deps comes first because
-# the licenses are read from node_modules. The output is ignored by git: a committed copy would drift.
-# The generator never overwrites (wx), so that `bun scripts/sbom.ts <path>` cannot write through a
-# symlink. This target writes only the default path and removes that file first (a symlink there is
-# unlinked, not followed), so `make verify` can run again over an existing inventory.
+# Offline CycloneDX SBOM (needs node_modules for licenses). Unlinks default path first so `make verify`
+# re-runs cleanly while direct `bun scripts/sbom.ts <path>` keeps O_EXCL no-clobber safety.
 sbom: check-bun check-deps
 	@_t0=$$(date +%s); rm -f sbom.cdx.json && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts || _rc=$$?; echo "gate-step: sbom $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
-# Removes the compiled binary and what a gate run leaves behind: the untracked SBOM, the browser suite's
-# screenshot directories, uv and playwright caches, the harness's bytecode cache and the suites' directories
-# under .scratch/. Those are globs, not names, so a suite that adds a directory under a known prefix is
-# covered. Everything else in .scratch/ stays, and so does node_modules: `rm -rf node_modules` is the full
-# reset, after which the other gates ask for `make install`.
+# Removes binary, untracked SBOM, and gate/browser .scratch artifacts (keeps node_modules).
 clean:
 	rm -f sbom.cdx.json dist/sortie-manager
 	@rm -rf .scratch/browser-e2e-* .scratch/uv-cache .scratch/ms-playwright .scratch/pycache .scratch/collector-* .scratch/copies-* .scratch/desktop-* .scratch/fetch-* .scratch/journal-home* .scratch/native-telemetry-* .scratch/ps-* .scratch/scrape-* .scratch/test-* .scratch/ts-probe* .scratch/counting-* .scratch/*-home .scratch/server-clock .scratch/sortie-fake .scratch/repro-profiles

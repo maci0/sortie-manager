@@ -1,15 +1,11 @@
-/**
- * Turns bytes into replies: content negotiation (br, zstd, gzip), a strong ETag with 304
- * revalidation, and a cache rule per kind of file. Compressed variants are built once per asset.
- * Auth and routing are in `src/server.ts`.
- */
+/** Serves bytes with br/zstd/gzip negotiation, strong ETags (304), and per-asset caching. */
 import { errFields, logLine } from "./log.ts";
 
 /** Hashed chunks only: their name changes with their bytes, so a browser may keep them a year without asking. */
 export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
 /** Fonts: their names stay when an upgrade changes their bytes. After a day the browser asks again, behind the page it already paints. */
 export const FONT_CC = "public, max-age=86400, stale-while-revalidate=31536000";
-/** Unhashed URLs (xterm.css, noVNC modules): asked again on every use and answered 304 by ETag while the bytes are the same, so an upgrade is never served stale. */
+/** Cache-Control for unhashed URLs (`xterm.css`, `/novnc/*`): revalidates via ETag (304) so upgrades never serve stale. */
 export const REVALIDATE_CC = "public, max-age=0, must-revalidate";
 
 /** The compressed variants of one asset, and the builds still running, by encoding. */
@@ -34,7 +30,7 @@ function etagOf(bytes: Uint8Array): string {
   return etag;
 }
 
-/** The encodings the client accepts, best first: by q, and at equal q br, then zstd, then gzip, as brotli is smaller than zstd 19 on the built page (2026-12-25: entry 22,872 B against 24,575 B, all chunks 404,112 B against 433,169 B). `*` (RFC 9110 §12.5.3) offers every coding the header does not list, at its q; a listed one, `q=0` included, wins over it. `identity` is never returned: it is what the caller sends when nothing else fits. */
+/** Accepted encodings ordered by q, tie-breaking br > zstd > gzip (`*` offers unlisted codings per RFC 9110 §12.5.3; omits `identity`). */
 function acceptedEncodings(req: Request): string[] {
   const header = req.headers.get("accept-encoding") ?? "";
   const offered: [string, number][] = [];
@@ -73,7 +69,7 @@ function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Arra
   return bytes;
 }
 
-/** Brotli through CompressionStream, where only Bun knows it (the web types do not). The write is not awaited: awaiting it before draining the readable deadlocks under Bun.serve backpressure. When it fails, the writer is aborted so that the read fails too; cancelling the readable would hang, because `Response(cs.readable)` locks it (ERR_INVALID_STATE). `ts` is the clock of the log line; without it `logLine` takes the request's or the real one. */
+/** Brotli via Bun's `CompressionStream`: do not await write before draining readable (avoids backpressure deadlock); abort writer on failure. */
 async function brotliCompress(bytes: Uint8Array, key?: string, ts?: () => number): Promise<Uint8Array> {
   const cs = new CompressionStream("brotli" as CompressionFormat);
   const w = cs.writable.getWriter();
@@ -86,9 +82,7 @@ async function brotliCompress(bytes: Uint8Array, key?: string, ts?: () => number
 
 /** One compressed variant of an asset, built when first asked for and then kept. Undefined when the codec fails. `ts` as in `brotliCompress`. */
 async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level: number, enc: string, ts?: () => number): Promise<Uint8Array | undefined> {
-  // Keyed by URL and content: an upgrade changes the bytes behind /fonts/<file> or xterm.css and
-  // not the URL. By URL alone the entry would answer with the etag (a false 304) and the variants
-  // of the old bytes.
+  // Key by URL+ETag so upgrades under unhashed URLs invalidate prior cached variants.
   const etag = etagOf(bytes);
   const contentKey = `${key}\x00${etag}`;
   let entry = cache.get(contentKey);
@@ -175,12 +169,8 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
   return reply(bytes);
 }
 /**
- * Compresses a body made for one request (polled JSON, the /metrics text) at a cheap level, or
- * returns it as it is: under the floor, for a method other than GET, or when a codec fails, which
- * never fails the request. Brotli comes last here whatever its q: it has only the async
- * `CompressionStream`, which takes 3 to 17 ms for bodies of about 100 KB where zstd takes under 1
- * ms (Bun 1.5.0, 2026-12-25), on every poll, to send 10 to 45 % fewer bytes. `preferBrotli` keeps
- * the usual order, for the login page, which a signed-out client fetches once.
+ * Compresses dynamic GET responses (polled JSON, `/metrics`) cheaply; falls back to identity below floor or on error.
+ * Demotes async Brotli behind sync zstd/gzip on polls (`preferBrotli` restores br-first for `/login`).
  */
 export async function negotiateJson(req: Request, bytes: Uint8Array, ts?: () => number, preferBrotli = false): Promise<{ body: Uint8Array; encoding: string | null }> {
   if (req.method !== "GET") return { body: bytes, encoding: null };

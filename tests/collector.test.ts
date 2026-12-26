@@ -16,11 +16,7 @@ import { until } from "./fixtures/until.ts";
 test("componentsScript runs gauntlet first, keeps its exit code and passes --check to both", () => {
   const id = "20261211-122115";
   const bin = `~/.sortie/${id}/bin`;
-  // Each binary runs under the remote `timeout` where one exists (probed; plain
-  // `timeout N`, as in stats.ts). The terminal caller sets no limit of its own,
-  // so a hung download would hold the dedup claim for ever. The limit is above
-  // COMPONENTS_TIMEOUT_MS in server.ts, so it never cuts a slow download that
-  // is healthy.
+  // Each binary runs under remote `timeout` (> `COMPONENTS_TIMEOUT_MS`) so terminal callers cannot hang indefinitely.
   const run = (name: string, c: string) => `if command -v timeout >/dev/null 2>&1; then timeout $fg ${COMPONENTS_TIMEOUT_S} ${bin}/${name} update${c}; else ${bin}/${name} update${c}; fi`;
   const fg = "fg=--foreground; timeout $fg 1 true 2>/dev/null || fg=; ";
   expect(COMPONENTS_TIMEOUT_S).toBeGreaterThan(600);
@@ -214,10 +210,7 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
 });
 
 test("a refused server slot claim defers the spawn instead of overshooting the streaming cap", async () => {
-  // The server checks for room when the collector is built, and a retry or a revival claims
-  // long after that. The claim must be able to refuse, and the collector must then not
-  // spawn or hold a slot: an unconditional claim passed STREAMING_MAX by one per collector.
-  // "No spawn" is read from the fake's own record.
+  // Refused retry/revival claim must prevent spawn and hold no slot (verified via fake call log).
   const dir = join(import.meta.dir, "..", ".scratch", "collector-claim-refused");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });

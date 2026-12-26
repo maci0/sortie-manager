@@ -1,10 +1,6 @@
 import { hasInvisible } from "../invisible.ts";
 import { MAX_TTL_SECONDS, NO_ARGS_PROFILES } from "../launchlimits.ts";
-/**
- * Checks every form field for `sortie run`, none of which is trusted, and passes each as one
- * argv element without a shell, so a value cannot add a flag. `src/termargv.ts` builds the
- * argv of terminals.
- */
+/** Validates untrusted launch specs and builds `sortie run` argv without a shell. */
 import { accessSync, constants, lstatSync, realpathSync, statSync, type Stats } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Schema } from "./sortie.ts";
@@ -40,11 +36,7 @@ export function validateHost(host: string): string {
 function text(name: string, v: unknown, allowEmpty = false): string | undefined {
   if (v === undefined || v === null || (v === "" && !allowEmpty)) return undefined;
   if (typeof v !== "string") throw new LaunchError(`${name} must be text`);
-  // Counted in graphemes: an emoji, a flag, a ZWJ sequence and a letter with its accents are
-  // one character each. A value within the limit in UTF-16 units is within it in graphemes
-  // too, which spares the segmenter; `headGraphemes` falls short of `v` exactly when `v` has
-  // more than MAX_FIELD (its fallback without a segmenter counts code points, which is
-  // stricter).
+  // Grapheme cap (UTF-16 length <= MAX_FIELD fast-paths past segmenter).
   if (v.length > MAX_FIELD && headGraphemes(v, MAX_FIELD).length !== v.length) throw new LaunchError(`${name}: longer than ${MAX_FIELD} characters`);
   if (hasInvisible(v)) throw new LaunchError(`${name}: control or invisible characters are not allowed`);
   return v;
@@ -64,10 +56,7 @@ function messageText(v: unknown): string | undefined {
 export function existing(name: string, path: string | undefined, kind: "dir" | "file"): string | undefined {
   if (path === undefined) return undefined;
   if (!isAbsolute(path)) throw new LaunchError(`${name} must be an absolute path`);
-  // Linux looks names up byte for byte, so an NFD input misses a directory that is NFC on disk
-  // (or the reverse). Try the value as given, then NFC, then NFD, and return the first that
-  // exists, so that the spawn finds its working directory. APFS ignores normalization: there
-  // the input opens as given.
+  // Try raw, NFC, then NFD on byte-exact filesystems (Linux); APFS matches on first try.
   let denied: unknown;
   for (const candidate of [path, path.normalize("NFC"), path.normalize("NFD")]) {
     let st: Stats;
@@ -76,9 +65,7 @@ export function existing(name: string, path: string | undefined, kind: "dir" | "
       // `stat` accepts a directory without search permission, and the spawn then fails naming sortie.
       if (kind === "dir" && st.isDirectory()) accessSync(candidate, constants.X_OK);
     } catch (e) {
-      // Only ENOENT means missing. A permission failure (EACCES, EPERM, ENOTDIR past a file)
-      // reported as missing would send the operator to create a directory that exists and
-      // cannot be read.
+      // Only ENOENT means missing; preserve EACCES/EPERM/ENOTDIR errors.
       const code = errnoCode(e);
       if (code !== "ENOENT") denied = e;
       continue;
@@ -108,7 +95,7 @@ function list(name: string, item: string, v: unknown, re?: RegExp): string[] {
   });
 }
 
-/** A boolean form field (`keep`): absent is no, anything but a boolean is refused, null included. A JSON client that sends `keep: 1` wants to keep the VM; read as no, it would lose the checkout with the machine. */
+/** Strict boolean field (absent -> false; non-booleans like `1` or `null` rejected). */
 function flag(name: string, v: unknown): boolean {
   if (v === undefined) return false;
   if (typeof v !== "boolean") throw new LaunchError(`${name} must be a boolean`);

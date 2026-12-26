@@ -1,218 +1,147 @@
 # Recovery
 
-What to do when the server does not start or when profiles, history, the Nomad
-catalog or presets are lost, and what to back up so that it can be undone.
+Runbook for startup failures, restoring profiles/history/Nomad/presets, and backups.
 
-The commands run in the checkout. With the compiled binary (`make build`) write
-`sortie-manager` instead of `bun src/server.ts`. To stop the server, press Ctrl-C
-in its terminal or send it SIGTERM.
+Commands run in the checkout (substitute `sortie-manager` for `bun src/server.ts` with `make build`). Stop the server with Ctrl-C or `SIGTERM`.
 
-| What you see | Go to |
+| Symptom | Section |
 |---|---|
-| The server stops at once | [The server does not start](#the-server-does-not-start) |
-| `cannot open history database`, or the history is wrong | [Restore the history](#restore-the-history) |
-| A profile is gone, wrong or not listed | [Restore a profile](#restore-a-profile) |
-| A preset is gone or wrong, or presets are "unreadable" | [Restore presets](#restore-presets) |
-| The whole computer is gone | [Move to a new computer](#move-to-a-new-computer) |
-| Nothing is broken yet | [Back up](#back-up) |
+| Server exits immediately | [Startup failures](#the-server-does-not-start) |
+| `cannot open history database` or corrupt history | [Restore history](#restore-the-history) |
+| Profile missing, overwritten, or unlisted | [Restore a profile](#restore-a-profile) |
+| Preset missing, overwritten, or "unreadable" | [Restore presets](#restore-presets) |
+| Host lost | [New computer](#move-to-a-new-computer) |
+| Preventive backup | [Back up](#back-up) |
 
 ## The server does not start
 
-The last line on stderr is a JSON object. `msg` says which step failed, `error`
-says why, and the exit status is 2 for a setting and 1 for anything else.
+The final stderr JSON line gives `msg` (failing step) and `error` (reason). Exit status: `2` = configuration error, `1` = other failure.
 
-| `msg` | What to do |
+| `msg` | Fix |
 |---|---|
-| `invalid configuration` | `error` names the variable. See the next table |
-| `cannot run sortie schema` | Install `sortie` on `PATH`, or set `SORTIE_MANAGER_SORTIE` to its absolute path |
-| `cannot read sortie schema` | Install a `sortie` version that [the README](../README.md) lists |
-| `cannot bind` | Another program has the port, or your user may not take it (below 1024). Stop that program or set `SORTIE_MANAGER_PORT` |
+| `invalid configuration` | `error` names the variable (table below) |
+| `cannot run sortie schema` | Put `sortie` on `PATH` or set absolute `SORTIE_MANAGER_SORTIE` |
+| `cannot read sortie schema` | Install a supported `sortie` version ([README](../README.md)) |
+| `cannot bind` | Port in use or privileged (<1024): free port or change `SORTIE_MANAGER_PORT` |
 | `cannot open history database` | [Restore the history](#restore-the-history) |
 
-After files were restored from a copy, `invalid configuration` most often says
-one of these:
+Common `invalid configuration` errors after restoring files:
 
-| `error` | Cause and remedy |
+| `error` | Cause & fix |
 |---|---|
-| `SORTIE_MANAGER_PROFILES_DIR is not a private directory` | Other users can read or change the scripts. `chmod 700` the directory |
-| `SORTIE_MANAGER_HISTORY parent directory does not exist` | Create the directory, or mount the disk it is on |
-| `SORTIE_MANAGER_HISTORY must name a regular file, not a symlink` | Put the file itself at that path |
-| `SORTIE_MANAGER_NOMAD must point to a valid absolute Nomad catalog file (ENOENT)` | The catalog, a file of its `tlsDir` or its `tokenFile` is missing. Restore them together |
-| the same with `(ELOOP)` | One of these files is a symlink. Replace it with the file itself |
-| the same with `(invalid catalog)` | A key or value is not allowed ([Nomad](nomad.md)), or a secret is readable by others. `chmod 600` the catalog if it holds a `token`, and also `cli-key.pem` and the `tokenFile` |
-| `… is not a known configuration variable` | A misspelled name, perhaps in a `.env` file. The message lists the known names |
+| `SORTIE_MANAGER_PROFILES_DIR is not a private directory` | Group/other bits set; run `chmod 700` |
+| `SORTIE_MANAGER_HISTORY parent directory does not exist` | Create directory or mount volume |
+| `SORTIE_MANAGER_HISTORY must name a regular file, not a symlink` | Replace symlink with regular file |
+| `SORTIE_MANAGER_NOMAD must point to a valid absolute Nomad catalog file (ENOENT)` | Catalog, `tlsDir` file, or `tokenFile` missing; restore together |
+| same with `(ELOOP)` | One of those files is a symlink; replace with regular file |
+| same with `(invalid catalog)` | Disallowed key/value ([Nomad](nomad.md)) or loose permissions (`chmod 600` catalog with `token`, `cli-key.pem`, `tokenFile`) |
+| `… is not a known configuration variable` | Misspelled/retired var (check `.env` files); error lists valid names |
 
-The server never ignores a setting that it cannot use. If the files of a `tlsDir`
-are missing, it stops too, and does not fall back to plain HTTP.
+The server never ignores broken settings or falls back from TLS to plaintext HTTP.
 
 ## Restore the history
 
-Signs of a damaged or foreign file, in `error` beside `cannot open history
-database`:
+Errors alongside `cannot open history database`:
 
-| `error` | Meaning |
+| `error` | Action |
 |---|---|
-| `… needs a private, user-owned database file` | The file belongs to another user, has a second hard link, or others may read it. If the file is good, `chown` it, copy it, or `chmod 600` it. No restore is needed |
-| `… database failed integrity check`, `… failed foreign key check`, `file is not a database` | The file is damaged. Restore a snapshot |
-| `… schema version N does not match expected 1` | Another build wrote it. Start that build, or restore a snapshot that this build wrote |
+| `… needs a private, user-owned database file` | Wrong owner, `nlink > 1`, or loose perms: `chown`, copy, or `chmod 600` (no restore needed if intact) |
+| `… database failed integrity check`, `… failed foreign key check`, `file is not a database` | Corrupt DB: restore a snapshot |
+| `… schema version N does not match expected 1` | Written by another version: run that version or restore matching snapshot |
 
-To restore a snapshot:
+Restore steps:
 
-1. Check it. This changes nothing, and works while the server runs:
-
+1. Verify snapshot read-only (safe while server runs):
    ```sh
    bun src/server.ts --verify-history /path/to/snapshot.db
    ```
-
-   It prints `history verify ok` and exits 0 if this build would open the file,
-   else `history verify failed` with the first reason, and exits 1.
+   Prints `history verify ok` (exit 0) or `history verify failed` + first reason (exit 1).
 2. Stop the server.
-3. Move the damaged file away, with the `-wal` and `-shm` files beside it:
-
+3. Quarantine damaged DB with its `-wal` and `-shm`:
    ```sh
    mkdir -m 700 /path/to/damaged
    mv /path/to/metrics.db* /path/to/damaged/
    ```
-
-4. Put the snapshot at the path in `SORTIE_MANAGER_HISTORY`, in a private
-   directory, and start the server:
-
+4. Install snapshot at `SORTIE_MANAGER_HISTORY` in a private dir and start the server:
    ```sh
    install -m 600 /path/to/snapshot.db /path/to/metrics.db
    ```
 
-Readings taken after the snapshot are lost: there is no recovery to a point in
-time. Readings older than seven days are neither shown nor kept, so a snapshot
-that is older than that restores an empty history.
+Post-snapshot readings are lost (no PITR); readings >7 days old are pruned, so snapshots >7 days old restore empty. Without a snapshot, run steps 2–3 and restart for an empty DB; to disable history, unset `SORTIE_MANAGER_HISTORY`, `SORTIE_MANAGER_HISTORY_WATCH`, and `SORTIE_MANAGER_ALERT_ROUTES`.
 
-Without a snapshot, do steps 2 and 3 and start the server. It creates an empty
-database. To start without history, unset `SORTIE_MANAGER_HISTORY`,
-`SORTIE_MANAGER_HISTORY_WATCH` and `SORTIE_MANAGER_ALERT_ROUTES`.
-
-A file from release 0.10.0 or earlier has no schema version. If it holds exactly
-the tables of this build, the server takes it over and logs
-`history database adopted: pre-pin schema restamped`. It refuses any other file
-without a version.
+Pre-0.11.0 unversioned DBs with exact matching tables are auto-adopted (`history database adopted: pre-pin schema restamped`); other unversioned files are refused.
 
 ## Restore a profile
 
-The server can keep running. It reads the directory again for every list.
+Safe while server runs (re-reads directory per request).
 
-**Deleted or overwritten.** Deleting a profile moves it to `.trash/`. Saving a
-changed script first copies the old one there. The newest 32 copies for each name
-stay, as `<name>.<stamp>.sh`. Rename the newest one back:
+**Deleted/overwritten:** Deletes move to `.trash/`; overwrites copy old script there first (keeps newest 32 per name as `<name>.<stamp>.sh`). Rename newest back:
 
 ```sh
 cd "${SORTIE_MANAGER_PROFILES_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/sortie-manager/profiles}"
-LC_ALL=C ls .trash/my-profile.*     # the last line is the newest copy
+LC_ALL=C ls .trash/my-profile.*     # last line is newest
 mv .trash/my-profile.STAMP.sh my-profile.sh
 ```
 
-Copies that releases before 0.11.0 made have a shorter stamp and no leading
-zeros. They are listed last although they are older. If the profile is a symlink,
-use `cp` instead of `mv`, or the file replaces the link.
+Pre-0.11.0 unpadded stamps sort last despite being older. For symlinked profiles use `cp` instead of `mv` to preserve the symlink.
 
-**The directory is lost.** Copy it back, with `.trash/`, and `chmod 700` it. The
-server refuses to start with a directory that others can read.
+**Directory lost:** Restore directory + `.trash/` and `chmod 700` (loose perms abort startup).
 
-**A save or delete is refused.** `profile overwrite preservation failed, save
-refused` and `profile trash move failed, delete refused` mean that no copy could
-be put into `.trash/`. The profile is unchanged. Free some disk space or repair
-the rights on `.trash/`, then try again.
+**Save/delete refused:** `profile overwrite preservation failed, save refused` or `profile trash move failed, delete refused` means `.trash/` copy failed (profile untouched); fix disk space or `.trash/` permissions and retry.
 
-**The file is there but not listed.** The log has a line
-`custom profile skipped: …` with the file and the reason: the name is not allowed,
-it is not a regular file, it is larger than 256 KiB, it is not valid UTF-8, it
-does not start with `#!`, or it cannot be read.
+**File unlisted:** Check logs for `custom profile skipped: …` (invalid name, non-regular file, >256 KiB, invalid UTF-8, missing `#!`, or unreadable).
 
 ## Restore presets
 
-Presets are in one browser only, for one address of the page. The buttons are in
-the dialog that **Launch machine** opens, on the line of **Preset**.
+Origin-scoped browser `localStorage` (**Launch machine → Preset**).
 
-**From an exported file.** This is the way back after the site data was cleared, or
-in a new browser. Press **Import** and choose `sortie-manager-presets.json`. A
-preset in the file replaces the saved one of the same name; the others stay. A
-file that is damaged, has the wrong form, or would bring the list above 200
-presets is refused whole, and nothing changes.
+**From export:** Click **Import** and select `sortie-manager-presets.json`. Matching names overwrite; others remain. Corrupt, invalid, or >200-total imports fail atomically.
 
-**Deleted or overwritten by mistake.** A delete, a save under the same name and an
-import first copy the old form into the browser's trash, the newest 8 for each
-name. No button restores from there. Open the page's developer console, put the
-newest copy of the preset on the clipboard as a list with one entry, save it as a
-`.json` file and import that file:
+**Accidental delete/overwrite:** Prior versions move to `sortie-manager.presets.trash` (newest 8 per name; no UI button). Recover via DevTools console into a `.json` file and import:
 
 ```js
 copy(JSON.stringify([JSON.parse(localStorage.getItem("sortie-manager.presets.trash")).findLast((p) => p.name === "my preset")]))
 ```
 
-Clearing the site data clears this trash too. If the browser cannot store the
-copy, the delete, save or import is refused and the preset stays as it was.
+Clearing site data wipes trash too. Storage failure aborts the save/delete/import without modifying presets.
 
-**"Stored presets are unreadable in this browser" or "Stored preset trash is
-unreadable in this browser".** The stored text is damaged. Until it is repaired or
-removed, the page saves, deletes and imports no preset, so that it overwrites
-nothing. Keep the damaged text in a file, remove it, reload the page and import
-your last export:
+**"Stored presets are unreadable in this browser" / "Stored preset trash is unreadable in this browser":** Corrupt storage blocks saves/deletes/imports to avoid overwriting. Back up, remove, reload, and import last export:
 
 ```js
-copy(localStorage.getItem("sortie-manager.presets"))    // paste it into a file first
+copy(localStorage.getItem("sortie-manager.presets"))    // save to file first
 localStorage.removeItem("sortie-manager.presets")
 ```
 
-For the trash, use `sortie-manager.presets.trash` instead.
+(Use `sortie-manager.presets.trash` for trash.)
 
 ## Move to a new computer
 
-Losing this computer does not lose the machines. It loses the profiles that you
-launch with, and the history.
+Remote machines survive host loss; local profiles and history do not.
 
-1. Install Bun in the version that `.bun-version` names, and run `make install`
-   in a checkout.
-2. Bring back from the copy: the profiles directory (`chmod 700`), the history
-   snapshot (as in [Restore the history](#restore-the-history)), the Nomad
-   catalog with its `tlsDir` and `tokenFile`, and your settings.
-3. Start with `make run`. A setting that does not fit stops the start and names
-   its variable.
-4. Open the page, and import the presets.
+1. Install `.bun-version` Bun and run `make install` in a checkout.
+2. Restore profiles dir (`chmod 700`), history snapshot ([Restore history](#restore-the-history)), Nomad catalog + `tlsDir` + `tokenFile`, and env settings.
+3. Start via `make run` (bad settings abort naming the variable).
+4. Open the UI and import presets.
 
-The session token needs no recovery. Every start makes a new one.
+Session tokens regenerate every start.
 
 ## After a restart
 
-These are only in memory, and start empty: the records that recognize a repeated
-request, the provisioning queue, cached answers, the log that the page searches,
-and the state of the telemetry streams. Alerts that were active stay known if they
-were stored in the history ([metric history](metric-history.md)). A launch that
-you send again after a restart can create a second machine; look for the first one
-before you repeat it ([the queue](fleet-provisioning.md#the-queue)).
+In-memory state resets: idempotency records, provisioning queue, caches, log search ring, and stream state. Stored history alerts persist ([metric history](metric-history.md)). Verify the fleet before retrying a launch across a restart ([the queue](fleet-provisioning.md#the-queue)).
 
 ## Back up
 
-This repository has no backup job, no replication and no failover. A copy on
-another computer is your work, with cron, rsync or a snapshot tool. Until that copy
-exists and was restored once, count on losing everything below with this computer.
+No built-in backup, replication, or failover—configure off-host backups (cron/rsync/snapshots) under separate credentials and test restoring once.
 
-| What | Where | How to copy it | What a restore loses |
+| Asset | Location | Backup method | Restore loss (RPO) |
 |---|---|---|---|
-| Profiles. You wrote them, and they can hold secrets | `SORTIE_MANAGER_PROFILES_DIR`, by default `$XDG_CONFIG_HOME/sortie-manager/profiles`, with `.trash/` | Your usual file backup | Changes since the last copy |
-| History and its alerts, if enabled | `SORTIE_MANAGER_HISTORY`, a SQLite file with `-wal` and `-shm` beside it | `--backup-history`, below | Readings since the last snapshot. Nothing can fill them in later |
-| Nomad catalog, if enabled | `SORTIE_MANAGER_NOMAD`, and the `tlsDir` (`ca.pem`, `cli.pem`, `cli-key.pem`, `server.pem`) and `tokenFile` that it names | Your usual file backup, all together. A managed catalog alone does not start | Changes since the last copy |
-| Settings, with `SORTIE_MANAGER_OTLP_TOKEN` | The environment, or `.env` files in the checkout | Your usual file backup | Changes since the last copy |
-| Launch presets | The browser, `sortie-manager.presets` in `localStorage` | **Export** in **Launch machine**. It downloads `sortie-manager-presets.json` | Changes since the last export |
+| Profiles (may contain secrets) | `SORTIE_MANAGER_PROFILES_DIR` (default `$XDG_CONFIG_HOME/sortie-manager/profiles`) + `.trash/` | File backup | Changes since last backup |
+| History & alerts (opt-in) | `SORTIE_MANAGER_HISTORY` (+ `-wal`, `-shm`) | `--backup-history` | Readings since last snapshot |
+| Nomad catalog (opt-in) | `SORTIE_MANAGER_NOMAD` + `tlsDir` (`ca.pem`, `cli.pem`, `cli-key.pem`, `server.pem`) + `tokenFile` | File backup together | Changes since last backup |
+| Config & `SORTIE_MANAGER_OTLP_TOKEN` | Env / `.env` files | File backup | Changes since last backup |
+| Launch presets | Browser `localStorage` (`sortie-manager.presets`) | **Launch machine → Export** (`sortie-manager-presets.json`) | Changes since last export |
 
-A restore takes minutes in each case. Keep the copies under other credentials than
-the ones you work with here.
-
-The browser also remembers the last launch and an unfinished launch form
-(`sortie-manager.launch`, `sortie-manager.launch-draft`), and how you set the
-page: graphics, grouping, order, notifications and panel sizes. They need no
-backup. Everything else that the page shows is read from `sortie` and from the
-machines when you look at it.
-
-Profiles can be copied while the server runs. A save writes a new file, syncs it
-and renames it, so a copy never holds half a script. It is still better to copy
-while nobody edits.
+Browser UI preferences and drafts (`sortie-manager.launch`, `sortie-manager.launch-draft`, graphics/grouping/sort/notify/pane sizes) need no backup. Profiles write atomically (fsync + rename), so live copies never tear, though idle copies are cleaner.
 
 ### Snapshot the history
 
@@ -220,65 +149,37 @@ while nobody edits.
 SORTIE_MANAGER_HISTORY=/path/to/metrics.db bun src/server.ts --backup-history /path/to/snapshot.db
 ```
 
-This works while the server runs. It does not start `sortie` and opens no port.
-Both paths must be absolute. It reads the other settings too, also from `.env`
-files in the working directory, so a wrong one stops it.
+Runs online without starting `sortie` or binding a port. Both paths must be absolute; validates all config (including cwd `.env`).
 
-| Exit status | Meaning |
+| Exit | Meaning |
 |---|---|
-| 0 | `history backup written`. The snapshot has mode `0600`, was written to disk, and passed the same checks as `--verify-history` |
-| 1 | No snapshot. The history file does not exist or is empty, the destination exists (it is never overwritten), or a check failed. An unfinished snapshot is removed |
-| 2 | `SORTIE_MANAGER_HISTORY` is not set, or an argument or a setting is wrong |
+| 0 | `history backup written`: mode `0600`, fsynced, passed `--verify-history` checks |
+| 1 | Failed: source missing/empty, dest already exists (never overwrites), or check failed (partial output removed) |
+| 2 | `SORTIE_MANAGER_HISTORY` unset or invalid args/config |
 
-The warning `history backup directory fsync failed` means that the snapshot is
-complete, but that a power failure right after it can still remove its name from
-the directory.
+Warning `history backup directory fsync failed` means file data is fsynced, though immediate power loss could drop its directory entry.
 
-The time between two snapshots is what you can lose. Before the first one, that is
-the whole history.
+Never copy a live SQLite file directly (stale without `-wal`, risks tearing). For file-level copies, stop the server first so SQLite checkpoints `-wal`; if `-wal` remains, copy the whole directory.
 
-Do not copy the live file. Without its `-wal` it is old, and a copy made during a
-write can be torn. If you must copy files, stop the server first. SQLite then
-merges the `-wal` and removes it, and the `.db` file alone is complete. If a
-`-wal` is still there after the stop, copy the whole directory.
+### Verify backups
 
-### Check the copies
-
-A backup that stopped without a word looks like no backup at all. In your
-scheduler, watch the age or size of the newest copy as well as the exit status.
-After every copy, run this on the copy and alert on any status but 0:
+Alert on non-zero exit AND monitor backup age/size. Run after every snapshot:
 
 ```sh
 bun src/server.ts --verify-history /path/to/snapshot.db
 ```
 
-It opens the file read-only and checks what a restore checks: a regular file with
-one link, your user and mode `0600`; SQLite's `quick_check` and
-`foreign_key_check`; and the schema version. It reads no settings and does not
-start `sortie`, so it also works where the server would not start.
+Read-only check of ownership, regular file, `nlink == 1`, mode `0600`, SQLite `quick_check` + `foreign_key_check`, and schema version. Reads no config and runs no `sortie`. Periodically test full restores of every asset.
 
-Nothing here does this for you. Restore each kind of copy at least once.
+## Scope limits
 
-## What this does not protect
-
-- Losses before the first copy on another computer.
-- Deletion on purpose, by somebody with the session token or with access to these
-  files. The trash and the refusal to overwrite a snapshot help against
-  accidents. Somebody who can delete the profiles can delete the trash.
-- Wrong data written over a long time. A snapshot goes back to its own moment
-  only. For profiles, the 32 copies in the trash are the only older versions. The
-  history keeps none.
-- The machines. Sessions, `~/.sortie/<id>/` and the gauntlet journals are on the
-  machines, and need a backup there.
+Does not protect against: losses before first off-host backup; intentional deletion by a token holder or local user (trash/no-clobber guard accidents only); long-running silent corruption (snapshots point-in-time only; profiles keep 32 trash copies, history keeps none); remote machine state (`~/.sortie/<id>/`, gauntlet journals).
 
 ## Tests
 
-| Test file | Proves |
+| Suite | Verifies |
 |---|---|
-| `tests/profiles.test.ts` | Restore from the trash by renaming, after a delete and after a save; a save or delete without a copy is refused; copies are private |
-| `tests/history.test.ts` | A snapshot opens and reads; a failed one leaves no file; damaged files, wrong schema versions and orphaned rows are refused by the start, the backup and the check; the check changes nothing |
-| `tests/cli.test.ts` | Both commands with their exit statuses and refusals; the check with broken settings |
-| `tests/presets.test.ts`, `tests/ux.test.ts` | Export and import; damaged files; the browser's trash for delete, save and import; refusal when the copy cannot be stored |
-
-They work on files of their own. Restore your own copies too
-([Check the copies](#check-the-copies)).
+| `tests/profiles.test.ts` | Trash restore after delete/overwrite; fail-closed when trash fails; `0700` privacy |
+| `tests/history.test.ts` | Snapshot read; failed backup cleanup; corrupt/wrong-schema/orphan-FK refusal in open/backup/verify; read-only verify |
+| `tests/cli.test.ts` | `--backup-history` and `--verify-history` exits/refusals; verify under broken config |
+| `tests/presets.test.ts`, `tests/ux.test.ts` | Export/import, corrupt storage protection, preset trash, fail-closed on storage errors |

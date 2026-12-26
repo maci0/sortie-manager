@@ -1,29 +1,11 @@
 #!/usr/bin/env bun
 /**
- * Emits a CycloneDX 1.6 SBOM from `bun.lock`, without network or extra tools.
- * `make sbom` writes `sbom.cdx.json`; the file is untracked so that it cannot
- * drift from the lockfile. An existing output is never overwritten (`wx`, like
- * `MetricHistory.backup()`): an old inventory would read as current, and a
- * symlink at the output path would have its target replaced.
- *
- * A package reached only through devDependencies, transitives included, has the
- * scope `excluded` (CycloneDX's value for non-runtime components) and the npm
- * taxonomy's property `cdx:npm:package:development`. The PEP 723 pins in
- * `tests/browser/run.py`, which are not in `bun.lock`, have `excluded` and a
- * `test-harness` property.
- *
- * package.json's overrides alias runtime dependencies of `@types/three` to
- * `@types/stats.js`. Such an entry records its target in the property
- * `aliased-to` and carries the target's purl: `pkg:npm/fflate@0.17.4` would name
- * a tarball that was never resolved (0.17.4 is the version of `@types/stats.js`),
- * and scanners would report the CVEs of the real fflate for a types-only
- * download. `bom-ref` stays keyed by the lock key, because it must be unique and
- * the four aliased keys and `@types/stats.js` itself share one purl.
- *
- * Integrity in the lockfile is `sha512-<base64>`; CycloneDX wants hex, 128
- * characters for SHA-512. A license string that is no SPDX identifier
- * (`UNLICENSED`, `NOASSERTION`) goes into the license's `name`: as an `id` it
- * makes strict validators reject the whole BOM.
+ * Emits a deterministic CycloneDX 1.6 SBOM from `bun.lock` offline.
+ * Never overwrites existing output (`O_EXCL`). Dev-only packages (incl. transitives) and
+ * PEP 723 pins in `tests/browser/run.py` get `scope: "excluded"` (with `cdx:npm:package:development`
+ * or `test-harness` properties). Aliased `@types/three` transitives record `aliased-to` and
+ * the target's `purl`, keeping `bom-ref` keyed by lock key for uniqueness. Lockfile `sha512-<b64>`
+ * converts to 128-char hex; non-SPDX licenses (`UNLICENSED`, `NOASSERTION`) use `license.name`.
  */
 import { closeSync, constants, fsyncSync, openSync, readFileSync, utimesSync, writeSync } from "node:fs";
 import { codepoint } from "../codepoint.ts";
@@ -31,14 +13,10 @@ import { expandSeparator, rawArgv, suggestedFlag } from "../src/argv.ts";
 import { dirname, join } from "node:path";
 
 const root = join(import.meta.dir, "..");
-// Fatal UTF-8 that drops a BOM, like the other JSON readers here: a BOM kept as U+FEFF
-// makes `JSON.parse` fail on a package.json saved by some editors, and a lossy read would
-// replace invalid bytes in the lockfile without a word.
+// Fatal UTF-8 decoding strips BOM and rejects invalid bytes.
 const read = (...parts: string[]) => new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(root, ...parts)));
 
-// Same CLI as the server and the sortie stand-ins: help and version go to stdout with exit 0
-// before any file is read, anything else is a usage error with help on stderr and exit 2. The
-// one optional argument is the output path.
+// CLI: --help/--version exit 0 before reading files; invalid args print usage to stderr and exit 2.
 const SBOM_HELP = `sbom: CycloneDX 1.6 inventory from bun.lock (no network)
 
 Usage: bun scripts/sbom.ts [OPTIONS] [output]
@@ -61,9 +39,7 @@ Examples:
   bun scripts/sbom.ts /path/to/out.json
 `;
 const sbomArgs = expandSeparator(rawArgv(), process.argv.slice(2));
-// Bun reports EPIPE on process.stdout and process.stderr asynchronously, as an uncaught stack
-// trace with exit 1. A synchronous writeSync lets a closed pipe be ignored, so the exit codes
-// hold; any other write error propagates.
+// Sync writeSync ignores EPIPE on closed pipes without triggering Bun's async uncaught trace.
 function cliWrite(fd: number, text: string): void {
   try { writeSync(fd, text); } catch (e) {
     if (!(typeof e === "object" && e !== null && "code" in e && (e as { code: unknown }).code === "EPIPE")) throw e;
@@ -77,11 +53,7 @@ if (sbomArgs.length === 1 && (sbomArgs[0] === "-V" || sbomArgs[0] === "--version
   cliWrite(1, "sbom 1\n");
   process.exit(0);
 }
-// The usage line names the actual problem, as the server's parser does: a known flag followed
-// by something is not an "unknown argument", and a second positional names itself.
 if (sbomArgs[0]?.startsWith("-") && !(sbomArgs[0] === "-h" || sbomArgs[0] === "--help" || sbomArgs[0] === "-V" || sbomArgs[0] === "--version")) {
-  // An unknown flag is named before a second positional, `--help=x` names the flag that takes no
-  // value, and a near miss (`--hlep`, `-v`) suggests the flag that was meant.
   const eq = (sbomArgs[0].startsWith("--help=") || sbomArgs[0].startsWith("--version=")) ? sbomArgs[0].slice(0, sbomArgs[0].indexOf("=")) : null;
   const first = sbomArgs[0] ?? "";
   const near = suggestedFlag(first, ["--help", "--version", "-h", "-V"]);
@@ -115,22 +87,19 @@ function licenseFor(name: string): string {
   try {
     j = JSON.parse(read("node_modules", base, "package.json")) as { license?: unknown };
   } catch {
-    // `make sbom` runs check-deps first, but `bun scripts/sbom.ts` is a documented way in too. On a
-    // clone without an install it must not write an inventory with NOASSERTION on every component.
+    // Direct `bun scripts/sbom.ts` bypasses check-deps; fail instead of emitting NOASSERTION.
     cliWrite(2, `sbom: cannot read node_modules/${base}/package.json; run 'make install' first\n`);
     process.exit(1);
   }
   if (typeof j.license === "string" && j.license) return j.license;
-  // A package without a license field points at a pruned or partial install. Refuse it: the
-  // lockfile names the package, so NOASSERTION would be invented.
+  // Missing license indicates partial/pruned install; fail rather than fabricating NOASSERTION.
   cliWrite(2, `sbom: node_modules/${base}/package.json carries no license; refusing to emit a partial-read inventory (re-run 'make install' from a clean tree)\n`);
   process.exit(1);
 }
 
 const purl = (name: string, version: string) => `pkg:npm/${name.replace("@", "%40")}@${version}`;
 
-// `sha512-<base64>` from bun.lock as the 128 hex characters of CycloneDX's `hash-content`. A value
-// that is not exactly 64 bytes means that the lockfile format changed: fail the whole inventory.
+// Convert lockfile `sha512-<base64>` to 128-char hex; fail if decoded length !== 64.
 function sha512Hex(integrity: string): string {
   const b64 = integrity.slice(7);
   const bytes = Uint8Array.fromBase64(b64, { lastChunkHandling: "strict" });
@@ -141,8 +110,7 @@ function sha512Hex(integrity: string): string {
   return bytes.toHex();
 }
 
-// A string that is no SPDX identifier (`UNLICENSED`, `NOASSERTION`) goes into `name`, everything
-// else into `id`. Callers put compound expressions into the `expression` field themselves.
+// Non-SPDX placeholders (`UNLICENSED`, `NOASSERTION`) go in `name`; SPDX IDs go in `id`.
 function licenseChoice(lic: string): { license: { id?: string; name?: string } } {
   return lic === "UNLICENSED" || lic === "NOASSERTION" ? { license: { name: lic } } : { license: { id: lic } };
 }
@@ -193,8 +161,7 @@ const devOnly = new Set<string>();
   for (const name of seen) if (!Object.hasOwn(pkg.dependencies ?? {}, name)) devOnly.add(name);
 }
 for (const [key, entry] of lockEntries) {
-  // An entry of unexpected form is skipped here and fails the count check below, so a changed
-  // lockfile format cannot give a plausible SBOM with components missing.
+  // Malformed entries skip here and fail the component count check below.
   if (!Array.isArray(entry)) continue;
   const resolved = typeof entry[0] === "string" ? entry[0] : "";
   const integrity = typeof entry[3] === "string" ? entry[3] : "";
@@ -202,8 +169,6 @@ for (const [key, entry] of lockEntries) {
   const at = resolved.lastIndexOf("@");
   const rName = resolved.slice(0, at);
   const lic = licenseFor(key);
-  // An aliased key (`fflate` → `@types/stats.js@0.17.4`) has the purl of its target and the
-  // bom-ref of its key: see the header.
   const c: Component = {
     type: "library",
     name: key,
@@ -222,9 +187,7 @@ for (const [key, entry] of lockEntries) {
   if (properties.length) c.properties = properties;
   components.push(c);
 }
-// Every `name==version` pin in the inline metadata, so that a transitive added there
-// (pyee, greenlet, typing-extensions) cannot be missing here. The licenses are the SPDX ids or
-// expressions those pins ship. A pin without an entry in the map is still listed, as NOASSERTION.
+// Parse all PEP 723 `name==version` pins from `tests/browser/run.py` (unmapped -> NOASSERTION).
 const pwPins = [...read("tests/browser/run.py").matchAll(/"([A-Za-z0-9._-]+)==([0-9][^"'\s\]]*)"/g)].map(
   (m) => ({ name: m[1] ?? "", version: m[2] ?? "" }),
 );
@@ -257,8 +220,7 @@ if (components.length !== pkgLines + pwPins.length) {
   );
   process.exit(1);
 }
-// Codepoint order: localeCompare follows the locale of the host (ICU), and `bun scripts/sbom.ts`
-// runs without the LC_ALL=C of the gates, so one lockfile could sort differently per host.
+// Locale-independent sort (codepoint, never localeCompare).
 components.sort((a, b) => codepoint(a["bom-ref"], b["bom-ref"]));
 
 const sbom = {
@@ -274,8 +236,7 @@ const sbom = {
       purl: `pkg:npm/${pkg.name}@${pkg.version}`,
       "bom-ref": `pkg:npm/${pkg.name}@${pkg.version}`,
     },
-    // The runtime that parsed the lockfile, so that a rebuild knows which one to use. No time,
-    // host or path: they would break byte equality.
+    // Record Bun version for reproducible rebuilds; omit timestamps/paths.
     tools: [
       { name: "scripts/sbom.ts", version: "1" },
       { name: "bun", version: Bun.version },
@@ -284,11 +245,8 @@ const sbom = {
   components,
 };
 const out = sbomArgs[0] ?? join(root, "sbom.cdx.json");
-// A runtime failure (unwritable path, missing input) is one line on stderr and exit 1, not a stack
-// trace: scripts read the exit codes above, and a trace shows host paths.
 try {
-  // Fsync the file and its directory before reporting success, like `MetricHistory.backup()`: after a
-  // power loss a torn or empty inventory would otherwise pass for the artifact of record.
+  // Atomic O_EXCL create + file/dir fsync for crash safety without clobbering or following symlinks.
   const fd = openSync(out, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
   try {
     writeSync(fd, `${JSON.stringify(sbom, null, 2)}\n`);
@@ -299,15 +257,10 @@ try {
   try {
     const dfd = openSync(dirname(out), constants.O_RDONLY);
     try { fsyncSync(dfd); } finally { closeSync(dfd); }
-  } catch { /* directory fsync unsupported here; the file fsync stands, like history backup */ }
-  // The mtime is SOURCE_DATE_EPOCH, because CI packs this file into a zip that reads its entry times
-  // from the filesystem: with the write time, two builds of one lockfile would give different zips. An
-  // unset, empty or invalid (non-numeric, negative, unsafe) value counts as 0, like the wrappers'
-  // `${SOURCE_DATE_EPOCH:-0}`, and does not fail a valid inventory.
+  } catch { /* dir fsync unsupported; file fsync stands */ }
+  // Pin mtime to SOURCE_DATE_EPOCH (invalid/unset/out-of-Date-range -> 0) for reproducible CI zips.
   const epochRaw = process.env.SOURCE_DATE_EPOCH;
   const parsed = epochRaw !== undefined && /^\d+$/.test(epochRaw) ? Number(epochRaw) : 0;
-  // Safe-integer seconds can still exceed the Date range in ms (±8.64e15). utimesSync would then throw
-  // on an Invalid Date after the write.
   const epoch = Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= 8640000000000 ? parsed : 0;
   const stamp = new Date(epoch * 1000);
   utimesSync(out, stamp, stamp);

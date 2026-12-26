@@ -1,8 +1,4 @@
-/**
- * Environment for spawned children: `childEnv`, and `sessionEnv` for terminals. A leaf,
- * so the low-level spawners (`sortie.ts`, `collector.ts`, `paseo.ts`) do not load
- * `config.ts` with its `bun:sqlite` history and Nomad modules to strip an environment.
- */
+/** Child env builders (`childEnv`, `sessionEnv`); leaf kept free of `config.ts`. */
 import { hasInvisible } from "../invisible.ts";
 
 /** Printable ASCII, 0x21 to 0x7e: such a key needs only the uppercase step of `foldedKey`. */
@@ -14,15 +10,7 @@ function isCleanAscii(k: string): boolean {
   return true;
 }
 
-/**
- * One fold for every comparison of environment names, so a spelling `loadConfig` rejects is
- * also stripped from children: controls, format characters (`hasInvisible`) and whitespace
- * dropped wherever they stand, NFC, the Turkish dotted I (U+0130) and dotless i (U+0131)
- * mapped to I (`toUpperCase()` keeps the first), then uppercase. That covers a padded
- * ` SORTIE_MANAGER_PORT`, a U+200B, NBSP or tab inside the name and a leading BOM, as a
- * hand-written `.env` copied through a rich-text editor carries them. No real variable name
- * holds whitespace. ZWJ and ZWNJ, which `hasInvisible` keeps, are not dropped.
- */
+/** Normalizes env key names (strips controls/invisibles/whitespace keeping ZWJ/ZWNJ, NFC, Turkish I/ı -> I, uppercase). */
 export function foldedKey(k: string): string {
   if (isCleanAscii(k)) return k.toUpperCase();
   let stripped = "";
@@ -30,32 +18,15 @@ export function foldedKey(k: string): string {
   return stripped.trim().normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
 }
 
-/**
- * `foldedKey` for the manager's own names, where runs of `_`, `-` and `.` also collapse
- * to one `_`: `SORTIE__MANAGER_PORT`, `SORTIE-MANAGER-PORT` and `SORTIE.MANAGER.PORT` all
- * fold onto `SORTIE_MANAGER_PORT`. `foldedKey` keeps separators, as folding them would
- * rename an operator's own `MY-VAR`.
- */
+/** `foldedKey` plus collapsing `_`/`-`/`.` runs to `_` (matches `SORTIE_MANAGER_*` separator variants). */
 export function foldedManagerKey(k: string): string {
   return foldedKey(k).replace(/[-.]+/g, "_").replace(/_+/g, "_");
 }
 
-/**
- * The stripped env per env object, as every spawn passes the same `process.env`. It is
- * recomputed only when the number of keys changed: a value changed in place, or one key
- * swapped for another, would be missed, so nothing may write to a memoized env.
- * `process.env` is written only by `scrubOtlpEnv` at startup, before the first spawn.
- */
+/** Per-env memo (invalidated on key-count change; callers must treat returned object as immutable). */
 const childEnvMemo = new WeakMap<Record<string, string | undefined>, { keys: number; out: Record<string, string> }>();
 
-/**
- * Environment for the non-interactive sortie children (`sortieJSON`, `sshProbe`, the
- * collector, Paseo forwards, desktop): the operator's, minus every `SORTIE_MANAGER_*`
- * setting in any spelling `foldedManagerKey` catches. The OTLP bearer must never reach them:
- * a local `sortie` shim and a remote workload can read their own `/proc/<pid>/environ`.
- * `XDG_CONFIG_HOME` stays, as sortie reads `$XDG_CONFIG_HOME/sortie/config.yaml`, and `TERM`
- * is left as it is. Callers must not change the result: it is the memo's own object.
- */
+/** Env for non-terminal spawns: strips all `foldedManagerKey` `SORTIE_MANAGER_*` spellings (keeps `XDG_CONFIG_HOME`/`TERM`). Do not mutate result. */
 export function childEnv(env: Record<string, string | undefined>): Record<string, string> {
   const hit = childEnvMemo.get(env);
   if (hit && Object.keys(env).length === hit.keys) return hit.out;
@@ -70,21 +41,12 @@ export function childEnv(env: Record<string, string | undefined>): Record<string
   return out;
 }
 
-/**
- * `childEnv` for terminal children, plus the `TERM` only they get. Never add the session
- * token: a local shell (`env`) and a remote workload (`/proc/<pid>/environ`) could read
- * this fleet-wide credential.
- */
+/** `childEnv` + fixed `TERM` for terminal spawns (never include session token). */
 export function sessionEnv(env: Record<string, string | undefined>): Record<string, string> {
   return { ...childEnv(env), TERM: "xterm-256color" };
 }
 
-/**
- * Deletes the OTLP token, in every spelling, from the process environment at startup.
- * Defense in depth only, for a later spawn that passes the raw environment or a read of
- * this process's environ: what keeps the token from children is `childEnv`/`sessionEnv`
- * at each spawn.
- */
+/** Startup defense-in-depth: strips all `SORTIE_MANAGER_OTLP_TOKEN` spellings from `env` (`childEnv`/`sessionEnv` remain primary guard). */
 export function scrubOtlpEnv(env: Record<string, string | undefined>): void {
   for (const k of Object.keys(env)) if (foldedManagerKey(k) === "SORTIE_MANAGER_OTLP_TOKEN") delete env[k];
 }

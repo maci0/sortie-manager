@@ -3,10 +3,7 @@ import { expect, test } from "bun:test";
 import { assetResponse, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "../src/assets.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 
-// Content negotiation and revalidation in full; server.test.ts only samples
-// them (gzip on the document, ETag on a chunk). A wrong encoding or a response
-// that is stale for ever makes no error, so each test checks the encoding that
-// was chosen and compares the decompressed body byte for byte.
+// Exhaustive content negotiation and revalidation checks (encoding choice + decompressed byte equality).
 
 const enc = new TextEncoder();
 const big = enc.encode("sortie-manager asset payload ".repeat(200)); // > COMPRESS_MIN_BYTES
@@ -122,11 +119,7 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   await listMiss.arrayBuffer();
 });
 
-// RFC 9110 §12.5.3: `*` stands for any coding that is not listed, so a bare
-// `Accept-Encoding: *` must compress. An explicit `q=0` still refuses its
-// coding, and `*;q=0` with one offer serves only that offer. Assets rank br
-// first; per-request JSON ranks it last (see `negotiateJson`), so `*` has two
-// winners.
+// RFC 9110 §12.5.3 `*` matches unlisted codings unless explicitly `q=0`; assets pick br first, dynamic JSON picks zstd first.
 test("a wildcard Accept-Encoding offers the unlisted codings; an explicit refusal still wins", async () => {
   const star = await call(new Request("http://x/", { headers: { "accept-encoding": "*" } }), big, CT, CC, 9, key());
   expect(star.headers.get("content-encoding")).toBe("br");
@@ -190,11 +183,7 @@ test("negotiateJson compresses polled JSON at/above the floor and leaves small, 
   expect(new Uint8Array(Bun.zstdDecompressSync(Buffer.from(both.body)))).toEqual(body);
 });
 
-// `Response(cs.readable)` locks the readable, so cancelling it fails
-// (ERR_INVALID_STATE), and the earlier fallback waited for ever: one hung request per
-// variant not yet cached. Aborting the writer errors the stream, and negotiation goes
-// on to the next encoding. The CompressionStream is real and only its write rejects,
-// because a fake stream cannot model the lock.
+// Aborting writer on brotli write failure avoids `Response(cs.readable)` lock deadlock and falls back cleanly.
 test("a rejecting brotli write falls back instead of hanging the request", async () => {
   const orig = globalThis.CompressionStream;
   globalThis.CompressionStream = class extends orig {
@@ -250,10 +239,7 @@ test("assetResponse serves small and font bodies identity (no encoding, no Vary)
   expect(fontHit.status).toBe(304);
 });
 
-// HTML, CSS and entry JS must arrive before anything runs. Measured 2026-12-25 with gzip 9: HTML 4298
-// B, CSS 6344 B, entry 25637 B (zstd 19: 24575 B). The budgets leave room for ordinary growth, but an
-// eager import of a lazy chunk (xterm ~126 KB, GPU ~225 KB) fails here. Lazy chunks are not counted;
-// the loop below checks that their markup stays in one.
+// First-load wire budgets (catch accidental eager imports of lazy chunks like xterm ~126 KB or GPU ~225 KB).
 test("first-load bytes stay inside the wire budget", async () => {
   const { buildPage } = await import("../src/page.ts");
   const built = await buildPage();
@@ -415,10 +401,7 @@ test("hidden-tab telemetry defers the redraw, not the samples or notices", async
   expect(src).toContain("if (pendingSample) {");
 });
 
-// The dashboard cards are the first paint and must not wait for the chunk of
-// the desktops card. The cards land first and the wall is appended when its
-// chunk has loaded, unless the dashboard is hidden by then: a superseded paint
-// must not take the only wall card with it.
+// Dashboard paints cards without awaiting lazy wall chunk; superseded paint drops late wall append.
 test("the dashboard paints without awaiting the wall chunk", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");

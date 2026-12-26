@@ -288,10 +288,7 @@ test("new readings: disk busy, packet loss and OOM kills", () => {
   expect(toMetrics(defined(parseSample(defined(splitFrames(first).frames[0]), null, 4)), null).oomKills).toBeNull(); // no vmstat section
 });
 
-// The script itself against the /proc of this computer, under each login shell a machine
-// may have: bash and zsh where installed, and POSIX sh (dash on Linux, bash in POSIX mode
-// on macOS). bash and zsh alone would hide a bashism. The collector reads /proc of a Linux
-// machine, so on macOS the test is skipped.
+// Test collector script against local `/proc` under bash, zsh, and POSIX `sh` (skipped on macOS).
 const hasProc = existsSync("/proc/stat");
 if (!hasProc) console.error("SKIP collector live-/proc: no /proc on this host (pinned on the Linux CI leg)");
 else if (!["bash", "zsh", "sh"].some((s) => Bun.which(s))) console.error("SKIP collector live-/proc: none of bash/zsh/sh on PATH (pinned where a login shell exists)");
@@ -561,10 +558,7 @@ test("df rows wrapped onto two lines (BSD/macOS long device names) are joined, a
 });
 
 test("the df of the collector tries the next form until one prints a data row", async () => {
-  // A df can accept `-T`, print its header alone and exit 0; that must not count
-  // as an answer. A form that prints something and fails must not add a second
-  // table. The part is cut out of collectorScript and run under sh with a stub
-  // df on PATH.
+  // Header-only `df -T` (exit 0) must fall through; partial output + error must not duplicate tables.
   const script = collectorScript(1, "summary");
   const at = script.indexOf("echo @@df;");
   const marker = "printf '%s\\n' \"$_df\";";

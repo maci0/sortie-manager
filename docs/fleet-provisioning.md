@@ -1,45 +1,45 @@
 # Fleet resources and the launch queue
 
-## Compare the load of the machines
+## Resources comparison
 
-**Resources** lists the machines of the fleet list, as it is filtered, with CPU, GPU, memory, the root filesystem, disk read and write, and network receive and send. The GPU column appears once a machine reports a GPU. A disk turns red at 90%, and memory amber when tasks wait for it 10% of the time: the bounds of the alerts. Press a column's heading to sort by it, and press it again to turn the order round. Rates are in bytes per second, with binary prefixes. Zero is a measured rate. A missing reading shows as `n/a` and is last in both orders.
+**Resources** lists filtered fleet machines with CPU, GPU (shown once any machine reports one), memory, root filesystem, disk R/W, and network RX/TX. Alert styling: red at 90% disk, amber at 10% memory pressure. Column headers toggle sort order; rates use binary-prefix B/s (`0` is measured; `n/a` is missing and always sorts last).
 
-The dialog reads each running or finished machine once, eight machines at a time, and waits for each up to two sampling intervals and ten seconds. Closing it stops the round. **Refresh samples** starts a new one.
+Samples running/finished machines once, 8 at a time, timing out after `2*interval + 10 s`. Closing cancels the scan; **Refresh samples** re-runs it.
 
 ## Presets
 
-**Launch machine** opens the launch form. **Save as preset** keeps the filled form under a name, with the number of machines and whether to attach. Choosing a preset only fills the form: check it, then press **Launch**. Presets are in this browser, for this address of the page ([recovery](recovery.md#restore-presets) says how to keep a copy). A preset without a number of machines means one machine, and one without a choice about attaching means to attach.
+**Save as preset** in **Launch machine** stores all form fields, copy count (default 1), and attach choice (default attach) in browser `localStorage` for this origin ([backup/restore](recovery.md#restore-presets)). Selecting a preset populates the form without launching.
 
-## The queue
+## Launch queue
 
-A launch of several machines, one without **Attach when it starts** and one with a [lifetime](launch-budgets.md#workload-lifetime) go to the queue. **Queue** opens it. It shows the state of each copy, and its session ID when there is one.
+Multi-copy launches, detached launches (without **Attach when it starts**), and launches with a [TTL](launch-budgets.md#workload-lifetime) run via the **Queue** dialog, showing per-copy state and session ID.
 
-The launch form stays open until the server has answered. A refusal stands at the field it is about, and the form keeps what you typed. You can close the form while it waits: the line under the machine list then says how the launch went.
+The launch form stays open until accepted (retaining inputs and showing field-level errors on refusal). Closing while pending shifts status reporting to the line under the machine list.
 
-While the dialog is closed, **Queue** in the header counts the copies on their way, then those that did not start, until you open it. A notice names the checkout and the reason. Failures from before the page was opened show on the button only.
+While closed, the header **Queue** button badges pending copies and unseen failures until opened; toasts name checkout and failure reason (pre-load failures badge the button only).
 
-**Cancel queued copies** cancels the copies that still wait. A copy that is already being set up can still become a machine. Check it in the fleet, and release it there if you do not want it.
+**Cancel queued copies** cancels waiting copies only; already-starting copies may still provision (check fleet and release if unwanted).
 
-Sending the same launch again (same form, same number) while it is in progress joins the first one and starts nothing more. It starts new machines if copies of the first were cancelled.
+Submitting an identical launch (same spec and count) while in progress joins the existing job unless copies of it were cancelled.
 
-**When the manager stops,** `sortie` rolls back the launches in progress. That can take up to two minutes after the manager has gone. If the manager was killed (`SIGKILL`), or a launch ran into its time limit, a machine can be left over. Look at the fleet before you send a launch again whose end you did not see.
+**On server shutdown**, `sortie` rolls back in-flight launches (up to 2 min after server exit). `SIGKILL` or setup timeout may leave an orphan machine—verify the fleet before retrying an interrupted launch.
 
 ## Limits
 
-| Limit | Applies to |
+| Limit | Scope |
 | --- | --- |
-| 20 copies | One launch |
-| 4 launches being set up at a time | One manager: copies from the queue, and launches in a terminal |
-| 80 waiting copies | One manager |
-| 10 minutes of waiting | Copies that still wait after that are cancelled |
-| 65 minutes of setting up | The manager then ends its `sortie` process. `sortie` itself gives up after an hour (15 minutes for `shell`) and removes the machine, so this limit is for a `sortie` that hangs |
-| 64 launches | One manager: those in progress, and the finished ones, which stay for up to 30 minutes |
+| 20 copies | Per launch |
+| 4 concurrent setups | Manager-wide (queue copies + terminal launches) |
+| 80 waiting copies | Manager-wide |
+| 10 min wait | Auto-cancels copies still waiting |
+| 65 min setup | Kills hung `sortie` (just past `sortie`'s 60 min / 15 min `shell` rollback timeout) |
+| 64 retained jobs | Manager-wide (finished jobs kept up to 30 min) |
 
-They are about setting up. A machine that has started goes on under `sortie`. If there is no room, the answer is HTTP 429. A launch in a terminal needs a free place at once; the queue can wait. The queue is in memory, and a restart of the manager empties it.
+Limits apply to provisioning only (started machines continue under `sortie`). Excess requests return HTTP 429. Terminal launches require an immediate slot; queue copies wait. Queue state is in-memory and resets on restart.
 
-## The API
+## API
 
-- `POST /api/provisioning` takes `{spec, count}` and answers 202 with `{id}`, and with `joined: true` if it joined the same launch in progress. The same `Idempotency-Key` with the same launch returns the same job while it is kept. With another launch it gets 409.
-- `GET /api/provisioning` returns `{jobs}`, with the folder name of the checkout (`from`), the state of each copy and its session ID or error message.
-- `DELETE /api/provisioning/:id` cancels the waiting copies of a job.
-- `POST /api/launch` uses the same queue, waits until all copies are done, and answers with the result of each.
+- `POST /api/provisioning`: `{spec, count}` → 202 `{id, joined?}`. Same `Idempotency-Key` + same payload replays the retained job; different payload → 409.
+- `GET /api/provisioning`: `{jobs}` with checkout basename (`from`), per-copy states, session IDs, and errors.
+- `DELETE /api/provisioning/:id`: cancels waiting copies.
+- `POST /api/launch`: uses the same queue, awaits all copies, returns per-copy results.

@@ -33,9 +33,7 @@ function pathOf(dir: string, name: string): string {
   return join(dir, name + EXT);
 }
 
-// Saves and deletes of one profile run one after the other, those of different profiles in
-// parallel. Interleaved, a save that renames after a delete has returned would bring back the
-// profile the delete reported gone. The entry of a path goes when nothing waits on it.
+// Per-profile mutation queue (serializes saves/deletes of one profile; others run concurrently).
 const profileChains = new Map<string, Promise<unknown>>();
 function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = profileChains.get(key) ?? Promise.resolve();
@@ -52,7 +50,7 @@ function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Every custom profile in `dir`, in name order: regular `*.sh` files, or links to one, that a save could have written. The others are skipped with a log line. A missing `dir` holds no profiles. `now` stamps the log lines. */
+/** Lists valid `*.sh` custom profiles in `dir` sorted by name (invalid entries logged and skipped; missing `dir` -> `[]`). */
 export async function listProfiles(dir: string, now: () => number = () => Date.now()): Promise<CustomProfile[]> {
   let names: string[];
   try {
@@ -81,9 +79,7 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
           logLine("warn", "custom profile skipped: oversize", { ...ridField(), file: f, size: st.size }, undefined, now);
           return null;
         }
-        // Fatal UTF-8: U+FFFD in place of invalid bytes would show another script than the one
-        // sortie runs. The BOM is kept, so a script behind one fails the shebang check below,
-        // as the kernel wants "#!" at byte 0.
+        // Fatal UTF-8 keeping BOM so BOM-prefixed scripts fail the byte-0 `#!` check.
         const bytes = await Bun.file(join(dir, f)).bytes();
         let script: string;
         try {
@@ -140,7 +136,7 @@ function trashKey(f: string, name: string): [stamp: number, seq: number] {
   return [Number.isFinite(stamp) ? stamp : -1, m ? Number(m[1]) : 0];
 }
 
-/** Path for the next trash copy of `name`: `<name>.<stamp>.sh`, the stamp zero-padded so that name order is time order. Copies with the same stamp get `_000001`, `_000002` and so on, one past the largest there: a free lower number would sort oldest and be pruned first. When the clock is behind the newest stamp in the trash (stepped back, also across a restart, or not finite) the new stamp is one past that, so the copy being made, the only restore point, never sorts oldest. */
+/** Next `<name>.<zero-padded-stamp>[_<seq>].sh` trash path (monotonic past newest existing stamp even if clock steps back). */
 async function trashDest(trash: string, name: string, now: () => number): Promise<string> {
   let newest = -1;
   let seq = -1;
@@ -170,7 +166,7 @@ async function profileExists(path: string, name: string): Promise<boolean> {
   }
 }
 
-/** Writes `script` as profile `name` in `dir` and returns it as stored. A different script already there is first copied to `<dir>/.trash/` (newest `TRASH_KEEP` kept per name), so an overwrite can be undone by renaming the copy back. If that copy fails the save is refused (`ProfileError`, live file untouched), as it would destroy the only restore point; see `docs/recovery.md`. `now` stamps the copy, and `mintTmp` lets a test name the temp file. */
+/** Saves `script` as `name` in `dir` (`0700`, fsynced, atomic rename). Copies changed prior script to `.trash/` first (retains `TRASH_KEEP`); trash failure aborts (`ProfileError`, live file untouched). */
 export async function saveProfile(dir: string, name: string, script: unknown, mintTmp?: () => string, now: () => number = () => Date.now()): Promise<CustomProfile> {
   const path = pathOf(dir, name);
   return serialize(path, () => saveProfileLocked(dir, name, script, mintTmp, now));
@@ -189,10 +185,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   const lfBytes = new TextEncoder().encode(lf);
   if (lfBytes.byteLength > MAX_SCRIPT_BYTES) throw new ProfileError(`script is larger than ${MAX_SCRIPT_BYTES} bytes`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  // The same script again (a retry after a lost response, a double click) changes nothing: no
-  // new inode, no trash copy. Compared as bytes, since text decoded with U+FFFD could make two
-  // different scripts equal. A prior that cannot be read is `null`, which the block below
-  // refuses to overwrite.
+  // No-op when raw bytes match existing script; unreadable prior (`null`) fails closed below.
   const priorBytes = await profileExists(path, name).then((there) => (there ? Bun.file(path).bytes() : undefined)).catch((e: unknown) => {
     if (e instanceof ProfileError) throw e;
     return errnoCode(e) === "ENOENT" ? undefined : null;
@@ -209,9 +202,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
       const dest = await trashDest(trash, name, now);
       try {
         await copyFile(path, dest);
-        // `copyFile` keeps the mode of the source. A script made by hand as 0644 would leave
-        // its copy readable by everyone, with any secret in it, for as long as the trash keeps
-        // it. The manager writes 0700.
+        // Enforce 0700 (`copyFile` preserves looser source modes like 0644).
         await chmod(dest, 0o700);
       } catch (e) {
         // A full disk leaves the copy empty or cut. Kept, it would be the newest version a
@@ -244,9 +235,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   const tmp = `${target}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${Bun.randomUUIDv7()}`}`;
   try {
     const handle = await open(tmp, "w", 0o700);
-    // Not in a `finally`: a failed close there would replace the error of a failed write
-    // (ENOSPC), which is the one to report. After a good write a failed close still fails the
-    // save, as bytes may be lost.
+    // Avoid `finally` close masking primary write error (e.g. ENOSPC); still fail if close fails after good write.
     let primary: unknown;
     try {
       await handle.writeFile(lf);
@@ -274,7 +263,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   return { name, path, script: lf };
 }
 
-/** Deletes profile `name` from `dir`; a missing one is no error. The file moves to `<dir>/.trash/<name>.<timestamp>.sh` (newest `TRASH_KEEP` kept per name), so a delete can be undone by renaming it back; the trash never lists as a profile. If the move fails the delete is refused (`ProfileError`, live file untouched): unlinking would destroy the only restore point. */
+/** Moves `name` to `<dir>/.trash/<name>.<stamp>.sh` (retains `TRASH_KEEP`; missing file is no-op; move failure aborts via `ProfileError`). */
 export async function deleteProfile(dir: string, name: string, now: () => number = () => Date.now()): Promise<void> {
   const path = pathOf(dir, name);
   return serialize(path, () => deleteProfileLocked(dir, name, now));

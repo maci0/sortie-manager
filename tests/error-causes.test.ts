@@ -40,10 +40,7 @@ test("collectOutput settles with kept output when proc.exited rejects", async ()
   expect(r).toEqual({ out: "hello", err: "", code: -1, timedOut: false });
 });
 
-// The backup file is created with O_EXCL, so a torn one left by a failed backup
-// would block every retry. A write that fails halfway (EFBIG, ENOSPC) cannot be
-// forced portably in-process: the create must succeed first, and a limit also
-// breaks the database's own WAL. The test checks what surrounds it.
+// Verify O_EXCL backup failure modes (ENOENT missing dir, EEXIST existing dest).
 test("a history backup fails with ENOENT for a missing folder and EEXIST for a file that exists", () => {
   const dir = mkdtempSync(join(tmpdir(), "sm-hist-backup-"));
   const file = join(dir, "metrics.db");
@@ -158,11 +155,7 @@ test("a failed load or save of a pane preference warns", () => {
   expect(panes).toContain("cannot save ");
 });
 
-// With one AbortSignal per nomad() call, a read that started 8 s after the
-// first fetch was aborted at once, as if the endpoint were dead. The Paseo
-// forward probe turned an unparseable line into a 502 without a log line. A
-// components update or check without a deadline held its dedup claim, fleet
-// slot and SSH slot as long as a remote download hung.
+// Verify bounded timeouts and error logging on Nomad reads, Paseo probe, and component updates.
 test("nomad reads, the paseo tunnel probe and component updates are bounded and name their failure", () => {
   const nomadSrc = readFileSync("src/nomad.ts", "utf8");
   expect(nomadSrc).not.toContain("const signal = AbortSignal.timeout(8000)");
@@ -180,11 +173,7 @@ test("nomad reads, the paseo tunnel probe and component updates are bounded and 
   expect(server).toContain('{ logFailure: true, timeoutMs: PULL_TIMEOUT_MS }');
 });
 
-// An error in the cleanup must not replace or hide the first one: a close error
-// after a failed profile write turned ENOSPC into EBADF, and db.close() in
-// history's open could mask the schema or integrity cause. A failed dialog,
-// dock or desktop open left no trace, and a partly built GPU view left its
-// canvas behind.
+// Verify cleanup errors never mask the primary error (profile close, history open, UI/GPU teardown).
 test("a failed cleanup is named beside the first error", () => {
   const profiles = readFileSync("src/profiles.ts", "utf8");
   expect(profiles).toContain("profile tmp handle close failed after save failure");
@@ -201,11 +190,7 @@ test("a failed cleanup is named beside the first error", () => {
   expect(gpu).toContain("GPU $" + "{kind} partial dispose failed");
 });
 
-// One step that threw in a GPU view's dispose() skipped the rest, and
-// mountGraphics, which awaits it, never mounted the successor. Every step runs,
-// warns when it fails, and the first failure is thrown at the end. A failed
-// reader cancel (Nomad) and verify close (history backup) are named too, and a
-// download whose `link.click()` throws still revokes its blob URL.
+// Verify GPU dispose, backup verify close, Nomad reader cancel, and download blob revoke complete even on step errors.
 test("view disposal, backup verification, read cancel and downloads finish their cleanup and name what failed", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("GPU $" + "{kind} dispose step failed");

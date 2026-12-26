@@ -7,6 +7,7 @@ import styles from "./history.css" with { type: "text" };
 import { adoptStyles, beginBusy, el, errMessage, showDialogRestoringFocus } from "./dom.ts";
 import { bindSliderKeys, figure, timeAxis, timeTicks } from "./instrument.ts";
 import { COLORS, GRID_ALPHA, canvasScale, watchScale } from "./viz/model.ts";
+import { isWin2k, THEME_CHANGE_EVENT, WIN2K_SCOPE } from "./viz/model.ts";
 adoptStyles(styles);
 
 const markup = `<dialog id="history" class="history" aria-labelledby="history-title">
@@ -86,6 +87,11 @@ export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
   // Opaque, like the Plain map: print drops the panel color behind the canvas, and some lines are near-white.
   ctx.fillStyle = COLORS.night;
   ctx.fillRect(0, 0, width, height);
+  const win2k = isWin2k();
+  if (win2k) {
+    ctx.fillStyle = WIN2K_SCOPE.screen;
+    ctx.fillRect(0, 0, width, height);
+  }
 
   // A value that is not finite counts as no reading, as in the telemetry charts.
   const points = lane.points.flatMap((point) => point.value === null || !Number.isFinite(point.value) ? [] : [{ bucket: point.bucket, value: point.value, peak: point.peak !== null && Number.isFinite(point.peak) ? point.peak : point.value }]);
@@ -95,8 +101,8 @@ export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
     if (run && run.at(-1)?.bucket === point.bucket - 1) run.push(point);
     else runs.push([point]);
   }
-  ctx.fillStyle = COLORS.idle;
-  ctx.globalAlpha = 0.14;
+  ctx.fillStyle = win2k ? WIN2K_SCOPE.gap : COLORS.idle;
+  ctx.globalAlpha = win2k ? 1 : 0.14;
   let from = 0;
   for (const run of runs) {
     const [first, last] = [defined(run[0]).bucket, defined(run.at(-1)).bucket];
@@ -106,8 +112,8 @@ export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
   // The newest bucket has only begun: it is no gap yet.
   if (from < lane.buckets - 2) ctx.fillRect(x(from), HEADROOM, x(lane.buckets - 1) - x(from), base - HEADROOM);
 
-  ctx.strokeStyle = COLORS.grid;
-  ctx.globalAlpha = GRID_ALPHA;
+  ctx.strokeStyle = win2k ? WIN2K_SCOPE.grid : COLORS.grid;
+  ctx.globalAlpha = win2k ? 1 : GRID_ALPHA;
   ctx.lineWidth = 1;
   const rule = (x0: number, y0: number, x1: number, y1: number) => {
     ctx.beginPath();
@@ -116,16 +122,35 @@ export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
     ctx.stroke();
   };
   // Half pixels keep a 1px line on one pixel row.
-  for (const f of [0, 0.5, 1]) {
-    const at = Math.floor(y(lane.max * f)) + 0.5;
-    rule(0, at, width, at);
-  }
-  for (const tick of lane.ticks) {
-    const at = Math.floor(across(tick)) + 0.5;
-    rule(at, HEADROOM, at, base);
+  if (win2k) {
+    const plotH = base - HEADROOM;
+    const rows = Math.max(4, Math.round(plotH / 12));
+    const cell = Math.max(10, Math.round(plotH / rows));
+    for (let k = 0; k <= rows; k++) {
+      const at = Math.floor(HEADROOM + (plotH * k) / rows) + 0.5;
+      rule(0, at, width, at);
+    }
+    for (let gx = width - cell; gx > 0; gx -= cell) {
+      const at = Math.floor(gx) + 0.5;
+      rule(at, HEADROOM, at, base);
+    }
+    ctx.strokeStyle = WIN2K_SCOPE.baseline;
+    for (const tick of lane.ticks) {
+      const at = Math.floor(across(tick)) + 0.5;
+      rule(at, HEADROOM, at, base);
+    }
+  } else {
+    for (const f of [0, 0.5, 1]) {
+      const at = Math.floor(y(lane.max * f)) + 0.5;
+      rule(0, at, width, at);
+    }
+    for (const tick of lane.ticks) {
+      const at = Math.floor(across(tick)) + 0.5;
+      rule(at, HEADROOM, at, base);
+    }
   }
 
-  ctx.fillStyle = ctx.strokeStyle = COLORS.trace;
+  ctx.fillStyle = ctx.strokeStyle = win2k ? WIN2K_SCOPE.trace : COLORS.trace;
   for (const run of runs) {
     const [first, last] = [defined(run[0]), defined(run.at(-1))];
     if (run.length === 1) {
@@ -150,7 +175,7 @@ export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
 
   for (const mark of lane.marks) {
     const at = Math.min(width - 6, Math.max(6, across(mark.at)));
-    ctx.fillStyle = ctx.strokeStyle = mark.grave ? COLORS.red : COLORS.amber;
+    ctx.fillStyle = ctx.strokeStyle = mark.grave ? (win2k ? WIN2K_SCOPE.alert : COLORS.red) : (win2k ? WIN2K_SCOPE.trace2 : COLORS.amber);
     ctx.globalAlpha = 0.6;
     ctx.lineWidth = 1;
     rule(Math.floor(at) + 0.5, HEADROOM - 1, Math.floor(at) + 0.5, base);
@@ -254,10 +279,17 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
   bindSliderKeys(playhead, { current: () => step, max: last, page: () => Math.max(1, Math.round(last() / 10)), onMove: keep });
 
   const observer = new ResizeObserver(() => paint?.());
+  const onTheme = () => paint?.();
+  const hasWinEvents = typeof window !== "undefined" && typeof window.addEventListener === "function";
   // Both watchers rest while the dialog is closed, and the opener below starts them again: a disconnected observer
   // does not come back by itself. `watchScale` says why the observer alone is not enough.
   let unwatch: (() => void) | undefined;
-  dialog.addEventListener("close", () => { revision++; observer.disconnect(); unwatch?.(); unwatch = undefined; });
+  dialog.addEventListener("close", () => {
+    revision++;
+    observer.disconnect();
+    unwatch?.(); unwatch = undefined;
+    if (hasWinEvents) window.removeEventListener(THEME_CHANGE_EVENT, onTheme);
+  });
 
   /** A chart of other readings than the ones the status line names would read as current. */
   function clear() {
@@ -401,6 +433,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
     showDialogRestoringFocus(dialog, opener);
     observer.observe(graph);
     unwatch ??= watchScale(() => paint?.());
+    if (hasWinEvents) window.addEventListener(THEME_CHANGE_EVENT, onTheme);
     void load(chosen().length === 0);
   };
 }

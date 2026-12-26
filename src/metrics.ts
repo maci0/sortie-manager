@@ -18,21 +18,9 @@ const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const SCRAPE_TIMEOUT_S = 5;
 
 /**
- * Scrape the port that the last OTEL_EXPORTER_PROMETHEUS_PORT in ~/.sortie/<id>/env sets
- * (exported to gauntlet), else the default. An env file with CRLF endings leaves a CR on the
- * value, which `[[:blank:]]` does not match, so it is stripped on its own. A proxy set for the
- * login is skipped: it cannot reach this loopback.
- *
- * A page is whole or the scrape fails, never cut short. curl's `--max-filesize` refuses an
- * oversized transfer, and its exit status is the script's: no pipe into `head`, since POSIX sh
- * has no pipefail. BusyBox images often ship wget without curl. wget has no size cap, so its
- * leg writes to a temp file and checks the size. `mktemp` gets a template first, which BSD
- * needs, and is called bare where that is refused. The cleanup traps `0`, which every POSIX
- * sh takes.
- *
- * On a server with several sessions the first gauntlet holds the port and the others run
- * without a page: a page whose run belongs to another session fails the scrape. So does a
- * port that only another user listens on; root may hold it for a container.
+ * Scrapes gauntlet loopback Prometheus port (last `OTEL_EXPORTER_PROMETHEUS_PORT` in `~/.sortie/<id>/env`
+ * stripping CR, default 9464), bypassing login proxy. Fails rather than truncating past 2 MiB (`curl --max-filesize`,
+ * or BusyBox `wget` to trapped temp file). Rejects ports owned by another session or non-self/non-root user.
  */
 export function scrapeScript(id: string): string {
   requireSessionId(id);
@@ -44,11 +32,7 @@ export function scrapeScript(id: string): string {
 const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);
 /** Suffixes a histogram or summary family's samples carry beyond the family name. */
 const FAMILY_SUFFIXES = ["_bucket", "_sum", "_count", "_total", "_created"];
-/**
- * Each run of spaces has exactly one owner: the label before it, or the brace or comma. Two
- * quantifiers on one run try every split of it, so one hostile metrics line with no closing
- * brace blocks the event loop.
- */
+/** Single-owner whitespace quantifiers prevent catastrophic backtracking on unclosed braces. */
 const SAMPLE_LABEL = `[a-zA-Z_][a-zA-Z0-9_]*[ \\t]*=[ \\t]*"(?:[^"\\\\\\n]|\\\\.)*"[ \\t]*`;
 /** An OpenMetrics exemplar after the value (`x 5 # {trace_id="…"} 5`): gauntlet writes them on its 0.0.4 page, where
  * Prometheus rejects them, so both grammars match and drop it. It follows the value, so a `#` in a label is never one. */
@@ -61,19 +45,12 @@ const VALUE = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/
 const inRange = (value: string): boolean => Number.isFinite(Number(value)) || value.endsWith("Inf") || value === "NaN";
 /** `s`: a line terminator inside the text would stop `.*` short of `$`, and the spaces before it would be tried at every split (REDoS). */
 const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/s;
-/**
- * Label values that fastSeries must not copy as they are but leave to parseSample and escapeLabel, as it does those that may hold
- * a credential: escapes and text that NFC can change. CR and NUL would go out as raw control bytes. ESC starts an escape sequence,
- * which redact drops and which can split a credential word.
- */
+/** Values requiring slow-path unescape/NFC/redaction (escapes, non-ASCII, CR/NUL, ESC). */
 // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
 const NEEDS_REESCAPE = /[\\\r\x00\x1b]|[^\x00-\x7f]/;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
 const VALUE_AT = new RegExp(`([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|[+-]?Inf|NaN)([ \\t]+-?\\d+)?${EXEMPLAR}$`, "y");
-/** Prometheus sample timestamps are epoch milliseconds. A stamp in seconds (2001-09-09
- * to 2100) would read as 1970, and one in microseconds as far in the future: both are
- * converted to ms. A negative stamp, or any other in the far future (nanoseconds
- * included), is dropped, and the sample goes without one. */
+/** Normalize s/µs timestamps to ms; drop negative, ambiguous, or >2100 timestamps. */
 const TS_MAX_MS = 4102444800000; // 2100-01-01 in epoch ms
 const TS_MAX_S = TS_MAX_MS / 1000; // the same ceiling in epoch seconds: the seconds window's bound
 const TS_MS_MIN = 1000000000000; // smallest ms form of a seconds-window instant (2001-09-09): below it a value cannot be told from seconds past 2100
@@ -305,10 +282,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
       credMemo.set(key, isCred);
     }
     if (isCred) return false;
-    // A sample with both `machine` and its rename target `exported_machine` would render the
-    // label twice, and Prometheus then refuses the page: leave it to the slow path, which drops
-    // it. `seen` holds raw names, so the rendered names have their own set. Only a rename can
-    // collide, so the set is built at the first one.
+    // Defer rename collisions (e.g. both `machine` and `exported_machine`) to slow path to avoid duplicate labels.
     if (conflict.has(key)) {
       renderedSeen ??= new Set(ownBuf.map((o) => o.slice(0, o.indexOf("="))));
       const rendered = `exported_${key}`;
@@ -350,9 +324,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
           continue;
         }
         const f = fam(name);
-        // Machines can disagree on a family's HELP or TYPE. The smallest spelling wins, not the
-        // first scraped, so the page does not depend on the order the scrapes finished in. HELP
-        // folds to NFC first, as label values do.
+        // Order-independent tie-break on conflicting HELP/TYPE (smallest NFC string wins).
         if (kind === "HELP") {
           const help = normText(rest);
           if (f.help === undefined || help < f.help) f.help = help;
@@ -493,9 +465,7 @@ const seriesEnd = (sample: string): number => sample.lastIndexOf("}");
 const sampleSeries = (sample: string): string => sample.slice(0, seriesEnd(sample));
 const sampleName = (sample: string): string => sample.slice(0, sample.indexOf("{"));
 
-/** Families to render, by name. Pages can disagree on where a suffixed name belongs: `h_count` inside histogram `h` on one
- *  machine, a family of its own on another. Rendered apart, that name spans two groups and strict parsers refuse the page,
- *  so its family folds into the base that owns the suffix or already holds the name. */
+/** Folds orphaned suffixed families (e.g. `h_count`) into their owning base family for valid exposition grouping. */
 function families(page: Page): Map<string, Family> {
   const out = new Map<string, Family>();
   const home = new Map<string, Family>(); // every name, a folded one mapped to its base
@@ -657,11 +627,7 @@ export function counterSum(text: string, name: string, where: Record<string, str
 
 export type Reading = { at: number; tokens: number };
 
-/**
- * Counter increase per second, as Prometheus's increase(): from the newest reading at least
- * `spanMs` older than the last one, to the last. A counter that falls restarted from 0
- * (gauntlet re-executed itself). Null until the readings span `spanMs`.
- */
+/** Counter increase/s over >= `spanMs` (Prometheus `increase()` semantics; counter drops treat as restart from 0; null if span < `spanMs`). */
 export function ratePerS(r: Reading[], spanMs: number): number | null {
   const last = r.at(-1);
   if (!last || !Number.isFinite(spanMs) || spanMs <= 0) return null;
@@ -684,11 +650,7 @@ export function ratePerS(r: Reading[], spanMs: number): number | null {
   return Number.isFinite(rate) ? rate : null;
 }
 
-/**
- * `r` with one scrape's token total added. A failed scrape or a page without the counter (null)
- * empties it: a rate across that gap is unknown. A scrape that finished after a newer one is dropped,
- * so the readings stay in time order; readings `keepMs` older than this one go.
- */
+/** Appends a reading (`null` clears history across scrape gaps; drops out-of-order and expired > `keepMs` entries). */
 export function addReading(r: Reading[], at: number, tokens: number | null, keepMs: number): Reading[] {
   if (tokens === null || !Number.isFinite(at) || !Number.isFinite(tokens) || tokens < 0) return [];
   if ((r.at(-1)?.at ?? -Infinity) > at) return r;

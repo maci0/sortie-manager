@@ -1,23 +1,9 @@
-/**
- * Argument helpers shared by the entry points: `src/server.ts` (through
- * `src/cli.ts`), `scripts/sbom.ts` and `scripts/compile.ts`. A leaf, so the
- * scripts do not load the server's config, history and Nomad modules for them.
- */
+/** CLI argv leaf shared by `src/cli.ts`, `scripts/sbom.ts`, and `scripts/compile.ts`. */
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/**
- * Closest known flag for a mistyped one, by edit distance on the folded
- * spelling, or null when nothing is close: `--hlep`, `--verson` and `-v` (for
- * `-V`) name the flag that was meant.
- * The fold is the fleet search's (`src/log-search.ts`, `web/app.ts`) without
- * the invisible-character and lone-surrogate steps: NFC first, so an NFD
- * spelling costs no extra edit, then full case folding by upper and lower
- * twice, so `--VERſION` reads as `--version` (`toLowerCase` alone keeps the
- * long s; a dotted capital I folds to i plus a combining dot, never to a plain
- * i).
- */
+/** Closest known flag by edit distance on NFC + 2-round case-folded spelling (e.g. `--hlep`, `-v` -> `-V`, `--VERſION`). */
 export function suggestedFlag(arg: string, known: readonly string[] = ["--help", "--version", "--backup-history", "--verify-history", "-h", "-V"]): string | null {
   const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
   if (fold(arg) === "-v" && known.includes("-V")) return "-V";
@@ -47,14 +33,7 @@ export function suggestedFlag(arg: string, known: readonly string[] = ["--help",
   return best;
 }
 
-/**
- * The user's argv with a leading `--` put back. Bun strips it before the script
- * sees process.argv (verified on the pinned Bun: `-- --flag` arrives as the
- * bare flag, and a bare `--` as no arguments, so a separator the parser refuses
- * would start the server). The kernel's command line still has it: when that is
- * readable and its tail equals the visible argv, the lost separator is
- * restored; otherwise the visible argv is returned unchanged.
- */
+/** Restores a leading `--` stripped by Bun using the kernel cmdline when its tail matches `visible`. */
 export function expandSeparator(rawCmdline: string[] | null, visible: string[]): string[] {
   if (rawCmdline === null) return visible;
   const tail = rawCmdline.slice(rawCmdline.length - visible.length);
@@ -75,12 +54,7 @@ export function rawArgv(): string[] | null {
   }
 }
 
-/**
- * macOS has no /proc: read this process's argv through `sysctl({CTL_KERN,
- * KERN_PROCARGS2, pid})`. The buffer is a native-endian int32 argc, the
- * NUL-terminated exec path, NUL padding, then argc NUL-terminated words
- * (environment follows and is never read). Any failure is null, as on Linux.
- */
+/** Reads macOS process argv via `sysctl(CTL_KERN, KERN_PROCARGS2, pid)` (int32 argc + exec path + NUL padding + argv). */
 function darwinArgv(): string[] | null {
   try {
     const lib = dlopen("/usr/lib/libSystem.B.dylib", {

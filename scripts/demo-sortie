@@ -1,28 +1,17 @@
 #!/usr/bin/env bash
-# Synthetic fleet for screenshots and demos. It needs bash arrays and runs under macOS's bash 3.2, so it
-# has no bash-4 constructs. `env bash` finds bash on PATH (Homebrew on macOS, NixOS without /bin/bash).
-#   SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" bun src/server.ts
-# DEMO_FLEET_SIZE=200 mixes backends, profiles and states across 200 machines.
-# DEMO_NOW=<epoch seconds> pins all timestamps and DEMO_SEED=<n> the telemetry jitter, for byte-exact
-# replay. Both default to live. The jitter comes from a small seeded LCG because RANDOM differs between
-# bash 3.2 (macOS) and bash 5 (Linux).
-# Names, numbers, commits, telemetry, journals and metrics are synthetic.
+# Synthetic sortie fleet for demos/screenshots (bash 3.2+ compatible; no bash-4 constructs).
+# Usage: SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" bun src/server.ts
+# Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch s), DEMO_SEED (LCG jitter seed;
+# avoids bash 3.2 vs 5 RANDOM divergence for byte-exact replay). All data is synthetic.
 set -euo pipefail
 trap '' PIPE
-# CLI contract, as in `sortie -o json`: help and version go to stdout with exit 0, before any fleet
-# state is read. A usage error is one {"error":{kind,message}} object as the last stderr line and exit 2;
-# a runtime failure (unknown session, unsupported remote command) is exit 1. The object also goes to
-# stderr without -o json, so scripts read one format either way.
-# A closed pipe (`--help | head`) must not change the exit code: SIGPIPE is ignored, and `cli_out` and
-# `cli_err` swallow the failed write.
+# CLI contract: --help/--version -> stdout exit 0; usage error -> JSON error stderr exit 2;
+# runtime error -> JSON error stderr exit 1. Ignore SIGPIPE so closed pipes keep exit codes.
 cli_out() { printf '%s\n' "$@" 2>/dev/null || true; }
-# Writes a structured error to stderr. The subshell keeps a failed write's buffer off stdout: macOS libc
-# retains the unwritten data after EPIPE, and bash would flush it to stdout once the redirection is undone.
+# Subshell keeps EPIPE-buffered stderr off stdout on macOS libc.
 # shellcheck disable=SC2059 # callers pass a literal format as the first argument
 cli_err() { (printf "$@") >&2 2>/dev/null || true; }
-# Escapes a value from the caller (a launch's backend and profile, the doctor backend, an unknown command)
-# for a JSON string: backslash, quote and the C0 controls as \u00XX. Bash 3.2 has no ${var//} patterns
-# over control ranges, so each byte is read with printf '%d'.
+# JSON-escape quotes, backslashes, and C0 controls (bash 3.2 lacks control-range ${var//}).
 json_text() {
   local s=${1:-} out='' c i b
   for ((i = 0; i < ${#s}; i++)); do
@@ -39,9 +28,7 @@ json_text() {
   done
   printf '%s' "$out"
 }
-# Prints the known spelling closest to a mistyped command or flag, or nothing. It is the edit distance
-# of the case-folded spellings with the threshold of the server's and sbom.ts's parsers: at most a third
-# of the candidate's length, at least 1. `-v` names `-V`.
+# Closest case-folded command/flag within max(1, floor(len/3)) edits (`-v` -> `-V`).
 near_miss() {
   local bad=${1:-} lower cand lc best="" bestd=99 i j bl cl d ins sub limit
   shift
@@ -112,9 +99,7 @@ rates=(910 640 1180 520 760 300) # tokens per second each machine's gauntlet rep
 states=(running running running running running running)
 profiles=(gauntlet gauntlet gauntlet gauntlet gauntlet gauntlet)
 hosts=("" "" "" "" build-01.example.net build-01.example.net)
-# GNU date -d, BSD date -r and perl, in this order. If none works, iso prints nothing and returns 1.
-# Every caller captures it with $(), where an `exit` would only end the subshell and leave an empty
-# timestamp: check the status (`iso_or_die` does) or rely on the probe below, which runs first.
+# Format epoch s as UTC ISO (GNU date, BSD date, or perl). Callers use iso_or_die or the startup probe.
 iso() {
   date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
   date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
@@ -133,15 +118,11 @@ now_epoch() {
   return 1
 }
 
-# With DEMO_NOW and DEMO_SEED set, the whole fleet is byte-identical on every run.
-# Draws advance rnd_state inline: a helper called as $(rand) would run in a subshell and never advance
-# the parent's sequence. The LCG (glibc constants, 31-bit) is seeded once, so every later draw follows
-# the seed in the same way on bash 3.2 and bash 5; both have signed 64-bit arithmetic, and the mask keeps
-# the product in range. Without a seed, rnd_state starts from the pid and the clock.
+# Inline 31-bit glibc LCG (not $(rand) subshell) for deterministic bash 3.2/5 replay with DEMO_NOW+DEMO_SEED.
 rnd_state=1
 if [[ -n ${DEMO_SEED:-} ]]; then
   [[ $DEMO_SEED =~ ^[0-9]+$ ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_SEED must be a non-negative integer"}}'; exit 2; }
-  # Check the length before any arithmetic: bash wraps past 2^63, and a seed of 2^64+8 would read as 8.
+  # Guard digit length before arithmetic to prevent 64-bit wrap.
   (( ${#DEMO_SEED} <= 19 )) || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_SEED must be a non-negative integer"}}'; exit 2; }
   rnd_state=$(( (10#$DEMO_SEED & 2147483647) | 1 ))
 else
@@ -150,19 +131,15 @@ else
 fi
 if [[ -n ${DEMO_NOW:-} ]]; then now=$DEMO_NOW; else now=$(now_epoch) || exit 1; fi
 [[ $now =~ ^[0-9]+$ ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}'; exit 2; }
-# Length first, as for DEMO_SEED: 2^64+1796996400 would wrap to a valid epoch.
 (( ${#now} <= 12 )) || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}'; exit 2; }
 now=$((10#$now))
-# Refuse a value that date cannot format; it would give empty timestamps.
 ((now >= 0 && now <= 253402300799)) || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}'; exit 2; }
-# Try the conversion once here: a failure inside a later $() cannot stop the script and would leave a
-# partial or empty payload.
+# Fail fast if date formatting is unavailable (subshell $() failures would emit empty stamps).
 _probe=$(iso "$now") || { cli_err '%s\n' '{"error":{"kind":"internal","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}'; exit 1; }
 [[ $_probe =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { cli_err '%s\n' '{"error":{"kind":"internal","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}'; exit 1; }
 
 size=${DEMO_FLEET_SIZE:-6}
 [[ $size =~ ^[0-9]+$ ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}'; exit 2; }
-# Length first, as for DEMO_SEED: 2^64+8 would wrap to 8.
 (( ${#size} <= 4 )) || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}'; exit 2; }
 size=$((10#$size))
 ((size >= 1 && size <= 1000)) || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}'; exit 2; }
@@ -190,8 +167,7 @@ if ((size != 6)); then
   done
 fi
 
-# Seconds since the start of machine $1: the first is two hours old and the last over six, so the fleet's rate grows as they join.
-# They count from the last full hour, or each reading of the list would show a fleet that has just started.
+# Machine $1 age in s (2h..7.5h, aligned to last full hour so rates ramp over time).
 age_of() { age=$((7200 + $1 * 19800 / size + now % 3600)); }
 
 index_of() {
@@ -494,9 +470,7 @@ case ${1:-} in
     printf '{"backend":"%s","ok":true,"checks":[{"name":"disk","status":"ok","message":"disk ok"},{"name":"network","status":"ok","message":"network ok"}%s]}\n' "$(json_text "$backend")" "$extra"
     ;;
   rm)
-    # The server calls `rm [--force] -- <id>` (src/server.ts, release route). Anything but exactly one id
-    # after those is a usage error, so an extra or unknown argument is not looked up as a session and
-    # not ignored. No negative array offsets: bash 3.2 has none.
+    # Reject non-option or extra args (usage error, exit 2). No negative array indexing (bash 3.2).
     shift
     [[ ${1:-} == --force ]] && shift
     [[ ${1:-} == -- ]] && shift

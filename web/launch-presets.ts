@@ -26,11 +26,7 @@ type App = {
 export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet, storeSet, fillSelect, notOffered, syncLaunchCount, syncLaunchFields, unread, browserTimers }: App): { fillPresets: (chosen: string) => void; refuseCorruptPresets: () => boolean } {
   const $ = byId;
 
-  /**
-   * The stored presets, and whether the stored text is unreadable. Such text must not count as an
-   * empty list: a save would overwrite data that may still be recovered, and an export would write
-   * an empty backup.
-   */
+  /** Reads presets and flags corrupt storage (blocks overwrites/empty exports when corrupt). */
   function storedPresets(): { list: Preset[]; corrupt: boolean } {
     const raw = storeGet(PRESETS_KEY);
     if (raw === null) return { list: [], corrupt: false };
@@ -134,9 +130,7 @@ export function mountPresets({ ask, guard, setStatus, describeByStatus, storeGet
     try {
       const list = storedPresets().list;
       const next = savePreset(list, name, presetForm());
-      // A save under a name in use replaces the only copy, so that goes to the trash first, as with
-      // profiles (src/profiles.ts). If it cannot, nothing is saved (docs/recovery.md). Saving the
-      // same form again trashes nothing.
+      // Move replaced preset to trash before overwriting; abort save if trash fails (docs/recovery.md).
       if (!trashLost(list, next)) {
         throw new Error("browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data");
       }

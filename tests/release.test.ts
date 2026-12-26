@@ -27,10 +27,7 @@ test("the docs that restate the version name the single source", () => {
 
 const notes011 = /^## \[0\.11\.0\] - 2026-12-13\n\n([\s\S]*?)\n## \[/m.exec(read("CHANGELOG.md"))?.[1] ?? "";
 
-// The CHANGELOG header promises that every break is labelled Breaking, with
-// before and after. Here: spawn errors became the bare `cannot run sortie`, and
-// /api/meta lost `profilesDir`. The threat model must not list a removed field
-// as served.
+// Verify 0.11.0 Breaking labels (spawn error -> `cannot run sortie`, `/api/meta` dropped `profilesDir`) and threat model alignment.
 test("0.11.0 wire breaks are labelled Breaking and the threat model stops serving the removed field", () => {
   expect(notes011).toContain("### Breaking changes");
   expect(notes011).toContain("**Breaking:");
@@ -66,10 +63,7 @@ test("0.11.0 stack-field and timeout-message breaks are labelled Breaking", () =
   expect(read("src/sortie.ts")).not.toContain(joined);
 });
 
-// The history schema pin refuses a mismatched file at startup, with a
-// compatibility window of one release. The Paseo DELETE answers 409 without a
-// paseo session in the fleet. A profile save whose preservation copy fails is
-// refused, and SORTIE_MANAGER_NOMAD must be an absolute path.
+// Verify 0.11.0 Breaking labels: history schema pin (+1-release compat), Paseo 409, fail-closed profile save, absolute NOMAD path.
 test("0.11.0 history-pin, Paseo-stop and profile-save breaks are labelled Breaking", () => {
   expect(notes011).toContain("history databases are schema-pinned, with a one-release compat window");
   expect(notes011).toContain("is adopted and restamped on first open");
@@ -81,10 +75,7 @@ test("0.11.0 history-pin, Paseo-stop and profile-save breaks are labelled Breaki
   expect(read("src/profiles.ts")).toContain("profile overwrite preservation failed, save refused");
 });
 
-// Spans past the OTLP per-minute budget are dropped. A Nomad catalog with an
-// unknown top-level key, or with an inline token in a file that others can
-// read, is refused at startup. So are inexact XDG_CONFIG_HOME/HOME spellings
-// and invisible characters in config values.
+// Verify 0.11.0 Breaking labels: OTLP per-minute drop, Nomad strict catalog/token perms, inexact XDG/HOME, invisible config chars.
 test("0.11.0 OTLP-minute, Nomad-catalog and inexact-config breaks are labelled Breaking", () => {
   expect(notes011).toContain(
     "**Breaking: OTLP ingest past the per-minute accepted-span budget now drops spans instead of evicting stored spans to admit them.** Before: 0.10.0 capped one request's walk but put no bound on accepted spans across requests",
@@ -101,10 +92,7 @@ test("0.11.0 OTLP-minute, Nomad-catalog and inexact-config breaks are labelled B
   expect(read("src/config.ts")).toContain("contains control or invisible characters");
 });
 
-// The breaks stand in two groups because the long Fixed block lies between
-// them, and two headings of the same name would read as one section. The text
-// must not claim breaks that never happened: POST never accepted a read action,
-// and the 0.10.0 server parsed no CLI arguments.
+// Two breaking sections split around Fixed use a continued heading; reject fabricated Nomad/CLI claims.
 test("0.11.0 groups breaks under one continued heading and Nomad/CLI claims match the code", () => {
   const breakingHeads = [...notes011.matchAll(/^### Breaking changes.*$/gm)].map((m) => m[0]);
   expect(breakingHeads).toEqual(["### Breaking changes", "### Breaking changes (continued)"]);
@@ -120,12 +108,7 @@ test("0.11.0 groups breaks under one continued heading and Nomad/CLI claims matc
   expect(server).toContain("json(result, 200");
 });
 
-// `GET /api/sessions` lost `deploy_key`. A `keep` that is no boolean and an
-// `args` or `providerOpts` item that is no string are refused (0.10.0 read only
-// `keep === true` and turned bad items into ""). A direct
-// `bun scripts/sbom.ts <path>` refuses to overwrite, while `make sbom` and
-// `bun run sbom` remove their fixed output first: the entry must not say that
-// those exit 1.
+// Verify 0.11.0 Breaking labels: `deploy_key` removal, strict `keep`/list validation, direct `sbom.ts` O_EXCL vs wrapper unlink.
 test("0.11.0 deploy_key, launch-spec and SBOM-regen breaks are labelled Breaking", () => {
   expect(notes011).toContain("**Breaking: `GET /api/sessions` no longer carries `deploy_key` per item.**");
   expect(notes011).toContain("passed each machine's sortie `deploy_key` through untouched");
@@ -164,10 +147,7 @@ test("0.11.0 Origin-gate, config-separator, OTLP-throttle and backup breaks are 
   expect(read("docs/THREAT_MODEL.md")).toContain("every 400 (`bad`)");
 });
 
-// A Nomad catalog with a lone surrogate anywhere, or with a job key that folds
-// to stop, token, Namespace or Region, is refused; 0.10.0 checked only the
-// exact fields. So is a `sortie schema` with a blank version or a
-// whitespace-only profile or backend.
+// Verify 0.11.0 Breaking labels: Nomad lone surrogates/folded job keys and blank schema version/enum members.
 test("0.11.0 Nomad-surrogate, Nomad job-key and blank-schema breaks are labelled Breaking", () => {
   expect(notes011).toContain("**Breaking: a Nomad catalog carrying a lone surrogate anywhere now");
   expect(notes011).toContain("validated only the exact `Stop`/`Namespace`/`Region` fields");
@@ -193,10 +173,7 @@ test("docs that list the refused-login reasons list every reason the server logs
   }
 });
 
-// SECURITY.md and the threat model once called doctor reports, launch-copy
-// results and sortie's answers unredacted after the code redacted them. The
-// claims are checked against the code paths, so an unredacted display path
-// fails here.
+// Cross-check SECURITY.md and THREAT_MODEL.md redaction claims against actual code paths.
 test("redaction claims in SECURITY.md and threat model match the shipped paths", () => {
   const security = read("SECURITY.md");
   const threat = read("docs/THREAT_MODEL.md");
@@ -241,10 +218,7 @@ test("current version is the newest released heading; a tagged HEAD carries no U
   expect(unreleased?.trim(), "[Unreleased] must be empty at a tagged HEAD").toBe("");
 });
 
-// Commits once changed src/ and web/ without an entry, so [Unreleased] no
-// longer described the tree. The walk goes from HEAD back to the newest commit
-// that touched CHANGELOG.md; older history was reconciled under [0.4.0]. It is
-// skipped where git or the history is missing (packed export, shallow clone).
+// Walk HEAD back to the last CHANGELOG.md commit ensuring every src/web commit updated [Unreleased] (skips without git history).
 test("every src/web commit since the last changelog touch also touched CHANGELOG.md", () => {
   const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -287,10 +261,7 @@ test("every src/web commit since the last changelog touch also touched CHANGELOG
   }
 });
 
-// A tag without a heading is a release without notes, as 0.2.0 and 0.3.0 were.
-// The tag of the current version is cut after the bump commit, so it is
-// compared with package.json only when HEAD itself is tagged. Skipped where git
-// or tags are missing (packed export, shallow clone).
+// Every `v*` tag needs a changelog heading; tagged HEAD must match package.json (skips without git/tags).
 test("every version tag has a changelog heading; a tagged HEAD matches package.json", () => {
   const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -343,11 +314,7 @@ test("dependencies are exact-pinned and the lockfile is integrity-checked", () =
   expect(lock).not.toMatch(/"(?:registry|resolved)":\s*"https?:\/\//);
 });
 
-// three ships no types, so the type check needs `@types/three`. Nothing here
-// imports its runtime dependencies (rapier3d-compat, tween.js, fflate,
-// meshoptimizer): `overrides` aliases each to the types-only `@types/stats.js`,
-// which saves a 7.5 MB physics engine and a `prepare` script. A dropped
-// override must fail here.
+// Alias unused `@types/three` runtime transitives to types-only `@types/stats.js` (avoids 7.5 MB physics engine + prepare script).
 test("types-only transitives of @types/three are overridden to declaration files", () => {
   const pkg = JSON.parse(read("package.json")) as { overrides?: Record<string, Record<string, string>> };
   const three = pkg.overrides?.["@types/three"] ?? {};
@@ -360,10 +327,7 @@ test("types-only transitives of @types/three are overridden to declaration files
   }
 });
 
-// Upstream ranges (`*`, `>=`, `~`) of type-only packages are overridden with
-// the versions in bun.lock, so a regenerated lockfile cannot move to a release
-// nobody reviewed. bun.lock still repeats the upstream ranges in
-// packages[*].dependencies; the overrides and the sha512 hashes decide.
+// Override floating transitive ranges (`*`, `>=`, `~`) to exact locked versions.
 test("floating transitive ranges are overridden to exact versions", () => {
   const pkg = JSON.parse(read("package.json")) as { license?: string; overrides?: Record<string, Record<string, string>> };
   expect(pkg.license, "package.json license").toBe("UNLICENSED");
@@ -432,10 +396,7 @@ test("font license texts travel with the redistributed font copies", () => {
   expect(read("NOTICE")).toContain("OFL-B612.txt");
 });
 
-// The harness pins are the one dependency tree outside bun.lock. Playwright's
-// own transitives are pinned too: its ranges (`pyee<14,>=13`,
-// `greenlet<4,>=3.1.1`, pyee's unbounded typing-extensions) would float to
-// unreviewed releases.
+// Pin Playwright + transitives outside bun.lock (`pyee`, `greenlet`, `typing-extensions` ranges would float).
 test("the harness pins agree in run.py, NOTICE, the docs and the SBOM, and Dependabot has the ecosystems it can update", () => {
   const run = read("tests/browser/run.py");
   const pin = /playwright==([^"']+)/.exec(run)?.[1] ?? "";
@@ -848,12 +809,7 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   // instead of a ModuleNotFoundError.
   expect(browser).toContain("playwright is not installed for this Python");
   expect(browser).toContain("run `make test-browser`");
-  // The hint must name the pinned driver: an unpinned `uvx playwright` installs
-  // a Chromium that the pinned driver cannot launch. The other flags are those
-  // of the `uv run` below, so that no config, venv, interpreter or cache of the
-  // host changes the result. Without `--isolated` uvx reads `UV_NO_PROJECT`,
-  // venv hints and the pyproject.toml of the current directory; without
-  // `--python` a host `UV_PYTHON` wins.
+  // Hint must pin Playwright + all transitives and isolate uv/Python/cache from host config.
   expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(browser).toContain("uv 0.14.0");
   expect(browser).not.toContain("uvx playwright install chromium");
@@ -943,12 +899,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("bun --no-env-file run check");
   expect(make).toContain("bun --no-env-file run typecheck");
   expect(make).toContain("bun --no-env-file run validate");
-  // On a clean clone `make test-browser` installs the pinned Chromium itself,
-  // unless CHROMIUM is set. It probes for `chrome` and `headless_shell`
-  // separately: one search for either took a partial install for a complete
-  // one, and the launch failed. The probe is `-print | head -n 1` because
-  // `-print -quit` is GNU only: on macOS it failed, and the ~150 MB install ran
-  // every time.
+  // Auto-install pinned Chromium when CHROMIUM is unset and either `chrome` or `headless_shell` is missing (portable `-print | head -n 1`, no GNU `-quit`).
   expect(make).toContain("test-browser: no complete Chromium under .scratch/ms-playwright and CHROMIUM unset");
   expect(make).toContain("find \"$(CURDIR)/.scratch/ms-playwright\" -name 'chrome' -print 2>/dev/null | head -n 1 | grep -q .");
   expect(make).toContain("find \"$(CURDIR)/.scratch/ms-playwright\" -name 'headless_shell' -print 2>/dev/null | head -n 1 | grep -q .");
@@ -1136,10 +1087,7 @@ test("changelog release dates descend with the versions (same-day releases share
   expect([...dates].sort().reverse()).toEqual(dates);
 });
 
-// The runner labels must not float, the checkout token must not reach steps that run
-// third-party code, a hung job must end in minutes, and a newer push cancels an older run,
-// except a tag's, which proves the release. Without the full history the `git log` and
-// `git tag` tests would only print SKIP in CI.
+// Enforce pinned runners, non-persisted checkout token, full history, timeouts, and tag-safe concurrency.
 test("CI pins its runner, bounds its job, and never persists the checkout token", () => {
   const ci = read(".github/workflows/ci.yml");
   const make = read("Makefile");
@@ -1461,12 +1409,7 @@ test("the docs say how to make and rotate the OTLP token, and the template holds
   expect(template).toContain("SORTIE_MANAGER_OTLP_TOKEN=<43-to-128-base64url-characters>");
 });
 
-// Bun's chunk hash depends on the path of the checkout, so buildPage renames
-// every chunk to a hash of its content. The page is built through the real
-// server from two directories under different locales, time zones, timestamps
-// and envs, and once more from a copy of the checkout under a path of another
-// length, because an absolute path in the bundle does not show when only the
-// cwd changes. HTML, assets and compressed bodies must be identical.
+// Verify deterministic page build across cwd, path length, locale, timezone, and SOURCE_DATE_EPOCH.
 test("page build is reproducible across cwd, locale, timezone and timestamp base", () => {
   // Runs in a child: starts a server on a free port, fetches the document and
   // every chunk it refers to, and prints them in base64. The schema is the fake
@@ -1654,13 +1597,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
   }
 }, 60_000);
 
-// Every strict flag the tree passes is pinned on its own, so that dropping `strict`
-// cannot open its parts, together with useDefineForClassFields, isolatedDeclarations
-// with declaration, and noErrorTruncation. Not pinned:
-// noPropertyAccessFromIndexSignature (463 errors, mostly env and fixture reads through
-// an index signature), checkJs and allowJs (TS5053: allowJs cannot be combined with
-// isolatedDeclarations) and flags that only affect emit (declarationMap, emitBOM,
-// preserveConstEnums). skipLibCheck stays false: the tree passes the full check.
+// Pin every active strict tsconfig flag individually (+ `skipLibCheck: false`); excluded: `noPropertyAccessFromIndexSignature`, `allowJs`/`checkJs` (TS5053), and emit-only flags.
 test("tsconfig holds the strict flags the tree passes", () => {
   const tsconfig = JSON.parse(read("tsconfig.json")) as { compilerOptions?: Record<string, unknown> };
   const opts = tsconfig.compilerOptions ?? {};

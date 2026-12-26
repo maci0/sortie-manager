@@ -2,11 +2,7 @@ import { isUp } from "../machinestate.ts";
 import { el } from "./dom.ts";
 import type { Item } from "./types.ts";
 
-/**
- * The desktops wall: live view-only previews on the start page. `app.ts` loads it with the first dashboard,
- * outside the entry chunk that every visit parses before its first paint. No stream connects until "Show desktops"
- * is pressed. The fleet comes in through these functions, so this module never imports the entry back.
- */
+/** Lazy start-page view-only desktop wall (connects only on "Show desktops"; receives fleet callbacks to avoid importing `app.ts`). */
 export type WallDeps = {
   checked: Set<string>;
   items: () => Item[];
@@ -82,9 +78,7 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
     const running = (checked.size ? items().filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => isUp(i.machine));
     for (const i of running.slice(0, WALL_MAX)) {
-      // `inert` takes the focusable canvas that noVNC adds later out of the tab order and hides it from screen
-      // readers. `aria-hidden` would leave it focusable (WCAG 4.1.2). The button under it is the tile's only stop,
-      // and its name is the text alternative of the picture (WCAG 1.1.1).
+      // `inert` removes noVNC's canvas from tab order and AT (WCAG 4.1.2); tile button is sole stop/label (WCAG 1.1.1).
       const screen = el("div", { className: "wall-screen", tabIndex: -1, inert: true });
       const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
       open.setAttribute("aria-label", `Open desktop of ${shortName(i)}`);

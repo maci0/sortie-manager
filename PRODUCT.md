@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-Facts below come from this repository's README, `SECURITY.md`, `AGENTS.md` and `docs/`. Points nobody has recorded are listed as open.
+Sourced from `README.md`, `SECURITY.md`, `AGENTS.md`, and `docs/`. Unrecorded items are marked open.
 
 ## Platform
 
@@ -10,52 +10,52 @@ web
 
 ## Users
 
-Operators managing borrowed sortie machines, from a browser on the computer that runs the manager.
+Operators managing borrowed sortie machines from a browser on the host running the manager.
 
-Open: whether anyone other than a single local operator is a user.
+Open: whether anyone beyond a single local operator is a user.
 
 ## Product Purpose
 
-Manage every borrowed [sortie](https://github.com/maci0/sortie) machine from one page: watch its kernel live, attach, launch, update or release it.
+Manage all borrowed [sortie](https://github.com/maci0/sortie) machines on one page: stream kernel telemetry, attach, launch, update, or release.
 
 Open: how success is measured.
 
 ## Positioning
 
-A local front end to the `sortie` CLI. The server reads fleet state with `sortie -o json` and streams Linux telemetry over one `sortie ssh` connection per watched machine. Desktops travel over `sortie ssh` too, so no port is opened on the machine.
+Local web frontend to the `sortie` CLI. Reads fleet state via `sortie -o json` and streams Linux telemetry and desktops over one `sortie ssh` connection per watched machine (no ports opened on machines).
 
 ## Operating Context
 
-Scan fleet state, compare throughput and find a machine by project or backend. Inspect its telemetry, attach a terminal or desktop, and manage launches and releases.
+Scan fleet state, compare throughput, filter by project/backend, inspect telemetry, attach terminals/desktops, and manage launches/releases.
 
-The manager runs beside terminals on Linux or macOS; Windows is not supported. Watched machines run Linux. It needs `sortie` on `PATH` and prints a sign-in link that changes on every start.
+Runs beside terminals on Linux or macOS (Windows unsupported); watched machines run Linux. Requires `sortie` on `PATH`; prints a per-start sign-in link.
 
 ## Capabilities and Constraints
 
-- Support large fleets, keyboard operation, narrow screens and low-power graphics.
-- Keep missing data distinct from zero and show the scope of bulk actions.
-- The server binds 127.0.0.1 only. The sign-in token opens shells on the whole fleet: never share it or copy it into a log or document ([SECURITY.md](SECURITY.md), [threat model](docs/THREAT_MODEL.md)).
-- The browser sends launch specs and action kinds. The server builds every argument list.
-- Two graphics modes, Full and Plain, share one palette and layout. Plain uses no GPU and no animation.
-- Metric history, Nomad and trace ingestion are off until configured.
-- Terms: a machine is one `sortie ls` row, a backend is where it runs, a profile is what it runs.
+- Support large fleets, keyboard navigation, narrow screens, and low-power graphics.
+- Distinguish missing data from zero; state exact bulk-action scope.
+- Bind `127.0.0.1` only. The sign-in token grants fleet-wide shells: never share or log it ([SECURITY.md](SECURITY.md), [threat model](docs/THREAT_MODEL.md)).
+- Browser sends launch specs and action kinds; server builds every argv.
+- Full and Plain graphics share one palette and layout; Plain uses no GPU or animation.
+- Metric history, Nomad, and trace ingestion stay off until configured.
+- Terms: machine = one `sortie ls` row; backend = where it runs; profile = what it runs.
 
 ## Evidence on Hand
 
-- `make demo` runs a synthetic six-machine fleet; `DEMO_FLEET_SIZE=200` runs 200 machines in mixed states.
-- `docs/full.png`, `docs/potato.png`, `docs/summary.png` and `docs/fleet.png` show that fleet. `docs/assets/browser/` holds the [browser walkthrough](docs/browser-e2e.md).
-- The repository holds no testimonials, customer names, usage figures or benchmarks against other tools. Do not invent any.
+- `make demo`: synthetic 6-machine fleet; `DEMO_FLEET_SIZE=200`: 200 machines in mixed states.
+- Screenshots: `docs/full.png`, `docs/potato.png`, `docs/summary.png`, `docs/fleet.png`; [browser walkthrough](docs/browser-e2e.md) in `docs/assets/browser/`.
+- No testimonials, customer names, usage figures, or external benchmarks exist here; do not invent any.
 
 ## Product Principles
 
-- A missing reading says `n/a`. It is never shown as zero.
-- One unreachable machine must not spoil the answer for the rest of the fleet.
-- An action that reaches several machines names its scope, including selected machines a filter hides.
-- A failed action says what failed and what to do next.
-- A visual change lands in both graphics modes.
+- Missing readings render `n/a`, never zero.
+- One unreachable machine must not poison fleet responses.
+- Multi-machine actions state full scope, including selected machines hidden by filters.
+- Failed actions report what failed and the next step.
+- Visual changes land in both graphics modes.
 
 ## Accessibility & Inclusion
 
-Support keyboard operation. `tests/a11y.test.ts` guards fixes made against WCAG 2.2 AA: text at 4.5:1 contrast, control lines at 3:1, reduced motion and forced colors.
+Keyboard-operable. `tests/a11y.test.ts` guards WCAG 2.2 AA fixes: 4.5:1 text contrast, 3:1 control borders, reduced motion, and forced colors.
 
-Open: whether full WCAG 2.2 AA conformance is a requirement.
+Open: whether full WCAG 2.2 AA conformance is required.

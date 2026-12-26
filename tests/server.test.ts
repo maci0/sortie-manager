@@ -189,9 +189,7 @@ test("login sets an HttpOnly SameSite=Strict cookie only for the right token", a
   expect(q.headers.get("set-cookie")).toBeNull();
 });
 
-// Past the cap of the sliding window the right token gets the same 401, so a guesser does not
-// even learn that the throttle tripped. A server of its own keeps the burst away from the other
-// sign-ins of this file.
+// Once throttled, even the valid token returns 401 (isolated server avoids affecting other tests).
 test("a burst of refused logins throttles further sign-ins, right token included", async () => {
   const probe2 = startServer({ ...cfg, port: 0 }, parseSchema(schemaDoc.data), token);
   const p2 = probe2.port;
@@ -355,9 +353,7 @@ test("a malformed login body is a refused sign-in, not a 500", async () => {
 });
 
 test("a cookie of the same name set before the login does not hide the login cookie", async () => {
-  // Cookies are not bound to a port, so another app on loopback can set `sortie_manager=junk`.
-  // Browsers send cookies of one path in the order they were set, and cookieOf takes the last
-  // one, which is the login's. A wrong last value is refused.
+  // Cross-port loopback cookies share host; `cookieOf` uses the last matching cookie (latest login).
   expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=junk; sortie_manager=${token}` } })).status).toBe(200);
   expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=${token}; sortie_manager=junk` } })).status).toBe(401);
 });
@@ -461,10 +457,7 @@ test("custom profiles round-trip and refuse a script without #!", async () => {
 });
 
 test("ids and profile names in a path are percent-decoded once before validation, verbs never", async () => {
-  // The page encodes the id, and url.pathname keeps it encoded: undecoded, an id like
-  // caf%C3%A9 matched no machine and every action answered 400. Decoded once, %2F becomes
-  // "/" and %252F becomes "%2F"; both fail SESSION_ID, and so does a malformed escape, which
-  // stays as it is.
+  // Decode identity segment once (`%2F` -> `/`, `%252F` -> `%2F`; malformed stays raw); all fail `SESSION_ID`.
   for (const raw of ["a%2Fb", "%252F", "%zz", "caf%C3%A9", "a%20b"]) {
     const res = await fetch(`${base}/api/sessions/${raw}/release`, { method: "POST", headers: { ...authed, origin: base }, body: "{}" });
     expect(res.status, raw).toBe(400);
@@ -648,9 +641,7 @@ test("launch copies run the validated spec detached N times and report each resu
 });
 
 test("a launch sent again in NFD joins the one in flight in NFC", async () => {
-  // A retry pasted on macOS can be NFD. `launchHash` (src/server.ts) folds to NFC,
-  // so it joins the running job and gets its result. The difference is in the
-  // message, because `existing()` already resolves both spellings of the folder.
+  // NFD retry joins NFC in-flight launch via `launchHash` NFC folding (tested on message).
   const slowDir = join(import.meta.dir, "..", ".scratch", "launch-nfc-slow");
   rmSync(slowDir, { recursive: true, force: true });
   mkdirSync(slowDir, { recursive: true });
@@ -1402,10 +1393,7 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   const html = await doc.text();
   const entry = /chunk-[A-Za-z0-9_-]+\.js/.exec(html)?.[0];
   if (entry === undefined) throw new Error("document references no entry chunk");
-  // Every hint must name a URL that exists: the entry chunk, and fonts under /fonts/ as
-  // the CSS requests them (a chunk-*.woff2 has no route and answers 404). /api/meta
-  // loads beside the entry chunk. It is a preload, because `as="fetch"` is valid only
-  // there and not on a prefetch.
+  // Verify all preload hints resolve (entry chunk, `/fonts/*`, `/api/meta` with `as="fetch"`).
   expect(html).toContain(`<link rel="modulepreload" href="/${entry}" fetchpriority="high">`);
   // The stylesheet blocks the first paint. At the default priority it waited
   // behind the preload of /api/meta on a slow link.
@@ -1763,9 +1751,7 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: { ...authed, origin: "http://evil.example" } })).status).toBe(403);
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD" })).status).toBe(401);
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: authed })).status).toBe(404);
-  // HEAD answers like GET without the body, so a cache or a probe gets the encoding,
-  // length and ETag and no 404. Bun does not drop the body of a Response for HEAD,
-  // so assetResponse and pageHtml do. Checked for the document, a chunk and a font.
+  // HEAD returns GET headers (encoding, length, ETag) with empty body for document, chunk, and font.
   const headDoc = await fetch(`${base}/`, { method: "HEAD", headers: { ...authed, "accept-encoding": "gzip" } });
   expect(headDoc.status).toBe(200);
   expect(headDoc.headers.get("content-encoding")).toBe("gzip");
@@ -1876,9 +1862,7 @@ test("the document and api answers carry security headers, metrics nosniff witho
   expect(csp).toContain("script-src 'self'");
   expect(csp).not.toContain("unsafe-inline");
   expect(csp).not.toContain("unsafe-eval");
-  // Sockets may go to loopback on this server's port only. A bare ws: or wss: would let
-  // code in the page send data anywhere, and a fixed 7777 would block the sockets of a
-  // server on another port.
+  // CSP `connect-src` must pin bound loopback WS port (no bare `ws:`/`wss:` or hardcoded 7777).
   expect(csp).not.toContain("connect-src 'self' ws: ");
   const boundPort = new URL(base).port;
   expect(csp).toContain(`ws://127.0.0.1:${boundPort}`);
@@ -2374,10 +2358,7 @@ exec '${fake}' "$@"
 }, 60_000);
 
 test("a stats socket closed after a failed release leaves the history watcher's stream running", async () => {
-  // The socket and the history watcher share a collector. The release stops its
-  // process C0, rm fails, and the collector starts C1. When the socket closes,
-  // C1 must go on for the watcher. The test above has a socket whose collector
-  // was replaced by another.
+  // Shared collector surviving failed release (`C0` -> `C1`): closing WS must keep `C1` alive for history watcher.
   const dir = join(import.meta.dir, "..", ".scratch", "stats-close-release");
   mkdirSync(dir, { recursive: true });
   const pidFile = join(dir, "collector.pid");

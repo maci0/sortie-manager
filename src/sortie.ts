@@ -18,13 +18,7 @@ const WARNING_PREFIX = "warning: ";
 const WARNING_CHARS = 1000;
 /** Kept stdout per call. `ls`/`schema` answers are a few KB; a larger answer is not a document this server can use. */
 const STDOUT_KEEP_BYTES = 16 * 1024 * 1024;
-/**
- * Nesting ceiling for one `sortie -o json` document. `JSON.parse` accepts a document
- * nested 1M deep, but `JSON.stringify` (every `Response.json` here) throws `RangeError`
- * past roughly 30k levels, so such an answer would fail every request that echoes it.
- * Real answers nest a handful of levels. A deeper document is refused as a protocol
- * error, like one that is not JSON.
- */
+/** Max nesting depth for `sortie -o json` (prevents `JSON.stringify` RangeError around ~30k levels); deeper fails as protocol error. */
 export const MAX_JSON_DEPTH = 1000;
 
 /** Nesting depth of a parsed JSON value, iterative (explicit stack): the ceiling `sortieJSON` refuses past. Scalars are 0. */
@@ -47,7 +41,7 @@ type SortieOk = { ok: true; data: unknown; warnings?: string[] };
 type SortieErr = { ok: false; kind: string; message: string; exitCode: number; stdout?: string };
 export type SortieResult = SortieOk | SortieErr;
 
-/** The part of `Config` that `sortieJSON` reads: the sortie path and the injected clocks. A structural type, so this module does not load `config.ts` and with it `bun:sqlite` and `nomad.ts`. */
+/** Structural config slice so `sortieJSON` avoids importing `config.ts` (`bun:sqlite`, `nomad.ts`). */
 export type SortieConfig = { sortie: string; now?: (() => number) | undefined; timers?: CollectTimers | undefined };
 
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
@@ -78,11 +72,7 @@ function metricKind(args: string[]): string {
   return cmd ?? "";
 }
 
-/**
- * One warning per failed `sortie -o json` call: the command, its exit code and how long it took.
- * The HTTP layer logs only the response, never why sortie failed. Success logs nothing, since `ls`
- * runs every poll. `usage` is the caller's fault and is already answered 400 to the page.
- */
+/** Logs failed non-usage `sortie -o json` calls (command, exit code, duration). */
 function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now(), ts: () => number = () => Date.now()): void {
   // `cancelled` is a shutdown abort: a warning for each would read as an outage. The counter still moves.
   if (r.ok || r.kind === "usage" || r.kind === "cancelled") return;
@@ -97,7 +87,7 @@ function logSortieFailure(started: number, args: string[], r: SortieResult, now:
   logLine("warn", "sortie command failed", fields, undefined, ts);
 }
 
-/** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. `signal` kills it; with `abortWith` it gets that signal instead and can clean up. A spawn failure is a `spawn` error, never a throw: callers that fan out per copy or per machine report it per item. */
+/** Runs `sortie -o json ARGS`; never throws on spawn failure (returns `kind: "spawn"`). `signal`/`abortWith` terminate cleanly. */
 export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string, opts?: { logFailure?: boolean; signal?: AbortSignal; abortWith?: "SIGTERM"; timeoutMs?: number; maxBytes?: number }): Promise<SortieResult> {
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
@@ -132,9 +122,7 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
     .finally(() => opts?.signal?.removeEventListener("abort", abort));
   const done = (r: SortieResult): SortieResult => observe(r, r.ok ? "ok" : r.kind);
   if (timedOut) {
-    // Counted as `timeout`: as `error`, a run of timeouts would read as ordinary failures.
-    // The message names the command only, never the joined argv: a launch argv carries
-    // operator-supplied values (message, env, paths), and this text reaches the page and the log.
+    // Log command only (never full argv, which may hold user-supplied flags/paths).
     return observe({ ok: false, kind: "error", message: `sortie ${args[0] ?? ""} timed out after ${timeoutMs} ms`, exitCode: -1 }, "timeout");
   }
   if (exitCode !== 0) {
@@ -142,10 +130,7 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
     return stdout ? done({ ...err, stdout }) : done(err);
   }
   try {
-    // JSON text can carry a lone surrogate, which no UTF-8 encoder can emit: it would become
-    // U+FFFD or invalid bytes on the wire. Every sortie answer passes here, so clean it here.
-    // Cleaning rebuilds the parsed tree (~4x the parse cost on a 512-item `ls` document), so
-    // `mayHoldLoneEscape` scans the raw text first.
+    // Clean lone surrogates (invalid UTF-8); pre-scan raw JSON with `mayHoldLoneEscape` to skip ~4x tree rebuild on clean outputs.
     const data = JSON.parse(stdout) as unknown;
     if (jsonDepth(data) > MAX_JSON_DEPTH) {
       return done({ ok: false, kind: "protocol", message: `sortie printed a document nested past ${MAX_JSON_DEPTH} levels`, exitCode });
@@ -184,12 +169,7 @@ type SchemaArg = { name?: unknown; enum?: unknown };
 type SchemaCommand = { name?: unknown; args?: SchemaArg[] };
 type SchemaDoc = { version?: unknown; commands?: SchemaCommand[] };
 
-/**
- * Whether raw JSON text may hold a lone-surrogate escape (`\ud800` without its low partner,
- * or a stray `\udc00`-`\udfff`). Lone halves enter parsed strings only through such escapes,
- * so a text without one needs no cleaning. An escaped backslash before `u` (`\\ud800` in the
- * text) is a false hit: it costs a tree rebuild that changes nothing.
- */
+/** Fast pre-scan for lone-surrogate JSON escapes (`\ud800`..`\udfff`); false positives (`\\ud800`) safely trigger no-op clean. */
 function mayHoldLoneEscape(text: string): boolean {
   let i = text.indexOf("\\u");
   while (i >= 0) {
@@ -266,12 +246,7 @@ function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
   // check below), never a TypeError from calling `.find` on a string/object.
   const found = doc.commands.find((c) => c?.name === command);
   const values = (Array.isArray(found?.args) ? found.args.find((a) => a?.name === name) : undefined)?.enum;
-  // Every member must be a name a launch can use, or the form would offer a broken option:
-  // - An empty member reads as absent in `text()` (`src/launch.ts`), so the launch would silently
-  //   take the default. `" "` reads as present there and would launch `--backend= `.
-  // - An invisible character, or more than the 4096 graphemes `text()` admits, always answers 400.
-  // - A space-padded member would launch as a second backend (`--backend= bench` beside `--backend=bench`).
-  // - Members equal after NFC are one name twice: a launch resolves every spelling to the first.
+/** Rejects empty, padded, invisible-char, >4096-grapheme, or NFC-duplicate enum values (unlaunchable by `src/launch.ts`). */
   if (!Array.isArray(values) || values.length === 0) {
     throw new Error(`sortie schema: ${command} has no ${name} enum`);
   }
@@ -285,11 +260,7 @@ function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
   return values;
 }
 
-/**
- * Reads the version, the profile and backend lists and which optional flags exist from `sortie schema`,
- * so a new sortie profile shows up here unchanged. On `run` the profile is a positional with no enum, so profiles
- * come from `doctor --profile`.
- */
+/** Parses `sortie schema` version, backends, profiles (from `doctor --profile`), and optional flag support. */
 export function parseSchema(doc: unknown): Schema {
   // Narrow once at the boundary: a non-object document or a non-array `commands` is a malformed
   // schema, not a TypeError from dereferencing it.

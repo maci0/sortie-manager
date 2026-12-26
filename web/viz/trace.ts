@@ -3,7 +3,7 @@ import { defined } from "../../defined.ts";
 import { formatBytes } from "../bytes.ts";
 import { el } from "../dom.ts";
 import { mix, textScale, widthOf, type Point, type Shape } from "./flow.ts";
-import { chartScale, COLORS, HISTORY, scopeHeaderInset, type Chart } from "./model.ts";
+import { chartScale, COLORS, HISTORY, isWin2k, scopeHeaderInset, WIN2K_SCOPE, type Chart } from "./model.ts";
 
 /** Samples across a chart: the least of these that holds all there are, so the first minute fills the plot. */
 const SPANS = [30, 60, HISTORY];
@@ -61,6 +61,7 @@ function label(chart: Chart, row: HTMLElement, plot: Plot, r: DOMRect, base: DOM
   const span = (spanOf(Math.max(0, ...chart.series.map((s) => s.values.length))) - 1) * stepS;
   const texts = [...FIGURES.map((f) => figure(chart, f)), `${spell(Math.round(span / 5) * 5 || span)} ago`, "now"];
   const kids = axis.children;
+  const timePad = isWin2k() ? 5 : 3;
   for (let i = 0; i < kids.length; i++) {
     const e = defined(kids[i]);
     const at = FIGURES[i];
@@ -69,7 +70,7 @@ function label(chart: Chart, row: HTMLElement, plot: Plot, r: DOMRect, base: DOM
     // Both ends of the time need their room: a narrow plot names only the newest.
     if (i === FIGURES.length) style.visibility = plot.w < widthOf(`${texts[i]}  now`, 12) * text ? "hidden" : "";
     style.left = `${at === undefined && i === FIGURES.length ? x : x + plot.w + (at === undefined ? 0 : PAD_PX)}px`;
-    style.top = `${at === undefined ? y + plot.h + 3 : y + plot.h * (1 - at)}px`;
+    style.top = `${at === undefined ? y + plot.h + timePad : y + plot.h * (1 - at)}px`;
   }
 }
 
@@ -100,36 +101,76 @@ export type Trace = {
 };
 
 /** What both renderers draw for `chart` in `plot`, with `stepS` seconds from sample to sample. */
-export function trace(chart: Chart, plot: Plot, stepS: number): Trace {
+export function trace(chart: Chart, plot: Plot, stepS: number, win2k: boolean = isWin2k()): Trace {
   const { x, y, w, h } = plot;
   const fills: Shape[] = [];
   const lines: Trace["lines"] = [];
   const marks: Shape[] = [];
+  const bx = Math.round(x);
+  const by = Math.round(y);
+  const bw = Math.round(w);
+  const bh = Math.round(h);
+  if (win2k) {
+    // Classic Win2K/XP Task Manager sunken 3D bevel framing a pure black CRT plot well.
+    fills.push(
+      bar(WIN2K_SCOPE.shadow, bx - 2, by - 2, bx + bw + 2, by - 1),
+      bar(WIN2K_SCOPE.shadow, bx - 2, by - 1, bx - 1, by + bh + 2),
+      bar(WIN2K_SCOPE.hilight, bx - 2, by + bh + 1, bx + bw + 2, by + bh + 2),
+      bar(WIN2K_SCOPE.hilight, bx + bw + 1, by - 2, bx + bw + 2, by + bh + 2),
+      bar(WIN2K_SCOPE.dkShadow, bx - 1, by - 1, bx + bw + 1, by),
+      bar(WIN2K_SCOPE.dkShadow, bx - 1, by, bx, by + bh + 1),
+      bar(WIN2K_SCOPE.face, bx - 1, by + bh, bx + bw + 1, by + bh + 1),
+      bar(WIN2K_SCOPE.face, bx + bw, by - 1, bx + bw + 1, by + bh + 1),
+      bar(WIN2K_SCOPE.screen, bx, by, bx + bw, by + bh),
+    );
+  }
+  const colorOf = (i: number, fallback: string) => (win2k ? (i === 0 ? WIN2K_SCOPE.trace : WIN2K_SCOPE.trace2) : fallback);
   // The first series is the one read out in large: it goes over the second.
   for (let i = chart.series.length - 1; i >= 0; i--) {
     const s = defined(chart.series[i]);
+    const c = colorOf(i, s.color);
     const all = runs(s.values, chart.max, plot);
     for (const run of all) {
-      if (run.length === 1) marks.push(square(s.color, defined(run[0]), SAMPLE_PX));
-      else lines.push({ c: s.color, points: run });
+      if (run.length === 1) marks.push(square(c, defined(run[0]), SAMPLE_PX));
+      else lines.push({ c, points: run });
       if (!i && run.length > 1) {
         const p: number[] = [];
         for (const pt of run) p.push(pt.x, pt.y, pt.x, y + h);
-        fills.push({ c: mix(s.color, 0.16), strip: true, p });
+        fills.push({ c: win2k ? WIN2K_SCOPE.wash : mix(s.color, 0.16), strip: true, p });
       }
     }
     const newest = s.values.at(-1);
     const at = all.at(-1)?.at(-1);
-    if (at && newest !== null && newest !== undefined && Number.isFinite(newest)) marks.push(square(COLORS.night, at, NEWEST_PX + 1.5), square(s.color, at, NEWEST_PX));
+    if (at && newest !== null && newest !== undefined && Number.isFinite(newest)) {
+      if (win2k) {
+        const clamped: Point = { x: Math.min(bx + bw - 3, Math.max(bx + 3, at.x)), y: Math.min(by + bh - 3, Math.max(by + 3, at.y)) };
+        marks.push(square(WIN2K_SCOPE.screen, clamped, 3.5), square(c, clamped, 2.5));
+      } else {
+        marks.push(square(COLORS.night, at, NEWEST_PX + 1.5), square(c, at, NEWEST_PX));
+      }
+    }
   }
-  for (const share of [1, 0.75, 0.5, 0.25]) fills.push(bar(COLORS.gridline, x, Math.round(y + h * (1 - share)), x + w, Math.round(y + h * (1 - share)) + 1));
-  const spanS = (spanOf(Math.max(0, ...chart.series.map((s) => s.values.length))) - 1) * stepS;
-  const every = TICKS_S.find((s) => spanS / s <= 5.5) ?? spanS / 5;
-  if (spanS > 0) for (let s = every; s < spanS; s += every) {
-    const at = Math.round(x + w * (1 - s / spanS));
-    fills.push(bar(COLORS.gridline, at, y, at + 1, y + h));
+  if (win2k) {
+    // Task Manager square emerald-green grid: 8 rows (aligning 25/50/75%) and matching square columns from the right edge.
+    const rows = 8;
+    const cell = Math.max(10, Math.round(bh / rows));
+    for (let k = 1; k < rows; k++) {
+      const gy = Math.round(by + (bh * k) / rows);
+      fills.push(bar(WIN2K_SCOPE.grid, bx, gy, bx + bw, gy + 1));
+    }
+    for (let gx = bx + bw - cell; gx > bx; gx -= cell) {
+      fills.push(bar(WIN2K_SCOPE.grid, gx, by, gx + 1, by + bh));
+    }
+  } else {
+    for (const share of [1, 0.75, 0.5, 0.25]) fills.push(bar(COLORS.gridline, x, Math.round(y + h * (1 - share)), x + w, Math.round(y + h * (1 - share)) + 1));
+    const spanS = (spanOf(Math.max(0, ...chart.series.map((s) => s.values.length))) - 1) * stepS;
+    const every = TICKS_S.find((s) => spanS / s <= 5.5) ?? spanS / 5;
+    if (spanS > 0) for (let s = every; s < spanS; s += every) {
+      const at = Math.round(x + w * (1 - s / spanS));
+      fills.push(bar(COLORS.gridline, at, y, at + 1, y + h));
+    }
+    fills.push(bar(COLORS.ruleFaint, x, Math.round(y + h), x + w, Math.round(y + h) + 1));
   }
-  fills.push(bar(COLORS.ruleFaint, x, Math.round(y + h), x + w, Math.round(y + h) + 1));
   return { fills, lines, marks };
 }
 

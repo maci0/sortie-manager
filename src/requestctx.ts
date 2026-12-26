@@ -1,20 +1,7 @@
 /**
- * Request-scoped context. `src/server.ts` binds one store per request with `enterRequest`;
- * `runInRequest` binds one for a callback only, for tests. Deep calls (`sshProbe`,
- * `sortieJSON`) can then log failures with the response's `x-request-id` and count calls in
- * the serving registry without either being passed through helpers. Each request has its own
- * store, so the lines of two requests never mix.
- *
- * Work outside any request (collector, terminal and desktop stream callbacks, the global
- * escape handlers) uses the process default that `bindProcessContext` sets for this process's
- * one server: the registry, the log ring and the wall clock. Without it those calls would
- * count nothing, their lines would be missing from `/api/logs`, and a replayed run would stamp
- * them with the real clock. The default carries no rid: background lines are found by their
- * own fields (`id`, `kind`, `job`). Startup before `startServer`, and tests without a server,
- * have no context at all.
- *
- * A leaf: it knows the registry only as `SortieCounter`, the calls it needs, so `log.ts` and
- * the other low-level modules do not depend on `registry.ts`.
+ * Request-scoped `AsyncLocalStorage` context (`enterRequest`, `runInRequest`) plus server-wide
+ * fallback (`bindProcessContext`) for background streams/timers (no `rid`). Leaf referencing
+ * registry as `SortieCounter` so `log.ts` stays independent of `registry.ts`.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { LogEntry } from "./logtypes.ts";
@@ -57,7 +44,7 @@ export function currentLogCapture(): CaptureLog | undefined {
   return store ? store.captureLog : processCapture;
 }
 
-/** Captures the current request store and returns a function that runs a callback inside it, for work queued from a request (`provisioning.submit` in `src/server.ts`): the job then logs and counts under the request that asked for it. */
+/** Captures current request store to propagate `rid`/registry into queued async work (e.g. `provisioning.submit`). */
 export function snapshotRequestContext(): <T>(fn: () => T) => T {
   return AsyncLocalStorage.snapshot();
 }
@@ -82,11 +69,7 @@ export function currentRegistry(): SortieCounter | null {
   return store ? store.reg : processReg;
 }
 
-/**
- * Binds the context for the rest of the calling async execution and everything it starts
- * (probes, timers, process callbacks): the lifetime of one request in the `fetch` handler of
- * `src/server.ts`.
- */
+/** Binds request context for the rest of the current async execution (`fetch` handler lifetime). */
 export function enterRequest(rid: string, reg: SortieCounter | null, captureLog?: CaptureLog, now?: () => number): void {
   requestContext.enterWith({ rid, reg, ...(captureLog ? { captureLog } : {}), ...(now ? { now } : {}) });
 }

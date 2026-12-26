@@ -10,9 +10,7 @@ import { PID_MAX } from "./pid.ts";
 import { redact } from "./redact.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
-/** Highest per-core index kept; a line past it is dropped as malformed. `cores[]` is sized by
- * index: a remote `cpu100000000` line would make a sparse array that `toMetrics` and the JSON
- * encoder walk hole by hole. */
+/** Max kept per-core index (prevents sparse-array DoS from e.g. `cpu100000000`). */
 const MAX_CORE_INDEX = 1024;
 /** Processes kept per sample, busiest first. */
 const TOP_PROCESSES = 8;
@@ -58,12 +56,7 @@ const NVME_PATH = /^(nvme\d+)c\d+(n\d+)$/;
 /** Bridges, container and VM ends, tunnels, bonds and VLANs (`eno1.10` or `vlan10`): another interface carries their outside traffic too. */
 const STACKED_IFACE = /^(veth|docker|podman|br|virbr|lxdbr|incusbr|vmbr|fwbr|fwln|fwpr|vnet|lxc|cni|cali|cilium|flannel|vxlan|kube-|nomad|tailscale|tun|tap|wg|zt|dummy|bond|team|vlan|macv)|\.\d+$/;
 
-/**
- * Telemetry stream modes: `full` runs the continuous detailed loop; `summary` emits
- * two brief frames (plus `df` and GPU on the second), then the detailed loop;
- * `watch` repeats the two brief frames for each `next` line on stdin, so a
- * recurring profile scan keeps one idle SSH connection between scans.
- */
+/** Stream modes: `full` = continuous detailed loop; `summary` = 2 brief frames (df+GPU on 2nd) then full; `watch` = repeat 2 brief frames per stdin `next` line over one idle SSH connection. */
 export type StatsMode = "full" | "summary" | "watch";
 
 /**
@@ -72,32 +65,15 @@ export type StatsMode = "full" | "summary" | "watch";
 export function collectorScript(intervalS: number, mode: StatsMode = "full"): string {
   // Spliced into `sleep N`. Past the safe range the number is no longer the one the caller wrote.
   if (!Number.isSafeInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
-  // One awk over all readable files, so each gets its section header, also an empty one.
-  // Files open via `getline < fn` inside BEGIN, never `< "$f"` (bash opens a redirected
-  // `/proc/self/smaps` before awk runs, leaving it empty) and `exit` ends BEGIN before
-  // awk ever reads argv or ssh stdin (which would eat watch-mode `next` lines or block).
-  // `rc < 0` skips files that vanished or turned unreadable; `rc == 0` keeps empty headers.
+  // Single awk via `getline < fn` inside BEGIN (never `< "$f"`, which empties `/proc/self/smaps` in bash;
+  // `exit` prevents reading SSH stdin / eating watch-mode `next` lines). `rc < 0` skips vanished files; `rc == 0` keeps empty headers.
   const perFile = (header: string, body: string) =>
     `awk 'BEGIN{for(i=1;i<ARGC;i++){fn=ARGV[i];rc=(getline<fn);if(rc<0){close(fn);continue}s=fn;${header}print "@@" s;if(rc>0){do{${body}print}while((getline<fn)>0)}close(fn)}exit}' "$@" 2>/dev/null;`;
   const sample = perFile(PROC_HEADER, PROC_BODY);
-  // `df` stays a program: filesystem usage comes from statfs(2), which no /proc file reports.
-  // `-T` (print the type) is not in every df, so `-kP` and then `-k` follow, without a type
-  // column. A leg counts only when its output holds a data row, whatever its exit status: a df
-  // that fails on one mount can exit 0 with only its header, or print part of the table and
-  // then fail. `||` alone would take the first as an empty list of filesystems, and print the
-  // next table under the second. If no leg has a row, the last output stands.
-  // `LC_ALL=C`: the parser needs a bare `6%` token and plain decimals, and an fr_FR `df`
-  // prints `6 %`.
-  // `df` waits for a mount whose server or FUSE process is gone, and all telemetry with it: after
-  // two seconds the local disks are read alone, and if one of those hangs, or this `df` has no
-  // `-l`, the root. No signal ends a `df` that waits for a FUSE process which took its question,
-  // and `timeout` waits for `df`: so `df` runs in the background, and the time limit is on the
-  // `cat` that reads it. While one is left waiting, the disks behind it are not asked again.
+  // `df` uses `-kPT` -> `-kP` -> `-k` under `LC_ALL=C` (for plain decimals and `6%`); accept a leg only if output has a data row (not exit code alone).
+  // Runs in background behind a 2 s timed `cat` (uninterruptible FUSE hangs ignore signals) falling back to `-l` then `/`, skipping hung tiers on later ticks.
   const df = (path: "" | "/") => `echo @@df; _dfs ${path}; printf '%s\\n' "$_df";`;
-  // Five seconds: without persistence mode the driver loads anew for each call. Plain `timeout`,
-  // no `-s KILL`: some BusyBox builds reject the flag, which silently dropped the nvidia
-  // reading. An nvidia-smi that ignores TERM stops the samples, and the stall watchdog
-  // (`collector.ts`) then ends the stream. Skip when every known NVIDIA PCI device is suspended.
+  // 5 s plain `timeout` (BusyBox rejects `-s KILL`; stall watchdog catches SIGTERM-ignoring hangs); skip if all NVIDIA PCI devices are suspended.
   const nvidia = 'if [ "$gpu" -eq 1 ]; then _run_nv=1; if [ -n "$_nv" ]; then _run_nv=0; for _d in $(printf "%s" "$_nv"); do if read -r _st < "$_d/power/runtime_status" 2>/dev/null && [ "$_st" = suspended ]; then continue; fi; _run_nv=1; break; done; fi; if [ "$_run_nv" -eq 1 ] && gpu_sample=$(timeout 5 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null); then printf "%s\\n" "$gpu_sample"; fi; fi;';
   // Shell builtins only. Skip suspended devices so a poll cannot wake an idle GPU.
   const gpu = [
@@ -165,11 +141,7 @@ function isAscii(s: string): boolean {
 /** Clean, NFC-fold, and redact remote text for display/storage. */
 const cleanText = (s: string): string => redact(isAscii(s) ? s : replaceLoneSurrogates(s).normalize("NFC"));
 
-/**
- * The `info` section of one sample frame (`@@name` sections from `splitFrames`): kernel,
- * hostname, CPU count and model, OS, page size. Returns `null` when the frame carries no
- * `info` section, so a partial first frame never renders as host data.
- */
+/** Parses `@@info` frame (kernel, host, CPUs, OS, page size); returns `null` if absent. */
 export function parseInfo(s: Sections): Info | null {
   if (!s.has("info")) return null;
   const one = (name: string) => s.get(name)?.[0] ?? "";
@@ -230,7 +202,7 @@ export type Sample = {
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
   /** The last /proc/<pid>/stat walk and the uptime it was read at. */
   procs: ProcsTable | null;
-  /** `cpu` is the share of one core over the window between two walks; `mem` is null without a page size. `started` is the pid's /proc starttime in ticks: the kill guard's identity for this pid, since a recycled pid is a different process. */
+  /** `cpu`: share of one core over walk window; `mem`: null without page size; `started`: `/proc` starttime ticks (PID-reuse kill guard). */
   top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
 };
 /** Flat parallel arrays for one `/proc/<pid>/stat` walk, avoiding per-process objects and eager `comm` slicing. */
@@ -262,11 +234,7 @@ function pidSlot(index: Int32Array, pids: Int32Array, pid: number): number {
   }
 }
 
-/**
- * One-decimal rounding. `v * 10` overflows for a finite `v` above ~1.8e307, and JSON would then
- * carry null where a number is typed: such a value is kept unrounded. Non-finite or non-positive
- * rates floor at 0. `+ 0` folds -0 into 0.
- */
+/** Round to 1 decimal (keeps finite values above ~1.8e307 unrounded to avoid overflow; floors non-finite/non-positive at 0; folds -0). */
 function round1(v: number): number {
   if (!Number.isFinite(v) || v <= 0) return 0;
   const scaled = v * 10;
@@ -311,9 +279,7 @@ function busiest(cur: ProcsTable, prev: Sample["procs"], memTotalKiB: number | u
     const prevIdx = pidSlot(prevIndex, prevPids, pid);
     // Same pid with another start time is a new process: all its ticks fall inside the window.
     const base = prevIdx >= 0 && prevStarts[prevIdx] === start ? (prevTicks[prevIdx] ?? NaN) : start / USER_HZ >= prevNow ? 0 : null;
-    // A negative or fractional tick count on either side is malformed: skip the row for this
-    // window (a -1e6 base showed as 1,000,010%). It stays in `procs`, so the next pair of good
-    // readings has a rate again.
+    // Skip malformed negative/fractional ticks for this window (kept in `procs` for next valid pair).
     if (base === null || !Number.isFinite(ticks) || ticks < 0 || !Number.isInteger(ticks) || !Number.isFinite(base) || base < 0 || !Number.isInteger(base) || ticks < base) continue;
     // Capped at 100% per core. The cap comes before round1, which would make an infinite share
     // (a huge tick delta in a tiny window) 0.
@@ -557,9 +523,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const m = line.match(/^\s*([^:\s]+):\s*(.*)$/);
     if (!m?.[1] || !m[2] || m[1] === "lo") continue;
     const f = m[2].trim().split(/\s+/).map((x) => numField(x, NaN));
-    // A malformed counter, or a line cut before field 11, makes the interface missing in this
-    // sample: tx=0 from a cut line would give the next sample a false rate. Only the fields read
-    // below decide, so a bad packet count does not drop the interface.
+    // Drop interface on truncated/malformed required counters (avoids false zero-baseline rates).
     if (f.length < 12 || [f[0], f[2], f[3], f[8], f[10], f[11]].some((v) => v === undefined || !Number.isSafeInteger(v) || v < 0)) continue;
     const bad = (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0);
     if (!Number.isFinite(bad)) continue;
@@ -627,9 +591,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const type = hasType ? (f[capAt - 4] ?? "") : "";
     const dev = f.slice(0, Math.max(0, capAt - (hasType ? 4 : 3))).join(" ");
     const mount = f.slice(capAt + 1).join(" ");
-    // No type column: a pseudo filesystem shows its name as the device (or the
-    // mount, for a tmpfs under /dev/shm whose device column reads `shm`).
-    // The root of a container is an overlay, and what its workload fills.
+    // Without `-T`, pseudo-FS appears as device (or mount for `/dev/shm`); keep container root `overlay`.
     const pseudo = (name: string) => PSEUDO_FS.has(name) && !(name === "overlay" && mount === "/");
     if (pseudo(type) || pseudo(dev) || APPIMAGE_MOUNT.test(mount) || mount === "/dev/shm" || mount === "/dev" || CONTAINER_FILES.has(mount) || seen.has(dev)) continue;
     seen.add(dev);

@@ -1,29 +1,29 @@
 # Machine telemetry
 
-Open a machine to stream its telemetry. The charts show the busy processor and the wait for I/O, the memory in use, network receive and send, disk read and write, and the busiest GPU with its video memory. Below each chart stand the readings that belong to it, with the average of the samples that the tab has. A reading that is not supported, failed or was not measured shows as `n/a`.
+Opening a machine streams live CPU (busy + I/O wait), memory, network RX/TX, disk R/W, and busiest GPU + VRAM. Each chart shows underlying readings and tab-session averages. Unsupported, failed, or unmeasured readings display `n/a`.
 
-## The charts
+## Charts
 
-Time runs evenly, with the newest sample at the right, beside the scale. A chart spans 30, 60 or 150 samples, the least that holds all there are. Processor, memory and GPU end at 100%; network and disk at the next power of two above the highest sample shown, and at 64 KiB/s and 1 MiB/s at least. A missing sample is a gap, and a sample alone between two gaps is a square.
+Evenly spaced samples, newest on the right beside the scale; window auto-sizes to 30, 60, or 150 samples (smallest fitting count). Scales: CPU/memory/GPU cap at 100%; network/disk snap to next power of 2 (floor 64 KiB/s and 1 MiB/s). Missing samples draw gaps; isolated samples draw squares.
 
-The line above the charts says how much time the averages cover. A reboot, a lost connection and the time in which you watched another machine break the lines and do not count. Each tab keeps the samples of the last 32 machines you opened. Reloading the page clears them. The [metric history](metric-history.md) keeps readings for longer, compares sessions and records alerts with the browser closed.
+Header shows averaging span. Reboots, disconnects, and time spent viewing other machines break lines and exclude from averages. Each tab caches up to 32 machines in memory (cleared on reload). For longer retention, cross-machine comparison, and headless alerts, enable [metric history](metric-history.md).
 
 ## GPUs
 
-NVIDIA cards are read with `nvidia-smi`, if the machine also has `timeout`, which ends it after five seconds. Other cards on Linux, such as those of AMD, are read from sysfs if their driver has the file `gpu_busy_percent`, with video memory and temperature where it has them too. A card that is suspended is skipped, since reading it would wake it. The temperature is that of the hottest card. A machine that reports no GPU has no GPU chart.
-
-On a GPU that shares the memory of the machine, such as NVIDIA GB10, `nvidia-smi` can answer `[N/A]` for the video memory. The GPU chart then still shows load and temperature beside `VRAM n/a`, and its line for video memory has a gap, in the metric history too. The page never makes up a value from the memory of the machine or of single processes.
+- **NVIDIA:** `nvidia-smi` wrapped in 5 s `timeout` (both required).
+- **Other Linux GPUs (e.g. AMD):** Sysfs `gpu_busy_percent` (+ VRAM and temp when present). Suspended GPUs are skipped to avoid waking them.
+- Reports hottest GPU temperature; machines without GPUs omit the GPU chart.
+- Shared-memory GPUs (e.g. NVIDIA GB10) returning `[N/A]` for VRAM still plot load and temp with `VRAM n/a` and a VRAM gap (also in history)—never synthesized from system or process memory.
 
 ## Notices
 
-The page raises a notice when a filesystem of the open machine is 90% full, when memory pressure reaches 10%, when a process was killed for lack of memory, and when the connection is lost. A lost connection has one notice until samples arrive again, and none before the first sample. The server connects again by itself. If the page says that the stream closed, press **Back to summary** and open the machine again.
+Alerts fire for >=90% filesystem usage, >=10% memory pressure, OOM kills, and disconnects (once per disconnect after first sample; server auto-reconnects). If the stream closes permanently, click **Back to summary** and reopen the machine.
 
-## What reading costs the machine
+## Collection overhead
 
-The server collects while somebody watches: a tab with the machine open, or the metric history.
+Streams run only while watched (open tab or metric history).
 
-A scan by **Resources** (`summary=1`) ends after two samples. Without a stream or a history of that machine, both samples read only the counters that rates need, and only the second one asks for the root filesystem and the GPUs. The facts about the machine, the counters of single cores and the walk over the processes wait until a tab opens the machine. A viewer that stays connected gets the full loop, with the processor time of processes after two more samples. A stream that already runs goes on as it is.
+- **Resources scan (`summary=1`):** Stops after 2 samples; when unstreamed, reads only rate counters plus root FS and GPU on sample 2 (omits host info, per-core counters, and process walk). Existing streams continue untouched; a staying viewer upgrades to full loop (per-process CPU after 2 more samples).
+- **Workload table (`summary=watch`):** Keeps connection idle after 2 samples so subsequent polls or opening the machine resume on the same SSH connection. Retains up to 32 idle connections for 45 s (evicted if stream slots are needed). **Resources** scans leave none idle.
 
-A table of a workload view (`summary=watch`) leaves its connection open after two samples. The shell on the machine then waits for input and reads nothing. The next round starts new rates on the same connection, and so does opening the machine, which goes on with the full loop. The server keeps up to 32 such connections for 45 seconds, and closes one earlier if another stream needs its place. A scan by **Resources** leaves none behind.
-
-`bun tests/bench-collector.ts` compares the two on Linux: the median processor time of the shell and the bytes it prints, over 11 pairs of reads with two samples each. It leaves out the pauses, SSH and the browser.
+`bun tests/bench-collector.ts` benchmarks shell CPU and output bytes on Linux across 11 two-sample pairs (excluding pauses, SSH, and browser).

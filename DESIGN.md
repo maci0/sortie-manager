@@ -64,130 +64,130 @@ components:
 
 ## Overview
 
-sortie-manager is one dark navy workspace for long watches in low light, beside terminals. There is no light theme. Print has its own ink colors.
+Dark navy workspace for long low-light watches beside terminals; no light theme (print defines its own ink colors).
 
-The look follows three rules:
+Three visual rules:
 
-1. **The sweep.** Every slanted edge rises 14 for 11 across, the angle of the mark (`--sweep`, `skewX(-38.157deg)`): the seam that runs from the list through the header, the plate behind the current page and the open terminal tab, the joints between the parts of a bar.
-2. **Quiet until something is wrong.** A machine that runs is normal and stays calm. A failed one is the only filled red on the page.
-3. **One color, one meaning.** Cyan is a measured value, periwinkle is the way to act or the thing selected, the four state colors are states. No color stands for a profile, a session, an agent or a machine: names do.
+1. **The sweep:** Every slanted edge rises 14:11 (`--sweep`, `skewX(-38.157deg)`): list-to-header seam, active page/tab plates, and bar segment joints.
+2. **Quiet until wrong:** Running machines stay calm; failed machines are the only filled red on the page.
+3. **One color, one meaning:** `cyan` = measured value, `route` (periwinkle) = action/selection, four state colors = states. Names—never colors—distinguish profiles, sessions, agents, and machines.
 
-Token names follow the custom properties in `web/style.css`, or the keys in `web/viz/model.ts` for `gridline`, `ruleFaint` and `trace3`.
+Token names match custom properties in `web/style.css`, plus `gridline`, `ruleFaint`, and `trace3` in `web/viz/model.ts`.
 
 ## The mark
 
-The mark is two wings on one sweep, drawn on a 32-unit grid with level edges at 4, 8, 18, 20 and 28. Show it at 16, 32 or 64 pixels, where those edges fall on whole pixels. It is `route` on dark ground and `mark-on-light` on light ground (5.68:1 on white), which the app itself meets only in the tab icon. The path is `MARK` in `src/loginpage.ts`; `web/index.html`, the tab icons and `docs/assets/brand/` repeat it, and `tests/viz.test.ts` compares them.
+Two wings on one sweep on a 32-unit grid with horizontal edges at 4, 8, 18, 20, and 28; render at 16, 32, or 64 px for pixel alignment. Uses `route` on dark ground and `mark-on-light` on light ground (5.68:1 on white, used only in tab icons). Canonical path: `MARK` in `src/loginpage.ts`, mirrored in `web/index.html`, tab icons, and `docs/assets/brand/` (checked by `tests/viz.test.ts`).
 
-The sign-in page is one drawing: a route that runs to the mark, waits at a stop, or breaks off, over a sentence that says which. It uses the palette below and loads no font.
+The sign-in page is a single palette-only drawing (no external fonts): a route running to the mark, waiting at a stop, or breaking off above a status sentence.
 
 ## Colors
 
-`web/style.css`, `web/viz/model.ts` (`COLORS`, for both graphics renderers and the terminal theme) and `src/loginpage.ts` (hex values, as it loads no stylesheet) hold one palette. `tests/viz.test.ts` fails when they differ.
+`web/style.css`, `web/viz/model.ts` (`COLORS`, shared by both renderers and terminals), and `src/loginpage.ts` (inline hex, no stylesheet) share one palette (verified by `tests/viz.test.ts`).
 
-- **Act and select:** `route` fills the primary button (text in `night`, 8.93:1), and draws the mark, the selected machine, the current page, heading icons, links and hover borders. `selection` is the fill behind what is selected.
-- **Measure:** `cyan`. A missing reading is `n/a` in `dim`, never a zero and never cyan. Ids and names stay in `text` and `dim`.
-- **States:** `green` is running, `amber` finished or unknown, `red` failed, `idle` stopped. A reading takes a state color only at the bounds of the alerts (`pct.ts`): a filesystem at 90% is red, and memory is amber when tasks wait for it 10% of the time, which is written beside the bar. A busy processor and memory in use stay `cyan`. Red also marks what cannot be undone and an invalid field.
-- **Focus:** `amber`, on every control.
-- **Surfaces:** `night` is the ground of the page, of fields and of charts. `panel` is the plate of the header, the list, cards and dialogs. `panel-raised` is for buttons, notices and the row under the pointer.
-- **Lines:** `seam` separates (1.33:1 on `panel`, decoration only). `hair` borders fields and dialogs. `rule` borders notices and underlines links and the headings of tables. `faint` is for scrollbars and handles, at least 3:1 everywhere.
-- **Series:** the first is `cyan`, the second `text`. The parts of one whole step through `cyan`, `trace3`, `text`, `idle` and `dim`, always with their names beside them.
-- **Tints:** `--wash` (32% cyan over `panel`) fills measured bars, which end in a 3px cyan edge; without a reading there is no edge, which would read as zero. `--calm` (55% green over `panel`) fills the running part of a state bar. A failed row has 12% red.
+- **Act & select:** `route` fills primary buttons (`night` text, 8.93:1) and colors the mark, selection, active page, heading icons, links, and hover borders. `selection` fills selected backgrounds.
+- **Measure:** `cyan`. Missing values show `n/a` in `dim` (never zero, never cyan). IDs and names stay `text`/`dim`.
+- **States:** `green` = running, `amber` = finished/unknown, `red` = failed, `idle` = stopped. Readings adopt state colors only at alert thresholds (`pct.ts`: red at 90% disk, amber at 10% memory pressure labeled beside the bar); high CPU and memory usage stay `cyan`. `red` also marks irreversible actions and invalid inputs.
+- **Focus:** `amber` on every control.
+- **Surfaces:** `night` (page, inputs, charts), `panel` (header, list, cards, dialogs), `panel-raised` (buttons, toasts, hovered rows).
+- **Lines:** `seam` (1.33:1 on `panel`, decorative), `hair` (input/dialog borders), `rule` (toast borders, link underlines, table headers), `faint` (scrollbars/handles, >=3:1 everywhere).
+- **Series:** Primary `cyan`, secondary `text`; multi-part breakdowns step `cyan`, `trace3`, `text`, `idle`, `dim` with inline labels.
+- **Tints:** `--wash` (32% cyan over `panel`) fills measured bars with a 3 px cyan leading edge (omitted when missing so it never reads as zero); `--calm` (55% green over `panel`) fills running bar segments; failed rows use 12% red.
 
-`tests/a11y.test.ts` holds text colors to 4.5:1 and lines that carry meaning to 3:1 on `night`, `panel`, `panel-raised` and `selection`. Under `prefers-contrast: more` the lines step up. Forced colors keep every shape and give the colors to the system.
+`tests/a11y.test.ts` enforces >=4.5:1 text contrast and >=3:1 meaningful-line contrast on `night`, `panel`, `panel-raised`, and `selection`. `prefers-contrast: more` steps up line contrast; forced colors preserve shapes and delegate colors to the system.
 
 ## Typography
 
-Text and figures are set in B612, which was drawn for cockpit displays and whose digits share one width. Code, commit ids, logs and terminals are in B612 Mono, terminals at 13px. B612 ships in 400 and 700, the mono in 400.
+B612 (400/700, tabular digits) for UI/figures; B612 Mono (400) for code, commits, logs, and 13 px terminals.
 
-- **Hero figure:** `min(3.5rem, 20cqi)`, 700, `cyan`. One per page.
-- **`step-2`:** the token rate of a machine, and the figures over a workload table.
-- **`title`:** the machine's name, the heading of the start page. **`figure`:** other totals.
-- **`step-1`:** section and dialog headings, the product name.
-- **`step-0`:** body text, machine names, navigation, card headings (700).
-- **`step--1`:** buttons, labels, hints, tables. **`step--2`:** second lines of rows, axis labels.
+- **Hero figure:** `min(3.5rem, 20cqi)`, 700, `cyan` (one per page).
+- **`step-2`:** Machine token rate and workload-table totals.
+- **`title`:** Machine name and start-page heading. **`figure`:** Other totals.
+- **`step-1`:** Section/dialog headings and product name.
+- **`step-0`:** Body, machine names, navigation, card headings (700).
+- **`step--1`:** Buttons, labels, hints, tables. **`step--2`:** Row subtitles, axis labels.
 
-Small headings are in sentence case, regular weight and `dim`, without capitals or letter spacing. A unit stands beside its figure, smaller and `dim`.
+Small headings use sentence case, regular weight, `dim`, no all-caps or tracking. Units sit beside figures, smaller and `dim`.
 
-**Times** come from `when` in `web/time.ts`: the time of day today, the date before it on another day, the year in another year. Seconds stand where readings follow each other within a minute: operations, the metric history, the time of the last refresh. The zone stands only at a time from before or after the clocks were changed, when an hour comes twice. The marks of a time axis give the hour, and the date at midnight.
+**Times** (`when` in `web/time.ts`): time-of-day today, date+time on other days, year in other years. Seconds appear for sub-minute cadences (operations, history, last refresh). Timezone appears only around DST-ambiguous hours. Time-axis ticks show hour, and date at midnight.
 
 ## Layout
 
-The list stands on the left edge at `clamp(20rem, 25vw, 25rem)`; the map and the detail pane share the rest. Dividers move both. The list's right seam goes on through the header, turned at the sweep, so the brand stands on the list's column. The line under the product name counts the fleet and names the version of sortie, with its name, as the page has a version of its own.
+Left list is `clamp(20rem, 25vw, 25rem)`; map and detail pane share the rest with resizable dividers. The list's right seam continues through the header at the sweep angle so the brand aligns over the list. The subtitle shows fleet count plus both sortie and manager versions.
 
-Terminals open under the map and the detail pane, not under the list, which keeps its height and the row of the open machine. Notices stand in the flow between the detail pane and the terminals, where they take room and cover nothing.
+Terminals dock under map+detail (preserving list height and the active machine row). Toasts sit in-flow between detail and terminals without covering content.
 
-Up to 60rem wide or 42rem tall, the panes stack and the page scrolls. Notices then stand under the header and stay at the top of the window, and terminals come last. Up to 40rem, dialogs fill the screen, except the question. Up to 33rem, the open machine comes before the map, and navigation icons stand over their labels.
+At <=60 rem wide or <=42 rem tall, panes stack and scroll; toasts stick under the header and terminals move last. At <=40 rem, dialogs fill the viewport (except confirm prompts). At <=33 rem, machine detail precedes the map and nav icons stack above labels.
 
-What stands in a pane goes by the width of the pane: the start page changes at 54, 40 and 18rem, the page of a machine at 82, 58, 40, 30, 28 and 22rem, one instrument at 21.5 and 13.5rem, the controls of the map at 48, 37, 26 and 14rem, **Resources** at 60 and 40rem.
+Container breakpoints: start page (54, 40, 18 rem), machine page (82, 58, 40, 30, 28, 22 rem), instrument (21.5, 13.5 rem), map controls (48, 37, 26, 14 rem), **Resources** (60, 40 rem).
 
-Repeated gaps are 0.25, 0.375, 0.5, 0.75 and 1rem. Controls are at least 1.5rem in both directions, and 2.75rem on touch. Where panes stack, the header's buttons, the state counts, rows of the start page, tabs and the buttons over several machines have 2.75rem with a mouse too.
+Standard gaps: 0.25, 0.375, 0.5, 0.75, 1 rem. Minimum target size: 1.5 rem (2.75 rem on touch, and 2.75 rem for mouse in stacked layout on header buttons, state chips, start-page rows, tabs, and bulk actions).
 
-What all rows of a list share is said once above it; a row says only what differs.
+Values shared by all list rows appear once in the header; rows show only differences.
 
 ## Depth and shape
 
-Surfaces are flat: `night`, `panel`, `panel-raised` and 1px lines tell what lies on what, and there are no shadows. Dialogs lie over `night` at 78%.
+Flat surfaces (`night`, `panel`, `panel-raised`, 1 px borders, no shadows); dialogs dim backdrop with 78% `night`.
 
-Containers are round: controls take `radius`, cards and notices `card`, the map and the stacked list `pane`, dialogs `dialog`. Measurements are square: bars, chart samples and traces have no round ends. Bars are 0.375rem high, those for the shares of a total, for progress and for the queue 0.5rem, and the one for memory 0.75rem. The parts of a bar are cut at the sweep, 2px apart.
+Containers are rounded (`radius` controls, `card` cards/toasts, `pane` map/stacked list, `dialog` dialogs); measurements are square (bars, chart samples, traces). Bar heights: 0.375 rem default, 0.5 rem share/progress/queue, 0.75 rem memory; segments slice at the sweep angle with 2 px gaps.
 
-Icons are 1.125rem outlines (1.25rem in headings) at a 1.75 stroke with round ends.
+Icons: 1.125 rem outlines (1.25 rem in headings), 1.75 stroke, round caps.
 
 ## The map
 
-`web/viz/flow.ts` (`picture`) makes one picture that both renderers paint: a hexagon for the station of a group, an airway past its machines, a state mark for each, and a climb as high as its token rate.
+`web/viz/flow.ts` (`picture`) produces one scene for both renderers: group hexagon station, airway, per-machine state marks, and token-rate climbs.
 
-- **Angle:** climbs and the turns of an airway follow the sweep.
-- **Scale:** one for the whole map, the next of 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8 or 10 times a power of ten, with a line at the top and, where it fits, at half.
-- **Colors over `night`:** a climb is `cyan` at 46%, the fastest at 80%, the selected one `route` at 78%, one on the way of the keyboard `route` at 50%.
-- **Weight:** an airway is 2px plus up to 4px for the throughput it still carries, and 1px plus up to 3px where a machine has one line of text or none.
-- **Text:** a machine has three, two, one or no lines under it, and at least 112, 84, 60 or 9px of width. No machine is left out or folded away. Names and figures are page text over the canvas and follow the text size. With no line, the selected machine keeps its name beside its mark.
-- **Height:** the map is as high with a machine open as without, so a pick moves nothing. Where no machine reports a rate nothing climbs: rows stand close, and one row at full text takes 14.25rem.
-- **Depth:** Full puts the picture into perspective; its front plane matches Plain to the pixel. Full and Plain may differ in depth and motion, never in information or in what can be pressed.
+- **Angle:** Climbs and airway bends follow `--sweep`.
+- **Scale:** Single fleet scale using 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, or 10 × 10^n, with top and (when space permits) half gridlines.
+- **Colors over `night`:** Climb 46% `cyan`, fastest 80% `cyan`, selected 78% `route`, keyboard focus 50% `route`.
+- **Weight:** Airway 2–6 px (1–4 px in 1-line/0-line modes) scaled by remaining throughput.
+- **Text:** 3/2/1/0 lines per machine at >=112/84/60/9 px widths. Every machine renders (no folding). Labels are DOM text over canvas; in 0-line mode, the selected machine keeps its name beside its mark.
+- **Height:** Constant whether a machine is open or not (preventing layout shift). With no token rates, climbs collapse and one full-text row is 14.25 rem.
+- **Depth:** Full adds perspective whose front plane matches Plain pixel-for-pixel. Full and Plain may differ only in depth and motion, never information or interactivity.
 
-## The page of one machine
+## One machine page
 
-It reads from the state to the detail: name, state and origin; actions; what needs attention; the figures of the run; telemetry; the rest of the run; processes and facts; two folded cards. The order is the same in the markup, on a phone and for the keyboard. At 1440 by 900 the first screen ends below the four charts, with their values, scales and times. A machine without figures of a run has telemetry right below its actions.
+Top-to-bottom order (identical in DOM, mobile, and keyboard): identity/state/origin, actions, alerts, run figures, telemetry, run details, processes/facts, two folded cards. At 1440×900, fold falls below the four primary charts. Machines without run figures show telemetry directly below actions.
 
-- **Figures of the run** stand on `night` without a frame, on one grid: two of its columns are as wide as one instrument below. The token rate and the reviews take two columns. The rate stands nowhere else on the page; beside it stand its trend since the start, up to six hours, and its peak.
-- **Nothing moves while the page loads.** What an answer will fill has its height before: a figure shows "…" until the first answer and `n/a` when that fails.
-- **Instruments** stand two, four or, with a GPU, five in a row. A narrow one has its second value under the first. Its tables break and never scroll: Chromium leaves out the canvas behind a panel that scrolls.
+- **Run figures:** Unframed on `night` in a grid where two columns match one instrument width; token rate and reviews span two columns. Rate appears once on the page beside its up-to-6-hour trend and peak.
+- **No loading shift:** Async figures reserve height upfront (`…` until first response, `n/a` on failure).
+- **Instruments:** 2, 4, or (with GPU) 5 across; narrow instruments stack secondary values; tables wrap without scrolling (Chromium omits canvas behind scrolling panels).
 
 ## States
 
-A state has a shape before it has a color, 0.5rem large: a filled disc is running, an open ring finished or unknown, a diamond failed, a flat bar stopped. The same four stand in rows, bars, tabs, the queue, the map and the alert marks of the history. A queued copy is a `hair` ring, a starting one a `route` ring. No lamp blinks.
+Shape encodes state before color (0.5 rem): filled disc = running, open ring = finished/unknown, diamond = failed, flat bar = stopped—consistent across rows, bars, tabs, queue, map, and history alerts. Queued copy = `hair` ring, starting copy = `route` ring. No blinking.
 
-The button of the queue carries a small count: copies on their way with their ring, and copies that failed with the diamond, until the queue has been opened. Its accessible name says the same in words.
+The queue button badges active copies (ring) and unseen failures (diamond) until opened, mirrored in its accessible name.
 
-A failed machine is said in the header (`#alarm`, filled red, filters the list on press), in its row (tint, diamond, the word), and in **Needs attention** on the start page.
+Failures surface in the header (`#alarm`, filled red, filters list), row (tint, diamond, label), and start-page **Needs attention**.
 
 ## Components
 
-- **Buttons** are `panel-raised` with a `seam` border that turns `route` on hover. While pressed, every kind is a quarter darker, unless it is disabled. A view has one primary button, in 700. A dangerous one is red text in a red border, and fills on hover. A quiet button beside a louder one has no frame. Buttons of one purpose join edge to edge, and **Release** stands apart. A button that cannot act now stays reachable, loses its fill, and says why.
-- **Fields** are `night` with a `hair` border. The filters over the list have no border at rest. All selects have the same arrow. The check mark is a 1rem box in a 1.5rem target.
-- **Machine rows** are `row` tall. The first line has the name in 700 and the rate in `cyan`, the second one origin and age in `dim`. A state other than running takes the place of the rate. With a mouse, the tick box takes the lamp's place on hover.
-- **Cards** are `panel` with a `seam` border. Their heading, in 700 with a chevron, folds them.
-- **Dialogs** have a head with the icon of the button that opened them and a cross, a body that scrolls, and a foot with the answer at the left and the actions at the right, always in view. The top edge stands at `max(1rem, 6dvh)`, that of a question at `max(1rem, 20dvh)`, and does not move when the content grows. A dialog is 44rem wide, a question 30, the launch form 47, **Profiles** 66, **Resources** and the metric history 76.
-- **The launch form** is a checklist: each step has its mark, its question and its field. Parts seldom used are folded and name what they hold. The foot says in words what **Launch** will do. The form stays until the server has taken the launch. A refusal stands in red under the field it is about, which gets the focus and the ring of an open step; one about no field stands in the foot.
-- **An empty fleet** has the heading **No machines yet** over three numbered steps on the start page. The one primary button is the one in the header.
-- **A terminal tab** holds the lamp, the name and the cross. The open one is `night`, cut at the sweep, under a 2px `route` line.
-- **Notices** have the lamp, their subject in 700, what happened, **Open** or **Open queue**, and a cross. The same line again, or the next one about the same batch, replaces the old one. A notice goes after 20 seconds, waits while the pointer or the focus is on it, and stays under `prefers-reduced-motion`.
-- **An instrument** is a chart on `night` with its live values over it, its scale at the right and the time under it, and its readings on `panel` below. Traces are 2px wide with square samples, the first one with a fill of 16%, over lines at each quarter. A chart spans 30, 60 or 150 samples with the newest at the right; a missing sample is a gap. The plot starts under the first letter of its heading. A gauge has a mark at each quarter. Cores are columns side by side, more than 16 are small ones. Cache is a paler part of the memory bar.
-- **The rate over time** stands beside the hero figure as steps, one for each span of ten minutes. It shows one, two, three or six hours, the shortest that holds every known span, so a young fleet fills it. The playhead takes the pointer, the arrow keys and the place of the peak in the line above.
-- **A workload view** is one table: the machine with its state, host and id in small, then what the workload says, then the metrics. A cell is a reading in `text` and one small `dim` line that explains it. Figures end at the right with their heading, words begin at the left. Where the columns do not fit, a machine is a block of named readings, its name at the left or, on a phone, over them. **Resources** follows the same plan.
-- **The history** has one lane per session on one time axis and one scale. A playhead carries its time over the lanes and reads all of them at once. The shade is the highest reading, and gray means no reading.
+- **Buttons:** `panel-raised` with `seam` border (`route` on hover); 25% darker when active (unless disabled). One 700-weight primary button per view. Danger buttons use red text/border and fill on hover. Quiet adjacent buttons have no frame. Related buttons join edge-to-edge; **Release** stands apart. Unavailable actions stay focusable, drop fill, and explain why.
+- **Fields:** `night` with `hair` border (list filters borderless at rest), uniform select arrow, 1 rem checkbox inside 1.5 rem hit target.
+- **Machine rows:** Height `row`; line 1 = bold name + `cyan` rate (or non-running state); line 2 = `dim` origin + age. Mouse hover swaps lamp for checkbox.
+- **Cards:** `panel` with `seam` border, bold heading + chevron toggle.
+- **Dialogs:** Fixed top (`max(1rem, 6dvh)`; prompts `max(1rem, 20dvh)`) so growth never shifts top edge; icon+title+close header, scrolling body, always-visible footer (status left, actions right). Widths: 44 rem default, 30 rem prompt, 47 rem launch, 66 rem **Profiles**, 76 rem **Resources** and **History**.
+- **Launch form:** Checklist steps with marks/questions/fields; rare options folded with summary; footer narrates **Launch** effect. Stays open until accepted; field errors render red under the focused field, general errors in the footer.
+- **Empty fleet:** **No machines yet** over three numbered steps; sole primary button stays in the header.
+- **Terminal tab:** Lamp, title, close button; active tab uses `night`, sweep cut, and 2 px `route` top rule.
+- **Toasts:** Lamp, bold subject, message, **Open** / **Open queue**, close button. Duplicates or batch updates replace in place. Auto-dismiss after 20 s (paused on hover/focus; persistent under `prefers-reduced-motion`).
+- **Instrument:** Chart on `night` (live values above, right scale, bottom time axis) over `panel` readings. 2 px square-sample traces (first trace 16% fill) over quarter gridlines; 30/60/150 sample windows, newest right, missing = gap. Plot aligns with heading start. Gauges have quarter ticks; >16 CPU cores render compact; cache renders paler inside memory bar.
+- **Rate trend:** 10-minute steps beside hero figure spanning 1, 2, 3, or 6 hours (shortest fitting window); playhead supports pointer, arrow keys, and peak readout.
+- **Workload views & Resources:** Table (machine/state/host/ID, workload columns, metrics) with primary `text` + secondary `dim` cells (numbers right-aligned, text left-aligned); collapses to labeled blocks on narrow screens.
+- **History:** One lane per session sharing time axis and scale; playhead reads all lanes simultaneously; shading shows peak, gray marks gaps.
 
 ## Motion
 
-A change of color takes 140ms, a dialog 180ms to open, the level of a CPU core 200ms, and a new reading on the map 240ms. A selection is slower: its route lights from the station to the top of the climb in 380ms. In Full graphics the slices rise for 4.5s after new figures, one to three times by the machine's rate, then rest. A pulse runs on the selected route while its machine reports its network rate. Drawing stops when nothing moves or the page is hidden. Plain graphics and `prefers-reduced-motion` have none of this.
+Transitions: 140 ms color, 180 ms dialog open, 200 ms CPU core level, 240 ms map reading, 380 ms selection route sweep. Full graphics animates slice rise for 4.5 s on new figures (1–3× by rate) and pulses the selected route at its network rate; stops when idle or hidden. Plain graphics and `prefers-reduced-motion` disable all motion.
 
 ## Full and Plain
 
-`web/viz/gpu.ts` (three.js) and `web/viz/potato.ts` (Canvas 2D) paint the same shapes, from `web/viz/flow.ts` for the map and `web/viz/trace.ts` for the charts. Every change lands in both, and Plain shows everything Full shows.
+`web/viz/gpu.ts` (three.js) and `web/viz/potato.ts` (Canvas 2D) consume `web/viz/flow.ts` (map) and `web/viz/trace.ts` (charts). Every visual change lands in both; Plain shows identical data.
 
 ## Print
 
-`web/shell.css` turns the tokens to dark ink on white. Controls, dividers, filters, notices, terminals and the folded sections of a machine are left out. What a button says stays only where it is a reading: rows, state counts, names on the map. The map and the charts turn over in lightness and keep their hue.
+`web/shell.css` switches to dark ink on white; hides controls, dividers, filters, toasts, terminals, and folded machine cards; retains reading labels on buttons (rows, state counts, map names); inverts map/chart lightness while preserving hue.
 
 ## Stylesheets
 
-`web/style.css` is the first load and stays under the limit in `tests/assets.test.ts`. The others load with their area and stay on the page, so each rule names its area, by `:where(root)` where it would otherwise gain weight.
+`web/style.css` loads upfront within `tests/assets.test.ts` budgets. Lazy stylesheets persist once adopted, so every rule scopes to its area (using `:where(root)` to avoid raising specificity).

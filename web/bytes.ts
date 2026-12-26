@@ -7,12 +7,7 @@
 // EiB has no next unit: from 1024 EiB (2^70 bytes) on the number is printed in full.
 const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] as const;
 
-/**
- * `value` in the unit that fits, with `suffix` after it. `startUnit` is the index in `BYTE_UNITS`
- * of the unit `value` comes in (0 = B): KiB counters pass 1, since a huge one times 1024
- * overflows. Missing or non-finite reads `n/a`. A negative value keeps its sign, for deltas; a
- * caller for whom negative means missing checks before the call.
- */
+/** Formats byte size with `suffix` starting at `BYTE_UNITS[startUnit]` (pass 1 for KiB to avoid *1024 overflow; non-finite/null -> `n/a`; preserves sign). */
 export function formatBytes(value: number | null, suffix = "", startUnit = 0): string {
   if (value === null || !Number.isFinite(value)) return "n/a";
   // Never "-0 B"; the `replace` below does the same for a small negative that rounds to it.

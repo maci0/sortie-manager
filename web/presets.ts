@@ -5,12 +5,7 @@ import { hasInvisible } from "../invisible.ts";
 import { MAX_TTL_SECONDS, NO_ARGS_PROFILES } from "../launchlimits.ts";
 import type { BrowserTimers } from "./timers.ts";
 export { NO_ARGS_PROFILES };
-/**
- * Named presets: launch forms, stored as JSON in localStorage. Other tabs, older builds and edits
- * by hand write there too, so nothing in it is trusted. Text of the wrong form gives no presets
- * here; `storedPresets` in `launch-presets.ts` tells that from an empty list and refuses to
- * overwrite it.
- */
+/** Launch presets persisted in `localStorage` (treated as untrusted; corrupt text blocks overwrites via `storedPresets`). */
 
 export const PRESET_TEXT_FIELDS = ["dir", "backend", "host", "provider", "profile", "envFile", "image", "message", "args"] as const;
 export const PRESET_OPTIONAL_TEXT_FIELDS = ["name", "labels", "rendezvous", "holdMode"] as const;
@@ -46,9 +41,7 @@ function isPreset(v: unknown): v is Preset {
     (f.ttlSeconds === undefined || validTtl(f.ttlSeconds));
 }
 
-/** The number of characters in `s` as a reader counts them: a flag, a joined emoji or a letter with
- * combining marks is one. Without a segmenter (an older browser) it counts code points, which
- * is stricter. */
+/** Grapheme count (falls back to code points without `Intl.Segmenter`). */
 function graphemeCount(s: string): number {
   if (!graphemeSegmenter) return [...s].length;
   let n = 0;
@@ -154,9 +147,7 @@ export function downloadPresets(all: Preset[], timers: BrowserTimers): void {
   }
 }
 
-/** Copies of one name that the trash keeps, so that a deleted or replaced preset can be restored without a
- * backup, like the profiles' `.trash/` (`src/profiles.ts`). The trash has its own localStorage
- * key; `parsePresets` never reads it. */
+/** Per-name trash retention in separate `localStorage` key (not read by `parsePresets`). */
 export const PRESET_TRASH_KEEP = 8;
 /** Entries a trash may hold, dropping the oldest: a full copy set for every live preset. */
 const MAX_TRASH = MAX_PRESETS * PRESET_TRASH_KEEP;
@@ -187,9 +178,7 @@ export function trashCorrupt(raw: string | null): boolean {
   return raw !== null && parseTrash(raw).length === 0 && !/^\[\s*\]$/.test(raw.trim());
 }
 
-/** `all` with the presets of an imported text, which win over a preset of the same name, sorted by
- * name. Null if any entry is damaged, as a backup that loses presets must not look restored, or if
- * there would be more than `MAX_PRESETS`. An empty array is a valid backup. */
+/** Merges imported JSON into `all` (imported wins on name collision, sorted by name); returns `null` if any entry is invalid or total > `MAX_PRESETS`. */
 export function mergePresets(all: Preset[], raw: string | null): Preset[] | null {
   if (raw === null) return null;
   const incoming = parsePresets(raw);

@@ -54,91 +54,68 @@ import { routeOf } from "./route.ts";
 import { Registry, type SshKind } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
 
-/** The session cookie is `sortie_manager_<port>`: a browser shares cookies between the ports of a host, so under one name two servers sign each other out. The bare name is accepted too, for a script that sends it. */
+/** Cookie name `sortie_manager_<port>` avoids cross-port collision on loopback; bare name also accepted. */
 const COOKIE = "sortie_manager";
 const TOKEN_BYTES = 32;
-/** Upper bound on one ssh probe; the remote scripts' own curls carry shorter deadlines. */
+/** Per-probe timeout; remote scripts use shorter inner curl timeouts. */
 const SSH_PROBE_TIMEOUT_MS = 60_000;
-/** Bound on one components check or update, which downloads two binaries on the machine. The 60 s probe bound would cut off a slow but healthy download; without any bound a hung remote curl would hold the dedup claim and an ssh slot. */
+/** Components check/update timeout (downloads two binaries remotely). */
 const COMPONENTS_TIMEOUT_MS = 10 * 60_000;
-/** Bound on one `sortie pull` call. sortie 0.29 allows up to 15 minutes to fetch the bundle locally, on top of a transfer from the machine that only a stall ends; the 10-minute default of `sortieJSON` would cut off a healthy large pull. */
+/** `sortie pull` timeout (exceeds sortie's 15 min local fetch + transfer). */
 const PULL_TIMEOUT_MS = 20 * 60_000;
-/** Kept output per probe. The scrape script caps its page at 2 MB remotely; a journal's 5,000 tail events are the largest answer. */
+/** Max retained bytes per SSH probe (scrape caps at 2 MiB; 5,000-event journal is largest). */
 const SSH_STDOUT_KEEP_BYTES = 8 * 1024 * 1024;
-/** Ceiling for one request's line and headers, past which Bun answers 431: a `/ws/launch` spec at the body cap, plus the 16 KiB Bun allows by default. A socket has no body, so its URL carries the spec, and percent-encoding makes one Japanese or Chinese character nine bytes: under the default a long message could not launch in a terminal. */
+/** Request-head cap (body cap + 16 KiB) for percent-encoded `/ws/launch` specs. */
 const MAX_HEAD_BYTES = MAX_BODY_BYTES + 16 * 1024;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 32;
-/** Journal cache lifetime. Open pages share one SSH call per machine. */
+/** Journal cache TTL (shared across open pages). */
 const JOURNAL_TTL_MS = 45_000;
 const MAX_FLEET_IDS = 512;
-/** `sortie ssh` probes running at once: a 200-machine fleet asks for 400 per refresh, and each is an SSH handshake. */
+/** Concurrent `sortie ssh` probes cap. */
 const SSH_PARALLEL = 16;
-/** Probes queued behind SSH_PARALLEL: a journal and a scrape for each machine of one full `/api/gauntlet` ask. Past this a probe is refused at once instead of queueing without bound: queued probes hold HTTP handlers, and a wedged fleet would pile them up for the server's lifetime. */
+/** Max queued probes behind `SSH_PARALLEL` (journal + scrape for MAX_FLEET_IDS); refuses beyond cap. */
 const SSH_MAX_WAITING = 2 * MAX_FLEET_IDS;
-/** How long a queued probe waits for a free ssh slot before it is refused like one that finds the queue full. The queue is FIFO: behind a full queue of probes that each run to the 60 s bound, a waiter would hold its HTTP handler for an hour. */
+/** Max FIFO wait for an SSH slot before refusing. */
 const SSH_WAIT_TIMEOUT_MS = 60_000;
-/** Answer of a refused probe. Not `spawn`: nothing is wrong with the sortie binary. */
+/** Refused-probe result (not `spawn`, since `sortie` binary is fine). */
 const SSH_REFUSED = { out: "", err: "too many SSH reads at once, try again", code: -1 } as const;
-/** Output tail shown for non-interactive component updates. */
+/** Output tail limits for HTTP component updates. */
 const COMPONENTS_LINES = 20;
 const COMPONENTS_BYTES = 4096;
-/** Per-machine gauntlet metrics cache lifetime. The UI and Prometheus scrapes of /metrics share SSH calls. */
+/** Per-machine gauntlet metrics cache TTL (shared by UI and `/metrics`). */
 const SCRAPE_TTL_MS = 10_000;
-/** `sortie ls` is reused this long: neither a scrape of /metrics nor each open page may probe the whole fleet every time. */
+/** `sortie ls` cache TTL. */
 const LS_TTL_MS = 15_000;
-/** Minimum interval between scrapes for live tok/s. */
+/** Minimum scrape gap for live tok/s. */
 const RATE_SPAN_MS = 60_000;
-/** Token readings older than this are dropped. */
+/** Retention window for token-rate readings. */
 const RATE_KEEP_MS = 10 * 60_000;
 const TOKENS_METRIC = "gauntlet_tokens_total";
-/** Count output only. It already includes thinking tokens. */
+/** Output tokens only (includes thinking tokens). */
 const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
-/** Launch dedup window: a retry of one logical launch (lost response, double-click) replays within it; longer than any client retry horizon here. */
+/** Dedup windows: keyed retries replay; overlapping unkeyed calls coalesce. */
 const LAUNCH_DEDUP_TTL_MS = 10 * 60_000;
 const LAUNCH_DEDUP_MAX = 512;
-/** Component-update window: a keyed retry of one logical update replays within it; overlapping unkeyed updates coalesce, a later call runs again. */
 const COMPONENTS_DEDUP_TTL_MS = 10 * 60_000;
 const COMPONENTS_DEDUP_MAX = 1024;
-/** Dedup window of release, pull, prune, kill and the profile writes: a keyed retry replays within it; overlapping unkeyed calls coalesce. */
 const FLEET_ACTION_DEDUP_TTL_MS = 10 * 60_000;
 const FLEET_ACTION_DEDUP_MAX = 512;
-/** Nomad-action dedup window: a keyed retry of one logical run/stop replays within it; overlapping unkeyed run/stop of one job coalesce. */
 const NOMAD_DEDUP_TTL_MS = 10 * 60_000;
 const NOMAD_DEDUP_MAX = 512;
-/**
- * Streaming spawns alive at once (`/ws/term`, `/ws/desktop`, one collector stream
- * per watched machine): each is a `sortie` process plus its fds pinned for the
- * socket's life, so the count is bounded here instead of by however many sockets
- * a client opens. Refused at once past the cap, never queued: a queued socket
- * holds its upgrade and a wedged fleet would pile them up.
- */
+/** Max concurrent live streaming spawns (`/ws/term`, `/ws/desktop`, collectors); refuses past cap (never queued). */
 const STREAMING_MAX = 256;
-/**
- * How long a component update's local client may run after its socket closes, the bound the same
- * work gets over HTTP; a launch gets `PROVISION_RUNTIME_MS` there and here. Past it the client is
- * wedged, holding its pty and streaming slot with no socket left to end it.
- */
+/** Max orphan runtime for detached component updates after socket close (launches use `PROVISION_RUNTIME_MS`). */
 const ORPHAN_MS = 10 * 60_000;
-/** The longest a terminal's socket stays open after its exit code for a page that has sent nothing yet (`sendExit`). */
+/** Max wait after terminal exit before closing an unacknowledged socket (`sendExit`). */
 const EXIT_CLOSE_MS = 2_000;
 
-/**
- * Document policy for one server: same-origin scripts, styles and fonts only, no framing and
- * no objects. `img-src` adds `blob:` for the desktop screenshot download and `data:` for the
- * inline tab icon, neither of which names a network destination. `connect-src` covers fetch
- * and the stats, terminal and desktop sockets, which the page opens only on its own origin. It
- * names the loopback hosts at this server's bound port, never bare `ws:` or `wss:`, so
- * injected or compromised page code cannot send data out over another socket; `'self'` covers
- * fetch but not the `ws://` URLs the page builds from `location.origin`. The page has no
- * inline script or style and no eval path, so `script-src 'self'` holds; three.js compiles
- * shaders via WebGL/WebGPU programs, not JS eval.
- */
+/** Per-server CSP: self-only assets, `blob:`/`data:` images, port-pinned loopback WS (no bare `ws:`), no framing/eval. */
 function cspFor(port: number): string {
   const wsHosts = `ws://127.0.0.1:${port} ws://localhost:${port}`;
   return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 }
-/** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. `cross-origin-opener-policy` severs a window.opener link from an opened page; `permissions-policy` denies every feature it names. */
+/** Shared per-server security headers (scoped to bound port). */
 function securityHeaders(port: number): Readonly<Record<string, string>> {
   return {
     "content-security-policy": cspFor(port),
@@ -185,29 +162,17 @@ export function loopbackHosts(port: number): Set<string> {
 type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean; ended?: boolean; heard?: boolean; end?: () => void; endTimer?: ReturnType<typeof setTimeout> | null; refused?: { message: string; status: number } };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; inputFailed?: boolean; ended?: boolean; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
-/** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
+/** RFC 6455 §5.5 close reason UTF-8 byte cap. */
 const CLOSE_REASON_MAX = 123;
-/** Login throttling: the only credential is a per-start bearer token, so refused sign-ins
- * are capped in a sliding window. While the window is full every sign-in is refused, the
- * right token included: a burst of guesses slows to the window rate, and the operator's own
- * link works again once the window has moved past the burst. On a loopback port with a
- * 256-bit token this is defense in depth. */
+/** Sliding-window brute-force caps for `/login` and OTLP bearer (same 401 when tripped). */
 const LOGIN_MAX_FAILURES = 10;
 const LOGIN_WINDOW_MS = 60_000;
-/** OTLP bearer throttling, as for sign-ins (10 failures / 60 s), so nobody can guess the
- * ingest credential at line rate. The refusal is the same 401 as a bad bearer. */
 const OTLP_MAX_FAILURES = 10;
 const OTLP_WINDOW_MS = 60_000;
-/** Session-cookie bound: a stolen cookie stops working a week after this server
- * start even if the process keeps running. The login cookie carries it as `Max-Age`,
- * which counts from sign-in, so the browser may keep the cookie longer than it is good
- * for, never shorter. Expiry is judged server-side (`startedAt` below), never from
- * the cookie's own attributes: a crafted cookie cannot extend itself. */
+/** Server-enforced 7-day session lifetime (also cookie Max-Age; expiry checked via `startedAt`). */
 const SESSION_MAX_MS = 604_800_000;
 const SESSION_COOKIE_MAX_AGE_S = SESSION_MAX_MS / 1000;
-/** A failed `sortie nomad start`, for the route handler to answer with its own 502. The
- * operator log gets the kind, exit code and message; the page gets a fixed sentence, as a
- * spawn failure would name the configured binary path. */
+/** Signals a failed `sortie nomad start` so the route returns 502 without leaking binary path. */
 class ManagedNomadStart extends Error {
   readonly result: Exclude<SortieResult, { ok: true }>;
   constructor(result: Exclude<SortieResult, { ok: true }>) {
@@ -217,9 +182,7 @@ class ManagedNomadStart extends Error {
   }
 }
 
-/** Digest of a presented credential, compared against the server token's precomputed digest.
- * Hashing first keeps the compare constant-time at every input length: timingSafeEqual
- * needs equal lengths, and a length short-circuit would leak the token length by timing. */
+/** SHA-256 digest for constant-time length-independent credential comparison. */
 function digestOf(a: string): Uint8Array {
   return new Bun.CryptoHasher("sha256").update(a).digest();
 }
@@ -228,11 +191,7 @@ function sha256Hex(input: string | Uint8Array): string {
   return new Bun.CryptoHasher("sha256").update(input).digest("hex");
 }
 
-/** Dedup hash over one logical launch (`{argv, cwd, count}`): NFC-normalized, so a retry that
- * spells a message, argument or directory in NFD joins the first launch instead of
- * provisioning a second machine. The spawned argv stays byte-verbatim; only this digest folds.
- * The HTTP launches and the /ws/launch terminal both hash through here, so that each
- * recognizes the other's launch. */
+/** NFC-normalized launch dedup hash shared across HTTP and `/ws/launch` (spawned argv stays raw). */
 function launchHash(argv: string[], cwd: string, count: number): string {
   return sha256Hex(JSON.stringify({ argv: argv.map((a) => a.normalize("NFC")), cwd: cwd.normalize("NFC"), count }));
 }
@@ -245,38 +204,25 @@ function requestRoute(req: Request): string {
 type ManagerServer = Server<WSData> & { stopAll(): void };
 
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): ManagerServer {
-  // Defense in depth: what keeps the ingest bearer out of a child is the env of every spawn
-  // (`childEnv`, for terminals `sessionEnv`), which leaves out every spelling of a
-  // `SORTIE_MANAGER_*` name.
+  // Defense in depth; childEnv/sessionEnv strip SORTIE_MANAGER_* on every spawn.
   scrubOtlpEnv(process.env);
-  // Cache lifetimes, token-rate spans, probe/HTTP durations and uptime all measure elapsed
-  // time, so they share this one clock: the default is monotonic (a wall-clock step would
-  // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
-  // Session birth, on a clock that also runs while the computer sleeps: the bound above
-  // is judged against this stamp, and `ageOf` floors a stepped-back reading at 0.
+  // Sleep-inclusive boot clock for 7-day session expiry.
   const sinceBoot = bootClock(cfg);
   const startedAt = sinceBoot();
-  // Every server-scope deadline below (WS stall teardown, orphan grace, idle park,
-  // claim heartbeat, provision kill, Paseo readiness) fires off this one queue, so a
-  // seeded replay advances simulated time once and settles them all; production omits
-  // `cfg.timers` and keeps real timers.
   const timers: CollectTimers = cfg.timers ?? REAL_TIMERS;
-  // The runtime clamps a delay past MAX_TIMER_MS, or a negative or non-finite one, to 1 ms, which
-  // would kill a healthy `keepOnClose` client at once.
   if (cfg.orphanMs !== undefined && (!Number.isSafeInteger(cfg.orphanMs) || cfg.orphanMs < 0 || cfg.orphanMs > MAX_TIMER_MS)) throw new Error("orphan grace must be a non-negative integer");
   const clearOrphan = (d: TermData): void => {
     if (d.orphan) { timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>); d.orphan = null; }
   };
-  /** Kills a terminal's or desktop's process group for the server's own reasons (tab closed, stall, time limit,
-   *  shutdown). Its exit is then an end like any other (`ended`), not a fault of `sortie` or the machine. */
+  /** Kills a terminal/desktop process group for server reasons (marks `ended` so exit isn't logged as error). */
   const endStream = (d: TermData | DesktopData, signal?: "SIGTERM"): void => {
     if (!d.proc) return;
     if (d.proc.exitCode === null) d.ended = true;
     killGroup(d.proc, signal);
   };
-  /** Ends a launch or update that outran its time limit. Its exit only reads `ended`, so the limit is named here. */
+  /** Ends an overdue launch or component update. */
   const endOverdue = (d: TermData): void => {
     if (d.proc?.exitCode !== null) return;
     logLine("warn", "terminal client stopped at its time limit", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}) }, undefined, ts);
@@ -288,10 +234,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     logLine("warn", `${label} stream refused: streaming cap reached`, { ...ridField(), ...fields, live: streamingLive }, undefined, ts);
     close();
   };
-  // Set again after the listen call, as are the host and origin allowlists below: a configured port
-  // of 0 binds a free one, and a request that names it would get a 421.
+  // Refreshed after Bun.serve when cfg.port === 0.
   let secHeaders = securityHeaders(cfg.port);
-  // Stateless, so one instance serves every reply.
   const encoder = new TextEncoder();
   const encodeJson = (value: unknown): { bytes: Uint8Array; etag: string } => {
     const bytes = encoder.encode(JSON.stringify(value));
@@ -304,8 +248,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     headers.set("content-encoding", encoding);
     headers.set("content-length", String(body.byteLength));
   };
-  // Per-server map from GET 200 JSON Response to its raw bytes so `compressJson()` avoids
-  // `res.clone().arrayBuffer()` and response reconstruction when below the floor or uncompressed.
+  // Maps GET 200 JSON responses to raw bytes so `compressJson()` skips `res.clone().arrayBuffer()`.
   const jsonBytes = new WeakMap<Response, Uint8Array>();
   const jsonResponseBytes = (bytes: Uint8Array, etag: string, req: Request): Response => {
     const headers = new Headers({ "cache-control": "private, no-cache", etag, vary: "Accept-Encoding", ...secHeaders });
@@ -317,10 +260,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return res;
   };
   const json = (body: unknown, status = 200, req?: Request): Response => {
-    // A 200 to a GET may be stored but is revalidated before each use (private, no-cache and a
-    // strong ETag over the uncompressed body): the page's first fetch can then use what its head
-    // preloads (/api/meta, /api/sessions), which no-store would discard. Every other reply is
-    // no-store: a POST result must never come from a cache.
+    // GET 200 uses `private, no-cache` + strong ETag (enables preload reuse); all other replies are `no-store`.
     if (req && req.method === "GET" && status === 200) {
       const { bytes, etag } = encodeJson(body);
       return jsonResponseBytes(bytes, etag, req);
@@ -367,22 +307,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return { ok: true, value: done.value };
   }
   const fromSortie = (r: SortieResult, req?: Request): Response => {
-    // Success data holds remote text that the page shows (ls, status, pull, rm, prune, doctor): a
-    // credential sortie printed must not reach the browser.
     if (r.ok) return json(redactDeep(r.data), 200, req);
-    // Usage errors are the caller's fault; everything else is sortie or the machine failing. A
-    // message holds stderr of sortie or the machine, so it is redacted too. A spawn failure names
-    // the configured binary path, a local fact the page does not need: it gets the bare form, and
-    // the operator log line keeps the detail.
+    // Strip configured binary path from spawn errors (kept in logs); redact stderr.
     const message = r.kind === "spawn" && r.message.startsWith("cannot run ") ? "cannot run sortie" : r.message;
     return json({ error: { kind: r.kind, message: redact(message) } }, r.kind === "usage" ? 400 : 502);
   };
-  // Redacted like `fromSortie`: a LaunchError or ProfileError message can repeat a path or value
-  // from the caller (`existing()` names the checked path), credentials included.
   const bad = (message: string, status = 400): Response => json({ error: { kind: "usage", message: redact(message) } }, status);
-  // Sliding-window failure throttles for /login and OTLP bearer checks; pruned on each check,
-  // so neither list ever outgrows its window. A backwards clock reading keeps every failure
-  // counted (`ageOf` floors at 0).
+  // Sliding-window failure throttle; `ageOf` floors backward clock jumps at 0.
   const failureThrottle = (max: number, windowMs: number) => {
     const failures: number[] = [];
     return {
@@ -396,11 +327,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   };
   const loginThrottle = failureThrottle(LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS);
   const otlpThrottle = failureThrottle(OTLP_MAX_FAILURES, OTLP_WINDOW_MS);
-  // Compresses a GET reply in the best encoding the client accepts (`negotiateJson`, assets.ts).
-  // Every /api reply passes here, so each polled list (sessions, gauntlet, history, logs) shrinks
-  // without its route asking. Replies to other methods stay as they are: their bodies are small and
-  // already acted on. A GET body carries Vary even when it goes out uncompressed (no accepted
-  // encoding, below the floor, codec failure), so a shared cache keys it by encoding either way.
+  // Negotiates compression for GET JSON/text responses, preserving Vary: Accept-Encoding.
   const compressJson = async (req: Request, res: Response, rid?: string): Promise<Response> => {
     if (req.method !== "GET" || res.status === 304) return res;
     const ct = res.headers.get("content-type") ?? "";
@@ -429,17 +356,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
   };
   const tokenDigest = digestOf(token);
-  // The ingest bearer submits traces and never opens cockpit reads or controls, so it has a digest
-  // of its own.
   const otlpDigest = cfg.otlpToken ? digestOf(cfg.otlpToken) : null;
   const logSearch = new LogSearch();
   const reg = regIn ?? new Registry(now);
-  // A registry passed in without a clock of its own reads this server's, so that `cfg.now` advances
-  // its uptime too.
   reg.bindClock(now);
-  // For work outside any request (stream callbacks, timers, uncaught errors): its sortie counts and
-  // failure lines go to this server's registry and log ring (`requestctx.ts`). Cleared in `stopAll`
-  // below.
+  // Route non-request metrics/logs to this server (cleared in `stopAll`).
   bindProcessContext(reg, logSearch.append, ts);
   const assetCache: AssetCache = new Map();
   const collectors = new Map<string, Collector>();
@@ -457,9 +378,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const clearEndTimer = (d: TermData): void => {
     if (d.endTimer) { timers.clearTimeout(d.endTimer); d.endTimer = null; }
   };
-  /** Sends a terminal its exit code and closes its socket. Firefox drops every frame it gets together with the close while it
-   *  is still opening the socket, so the page would lose both the output and the code of a program that ends at once. The page sends
-   *  its size when the socket opens: the close waits for that. */
+  /** Sends terminal exit frame and closes once the client sends its initial resize (avoids Firefox dropping frames on immediate close). */
   const sendExit = (ws: ServerWebSocket<WSData>, d: TermData, code: number, close: number, reason: string): void => {
     ws.send(JSON.stringify({ t: "exit", code }));
     clearEndTimer(d);
@@ -470,8 +389,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (d.heard) d.end();
     else d.endTimer = timers.setTimeout(d.end, EXIT_CLOSE_MS);
   };
-  /** Ends a terminal that never ran with the reason. `held`: another run has the claim, so there is no exit
-   *  frame, which would make the page drop the submit key that keeps its retry from launching twice. */
+  /** Closes an unstarted terminal with reason (`held` skips exit frame so client keeps its submit key). */
   const refuseTerm = (ws: ServerWebSocket<WSData>, d: TermData, message: string, close: number, held = false): void => {
     if (ws.readyState !== WebSocket.OPEN) return;
     const reason = truncateUtf8(message, CLOSE_REASON_MAX);
@@ -500,24 +418,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     });
   };
   const componentUpdates = new DedupLedger<string>(COMPONENTS_DEDUP_TTL_MS, COMPONENTS_DEDUP_MAX, now);
-  // Release, pull and prune here, kill below: a keyed retry replays, an unkeyed duplicate joins
-  // only while the first call runs.
   const fleetActions = new DedupLedger<SortieResult>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
   const killActions = new DedupLedger<{ ok: true } | { ok: false; message: string }>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
-  // Profile writes: a keyed PUT/DELETE retry replays its settled outcome (a lost
-  // response must not re-trash the prior script or resurrect a deleted profile by
-  // replaying an earlier PUT); unkeyed duplicates coalesce only in flight.
   const profileActions = new DedupLedger<string>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
   const nomadActions = new DedupLedger<Awaited<ReturnType<typeof nomad>>>(NOMAD_DEDUP_TTL_MS, NOMAD_DEDUP_MAX, now);
-  // One `sortie nomad start` for every run and stop submitted while it runs, whatever their jobs. A
-  // finished start is spent, so the next submit checks again that the server is up. A replay from
-  // `nomadActions` never gets here, and a failed start gives each submit that waited for it the 502
-  // below.
+  // Coalesces concurrent `sortie nomad start` calls; replays never reach this ledger.
   const nomadStarts = new DedupLedger<SortieResult>(NOMAD_DEDUP_TTL_MS, NOMAD_DEDUP_MAX, now);
-  // Terminal launches claim here instead of in the provisioning queue: their result is a live
-  // stream, not a JSON body that could be replayed, so the two transports keep separate key spaces.
-  // Each peeks at the other's hashes in flight (the launch guards below), so one launch that
-  // arrives on both at once provisions one machine.
+  // Separate key space for `/ws/launch` (cross-checked with provisioning hashes in flight).
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
   const drainWsClaims = (d: TermData, code?: number): void => {
     if (code === undefined) d.provisionSlot?.();
@@ -536,21 +443,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
   };
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
-  /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released in the `exited` handler. A socket close only kills the child (or, for `keepOnClose`, arms the orphan grace); the exit that follows does the release. */
+  /** Live streaming spawns (claimed pre-spawn, released on child exit). */
   let streamingLive = 0;
-  /** Live terminal/desktop procs, so `stopAll` kills them as it stops collectors. */
+  /** Active terminal/desktop records for shutdown cleanup. */
   const streamProcs = new Set<TermData | DesktopData>();
-  /** Running ssh probes, killed by `stopAll` too: their timeouts end with this process. */
+  /** Active SSH probe subprocesses for shutdown cleanup. */
   const sshProcs = new Set<Subprocess>();
-  // Whether one more stream fits; at the cap it first stops one parked idle collector. It claims
-  // nothing: a telemetry collector claims its slot itself when it spawns (`streamSlot`). These
-  // functions move the server's cap counter only. The registry's live gauge moves where a process
-  // starts and ends (`streamStart`, `streamEnd`).
+  // Evicts one parked idle collector at cap; checks room without claiming.
   const streamRoom = (): boolean => {
     if (streamingLive >= STREAMING_MAX) idle.keys().next().value?.stop();
     return streamingLive < STREAMING_MAX;
   };
-  /** Claims a slot. A collector claims again after its construction (`Collector.takeSlot`: a retry timer, a revive after `stop()`), so the check when it was built does not hold the cap. Checked and claimed in one synchronous turn, the count stays exact: the evicted collector's `stop()` releases its slot in that turn too. */
+  /** Atomically checks room (evicting an idle collector if needed) and claims one stream slot. */
   const streamSlot = (): boolean => {
     if (!streamRoom()) return false;
     streamingLive++;
@@ -561,28 +465,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   };
 
   let sshFree = SSH_PARALLEL;
-  // FIFO waiters behind a head index: `shift()` would move up to SSH_MAX_WAITING entries for each
-  // finished probe. The consumed prefix is dropped when it reaches 64 entries or the queue is
-  // empty.
+  // Head-indexed FIFO waiter queue; compacts consumed prefix at 64 entries or empty.
   const sshWaiting: (() => void)[] = [];
   let sshHead = 0;
   const sshWaitingCount = (): number => sshWaiting.length - sshHead;
-  /** One `sortie ssh ID -- SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
+  /** Bounded `sortie ssh ID -- SCRIPT` (<=SSH_PARALLEL concurrent). Never rejects; logs failures once at warn. */
   async function sshProbe(id: string, script: string, kind: SshKind = "probe", input?: string, probeTimeoutMs: number = SSH_PROBE_TIMEOUT_MS): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
-    // Captured here, not re-read per log line: the probe may outlive the wait below.
     const probeRid = ridField();
     if (sshFree > 0 && sshWaitingCount() === 0) sshFree--;
     else if (sshWaitingCount() >= SSH_MAX_WAITING) {
-      // Callers show a refusal as a failed probe, and the TTL caches drop failures, so the next ask
-      // tries again.
       reg.sshRefused(kind);
       logLine("warn", "ssh probe refused: queue full", { ...probeRid, id, kind, waiting: sshWaitingCount() }, undefined, ts);
       return SSH_REFUSED;
     } else {
-      // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
       reg.sshQueued(kind);
-      // A waiter that times out leaves the queue before it answers: the `finally` below would
-      // otherwise hand it a slot that nobody gives back.
       const timersImpl = timers;
       const granted = await new Promise<boolean>((go) => {
         let settled = false;
@@ -598,8 +494,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           settled = true;
           const at = sshWaiting.indexOf(waiter);
           if (at >= 0) {
-            // Entries before `sshHead` are consumed; only a waiter at or after it may be spliced
-            // out.
             if (at >= sshHead) sshWaiting.splice(at, 1);
             else sshWaiting[at] = () => {};
           }
@@ -621,13 +515,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       try {
         proc = Bun.spawn([cfg.sortie, "ssh", id, "--", script], { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
       } catch (e) {
-        // A missing sortie binary is a failed probe like any other. This line is its only trace:
-        // the caches drop the answer, and every poll tries again.
         reg.sshEnd("spawn", ageOf(now(), started) / 1000, kind);
         logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) }, undefined, ts);
-        // Worded like the spawn errors of `sortieJSON`, without the detail, which repeats the
-        // configured binary path. `spawn` lets a caller tell a missing binary from a machine that
-        // is down (/api/gauntlet).
+        // Hide configured binary path; `spawn: true` distinguishes missing binary from down host.
         return { out: "", err: "cannot run sortie", code: -1, spawn: true };
       }
       sshProcs.add(proc);
@@ -670,11 +560,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   }
 
   /**
-   * TTL cache shared by journal, scrape and ls: concurrent and recent asks share one promise. A
-   * settled answer that `evict` matches drops its own entry at once, so the next ask probes again.
-   * A failure it does not match (every `ls` error but a spawn failure) stays for the TTL, so a
-   * broken remote cannot turn every ask into a fresh probe. `current()` in `make` is false once
-   * this entry was superseded.
+   * TTL + in-flight coalescing cache. Evicts immediately when `evict(v)` holds; TTL starts at probe launch.
+   * `current()` becomes false if superseded before settling.
    */
   function ttlCached<V>(
     cache: Map<string, { at: number; answer: Promise<V>; settled?: boolean }>,
@@ -684,20 +571,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     evict: (v: V) => boolean,
   ): Promise<V> {
     const hit = cache.get(key);
-    // An unsettled entry is joined even past its TTL: a scrape is kept for 10 s, but its probe may
-    // take 60 s.
+    // Join in-flight entries even past TTL.
     if (hit && (!pastMs(now(), hit.at, ttlMs) || !hit.settled)) return hit.answer;
     pruneExpired(cache, ttlMs);
-    // The key is claimed before make() runs, so an ask made during its synchronous part joins this
-    // entry. Such a joiner holds `deferred`, which the chain below settles.
+    // Claim key synchronously before `make()` so re-entrant callers join via `deferred`.
     let settleEntry!: (v: V) => void;
     let failEntry!: (e: unknown) => void;
     const deferred = new Promise<V>((resolve, reject) => {
       settleEntry = resolve;
       failEntry = reject;
     });
-    // A rejected probe leaves a trace even when nobody awaits it. `deferred` and the chain below
-    // reject with the same error, so `orphanLogged` keeps it to one line per probe.
     let orphanLogged = false;
     const logOrphan = (e: unknown): void => {
       if (orphanLogged) return;
@@ -708,9 +591,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const entry: { at: number; answer: Promise<V>; settled?: boolean } = { at: now(), answer: deferred };
     const current = () => cache.get(key) === entry;
     cache.set(key, entry);
-    // The TTL runs from the start of the probe (`entry.at`): callers space their probes by it, and
-    // counted from the end it would let a slow probe stretch the spacing past the span the token
-    // rate is measured over.
     const chained = make(current).then(
       (v) => {
         entry.settled = true;
@@ -723,7 +603,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         throw e;
       },
     );
-    // Settles `deferred` for a joiner that already holds it; every later one gets the chain itself.
     void chained.catch(logOrphan);
     void chained.then(settleEntry, failEntry);
     entry.answer = chained;
@@ -750,9 +629,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   function scrape(id: string): Promise<Scrape> {
     return ttlCached(scrapes, id, SCRAPE_TTL_MS, async (current) => {
       const at = now();
-      // MAX_FLEET_IDS is a hard cap: past it, readings outside the keep window go first, then those
-      // of the machines not read for the longest. The sweep costs O(fleet), so it
-      // runs only past the cap.
+      // Hard-cap readings map at MAX_FLEET_IDS (evict expired first, then LRU).
       if (readings.size > MAX_FLEET_IDS) {
         for (const [rid, r] of readings) {
           if (readings.size <= MAX_FLEET_IDS) break;
@@ -764,14 +641,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
       }
       const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id), "scrape");
-      // Record only if this scrape is still the cached one: a superseded scrape must not write
-      // stale readings. The reading is stamped when the probe answered: the counter was read during
-      // the probe, after any wait in the queue, and ratePerS divides its gain by the span between
-      // stamps. Stamped at the start, that span would be off by the wait and the probe, up to 60 s
-      // each against a span of 60 s.
+      // Stamp at probe completion (not start) so queue/SSH latency does not skew ratePerS.
       if (current()) {
         const next = addReading(readings.get(id) ?? [], now(), code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS);
-        readings.delete(id); // so that `set` puts it at the end: the sweep above goes by that order
+        readings.delete(id); // refresh LRU position
         if (next.length) readings.set(id, next);
       }
       if (code !== 0) {
@@ -1024,17 +897,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         .replaceAll('src="./chunk-', 'src="/chunk-')
         .replaceAll('href="./fonts/', 'href="/fonts/')
         .replaceAll('href="./b612-', 'href="/b612-');
-      // Preload hints go in front of the entry's script tag. The entry is hinted at script
-      // priority, because the browser otherwise finds it only when it parses that tag, after the
-      // CSS and the font preload. The chunks that the first screens need are lazy imports, which it
-      // would find only once the entry has run and, for most, the fleet has answered. They are
-      // hinted at low priority, which keeps them behind the entry and the CSS. Every name comes
-      // from the built files, so a hint cannot name a chunk that is not served.
+      // Preload entry (high priority) and first-screen lazy chunks (low priority, codepoint-sorted
+      // for build determinism; omits `distro.ts` which is only needed on machine select).
       const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(html)?.[1];
       if (entryChunk) {
-        // A lazy chunk is told by text that only it renders. One that is missing or renamed loses
-        // its hint and still loads on demand.
-        const decoder = new TextDecoder("utf-8"); // explicit like `spawn.ts`: built assets are UTF-8 by construction
+        const decoder = new TextDecoder("utf-8");
         const entryText = decoder.decode(defined(built.assets.get(entryChunk)));
         const lazyTexts = new Map<string, string>();
         for (const lazy of new Set([...entryText.matchAll(/import\("\.\/(chunk-[A-Za-z0-9_-]+\.js)"\)/g)].map((m) => defined(m[1])))) {
@@ -1042,34 +909,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (bytes) lazyTexts.set(lazy, decoder.decode(bytes));
         }
         const preloadLow = (name: string): string => `<link rel="modulepreload" href="/${name}" fetchpriority="low">`;
-        // Sorted in code point order for the tag below: Bun.build fixes no order for its chunks,
-        // and two builds must serve the same bytes (tests/release.test.ts). The entry's own hint
-        // still comes first.
         const hintNames: string[] = [];
         const hint = (name: string): void => { hintNames.push(name); };
         let insights: [string, string] | undefined;
-        // The distribution marks (web/distro.ts) get no hint: 23 KB (9 KB in br) on every load for
-        // what only a machine pick reads, and the OS name shows without them.
         for (const [lazy, text] of lazyTexts) {
-          // The machine groups (web/lanes.ts), drawn with the first fleet answer.
           if (text.includes("#map-view")) hint(lazy);
-          // The telemetry panel (web/telemetry.ts, 10 KB), shown on the first pick.
           if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hint(lazy);
-          // The desktops wall (web/wall.ts, 2.5 KB): paintDashboard adds it without waiting, after
-          // the insights cards. No wall stream connects until "Show desktops" is pressed.
           if (text.includes("wall-screen")) hint(lazy);
-          // The Canvas 2D renderer (web/viz/potato.ts, 2.5 KB), which paints first and is the
-          // fallback.
           if (text.includes('"Canvas 2D"') && text.includes("PotatoTopology")) hint(lazy);
-          // The dashboard (web/insights.ts) is hinted with everything it imports statically, as an
-          // import left out would be found a hop later.
           if (!insights && text.includes("Needs attention")) insights = [lazy, text];
         }
         if (insights) {
           const [lazy, text] = insights;
           hint(lazy);
-          // Breadth first over the built bytes, `from"./chunk-…"` and side-effect
-          // `import"./chunk-…"` edges alike.
           const seen = new Set<string>([entryChunk, ...hintNames]);
           const queue = [lazy];
           while (queue.length) {
@@ -1093,8 +945,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return html;
     })();
     pageHtmlPromise = build;
-    // The next request builds again. No log line here: the `/` route awaits every build and logs
-    // its failure through fail500.
     void build.catch(() => {
       if (pageHtmlPromise === build) pageHtmlPromise = null;
     });
@@ -1103,24 +953,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   let allowedHosts = loopbackHosts(cfg.port);
   let allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
-  // Host names are ASCII case-insensitive (RFC 9110 §4.2, RFC 6454 §7.1) and a client may send them
-  // as typed (`LOCALHOST:7777`), so the compare lowercases. Everything else must match exactly, the
-  // port included: a trailing dot (`localhost.:7777`), whitespace or any non-loopback host misses
-  // the allowlist (421/403).
+  // Case-insensitive host/origin check; trailing dot, whitespace, or wrong port fails.
   const hostAllowed = (h: string | null): boolean => h !== null && allowedHosts.has(h.toLowerCase());
   const originAllowed = (o: string): boolean => allowedOrigins.has(o.toLowerCase());
 
-  /** Whether the browser says another site started this request: `cross-site`, or `same-site` for
-   * another origin on the same host. The page's own requests carry `same-origin`, a typed address
-   * or a bookmark `none`. Refusing the stamp on every cookie route keeps a foreign page from
-   * driving the fleet fan-out or reading a response through a side channel, also on GET and HEAD,
-   * where a missing `Origin` is let through. Non-browser clients (curl, the tests) send neither
-   * header and pass. */
+  /** True if `Sec-Fetch-Site` has `cross-site` or `same-site` in any comma-separated item. */
   function crossSiteFetch(req: Request): boolean {
     const site = req.headers.get("sec-fetch-site");
     if (site === null) return false;
-    // Bun lowercases a header's name but not its value, and joins a repeated header with commas, so
-    // each element is compared on its own and in lower case.
     return site.split(",").some((v) => {
       const t = v.trim().toLowerCase();
       return t === "cross-site" || t === "same-site";
@@ -1132,14 +972,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return (origin !== null && !originAllowed(origin)) || crossSiteFetch(req);
   }
 
-  /**
-   * Loopback Host (DNS rebinding), same-origin for anything that acts, and the session cookie.
-   * `acts` routes also refuse a missing `Origin`; every cookie route refuses a
-   * *present* foreign `Origin` and a cross-site fetch stamp (see above), so a
-   * read the browser initiated cross-site can neither fan out SSH nor be read
-   * back, while a non-browser client sending no `Origin` still passes a read.
-   * An expired session gets a 401 like a missing one, with its own message.
-   */
+  /** Enforces loopback Host (421), same-origin/Sec-Fetch-Site (403; `acts` also requires Origin), and valid session (401). */
   function denied(req: Request, acts: boolean): Response | null {
     const deny = (res: Response, reason: string): Response => { logLine("warn", "request denied", { ...ridField(), route: requestRoute(req), reason }, undefined, ts); return res; };
     if (!hostAllowed(req.headers.get("host"))) return deny(bad("unexpected Host header", 421), "bad host");
@@ -1193,11 +1026,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   }
 
   async function api(req: Request, url: URL, rid: string): Promise<Response> {
-    // The page percent-encodes the session id or profile name (`encodeURIComponent`) and
-    // `url.pathname` stays encoded, so this one segment is decoded, once: `%252F` becomes a literal
-    // `%2F`. Route literals stay raw (a `%72elease` verb never matches). A `/` that `%2F` decodes
-    // to, and the raw segment kept for a malformed escape (`%zz`), fail the SESSION_ID/PROFILE_NAME
-    // gates below.
+    // Decode only the identity segment (`p[1]`) once; route literals stay raw.
     const p = url.pathname.split("/").filter(Boolean).slice(1); // after "api"
     if (p[1] !== undefined) {
       try { p[1] = decodeURIComponent(p[1]); } catch { /* raw segment: gates below refuse it */ }
@@ -1331,13 +1160,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", input), ts);
       if ("error" in result) return bad(result.error, result.status);
       if ("bytes" in result) {
-        // The last segment of the path `readArtifacts` accepted. In the quoted `filename`, `"`,
-        // backslash, control and non-ASCII characters become `_`, so the name cannot end the quoted
-        // string, split the header or throw outside Latin-1. `filename*` (RFC 5987) carries the
-        // true name for clients that honour it.
-        // `headChars` caps the length without cutting a character in half, and
-        // `replaceLoneSurrogates` cleans a half that was in the path already: `encodeURIComponent`
-        // throws on one, which would turn a legal download into a 500.
+        // ASCII-safe quoted `filename` + RFC 5987 `filename*` (lone surrogates cleaned for encodeURIComponent).
         const fileName = replaceLoneSurrogates(headChars((url.searchParams.get("path") ?? "artifact").split("/").pop() ?? "artifact", 100));
         const safeName = fileName.replace(/[^\x20-\x7e]|["\\]/g, "_") || "artifact";
         const extName = encodeURIComponent(fileName || "artifact").replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -1553,22 +1376,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {
       const kb = (await body(req)) as { pid?: unknown; started?: unknown };
       const pid = kb.pid;
-      // pid 1 is init; the kernel's ceiling for pid_max is 2^22.
       if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 2 || pid > PID_MAX) return bad(`pid must be an integer from 2 to ${PID_MAX}`);
-      // `started` is the pid's /proc starttime (ticks since boot) from the telemetry row the
-      // operator clicked: the guard against a recycled pid. A stale click (confirm awaited
-      // while telemetry refreshed, a lost response retried) must not SIGTERM a new process
-      // that inherited the pid after the named one exited. Absent keeps the pid-only kill.
+      // Optional `/proc/<pid>/stat` starttime (field 22, parsed after `)` to handle spaces/parens in comm) guards against PID reuse.
       const started = kb.started;
       if (started !== undefined && (typeof started !== "number" || !Number.isSafeInteger(started) || started < 0)) return bad("started must be a non-negative integer");
       const killKey = `kill:${id}:${pid}:${started ?? ""}`;
-      // Overlapping kills of one pid (double-click) send one SIGTERM. The starttime check and the
-      // kill run back to back in one remote shell, without a round trip in between in which the pid
-      // could be recycled. The starttime, field 22 of /proc/<pid>/stat, is counted after the
-      // parenthesised comm (which may itself hold spaces and parens), as in PID_FILTER: splitting
-      // on whitespace would compare another field for such a process.
-      // A keyed retry replays a settled success too: once the pid is recycled, only the starttime
-      // check would stand between a second kill and the pid's new owner.
       const killRun = async (): Promise<{ ok: true } | { ok: false; message: string }> => {
         const script = started === undefined ? `kill ${pid}` : `s=$(LC_ALL=C awk '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); print f[20]}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
         const { err, code } = await sshProbe(id, script, "kill");
@@ -1690,13 +1502,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const count = copyCount(b.count);
       const { argv, cwd } = launchArgv(b.spec, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds, count });
       const hash = launchHash(argv, cwd, count);
-      // The same launch may be waiting for the budget, with no job to join yet: wait for its
-      // outcome.
-      // Then the guard against a terminal that launches this spec (count 1 only, the shape a
-      // terminal launch carries): a running one owns the launch, so this submit is refused instead
-      // of provisioning a second machine. No await stands between the claim and the wsLaunches
-      // peek, so a terminal that opens during reserveLaunch finds the claim. A terminal's claim
-      // ends with its exit, so a later deliberate launch runs again.
+      // Wait for any in-flight budget check on the same spec, then claim hash synchronously before
+      // checking `wsLaunches` so neither HTTP nor `/ws/launch` can double-provision during `reserveLaunch`.
       for (let first = admitting.get(hash); first; first = admitting.get(hash)) await first;
       const hashClaim = count === 1 ? provisioning.claimHash(hash, true) : null;
       if (count === 1 && (!hashClaim || wsLaunches.peek(`launch:${hash}`, hash))) { hashClaim?.(); return bad("launch already in progress", 409); }
@@ -1786,9 +1593,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // counted and logged only when they fail (`finish` below).
       const started = now();
       const suppliedId = req.headers.get("x-request-id") ?? "";
-      // An id that contains a credential would be echoed in x-request-id and stored in the log ring
-      // (served at /api/logs), so a fresh one is minted, for either credential. `includes`, because
-      // padding (`x<token>`) would get past an exact match.
+      // Mint fresh rid if caller's `x-request-id` contains either secret.
       const rid = suppliedId.includes(token) || (cfg.otlpToken !== undefined && cfg.otlpToken !== "" && suppliedId.includes(cfg.otlpToken))
         ? requestId(new Headers(), cfg.requestId)
         : requestId(req.headers, cfg.requestId);
@@ -1796,27 +1601,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       try {
         url = new URL(req.url);
       } catch {
-        // Bun hands a malformed-Host request target through as a bare path, which `new URL`
-        // rejects: uncaught, it would reach Bun's stack-trace page (no security headers, internal
-        // paths). It is answered like any other bad Host. `enterRequest` has not run yet, so the
-        // line names its own rid; it has the method only, never the raw target, which can carry a
-        // credential.
+        // Malformed Host yields bare path in Bun; answer 421 without logging raw target.
         logLine("warn", "request denied", { rid, route: "other", reason: "bad host", method: req.method }, undefined, ts);
-        // `finish` does not exist yet, so the reply is counted here: a burst of malformed targets
-        // must show on /metrics.
         reg.observeHttp("other", 421, ageOf(now(), started) / 1000);
         return withRequestId(bad("unexpected Host header", 421), rid);
       }
       const route = routeOf(url.pathname);
-      // Everything this request starts (`sshProbe`, `sortieJSON`, launch copies) logs its rid and
-      // counts on this registry from here on (requestctx.ts).
       enterRequest(rid, reg, route === "/api/logs" ? undefined : logSearch.append, ts);
       const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics" || url.pathname === "/healthz";
-      // Untracked replies (login, page, `/ws/*`) carry no RED series and no access line, except a
-      // failed one: status >= 400 is counted and logged under the request's bounded route, so a
-      // burst of refusals shows on /metrics.
-      // `finished`: a handler may return a reply that went through `finish` already, which must not
-      // count twice.
+      // Untracked routes log/count only >=400; `finished` prevents double-counting.
       let finished = false;
       const finish = ((res: Response | undefined): Response | undefined => {
         if (res === undefined) return undefined;
@@ -1868,39 +1661,25 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           logLine("warn", "login refused", { rid, reason }, undefined, ts);
           return finish(bad("wrong or missing token", 401));
         };
-        // The printed link carries the token in the fragment, which browsers never send to the
-        // server (no query log, no Referer, no proxy line). The login page reads it and posts it
-        // back; the POST reply sets the cookie and redirects to /. A query `?t=` is refused
-        // outright: it would put the bearer token in server and proxy logs, browser history and
-        // Referer headers.
+        // Token arrives in URL fragment (never sent to server) and is POSTed here; `?t=` query is refused.
         if (req.method === "POST") {
           if (!originAllowed(req.headers.get("origin") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return finish(bad("cross-origin request refused", 403)); }
-          // Throttle first: prune, then refuse while the window is full, with the 401 of a wrong
-          // token, so a guesser does not learn that the throttle tripped. Every attempt is counted
-          // before `body()` suspends, so concurrent guesses cannot all find room in the window. A
-          // success clears it.
+          // Count attempt before awaiting body to block concurrent throttle bypass; success resets.
           const loginNow = now();
           if (loginThrottle.blocked(loginNow)) return refuseLogin("throttled");
           loginThrottle.record(loginNow);
-          // A malformed body is a refused sign-in: the 401 of a wrong token.
           let presented: unknown;
           try {
             presented = ((await body(req)) as { t?: unknown }).t;
           } catch (e) {
             if (e instanceof LaunchError) {
-              // Already counted above.
               return refuseLogin("malformed body");
             }
-            // The request was aborted or reset while its body was read.
             return fail500("login body read failed", e, "other");
           }
           if (typeof presented !== "string" || !timingSafeEqual(digestOf(presented), tokenDigest)) {
-            // The line is what shows a token-guessing burst in the log. The presented value is
-            // never logged.
             return refuseLogin("bad token");
           }
-          // The session is over: the right token gets the 401 of a wrong one and no new cookie. A
-          // restart is the only way to a fresh token.
           if (sessionExpired()) return refuseLogin("expired session");
           loginThrottle.reset();
           reg.login("ok");
@@ -1911,8 +1690,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           });
         }
         if (req.method !== "GET") return finish(bad("no such endpoint", 404));
-        // Refused ahead of the throttle, so this line is the only trace of a query-token probe. Its
-        // value must not be logged.
         if (url.searchParams.has("t")) return refuseLogin("query token");
         return finish(await loginPageResponse(req));
       }
@@ -2046,17 +1823,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const argv = detachedArgv(spec.argv);
           const hash = launchHash(spec.argv, spec.cwd, 1);
           const launchScopeKey = `launch:${hash}`;
-          // Claimed before the await in reserveLaunch, as the HTTP launch does, so that neither can
-          // start the other's launch during it. Released at exit via provisionSlot below.
+          // Claim provisioning hash + wsLaunches key before awaiting `reserveLaunch` so duplicate
+          // HTTP or terminal launches cannot double-provision; caller key stays claimed on exit 0/signal.
           const hashClaim = provisioning.claimHash(hash);
           if (!hashClaim) return refuse("launch already in progress", 409);
-          // One logical launch, whoever asks for it: the first claim provisions, and a duplicate of
-          // the same spec is refused while it runs, unkeyed or under another key (a second tab), as
-          // `Provisioning` does for the HTTP launch. The caller's key stays claimed for the dedup
-          // window after exit 0 or a signal, so its retry after a lost socket is refused too; the
-          // hash guard frees at exit, so a later deliberate relaunch runs again. Claimed ahead of
-          // the budget and the slot: refused by those, such a retry is told that nothing ran, drops
-          // its key, and the next one starts a second machine.
           const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
           const c = wsLaunches.claimScoped(wsKey, launchScopeKey, hash);
           if (c.verdict !== "claimed") {
@@ -2094,20 +1864,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const kind = url.searchParams.get("kind") ?? "";
           const argv = termArgv(kind, id, url.searchParams.get("mode"));
           if (!argv) return refuse("unknown terminal kind");
-          // A components update installs binaries; an overlapping one (double-click, HTTP +
-          // terminal, two tabs) would race the same renames. Claim it until the terminal
-          // exits: a duplicate is refused, a later deliberate update runs again.
+          // Coalesce overlapping component updates and share keyed replays with the HTTP ledger.
           const mode = url.searchParams.get("mode") === "check" ? "check" : "update";
           const coalesceKey = kind === "components" ? `components:${id}:${mode}` : undefined;
-          // An update's client key (the page's `idem`, like a launch's) makes a lost-socket
-          // retry replay the settled outcome instead of installing twice; the outcome is
-          // seeded into the same ledger, so a keyed HTTP retry replays a terminal run too.
           const componentsKey = kind === "components" && mode === "update" ? validIdempotencyKey(url.searchParams.get("idem")) : null;
           const cc = coalesceKey ? componentUpdates.claimScoped(componentsKey, coalesceKey, coalesceKey) : undefined;
           if (cc?.verdict === "mismatch") return refuse("a different component update already used this idempotency-key", 409);
           if (cc?.verdict === "hit") return refuse(`a component ${mode} is already running on this machine`, 409);
-          // A replay claims nothing, so it names no keys: a release without a token is
-          // unconditional and would free a running update's claim and this key's own replay.
+          // Replay takes no claims (unconditional release without a token would drop active claims).
           const claim = cc?.verdict === "claimed" ? { coalesceKey, coalesceToken: cc.token, ...(componentsKey ? { componentsKey } : {}) } : {};
           data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && mode === "update", ...claim, ...(cc?.verdict === "replay" ? { componentsValue: cc.value } : {}), id };
         } else {
@@ -2160,12 +1924,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const badHost = denyHost();
         if (badHost) return badHost;
         if (!otlpDigest) return finish(bad("OTLP ingestion is disabled", 404));
-        // Any website can make the browser post here. No exporter is one, and its guesses would use up the exporter's attempts.
         if (foreignOriginOrSite(req)) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return finish(bad("cross-origin request refused", 403)); }
-        // Throttled like /login, with the same 401 as a bad bearer while the window is full. Only a
-        // bad bearer counts (a wrong content type does not), and nothing is awaited between the
-        // check and the count, so concurrent guesses cannot get past the cap. A good bearer clears
-        // the window.
+        // Throttle bad bearers like /login (synchronous check+record blocks concurrent races).
         const otlpNow = now();
         if (otlpThrottle.blocked(otlpNow)) { logLine("warn", "request denied", { rid, route, reason: "bad OTLP bearer" }, undefined, ts); return finish(bad("invalid OTLP bearer", 401)); }
         const bearer = /^Bearer ([A-Za-z0-9_-]{43,128})$/i.exec(req.headers.get("authorization") ?? "")?.[1];
@@ -2176,23 +1936,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         try {
           const payload = await body(req);
-          // Taken after the body read, with no await before the synchronous ingest: another
-          // exporter's drops must not be counted, or warned about, as this request's.
           const countsBefore = { accepted: agentTraces.accepted, dropped: agentTraces.dropped, deduped: agentTraces.deduped };
           const ok = agentTraces.ingest(payload, now());
           reg.otlpIngestCounts(agentTraces);
           if (ok && agentTraces.dropped > countsBefore.dropped) {
-            // A valid export with unusable spans (wrong scope, zeroed ids, no session) otherwise
-            // shows only as missing traces. The counts are this request's own, not the running
-            // totals.
             logLine("warn", "OTLP spans dropped", { rid, route, accepted: agentTraces.accepted - countsBefore.accepted, dropped: agentTraces.dropped - countsBefore.dropped, deduped: agentTraces.deduped - countsBefore.deduped }, undefined, ts);
           }
-          // JSON without a `resourceSpans` array. The payload itself is never logged.
           if (!ok) logLine("warn", "OTLP body invalid", { rid, route, error: "invalid OTLP trace export" }, undefined, ts);
           return finish(ok ? json({}) : bad("invalid OTLP trace export"));
         } catch (e) {
           if (e instanceof LaunchError) {
-            // The body was malformed or too large. It is never logged itself.
             logLine("warn", "OTLP body invalid", { rid, route, ...errFields(e) }, undefined, ts);
             return finish(bad("invalid or oversized OTLP JSON"));
           }
@@ -2625,15 +2378,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     for (const id of cfg.history.watch) watchHistory(id);
   }
   const managerServer = server as ManagerServer;
-  // Graceful shutdown: stop every telemetry collector and every live terminal/desktop process
-  // group, then close the listener. The children are detached, so without this they would outlive
-  // the exit and hold their fds. A launch or update in progress gets SIGTERM and ends itself:
-  // sortie then removes the machine it was starting, up to two minutes past this process. `main`
-  // calls this on a signal; tests call `server.stop(true)` directly and never install signal
-  // handlers.
+  // Graceful shutdown: tear down detached children, timers, history, and listener (keeps running all steps if one throws).
   managerServer.stopAll = () => {
-    // Each cleanup step is guarded: one that throws must not skip the rest or the listener close
-    // below. The first failure is rethrown at the end, and `main` exits nonzero on it.
     let failure: unknown;
     const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; logLine("error", "shutdown cleanup step failed", { ...errFields(e) }, undefined, ts); } };
     step(() => clearProcessContext(reg, logSearch.append, ts));
@@ -2688,13 +2434,9 @@ async function hangupIgnored(): Promise<boolean> {
 }
 
 async function main() {
-  // Help/version/usage are handled before loadConfig and before any sortie
-  // spawn: they must work with an invalid env, no sortie on PATH, and no
-  // network. Only a bare invocation serves.
+  // Handle help/version/usage before loadConfig or sortie spawn.
   const cli = parseCliArgs(expandSeparator(rawArgv(), process.argv.slice(2)));
-  // Bun reports a closed pipe (`--help | head`) on process.stdout/stderr asynchronously, as an
-  // uncaught stack trace with exit 1. writeSync throws EPIPE here instead, where it is ignored: the
-  // reader just stopped reading. Any other write error propagates.
+  // Sync writeSync ignores EPIPE on closed pipes without Bun's async uncaught trace.
   const cliWrite = (fd: number, text: string): void => {
     try { writeSync(fd, text); } catch (e) { if (errnoCode(e) !== "EPIPE") throw e; }
   };
@@ -2710,11 +2452,7 @@ async function main() {
     cliWrite(2, usageText(cli.message, packageVersion(), screenOf(isatty(2), process.env)));
     process.exit(2);
   }
-  // Offline restore proof (docs/recovery.md). Before loadConfig, like help/version: a broken
-  // serving env (unknown key, bogus history path) must not be able to make the proof itself fail.
-  // sortie is never spawned, and `verifyHistoryFile` opens the source readonly and writes nothing.
-  // Exit 0 iff a real restore open would accept the file; exit 1 naming the first failure (privacy
-  // gate, integrity, foreign keys, schema pin, missing/empty).
+  // Offline read-only restore check (pre-config, no sortie spawn; docs/recovery.md).
   if (cli.kind === "verify-history") {
     try {
       verifyHistoryFile(cli.source);
@@ -2731,25 +2469,17 @@ async function main() {
     scrubOtlpEnv(process.env);
   } catch (e) {
     if (e instanceof ConfigError) {
-      // ConfigError messages name the variable and (for paths/ports) the offending spelling, never
-      // a secret value: the OTLP token is validated by shape only and its error prints no value.
       logLine("error", "invalid configuration", { ...errFields(e) });
       process.exit(2);
     }
     throw e;
   }
-  // Offline history snapshot (docs/recovery.md): open the configured
-  // database, write one consistent fsynced copy, exit. No sortie spawn, no
-  // listener. Refuses to overwrite (backup's `wx`), so a scheduled job can
-  // rotate destinations and alert on a non-zero exit.
+  // Offline non-clobbering history snapshot (docs/recovery.md); refuses missing or zero-byte source.
   if (cli.kind === "backup-history") {
     if (!cfg.history) {
       logLine("error", "history backup requested but SORTIE_MANAGER_HISTORY is not set", {}, undefined, wallClock(cfg));
       process.exit(2);
     }
-    // `MetricHistory` creates an empty database at a path that names none, and in a zero-byte file.
-    // Backed up, either would pass as a success and hide a wrong path in a cron job until the
-    // restore.
     if (!existsSync(cfg.history.file)) {
       logLine("error", "history backup source does not exist", { history: cfg.history.file }, undefined, wallClock(cfg));
       process.exit(1);
@@ -2766,18 +2496,13 @@ async function main() {
       logLine("error", "history backup failed", { ...errFields(e) }, undefined, wallClock(cfg));
       process.exit(1);
     } finally {
-      // Thrown here, a close failure would mask the backup failure named above, or fail a backup
-      // that was written.
       try { store?.close(); } catch (e) { logLine("warn", "history backup store close failed", { ...errFields(e) }, undefined, wallClock(cfg)); }
     }
     logLine("info", "history backup written", { dest: cli.dest }, undefined, wallClock(cfg));
     return;
   }
-  // The clock `startServer` stamps its lines with. The capture takes it too, so it is installed
-  // only now.
   const ts = wallClock(cfg);
   installGlobalErrorCapture(ts);
-  // No `logFailure`: the line below names the failure once, with what to do about it.
   const r = await sortieJSON(cfg, ["schema"]);
   if (!r.ok) {
     logLine("error", "cannot run sortie schema", { sortie: cfg.sortie, kind: r.kind, exitCode: r.exitCode, error: `${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)` }, undefined, ts);
@@ -2795,10 +2520,7 @@ async function main() {
   try {
     server = startServer(cfg, schema, token);
   } catch (e) {
-    // Bun's bind failure names the `listen` call (a taken port, one below 1024 without the right to
-    // it). With a history configured, any other failure is that of `MetricHistory`, which opens
-    // after the listener: named `cannot bind`, a corrupt database would send the operator after a
-    // free port, and the other way round.
+    // Distinguish listen errors from post-bind MetricHistory failures.
     if (cfg.history && !(e instanceof Error && "syscall" in e && e.syscall === "listen")) {
       logLine("error", "cannot open history database", { history: cfg.history.file, ...errFields(e) }, undefined, ts);
     } else {
@@ -2806,16 +2528,12 @@ async function main() {
     }
     process.exit(1);
   }
-  // Bun's default exit on a signal (systemd, launchd, Ctrl-C) leaves the detached collector,
-  // terminal and desktop children running. `on`, not `once`: Ctrl-C under `sortie manager` arrives
-  // twice (terminal and sortie), and without a listener the second one would end this process in
-  // the middle of the cleanup.
+  // Use `on` (not `once`) so duplicate Ctrl-C under `sortie manager` cannot abort mid-cleanup.
   const onSignal = (sig: string) => {
     logLine("info", "shutdown signal", { signal: sig }, undefined, ts);
     try {
       server.stopAll();
     } catch (e) {
-      // A child may be left running: exit nonzero, or a supervisor reads this as a clean shutdown.
       try { logLine("error", "shutdown cleanup failed", { signal: sig, ...errFields(e) }, undefined, ts); } catch { /* exit below still ends the listener */ }
       process.exit(1);
     }
@@ -2823,14 +2541,10 @@ async function main() {
   };
   process.on("SIGTERM", () => onSignal("SIGTERM"));
   process.on("SIGINT", () => onSignal("SIGINT"));
-  // The terminal window was closed. A listener would undo `nohup`, which has the signal ignored.
+  // Respect `nohup` (ignored SIGHUP).
   if (!await hangupIgnored()) process.on("SIGHUP", () => onSignal("SIGHUP"));
-  // The ready line carries the full effective config (tokens excluded), so that a wrong start
-  // (another sortie, an unexpected profiles dir, a budget, history or Nomad setting that a stray
-  // .env left off) shows in the log. `readyFields` names the unset ones too.
   logLine("info", "ready", readyFields(cfg, server.port ?? cfg.port, schema), undefined, ts);
-  // `sortie manager` reads this line, as spelled here, from stdout and opens the link. The token is
-  // in no other output: the logs on stderr can be kept or shared.
+  // Token goes to stdout only (parsed by `sortie manager`), never stderr/logs.
   cliWrite(1, signInText(`http://${BIND_HOST}:${server.port}/login#${token}`, packageVersion(), screenOf(isatty(1), process.env)));
 }
 

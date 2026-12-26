@@ -79,7 +79,7 @@ const serverClock = new ServerClock();
 /** The page's timer queue. What takes a `BrowserTimers` gets this one here, and in a test one with simulated time (`web/timers.ts`). */
 const browserTimers: BrowserTimers = REAL_BROWSER_TIMERS;
 
-/** After this long without a reply, a call fails as "network". A read gets two server probe bounds (SSH_PROBE_TIMEOUT_MS, 60 s each). An action (any call naming a method) gets the server's longest bound, a 20 min pull (PULL_TIMEOUT_MS), plus a minute: a shorter one would call a running pull failed and unlock Release over it. */
+/** Read timeout (2× 60 s server SSH probe cap); mutating actions use 21 min (exceeds server's 20 min `PULL_TIMEOUT_MS`). */
 const API_TIMEOUT_MS = 120_000;
 const ACTION_TIMEOUT_MS = 21 * 60_000;
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -295,6 +295,7 @@ function applyWin2kSync(mod: typeof import("./win2k.ts")) {
   document.documentElement.dataset.theme = "win2k";
   document.documentElement.classList.add("win2k-accessible");
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#d4d0c8");
+  window.dispatchEvent(new Event("sortie-theme-change"));
 }
 
 function applyTheme(next: Theme, persist = true): Promise<void> | void {
@@ -318,6 +319,7 @@ function applyTheme(next: Theme, persist = true): Promise<void> | void {
   delete document.documentElement.dataset.theme;
   document.documentElement.classList.remove("win2k-accessible");
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#0b0e16");
+  window.dispatchEvent(new Event("sortie-theme-change"));
 }
 
 /** Counts the mountGraphics calls: a mount that a later one overtook while it waited for a module must not publish. */
@@ -364,7 +366,7 @@ function warmOnIntent(target: EventTarget | null, warm: () => void): void {
   target.addEventListener("focus", warm, { once: true });
 }
 
-/** The Canvas 2D renderer (`web/viz/potato.ts`) in its own chunk, out of the entry. In auto mode it draws until the GPU renderer has loaded, and after that has failed. `src/server.ts` preloads the chunk at low priority, so the map does not wait for another round trip. */
+/** Lazy Canvas 2D renderer (`web/viz/potato.ts`, preloaded at low priority): paints first and serves as GPU fallback. */
 type PotatoModule = typeof import("./viz/potato.ts");
 const potatoModule = lazyModule(() => import("./viz/potato.ts"));
 
@@ -387,9 +389,7 @@ async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: n
 
 async function mountGraphics(picked = false) {
   const gen = ++graphicsGen;
-  // The GPU views dispose asynchronously, and the next mount needs the same hosts, so this waits
-  // until their context is free and their canvas listener gone. The second view is disposed even
-  // when the first throws (a WebGPU device already lost can).
+  // Await async GPU teardown before remounting on shared hosts; dispose second view even if first throws.
   const disposeStep = async (run: (() => void | Promise<void>) | null | undefined) => {
     try {
       await run?.();
@@ -604,12 +604,7 @@ let activity: Activity;
 const sshHostOf = (i: Item) => (i.backend === "ssh" ? (i.host ?? "") : "");
 const hubOf = (i: Item) => [i.backend, sshHostOf(i)].filter(Boolean).join(" ");
 const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
-/** Folds text for matching, in step with `src/log-search.ts`. Lone surrogates become U+FFFD, like
- * stored text (`truncateUtf8` on the server). NFC, so NFD input matches NFC fields. Upper then
- * lower case, twice, so that ß and capital ẞ both become ss; final sigma becomes σ. İ becomes i̇,
- * so ASCII "i" does not match it. Invisible format characters (zero-width space and joiners, bidi
- * marks, word joiner, soft hyphen, variation selectors, BOM) go, as `trim()` leaves them inside
- * a text. */
+/** Matches `src/log-search.ts` `fold`: lone surrogates -> U+FFFD, NFC, 2-round case fold (`ß`/`ẞ` -> `ss`, final sigma -> `σ`), strip invisible format chars. */
 const fold = (s: string): string => s.toWellFormed().normalize("NFC").replace(/(?:[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]|[\ufe00-\ufe0f])/gu, "").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
 
 /** Folded search fields per item, as one render reads them several times. `items` is replaced as
@@ -655,10 +650,7 @@ const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
   rate: (a, b) => (tokRate(b.id) ?? -1) - (tokRate(a.id) ?? -1) || SORTERS.created(a, b),
 };
 
-/** The filtered and sorted fleet, kept while its inputs are the same, as one render asks several
- * times (list, map, bulk bar, dashboard). `items` and `runs` are replaced as a whole by their
- * polls. `runs` counts only under the rate sort, the one that reads it. The profile view counts
- * too: Clear filters resets it without `changeView`. */
+/** Memoized filtered+sorted fleet (`items`/`runs` replaced immutably per poll; `runs` only affects rate sort). */
 let visibleMemo: { items: Item[]; runs: typeof runs; q: string; state: Lamp | null; sort: SortBy; view: string; out: Item[] } | null = null;
 function computeVisible(all?: Item[]): Item[] {
   const keyRuns = sortBy === "rate" ? runs : null;
@@ -1040,9 +1032,7 @@ function setFilter(text: string) {
   filter.value = fleetQuery = text;
   renderFleet();
 }
-// The desktops wall is on the first dashboard, but connects only on "Show desktops", so its
-// code (and the desktop view it loads) stays out of the entry chunk. Until the chunk lands
-// `hideWall` has nothing to stop. If it fails to load, the card says so in place of the wall.
+// Lazy desktops wall (connects only on "Show desktops"; `hideWall` is a no-op before load).
 type WallModule = typeof import("./wall.ts");
 type WallDeps = Parameters<WallModule["wallCard"]>[0];
 let wallMod: WallModule | null = null;
@@ -1455,12 +1445,7 @@ function stoppedReason(i: Item): string {
   return `${shortName(i)} is ${i.machine}; this needs a running machine.`;
 }
 
-/**
- * Every action of a machine: its accessible name, which must name what it acts on (WCAG 4.1.2),
- * and whether it is `live`, that is, reaches the machine over ssh and so needs it running. Check
- * and update run the components terminal over ssh. act(), the refusals and the buttons all read
- * this table. What an action does stands in #machine-action-hint.
- */
+/** Machine actions: accessible name (WCAG 4.1.2) and `live` (requires running SSH target). Descriptions live in `#machine-action-hint`. */
 const MACHINE_ACTIONS = {
   attach: { verb: "Attach a terminal to the run on", live: true },
   logs: { verb: "Open logs for", live: true },
@@ -1851,7 +1836,7 @@ async function probe(id: string, profile: string) {
 // Terminals and desktops load on first use: xterm and noVNC are heavy, and most visits only watch the fleet.
 let dockPromise: Promise<Dock> | null = null;
 let dockInst: Dock | null = null;
-/* Loads the terminal chunk (480 KB raw, 126 KB gzip) when a terminal action is hovered or focused, so that the click does not wait for it. Once per page; a failed load may be tried again. The GPU chunk is too large for that and waits until the page is idle. */
+/* Preloads terminal chunk on hover/focus of terminal actions (once per page; retries on failure). */
 let dockWarmed = false;
 function warmDock(): void {
   if (dockWarmed) return;
@@ -2179,12 +2164,7 @@ function setupNomad(jobs: string[]) {
   }, (e) => activity.toast(`Could not open Nomad: ${errMessage(e)}. Press Nomad to try again.`, "failed"));
 }
 
-/**
- * One idempotency key per submit, kept until the submit has ended: pressing the button again after
- * a lost answer sends the same key, and the server replays the result. A changed payload gets a new
- * key. Release and update scopes are session ids, dropped once that machine leaves the fleet
- * (`refreshFleet`).
- */
+/** Per-submit idempotency keys (reused on retry after lost response; reset on payload change or machine departure). */
 const releaseSubmits = new Map<string, { key: string; payload: string }>();
 const updateSubmits = new Map<string, { key: string; payload: string }>();
 const pullSubmits = new Map<string, { key: string; payload: string }>();
@@ -2210,11 +2190,7 @@ function clearSubmitKey(map: Map<string, { key: string; payload: string }> | { k
     map.payload = "";
   }
 }
-/**
- * Drops the key after a failed attempt, unless the answer was lost (`network`, `protocol`): then
- * the action may have run, and the retry must reach the server with the same key. Any other failure
- * is an answer, so that attempt is over and the next submit gets a new key.
- */
+/** Clears submit key on definitive errors; retains it on `network`/`protocol` (uncertain outcome) for safe retry. */
 function releaseSubmitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string, error: unknown): void {
   if (!answerLost(error)) clearSubmitKey(map, scope);
 }

@@ -1,9 +1,4 @@
-/**
- * Retries with the same key and payload, at the same time or later, join the first promise and
- * replay its settled response body without repeating the effect. A different payload hash
- * yields `mismatch`: no replay, no run. Settled keys expire after `ttlMs`, and at `maxEntries`
- * the oldest settled entry goes first.
- */
+/** Deduplicates concurrent/retried requests by key+payload hash (mismatch -> error; settled keys expire after `ttlMs`, oldest evicted at `maxEntries`). */
 import { defined } from "../defined.ts";
 import { pastMs } from "./clock.ts";
 import { errFields, logLine } from "./log.ts";
@@ -11,9 +6,7 @@ import { ridField } from "./requestctx.ts";
 
 export type DedupResult<T> = { kind: "ran"; value: T } | { kind: "mismatch" };
 
-// `claim`: an operation in progress. One made by `claimScoped` runs outside this ledger and
-// has no `promise`, as there is no result to hand out; one made by `guarded` has the promise
-// of its run.
+// `claim`: in-flight op (`claimScoped` has no promise; `guarded` carries its run promise).
 type Entry<T> = { hash: string; at: number; promise?: Promise<T>; claim?: boolean; settled?: boolean; token?: object; scopedClient?: boolean };
 
 export class DedupLedger<T> {
@@ -64,12 +57,7 @@ export class DedupLedger<T> {
     }
   }
 
-  /**
-   * Stores a finished outcome under a client key, for an operation that ran outside this
-   * ledger (an install in a terminal), so a retry with that key replays it. Returns false when
-   * a live entry holds the key: that operation has not finished, and its outcome is not this
-   * one. The caller releases its own claim first.
-   */
+  /** Seeds a settled replay under `key` for an external op (e.g. terminal install); returns false if a live entry owns `key`. */
   seedReplay(key: string, hash: string, value: T): boolean {
     const t = this.now();
     this.prune(t);
@@ -117,10 +105,7 @@ export class DedupLedger<T> {
         opEntry.settled = true;
         clientEntry.settled = true;
         if (hasOp) {
-          // Gone, so a later deliberate call runs again and only `clientKey` replays. Left in
-          // place it would hold room `cap` cannot reclaim, and live replays would be evicted for
-          // it. The replay window starts now: a run longer than the TTL would settle already
-          // expired, and a retry after a lost response would run it again.
+          // Drop `opKey` so subsequent deliberate calls run again; start `clientKey` replay TTL from settlement.
           if (this.entries.get(opKey) === opEntry) this.entries.delete(opKey);
           clientEntry.at = this.now();
         }
@@ -166,13 +151,7 @@ export class DedupLedger<T> {
     return e !== undefined && e.hash === hash && e.claim === true && !e.settled && !pastMs(t, e.at, this.ttlMs);
   }
 
-  /**
-   * Runs `run` once per operation `opKey`, whatever key its callers bear. The first caller
-   * claims `opKey` before `run` starts, so a duplicate without a key, or with another one,
-   * joins that run. `clientKey` keeps the outcome for the window, also that of a joiner, so
-   * later retries replay it. The claim on `opKey` ends when the run settles, failed or not;
-   * `forget` on `clientKey` drops the kept outcome.
-   */
+  /** Runs `run` once per `opKey` (coalescing concurrent callers); stores replay under `clientKey` until TTL or `forget`. */
   async guarded(clientKey: string | null, opKey: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
     const t = this.now();
     this.prune(t);
@@ -201,13 +180,7 @@ export class DedupLedger<T> {
     return this.runEntry(clientKey ?? opKey, hash, t, run, opKey);
   }
 
-  /**
-   * Claims an operation that runs outside this ledger (a launch in a terminal) for every
-   * caller, with a key or without. The first caller gets `opKey` and its own `clientKey`, when
-   * it bears one, under one token; a duplicate without a key, or with another one, gets `hit`
-   * and must not start a second copy. `release` and `refresh` with that token act on both
-   * keys, so neither stays behind until its TTL.
-   */
+  /** Claims an external op (e.g. `/ws/launch`) under `opKey` (+ optional `clientKey`) sharing one token; duplicates get `hit`/`mismatch`. */
   claimScoped(clientKey: string | null, opKey: string, hash: string): { verdict: "claimed"; token: object } | { verdict: "hit" | "mismatch" } | { verdict: "replay"; value: Promise<T> } {
     const t = this.now();
     this.prune(t);
@@ -234,12 +207,7 @@ export class DedupLedger<T> {
     return { verdict: "claimed", token };
   }
 
-  /**
-   * Restarts the TTL of a claim, only while `token` is still its token. An operation can
-   * outlive the TTL (a long components install, a terminal launch kept for retries after it
-   * exits), and losing the guard would let a duplicate in. A holder whose claim was taken over
-   * changes nothing.
-   */
+  /** Extends claim TTL if `token` still matches (prevents expiry during long-running ops). */
   refresh(key: string, token?: object): void {
     const e = this.entries.get(key);
     if (!e?.claim || (token !== undefined && e.token !== token)) return;
@@ -249,11 +217,7 @@ export class DedupLedger<T> {
     if (token !== undefined) for (const other of this.entries.values()) if (other !== e && other.claim && other.token === token) other.at = e.at;
   }
 
-  /**
-   * Frees a claim, only while `token` is still its token: a holder whose claim expired and was
-   * taken over, even by the same payload, must not free its successor's. Without a `token` the
-   * key is freed in any case (tests).
-   */
+  /** Releases claim if `token` matches (or unconditionally when `token` omitted). */
   release(key: string, token?: object): void {
     const e = this.entries.get(key);
     if (!e) return;
@@ -265,11 +229,7 @@ export class DedupLedger<T> {
     if (token !== undefined && e.scopedClient) for (const [k, other] of this.entries) if (other.claim && other.token === token) this.entries.delete(k);
   }
 
-  /**
-   * Drops a settled outcome so the operation can run again, for a caller that got a failure
-   * back. Only while the entry still holds that caller's own result object, so nobody can drop
-   * a successor's.
-   */
+  /** Drops a settled outcome (e.g. on failure) only if entry still holds `value`. */
   forget(key: string, value: T): void {
     const e = this.entries.get(key);
     if (!e?.settled) return;

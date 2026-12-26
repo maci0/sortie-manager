@@ -25,11 +25,7 @@ export function lampOf(machine: string): Lamp {
   return isMachineState(machine) ? LAMP_OF_STATE[machine] : "caution";
 }
 
-/** Same values as the `--night` etc. custom properties in web/style.css; keep them in step.
- *  Periwinkle marks controls and routes. Series colors are `trace` (cyan, the primary trace) and `trace2` (text, the secondary trace),
- *  so a route or amber trace cannot be mistaken for the selected route or a caution.
- *  `trace3` is the midpoint of that cyan-to-text ramp for a third categorical series, so
- *  the ramp stays inside the trace pair instead of borrowing another meaning's color. */
+/** Mirrors `web/style.css` tokens (`route` = control/selection, `trace` = cyan, `trace2` = text, `trace3` = midpoint ramp). */
 export const COLORS = {
   night: "#0b0e16",
   panel: "#121621",
@@ -57,6 +53,29 @@ export const COLORS = {
 
 /** Gridline opacity in the session chart; the scope renderers draw the premixed `COLORS.gridline`. */
 export const GRID_ALPHA = 0.35;
+
+/** Windows 2000 / XP Task Manager CRT graph palette (pure black well, emerald square grid, phosphor green & yellow traces). */
+export const WIN2K_SCOPE = {
+  face: "#d4d0c8",
+  screen: "#000000",
+  grid: "#006800",
+  baseline: "#008040",
+  trace: "#00ff00",
+  trace2: "#ffff00",
+  wash: "#002b00",
+  gap: "#001a00",
+  alert: "#ff3333",
+  shadow: "#808080",
+  dkShadow: "#404040",
+  hilight: "#ffffff",
+} as const;
+
+/** Custom event dispatched on `window` whenever the active UI theme changes so canvases repaint immediately. */
+export const THEME_CHANGE_EVENT = "sortie-theme-change";
+
+/** True while the Windows 2000 theme is active on the document root. */
+export const isWin2k = (): boolean =>
+  typeof document !== "undefined" && document.documentElement?.dataset.theme === "win2k";
 
 /** The top of a chart's scale, or 0 for one that is not finite or not above zero: no trace can be drawn on it. */
 export function chartScale(max: number): number {
@@ -110,21 +129,13 @@ export function autoscale(series: Series[], min: number): number {
 /** Above this, extra device pixels cost fill rate and show no detail in lines. */
 const MAX_CANVAS_SCALE = 2;
 
-/**
- * Device pixels per CSS pixel for the canvases of both renderers and of the history chart. A
- * `devicePixelRatio` that is not finite or not above zero counts as 1. A canvas whose longer side is `side` CSS
- * pixels gets no more than `most` device pixels there: a GPU draws nothing past its limit.
- */
+/** Device-pixel ratio (defaults to 1 if invalid), clamped so `side * scale <= most` (GPU texture cap). */
 export function canvasScale(side: number = 1, most: number = Infinity): number {
   const dpr = window.devicePixelRatio;
   return Math.min(Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, MAX_CANVAS_SCALE) : 1, most / side);
 }
 
-/**
- * Runs `draw` when the device pixel ratio changes. Moving the window to another display, or zooming at the same
- * CSS size, fires no ResizeObserver: without this the bitmap keeps its old scale, soft or clipped, until new
- * data redraws it. Used by the views of both renderers and by the history chart. Returns the unsubscribe.
- */
+/** Invokes `draw` on `devicePixelRatio` changes (display move/zoom without CSS resize). Returns unsubscribe. */
 export function watchScale(draw: () => void): () => void {
   if (typeof matchMedia !== "function") return () => {};
   let disposed = false;
@@ -149,11 +160,7 @@ export function watchScale(draw: () => void): () => void {
   };
 }
 
-/**
- * Where a chart's plot starts, in CSS pixels below the top of its row: under the name and the values
- * (`.scope-name`, `.scope-value`), which take more lines on a narrow screen. At least 20, also when the row
- * cannot be measured.
- */
+/** Plot top inset in CSS px below row header (`.scope-name`/`.scope-value`), minimum 20 px. */
 export function scopeHeaderInset(row: HTMLElement, rowTop: number): number {
   let bottom = rowTop + 20;
   for (const child of row.children) {

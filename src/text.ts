@@ -18,13 +18,7 @@ export function replaceLoneSurrogates(s: string): string {
   return s.toWellFormed();
 }
 
-/**
- * Start of the window `margin` before `at`, never inside a surrogate pair.
- * Segmenting only this window keeps a cut at O(margin) on an 8 MB probe tail. It
- * matches segmenting the whole string except when one cluster spans the window's
- * start and the cut, or the start is context-sensitive (`contextSensitiveNear`);
- * the callers then segment the whole string.
- */
+/** Window start `margin` before `at` (never inside surrogate pair) for O(margin) segmentation; falls back to full scan if cluster spans start or `contextSensitiveNear`. */
 function windowStart(s: string, at: number, margin: number): number {
   const start = Math.max(0, at - margin);
   const c = s.charCodeAt(start);
@@ -33,13 +27,7 @@ function windowStart(s: string, at: number, margin: number): number {
 
 const WINDOW = 4096;
 
-/**
- * Whether a regional indicator or ZWJ sits within two code units of `at`, a window
- * start. Only their grapheme rules reach past the window's first segments: RI
- * pairing (GB12/13) counts parity from the start of the run, so a start inside the
- * run flips every later flag boundary, and ZWJ joining (GB11) needs the cluster
- * before it.
- */
+/** True if RI (GB12/13 parity) or ZWJ (GB11) sits within 2 code units of window start `at`. */
 function contextSensitiveNear(s: string, at: number): boolean {
   for (let i = Math.max(0, at - 2); i < Math.min(s.length, at + 2); i++) {
     const cp = s.codePointAt(i);
@@ -121,7 +109,7 @@ function clampMax(max: number): number {
   return Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
 }
 
-/** Last `max` UTF-16 code units of `s`, shortened so the cut splits no surrogate pair or grapheme cluster. The result is a slice of `s` (a lone half already in `s` stays a lone half; clean first with `replaceLoneSurrogates` when a strict encoder will consume it, as `truncateUtf8` does internally). */
+/** Last `max` UTF-16 code units without splitting surrogate pairs or grapheme clusters (preserves existing lone surrogates). */
 export function tailChars(s: string, max: number): string {
   max = clampMax(max);
   if (s.length <= max) return s;
@@ -135,14 +123,7 @@ export function headChars(s: string, max: number): string {
   return s.slice(0, headBound(s, max));
 }
 
-/**
- * First `max` grapheme clusters of `s`, the unit of the "characters" caps
- * (`src/launch.ts`, `web/presets.ts`): a flag pair, a ZWJ sequence, or a letter
- * with combining marks is one character. `headChars` counts UTF-16 units and would
- * cap 128 combining-mark characters at 64. Without a segmenter (older runtime) it
- * counts code points, which never split a pair. The scan stops at the
- * (`max`+1)-th cluster, so an 8 MiB tail costs O(max).
- */
+/** First `max` grapheme clusters (code-point fallback if no `Intl.Segmenter`); O(max) early stop. */
 export function headGraphemes(s: string, max: number): string {
   max = clampMax(max);
   if (s.length <= max) return s;
@@ -181,12 +162,7 @@ export function lastLines(s: string, lines: number): string {
   return t.slice(cut + 1);
 }
 
-/**
- * UTF-8 byte length of `s`, counted code point by code point (a lone surrogate counts as
- * the 3-byte U+FFFD a UTF-8 encoder emits for it) and stopping as soon as the count passes
- * `cap`: returns some value `> cap` exactly when the true length exceeds it. The work is
- * bounded by `cap`, however long `s` is, and nothing is allocated.
- */
+/** Zero-alloc UTF-8 byte length capped early past `cap` (lone surrogates count as 3-byte U+FFFD). */
 export function utf8ByteLengthCapped(s: string, cap: number): number {
   const len = s.length;
   // Every UTF-16 code unit encodes to at least 1 UTF-8 byte (valid surrogate pairs are 2 units -> 4 bytes).

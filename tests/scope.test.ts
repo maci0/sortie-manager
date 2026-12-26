@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { mix } from "../web/viz/flow.ts";
 import { runs, spanOf, trace, type Plot } from "../web/viz/trace.ts";
-import { autoscale, COLORS, HISTORY, type Chart, type Series } from "../web/viz/model.ts";
+import { autoscale, COLORS, HISTORY, WIN2K_SCOPE, type Chart, type Series } from "../web/viz/model.ts";
 
 const plot: Plot = { x: 10, y: 20, w: 290, h: 100 };
 const chart = (max: number, ...series: (number | null)[][]): Chart => ({ key: "cpu", max, series: series.map((values, i): Series => ({ label: `s${i}`, color: i ? COLORS.trace2 : COLORS.trace, values })) });
@@ -81,4 +81,15 @@ test("autoscale rounds up to a power of two, so half of a scale is a round figur
   expect(autoscale(one(NaN, null), Number.NaN)).toBe(1);
   expect(autoscale(one(Number.MAX_VALUE), 1)).toBe(Number.MAX_VALUE); // no power of two above it
   expect(autoscale(one(Number.MIN_VALUE), 0)).toBe(Number.MIN_VALUE);
+});
+
+test("Win2K Task Manager scope draws a sunken black CRT well, square green grid, and phosphor traces", () => {
+  const { fills, lines, marks } = trace(chart(100, [10, 40, 75], [5, 20, 30]), plot, 2, true);
+  expect(fills.some((f) => f.c === WIN2K_SCOPE.screen)).toBe(true);
+  expect(fills.some((f) => f.c === WIN2K_SCOPE.shadow)).toBe(true);
+  expect(fills.some((f) => f.c === WIN2K_SCOPE.hilight)).toBe(true);
+  expect(fills.some((f) => f.c === WIN2K_SCOPE.wash)).toBe(true);
+  expect(fills.filter((f) => f.c === WIN2K_SCOPE.grid).length).toBeGreaterThan(10);
+  expect(lines.map((l) => l.c)).toEqual([WIN2K_SCOPE.trace2, WIN2K_SCOPE.trace]);
+  expect(marks.map((m) => m.c)).toEqual([WIN2K_SCOPE.screen, WIN2K_SCOPE.trace2, WIN2K_SCOPE.screen, WIN2K_SCOPE.trace]);
 });

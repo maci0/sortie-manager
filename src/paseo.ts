@@ -8,22 +8,13 @@ import { childEnv } from "./childenv.ts";
 import { cancelReader, GROUP_SPAWN, killGroup, releaseReader } from "./spawn.ts";
 import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 
-/**
- * Remote probe for the Paseo daemon under `~/.sortie/<id>/profile.pid`: resolves the
- * executable through `/proc/<pid>/exe` (falling back to `ls -l`), requires it under
- * `~/.sortie/paseo-bun/`, and prints `<build> <loopback port>` from `PASEO_LISTEN`.
- * With `agents`, also pins the build string to `<semver>-bun.<n>-<sha256>` and
- * appends `paseo agent ls --global --background --json` over loopback.
- */
+/** Remote probe for `~/.sortie/<id>/profile.pid`: verifies exe under `~/.sortie/paseo-bun/` and prints `<build> <port>` from `PASEO_LISTEN` (with `agents`, pins build format and appends `paseo agent ls` JSON). */
 export function paseoProbe(id: string, agents = false): string {
   requireSessionId(id);
   // Some BusyBox images have no `readlink`: the `ls -l` target serves there. /proc/<pid>/exe
   // carries the suffix " (deleted)" once the binary has been replaced.
   return [
-    // Grouped, since a redirect of stderr after `<` on a bare `read` does not silence the error
-    // of a missing pid file, which is an expected answer (exit 1). `|| [ -n "$pid" ]`: POSIX
-    // `read` returns nonzero at EOF even when it has assigned `pid`, as for a file without a
-    // trailing newline. A CRLF pid file leaves a CR, which the digit check below would refuse.
+    // Group redirect silences missing pidfile; `|| [ -n "$pid" ]` handles no trailing newline; strip CR for CRLF.
     `cr=$(printf '\\r'); { IFS= read -r pid < "$HOME/.sortie/${id}/profile.pid" || [ -n "$pid" ]; } 2>/dev/null || exit 1; pid=\${pid%"$cr"}`,
     'case "$pid" in ""|*[!0-9]*) exit 1;; esac',
     'exe=$(readlink "/proc/$pid/exe" 2>/dev/null || ls -l "/proc/$pid/exe" 2>/dev/null | sed -n "s/.* -> //p") || exit 1',

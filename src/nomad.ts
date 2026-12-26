@@ -43,31 +43,22 @@ const localCredential = (path: string, limit = MAX_NOMAD_FILE_BYTES, secret = fa
 
 export function readNomad(path: string): Nomad {
   if (!isAbsolute(path)) throw Error();
-  // Check and read one fd, like `localCredential`: the file whose mode and size are checked is
-  // then the file whose bytes are parsed. A catalog that is a symlink is refused (ELOOP), like
-  // every credential file it names (`docs/recovery.md`).
+  // Single O_NOFOLLOW fd check+read (rejects symlinks with ELOOP).
   const { bytes, mode } = readRegularFile(path);
   // The decoder strips a leading BOM, which JSON.parse refuses, and throws on invalid UTF-8.
   const cfg: Omit<Nomad, "tls"> & { tlsDir?: unknown; tokenFile?: unknown } =
     JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  // The catalog is edited by hand, so an unknown top-level key is a typo and is refused. Read as
-  // absent, `tlsdir` would silently take a managed catalog from pinned HTTPS to plaintext HTTP on
-  // the same port, and `managd` would drop managed mode and keep the inline token.
+  // Strict top-level key allowlist so typos (e.g. `tlsdir`) cannot silently downgrade security.
   const CATALOG_KEYS = new Set(["port", "managed", "token", "jobs", "tlsDir", "tokenFile"]);
   if (cfg === null || typeof cfg !== "object" || Array.isArray(cfg) ||
       Object.keys(cfg).some((k) => !CATALOG_KEYS.has(k))) throw Error();
-  // A lone surrogate (`"\ud800"`) in any key or value would reach Nomad as U+FFFD and silently
-  // change the job. `mapJsonStrings` is iterative, so a deeply nested catalog cannot overflow the
-  // stack; the copy it returns is not used.
+  // Reject lone surrogates iteratively (prevents U+FFFD mutation on Nomad).
   let loneSurrogate = false;
   mapJsonStrings(cfg, (s) => { if (hasLoneSurrogate(s)) loneSurrogate = true; return s; });
   if (loneSurrogate) throw Error();
-  // With an inline `token` the catalog is a secret: any group or other permission bit is refused,
-  // as for `tokenFile`, or every local user could read the ACL token while the panel works.
+  // Inline token requires mode 0600.
   if (cfg.token !== undefined && (mode & 0o077) !== 0) throw Error();
-  // Empty strings are refused: `token: ""` would go out as an empty `X-Nomad-Token` header, and
-  // Nomad rejects a job that names an empty namespace or region. The errors thrown here have no
-  // message: no catalog content may reach the startup error.
+  // Throw bare Error() below so no catalog content leaks into startup errors.
   if (!Number.isInteger(cfg.port) || cfg.port < 1 || cfg.port > 65535 ||
       (cfg.managed !== undefined && typeof cfg.managed !== "boolean") ||
       (cfg.managed && (cfg.port !== 4646 || cfg.token !== undefined)) ||
@@ -77,15 +68,9 @@ export function readNomad(path: string): Nomad {
       (cfg.token !== undefined && (typeof cfg.token !== "string" || cfg.token === "" || /[\u0000-\u001f\u007f]/.test(cfg.token) || hasLoneSurrogate(cfg.token))) ||
       !Array.isArray(cfg.jobs) || !cfg.jobs.length || cfg.jobs.some(j =>
         typeof j !== "object" || j === null || Array.isArray(j) ||
-        // Nomad's JSON decoder ignores case: `STOP: true`, `namespace: prod` or `region: eu` would
-        // pass the exact-spelling checks below and still reach Nomad as `Stop`, `Namespace` and
-        // `Region`. A second `id` would replace the validated `ID`, so Nomad would register a job
-        // the catalog does not list. A job-level `token`, however spelled, is never allowed: it
-        // would reach Nomad as ACL material.
+        // Nomad's Go JSON decoder uses EqualFold: reject case/Unicode-folded Stop/Namespace/Region/ID/Token keys.
         Object.keys(j).some((k) => {
-          // Full case fold, not a bare `toLowerCase()`: Go's `EqualFold` matches the long s
-          // (U+017F) with `s`, so `ſtop` and `nameſpace` reach Nomad as `Stop` and `Namespace`.
-          // Two rounds, so capital ẞ folds to ss as well; final sigma folds to σ.
+          // Two-round full case fold matches Go EqualFold (long s U+017F -> s, ẞ -> ss, final sigma -> σ).
           const folded = k.toWellFormed().normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
           return folded === "token" || (folded === "id" && k !== "ID") || (folded === "stop" && k !== "Stop") ||
             ((folded === "namespace" && k !== "Namespace") || (folded === "region" && k !== "Region"));
@@ -203,10 +188,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     });
   }
   async function read(path: string, limit: number, method = "GET", body?: string) {
-    // Each read has its own deadline: reads follow one another, so one shared deadline would cut
-    // the later ones at 8 s from the first. It stays armed through the body, since a peer that
-    // sends headers and then nothing would hold a socket forever, one per status poll. Every
-    // chunk arms it again: only 8 s without a byte aborts, not a large slow reply.
+    // Per-request 8 s idle timeout (reset on each chunk so slow large replies finish while stalled peers abort).
     const READ_IDLE_MS = 8000;
     const ctl = new AbortController();
     let sawByte = false;

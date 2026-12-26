@@ -1,9 +1,5 @@
 import { defined } from "../../defined.ts";
-/**
- * The three.js `WebGPURenderer` falls back from WebGPU to WebGL2 automatically.
- * TSL materials compile for both. If neither initializes, the caller selects
- * the potato renderers.
- */
+/** three.js `WebGPURenderer` (WebGPU -> WebGL2 fallback, TSL materials); caller falls back to potato on init failure. */
 import {
   BufferGeometry,
   Color,
@@ -22,7 +18,7 @@ import {
 } from "three/webgpu";
 import { abs, attribute, color, float, fract, min, mix as blend, positionLocal, pow, smoothstep, uniform, uv, vec3 } from "three/tsl";
 import { advancePhase, mix, onPaper, packet, picture, rateOf, type Layout, type Point, type Shape, type TopologyView } from "./flow.ts";
-import { COLORS, canvasScale, watchScale, type Graph, type ScopeView } from "./model.ts";
+import { COLORS, canvasScale, isWin2k, THEME_CHANGE_EVENT, watchScale, WIN2K_SCOPE, type Graph, type ScopeView } from "./model.ts";
 import { MITER_LIMIT, TRACE_PX, traces } from "./trace.ts";
 
 /** Ribbon room beyond the stroke on each side, for the antialiased edge. */
@@ -32,10 +28,7 @@ const PULSES_PER_LINK = 3;
 /** Selected-route pulse speed baseline and full-traffic span, in link lengths per second. */
 const IDLE_FLOW = 0.12;
 const BUSY_FLOW = 1.2;
-/**
- * The topology animates at 30 frames a second: pulses read the same, and the page keeps frames for scrolling.
- * One millisecond short of that: two frames of a 60 Hz screen are stamped 33.3 ms apart, and a longer wait skips to the third.
- */
+/** 30 fps animation throttle (1 ms margin avoids skipping every 3rd 60 Hz frame at 33.3 ms). */
 const FRAME_MS = 1000 / 30 - 1;
 /** What a change moves: a rate climbs to its new height, a picked machine's route lights up and the eye glides to it. */
 const GROW_MS = 240;
@@ -47,27 +40,17 @@ const FLOW_MS = 4500;
 const MAX_STEP_MS = 100;
 /** `cubic-bezier(0.2, 0.8, 0.2, 1)` closely enough, for `t` in 0..1. */
 const ease = (t: number): number => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
-/**
- * The host's size in CSS pixels, or null when it is zero or not finite: the caller then keeps the last
- * picture. Such a size would corrupt the drawing buffer, the camera and the geometry.
- */
+/** Host CSS pixel size, or null when zero/non-finite (caller retains last frame). */
 function hostSize(host: HTMLElement): { w: number; h: number } | null {
   const w = host.clientWidth;
   const h = host.clientHeight;
   return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? { w, h } : null;
 }
 
-/**
- * One MediaQueryList for the page's life: `matchMedia()` allocates a list per call, and the loop asks
- * every frame. `.matches` stays live, so a changed preference is seen at the next frame.
- */
+/** Cached live `MediaQueryList` so animation loop never allocates `matchMedia()` per frame. */
 const reducedMotionQuery: MediaQueryList | null = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 const reducedMotion = () => reducedMotionQuery?.matches ?? false;
-/**
- * The pulses start by themselves and loop for longer than 5 s, so WCAG 2.2.2 asks for a way to pause them.
- * They rest while the pointer or the focus is on the map, whose machine buttons are the keyboard stops: no
- * control is needed.
- */
+/** Pauses >5 s auto-looping pulses on hover or keyboard focus (WCAG 2.2.2). */
 function pulsesPaused(host: HTMLElement): boolean {
   return host.matches(":hover") || host.contains(document.activeElement);
 }
@@ -86,9 +69,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   // Clear to opaque: a transparent clear on a canvas without alpha would composite unpredictably over the panel.
   // The color is `--night`, which the plain canvas fills itself with, so the map stands on the same plate in both.
   r.setClearColor(`#${COLORS.night.slice(1)}`, 1);
-  // Three's own handler stays: it sets the lost flag that makes later renders no-ops. Without it they go on to a dead device.
-  // The caller's fallback fires once, and never for a disposed renderer: a dispose destroys the device, which WebGPU
-  // reports as a loss ('destroyed'), and both views share one callback, so the page would go to potato again.
+  // Preserve three.js's lost handler; fire caller fallback once, never after intentional dispose.
   let lostFired = false;
   let disposed = false;
   const fireLost = () => {
@@ -127,12 +108,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   /** Each `render()` starts three's own frame loop, which `setAnimationLoop(null)` leaves running: a still picture would wake the page at every frame. */
   const rest = () => (r as unknown as { _animation?: { stop: () => void } | null })._animation?.stop();
   const name = backend.isWebGPUBackend === true ? "WebGPU" : backend.isWebGLBackend === true ? "WebGL2" : "GPU";
-  // Views dispose through this, so a later loss report from the destroyed device stays silent.
-  // Three's dispose is async and must be awaited: WebGPU destroys the device, and WebGL frees the context and drops
-  // its `webglcontextlost` listener only at the end. Each dispose nobody waits for can leave a context counted
-  // against the browser's quota.
-  // The canvas goes even when the teardown rejects. Nothing else removes it, and a blank one left in the host
-  // would stack on the picture of the fallback.
+  // Async dispose frees WebGPU device / WebGL context + listener and always removes the canvas (even on rejection).
   const dispose = async () => {
     disposed = true;
     try {
@@ -147,11 +123,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   return { r, name, most, rest, dispose, fireLost };
 }
 
-/**
- * The lit route as one flat line `widthPx` wide. `lit` 0..1 is how far it has come from its station; on the
- * selected one, `flow` carries bright pulses from source (uv.x 0) to target (uv.x 1), so the route shows its
- * traffic. No exponential profile: a gaussian falloff is a glow. `scale` is the drawing-buffer ratio: the edge ramps over one device pixel.
- */
+/** Flat `widthPx` route material (`lit` 0..1 progress, optional `flow` pulse, 1-device-px AA edge via `scale`, no glow). */
 function linkMaterial(hex: string, widthPx: number, scale: Flow, lit: Flow | null, flow: Flow | null): MeshBasicNodeMaterial {
   const m = flat(false);
   const fromCentre = abs(uv().y.sub(0.5)).mul(widthPx + 2 * LINK_MARGIN_PX);
@@ -168,11 +140,7 @@ function linkMaterial(hex: string, widthPx: number, scale: Flow, lit: Flow | nul
   return m;
 }
 
-/**
- * Material of the map's meshes. DoubleSide: the y-flip mirrors the shapes, and one-sided culling would eat them on a
- * backend that flips winding. forceSinglePass: three.js splits transparent DoubleSide materials into back+front
- * passes, which draws each fragment twice. Without `deep`, meshes go over one another in `renderOrder` alone.
- */
+/** Map mesh material (`DoubleSide` for y-flip winding, `forceSinglePass` avoids 2x overdraw; `deep=false` uses `renderOrder` only). */
 function flat(deep: boolean): MeshBasicNodeMaterial {
   return new MeshBasicNodeMaterial({ transparent: !deep, depthTest: deep, depthWrite: deep, side: DoubleSide, forceSinglePass: true });
 }
@@ -277,10 +245,7 @@ function ground(sheet: Sheet, L: Layout, climbs: Shape[]): void {
 }
 const groundDepth = (L: Layout): number => Math.min(L.climb, 130);
 
-/**
- * Build one GPU view. When the build throws after the renderer exists, the caller has no view to dispose, so
- * the renderer is disposed here. A failure of that dispose is only logged, beside the error of the build.
- */
+/** Builds a GPU view, disposing any partially created renderer if construction throws. */
 async function makeGpuView<V>(kind: "topology" | "scope", make: (partial: { dispose: (() => Promise<void>) | null }) => Promise<V>): Promise<V> {
   const partial: { dispose: (() => Promise<void>) | null } = { dispose: null };
   try {
@@ -293,11 +258,7 @@ async function makeGpuView<V>(kind: "topology" | "scope", make: (partial: { disp
   }
 }
 
-/**
- * Free objects taken out of a scene. three.js keeps what it made to draw a mesh until the mesh or its
- * material is disposed, and the materials live as long as the view. Call it after the next frame: freed
- * before it, the last user of a shader takes the shader along.
- */
+/** Disposes removed scene objects after the next frame (avoids evicting shared shaders prematurely). */
 function free(old: Object3D[]): void {
   for (const o of old) {
     o.dispose();
@@ -645,9 +606,7 @@ function ribbon(points: readonly TracePoint[], widthPx: number, ySign = 1): Buff
     const by = b.y * ySign;
     into.copy(prevT);
     t.set(b.x - a.x, by - ay); // zero at the last point, which keeps its segment's direction
-    // The squared length is checked too: that of a huge finite tangent is Infinity, which passes `> 0` and
-    // normalizes to (0, 0), so the corner would fall onto the sample point. A subnormal tangent squares to 0 and
-    // reuses prevT.
+    // Check `lengthSq` against `Infinity`/0 (huge or subnormal tangents fall back to `prevT`).
     const lsq = t.lengthSq();
     if (lsq > 0 && Number.isFinite(lsq) && Number.isFinite(t.x) && Number.isFinite(t.y)) prevT.copy(t.normalize());
     else t.copy(prevT);
@@ -691,12 +650,18 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
   let lastW = 0;
   let lastH = 0;
   let lastRatio = 0;
+  let lastClear: string = COLORS.night;
 
   const draw = (...[charts, rows, stepS]: Parameters<ScopeView["render"]>) => {
     try {
       if (document.hidden === true) return;
       const size = hostSize(host);
       if (!size) return; // keep the old picture on a zero-size host
+      const clearHex = isWin2k() ? WIN2K_SCOPE.face : COLORS.night;
+      if (clearHex !== lastClear) {
+        lastClear = clearHex;
+        r.setClearColor(clearHex, 1);
+      }
       const ratio = canvasScale(Math.max(size.w, size.h), most);
       if (size.w !== lastW || size.h !== lastH || ratio !== lastRatio) {
         lastW = size.w;
@@ -739,7 +704,9 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
   const again = () => { if (last) draw(...last); };
   const onVisible = () => { if (document.hidden !== true) again(); };
   const hasDocEvents = typeof document.addEventListener === "function";
+  const hasWinEvents = typeof window !== "undefined" && typeof window.addEventListener === "function";
   if (hasDocEvents) document.addEventListener("visibilitychange", onVisible);
+  if (hasWinEvents) window.addEventListener(THEME_CHANGE_EVENT, again);
   const unwatchScale = watchScale(again);
   const offPaper = onPaper(host, again);
 
@@ -753,6 +720,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
     async dispose() {
       ro.disconnect();
       if (hasDocEvents) document.removeEventListener("visibilitychange", onVisible);
+      if (hasWinEvents) window.removeEventListener(THEME_CHANGE_EVENT, again);
       offPaper();
       await disposeGpuView("scope", unwatchScale, scene, materials, disposeRenderer);
     },

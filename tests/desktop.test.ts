@@ -19,10 +19,7 @@ test("desktop script probes python under either name", () => {
   expect(DESKTOP_SCRIPT).toContain("command -v python3");
   expect(DESKTOP_SCRIPT).toContain("command -v python");
   expect(DESKTOP_SCRIPT).toContain("bash or python3/python required");
-  // /proc entries vanish on a live machine. stderr must be redirected before
-  // the input, or dash and bash print `cannot open` for such an entry
-  // (redirections apply from left to right). The octal has three digits, as in
-  // the Paseo environ read: BSD `tr` wants `\ooo`, and `\0` is a GNU form.
+  // Redirect stderr before `< $f` (left-to-right) for vanishing `/proc` entries; 3-digit `\000` for BSD `tr`.
   expect(DESKTOP_SCRIPT).toContain('tr "\\000" " " 2>/dev/null < $f');
   expect(DESKTOP_SCRIPT).toContain("wait -n 2>/dev/null");
   expect(DESKTOP_SCRIPT).toContain("sleep 1");
@@ -198,19 +195,13 @@ test("view-only filter does not frame an extended pointer event from its short p
 });
 
 test("desktop script connects through python3 where bash is absent, and fails when both are", async () => {
-  // A musl or BusyBox machine may have python3 and no bash, and /dev/tcp exists only in
-  // bash. The script finds the port in the outer sh, then probes for bash and falls back
-  // to a python3 socket pump. It runs here under sh, as the login shell would run it,
-  // against a loopback echo server in place of the VNC server, with two restricted PATHs.
+  // Run under `sh` without bash on PATH to verify Python fallback socket pump against loopback echo.
   const py = Bun.which("python3");
   const sh = Bun.which("sh");
   // python3 and sh are prerequisites of the gate (README): a missing one fails
   // with its name.
   if (!py || !sh) throw new Error(`test prerequisite missing from PATH: ${!py ? "python3" : "sh"} (install python3; see README)`);
-  // The script scans the /proc cmdlines and the last match wins, so a VNC server on
-  // this host could win over the fake below. Without /proc (macOS CI) the scan cannot
-  // see the fake and the script dials the 5901 default. Remotes are Linux, and the
-  // Linux CI runner covers this. Both skips say so on stderr.
+  // Skip on macOS (no `/proc`) or hosts with an active VNC server (would win `/proc` scan).
   if (!existsSync("/proc/self/cmdline")) {
     console.error("SKIP desktop python3-fallback: no /proc on this host (pinned on the Linux CI leg)");
     return;

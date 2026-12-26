@@ -46,10 +46,7 @@ process.exit(await child.exited);
     expect(await (await get("preview", name)).json()).toEqual({ text: "TOKEN=[redacted]\n", truncated: true });
     for (const bad of ["../env", "/etc/passwd", "nested/../blob"]) expect((await get("download", bad)).status).toBe(400);
     for (const missing of ["symlink", "escape/env", "hardlink"]) expect((await get("download", missing)).status).toBe(404);
-    // URLSearchParams turns a lone surrogate into U+FFFD, so over HTTP the path names the
-    // file with that literal character (missing here, hence 404; a real file of that name
-    // would open). A caller in the process that passes the unpaired half is refused
-    // before any probe.
+    // HTTP URLSearchParams replaces lone surrogates with U+FFFD (404 missing); direct in-process lone surrogate is refused pre-probe.
     expect((await get("download", "bad\udcff-name")).status).toBe(404);
     expect((await get("preview", "blob")).status).toBe(415);
     expect((await get("download", "large")).status).toBe(413);
@@ -77,20 +74,14 @@ process.exit(await child.exited);
 });
 
 test("a truncated preview with no newline in the first chunk still shows its head, not empty text", async () => {
-  // The reader returns the first 32 KiB with `truncated: true`, and the preview ends at
-  // the last newline so that no split line shows. A chunk that is one long line (a
-  // minified file, a JSON blob) has no newline and once previewed as empty text; now it
-  // shows the head, cut at a UTF-8 boundary.
+  // Truncated 32 KiB preview cuts at last newline, falling back to UTF-8 head if the chunk has no newline.
   const longLine = async () => ({ out: JSON.stringify({ data: Buffer.from("x".repeat(32 * 1024)).toString("base64"), truncated: true }), code: 0 });
   const result = await readArtifacts("20261212-120000", new URLSearchParams("mode=preview&path=big.txt"), longLine);
   expect(result).toEqual({ text: "x".repeat(32 * 1024), truncated: true });
 });
 
 test("a bad session id is refused before any probe runs, never spliced into the reader script", async () => {
-  // `readArtifacts` puts `id` into the argv of the remote python reader, and
-  // only the SESSION_ID check stands between a caller's id and that shell. The
-  // other tests all use a valid id and would pass without it. Checked are the
-  // refusal (400) and that no probe, so no SSH, runs.
+  // Invalid `id` must fail `SESSION_ID` guard with 400 before any SSH probe runs.
   let calls = 0;
   const probe = async () => {
     calls++;

@@ -1,19 +1,12 @@
-/** A filesystem this full is trouble: the alerts name it, and every bar that shows it turns red. */
+/** Alert and red-bar threshold for filesystem usage. */
 export const DISK_FULL_PCT = 90;
-/** So is a machine whose tasks wait for memory in this share of the last 10 seconds, however much memory is in use. */
+/** Alert and amber-bar threshold for 10 s memory pressure (regardless of used RAM). */
 export const MEMORY_PRESSURE_PCT = 10;
 
-/**
- * `part` as a percent of `whole`, clamped to 0 to 100, for the server's telemetry and the
- * page's charts and bars. `null` when either is missing or non-finite or the whole is not
- * positive: missing telemetry is `null`, never a measured zero. A root leaf like `defined.ts`.
- */
+/** Clamped 0–100 percentage (`null` on missing, non-finite, or non-positive `whole`). Root leaf. */
 export function pctOf(part: number | null | undefined, whole: number | null | undefined): number | null {
   if (part === null || part === undefined || whole === null || whole === undefined || !(whole > 0) || !Number.isFinite(part) || !Number.isFinite(whole)) return null;
-  // Ratio first: `100 * part` overflows for counters near 1e308 and would read as missing
-  // instead of full.
+  // Divide first to avoid `100 * part` overflow near 1e308; ratio overflow saturates to 100/0.
   const v = (part / whole) * 100;
-  // The ratio can overflow too (`part` near 1e308 over a whole of 1): that is over-full, so
-  // 100.
   return Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : v > 0 ? 100 : 0;
 }

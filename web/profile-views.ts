@@ -348,9 +348,7 @@ let active: { profile: string; choice: () => Choice | undefined; seen: Item[]; s
 /** What a board is built from: it is built again when one of these changes. A name or host that is absent counts as null. */
 const boardKey = (i: Item): readonly unknown[] => [i.id, i.created, i.profile, i.machine, i.name ?? null, i.host ?? null, i.backend, i.repo, i.branch, i.labels?.join("\0") ?? ""];
 
-/** Whether two fleets need the same board, in whatever order they come. Most polls keep the order, so the fields are
- *  first compared in place; only a changed order costs the sort. That compares JSON, since fields joined with a
- *  separator could read the same with their edges in other places. */
+/** True if two fleet snapshots render the same board (compares in place first; sorts JSON only if order changed). */
 function sameBoard(prev: readonly Item[], items: readonly Item[]): boolean {
   if (prev.length !== items.length) return false;
   let inPlace = true;

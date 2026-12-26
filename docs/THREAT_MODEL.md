@@ -1,751 +1,479 @@
 # Threat model: sortie-manager
 
-sortie-manager is a web page for one operator. It listens on `127.0.0.1` and
-gives whoever holds the session token a shell on every machine of the fleet, the
-right to start billed machines and the right to change profile scripts. Two
-things follow. The token must not leave the operator's browser, and nothing a
-machine prints may be trusted.
+Single-operator local web UI binding `127.0.0.1`. The session token grants shell access on every fleet machine, billed machine launches, and profile script edits—so the token must stay in the operator's browser, and all remote machine output is untrusted.
 
-This file was checked against the code at release 0.20.0. Each control names the
-file that implements it, so that the check can be repeated. A change to a route
-or a control also changes this file. The repository names no owner and no review
-interval for it: set both before you rely on it.
-[SECURITY.md](../SECURITY.md) is the short version for readers from outside and
-claims nothing that is not here.
+Checked against the code at release 0.20.0. Every control cites its implementing file for re-verification. Any route or control change must update this file in the same change. No owner or review cadence is set in this repository—assign both before relying on this model. [SECURITY.md](../SECURITY.md) is the external summary and claims nothing beyond this file.
 
-| Section | Answers |
+| Section | Covers |
 |---|---|
-| [1](#1-threats-by-risk) | Which threats exist, how bad each one is and what is left of it |
-| [2](#2-what-is-protected) | What an attacker could reach |
-| [3](#3-entry-points) | Every route, command, file and input |
-| [4](#4-trust-boundaries) | For each boundary: threats, controls, tests, open risks |
-| [5](#5-controls-shared-by-the-boundaries) | Limits, redaction, repeated requests, logs, secrets |
-| [6](#6-optional-parts) | Nomad, Paseo, artifacts, queue, traces, history, budgets |
-| [7](#7-what-a-hostile-token-holder-can-do) | What the token is worth to a thief |
-| [8](#8-open-risks) | What is accepted and not fixed |
-| [9](#9-defects-that-came-back) | What to check in a new probe, parser or route |
+| [1](#1-threats-by-risk) | Threat register, risk levels, current state |
+| [2](#2-what-is-protected) | Protected assets |
+| [3](#3-entry-points) | Routes, CLI commands, files, external inputs |
+| [4](#4-trust-boundaries) | Per-boundary threats, controls, tests, open risks |
+| [5](#5-controls-shared-by-the-boundaries) | Limits, redaction, idempotency, logs/metrics, secrets |
+| [6](#6-optional-parts) | Nomad, Paseo, artifacts, history, traces, budgets, queue |
+| [7](#7-what-a-hostile-token-holder-can-do) | Impact of token compromise |
+| [8](#8-open-risks) | Accepted/unmitigated risks |
+| [9](#9-defects-that-came-back) | Recurring defect checklist |
 
 ## 1. Threats by risk
 
-The numbers stay as they are: the changelog, the ledger and the tests use them.
+IDs are stable (referenced by changelog, provenance, and tests).
 
 | # | Threat | Risk | State | Section |
 |---|---|---|---|---|
-| T1 | The session token is stolen, or another process of the same user acts as the operator | High | Reduced for other users and for web pages; open for processes of the same user | [4.1](#41-browser-and-server) |
-| T2 | One token allows everything: launch, kill, release, prune, update, edit profiles | High | Accepted: there is one operator | [4.1](#41-browser-and-server) |
-| T3 | Output of a machine is false or hostile, and the server parses it and the page shows it | High | Reduced | [4.3](#43-server-and-machines) |
-| T4 | Actions of a signed-in client have no rate limit and no total | High | Open, unless the operator sets [launch budgets](#66-launch-budgets), which cover part of it | [7](#7-what-a-hostile-token-holder-can-do) |
-| T4b | A repeated request starts a second billed machine or repeats an action | Medium | Reduced | [5.3](#53-repeated-requests) |
-| T5 | Queues, streams or buffers grow until the server stops answering | Medium | Reduced by fixed limits | [5.1](#51-limits) |
-| T6 | `/metrics` without a cookie shows the fleet or starts SSH | Medium | Closed: it serves this process's own series only | [4.1](#41-browser-and-server) |
-| T7 | A value put into a remote script becomes shell code | Medium | Closed: only checked values go in | [4.3](#43-server-and-machines) |
-| T8 | A desktop preview sends input to the machine | Medium | Closed in the server | [4.4](#44-services-on-the-machines-own-loopback) |
-| T9 | A credential in remote output reaches the page or a log | Medium | Reduced: redaction knows shapes, not secrets | [5.2](#52-redaction) |
-| T10 | Profile scripts hold secrets and code, and the page reads them all | Medium | Reduced | [4.2](#42-server-and-the-local-sortie) |
-| T11 | Nobody can tell who did what | Low | Open: one shared token | [5.4](#54-logs-and-metrics) |
-| T12 | The browser hardening has no HSTS | Low | Accepted: loopback HTTP | [4.1](#41-browser-and-server) |
+| T1 | Session token theft or same-user process impersonation | High | Reduced vs other users/web origins; open vs same-user processes | [4.1](#41-browser-and-server) |
+| T2 | Single token grants full control (launch, kill, release, prune, update, profile edit) | High | Accepted (single operator) | [4.1](#41-browser-and-server) |
+| T3 | Hostile/malformed machine output parsed by server or displayed in UI | High | Reduced | [4.3](#43-server-and-machines) |
+| T4 | Unlimited rate/spend on signed-in actions | High | Open (partially bounded if [launch budgets](#66-launch-budgets) set) | [7](#7-what-a-hostile-token-holder-can-do) |
+| T4b | Duplicate request launches extra billed machine or repeats action | Medium | Reduced | [5.3](#53-repeated-requests) |
+| T5 | Unbounded queues, streams, or buffers exhaust server | Medium | Reduced by fixed limits | [5.1](#51-limits) |
+| T6 | Unauthenticated `/metrics` leaks fleet data or starts SSH | Medium | Closed (serves process self-metrics only) | [4.1](#41-browser-and-server) |
+| T7 | Spliced value becomes shell injection in remote script | Medium | Closed (only pre-validated values spliced) | [4.3](#43-server-and-machines) |
+| T8 | Desktop preview injects input into remote machine | Medium | Closed server-side | [4.4](#44-services-on-the-machines-own-loopback) |
+| T9 | Credentials in remote output leak to UI or logs | Medium | Reduced (pattern-based redaction) | [5.2](#52-redaction) |
+| T10 | Profile scripts hold secrets/code exposed to UI | Medium | Reduced | [4.2](#42-server-and-the-local-sortie) |
+| T11 | No actor attribution or action-intent audit | Low | Open (single shared token) | [5.4](#54-logs-and-metrics) |
+| T12 | No HSTS | Low | Accepted (loopback HTTP) | [4.1](#41-browser-and-server) |
 
-The session token is the single point of failure: T2, T4 and T10 all start with
-it.
+The session token is the single point of failure (T2, T4, T10 depend on it).
 
 ## 2. What is protected
 
-- **Shells on every machine.** Whoever has the token runs commands as the
-  machine's user on the whole fleet.
-- **What is on the machines.** Pulled work, diffs, results in `run.log`, process
-  lists, desktop screens and the clipboard sent to them (`src/probes.ts`,
-  `src/desktop.ts`, `web/desktop.ts`).
-- **Money and machines.** A launch bills a cloud account. Release and prune
-  destroy machines and their deploy keys.
-- **The operator's checkout and scripts.** A launch uploads the chosen folder and
-  a profile script (`src/launch.ts`, `src/profiles.ts`).
-- **Metric history**, when switched on: samples, workload names and alerts, no
-  arguments and no environment (`src/history.ts`).
-- **Fleet metadata.** Session IDs, repositories, hosts and token counts.
-- **Availability** of the page, the streams and the probes.
+- **Fleet shells:** Token holder executes commands as the remote user across all machines.
+- **Machine contents:** Pulled work, diffs, `run.log`, process lists, desktop screens, and sent clipboard (`src/probes.ts`, `src/desktop.ts`, `web/desktop.ts`).
+- **Billing & lifecycle:** Launches bill cloud accounts; release/prune destroy machines and deploy keys.
+- **Operator checkout & scripts:** Launches upload chosen directory and profile script (`src/launch.ts`, `src/profiles.ts`).
+- **Metric history** (opt-in): Samples, command names, alerts; no args or env (`src/history.ts`).
+- **Fleet metadata:** Session IDs, repos, hosts, token counts.
+- **Availability:** UI, streams, and probes.
 
 ## 3. Entry points
 
-The server binds `127.0.0.1:<port>`, 7777 by default (`BIND_HOST` in
-`src/config.ts`, `Bun.serve` in `src/server.ts`). Two optional parts open more
-loopback listeners: managed [Nomad](#61-nomad) and the [Paseo](#62-paseo)
-forwards.
+Binds `127.0.0.1:<port>` (default 7777; `BIND_HOST` in `src/config.ts`, `Bun.serve` in `src/server.ts`). Optional extra loopback listeners: managed [Nomad](#61-nomad) and [Paseo](#62-paseo) forwards.
 
 ### Routes
 
-"Cookie" means the session cookie and an allowed Host. "Write" adds an allowed
-Origin. The rules are in [4.1](#41-browser-and-server).
+"Cookie" = session cookie + allowed `Host` (and no foreign `Origin` / cross-site `Sec-Fetch-Site`). "Write" also requires matching `Origin` ([4.1](#41-browser-and-server)).
 
-| Route | Needs | Does |
+| Route | Auth | Behavior |
 |---|---|---|
-| `GET`, `HEAD` `/`, `/chunk-*`, `/fonts/*`, `/xterm.css` | Cookie | Page, chunks, fonts. A refused visit to `/` gets its 401 or 403 as a page in words (`refusedVisit`) |
-| `GET`, `HEAD` `/novnc/*` | Cookie | noVNC modules from the pinned package, by the allowlist `NOVNC_MODULE` (`src/desktop.ts`) |
-| `GET /login` | Host | The sign-in page (`src/loginpage.ts`). With `?t=` it answers 401 |
-| `POST /login` | Host, Origin | Takes the token, sets the cookie |
-| `GET /healthz` (and `HEAD`) | Host | `ok`. Starts nothing |
-| `GET /metrics` | Host | This process's own series. With the cookie, and without a foreign Origin or cross-site stamp, the fleet's too |
-| `POST /api/otlp/v1/traces` | Host, trace bearer | Counts trace spans ([6.5](#65-agent-traces)). 404 while no bearer is set |
-| `GET /api/meta` | Cookie | sortie schema, manager version, interval, launch limits, Nomad job IDs, whether history is on. No local paths |
-| `GET /api/sessions`, `/api/sessions/:id` | Cookie | `sortie ls` without `deploy_key`, with its warnings about unreadable records; or `sortie status` |
-| `GET /api/sessions/:id/probe` | Cookie | Runs the profile's probe on the machine (`src/probes.ts`) |
-| `GET /api/sessions/:id/timeline` | Cookie | Runs `sortie history`, newest 100 events (`src/timeline.ts`) |
-| `GET /api/sessions/:id/artifacts` | Cookie | Lists, previews or downloads files ([6.3](#63-session-files)) |
-| `GET /api/sessions/:id/usage` | Cookie | Runs `sortie usage -- <id>` for a session's token usage |
-| `GET /api/gauntlet` | Cookie | Review statistics of up to 512 sessions, with the token rate in 36 spans of 10 minutes (numbers or null), and recent trace counts |
-| `GET /api/history` | Cookie | Stored metrics and alerts, when history is on |
-| `GET /api/logs` | Cookie | Searches the last 1,024 log lines |
-| `GET /api/doctor` | Cookie | `sortie doctor` for a checked backend, profile, host, provider, folder and optional `--all` |
-| `GET /api/recover` | Cookie | Runs `sortie recover --scan` to list untracked Grok agents |
-| `GET /api/profiles` | Cookie | Built-in names and every custom script in full |
-| `GET /api/provisioning` | Cookie | Launch queue, with the folder name of each checkout and never its path. The page reads it every 5 seconds while a copy is pending |
-| `GET /api/nomad` | Cookie | Status or task log of a catalog job |
-| `GET /api/sessions/:id/paseo` | Cookie | Version, agent counts and forward of a Paseo session |
-| `POST /api/perf` | Write | Page timings, checked as numbers and logged at `debug`. Nothing is stored or returned |
-| `POST /api/sessions/:id/pull` | Write | `sortie pull`, up to 20 minutes |
-| `POST /api/sessions/:id/pause` | Write | `sortie pause` for a session (ends an active Grok agent turn and marks it no-hold) |
-| `POST /api/sessions/:id/resume` | Write | `sortie resume` for a cloud session |
-| `POST /api/sessions/:id/recover` | Write | `sortie recover -- <id>` to recover a saved session record or connection |
-| `POST /api/sessions/:id/rename` | Write | `sortie rename <id> <name>` with a checked session name |
-| `POST /api/sessions/:id/release` | Write | `sortie rm`, with `--force` only for `force: true` |
-| `POST /api/sessions/:id/components` | Write | Checks or updates gauntlet and microagent on the machine |
-| `POST /api/sessions/:id/kill` | Write | `kill` for one process of the machine |
-| `POST /api/prune` | Write | `sortie prune`. An answer that does not list what was removed counts as an error |
-| `POST /api/launch`, `/api/provisioning` | Write | Starts 1 to 20 machines through the queue; the first waits for the result |
-| `DELETE /api/provisioning/:id` | Write | Cancels copies that still wait |
-| `PUT`, `DELETE /api/profiles/:name` | Write | Saves a script, or moves it to the trash |
+| `GET`, `HEAD` `/`, `/chunk-*`, `/fonts/*`, `/xterm.css` | Cookie | App assets; refused `/` gets prose 401/403 (`refusedVisit`) |
+| `GET`, `HEAD` `/novnc/*` | Cookie | Pinned noVNC modules matching `NOVNC_MODULE` allowlist (`src/desktop.ts`) |
+| `GET /login` | Host | Sign-in page (`src/loginpage.ts`); `?t=` returns 401 |
+| `POST /login` | Host, Origin | Validates token, sets session cookie |
+| `GET`, `HEAD /healthz` | Host | Returns `ok`, starts nothing |
+| `GET /metrics` | Host | Self-metrics; adds fleet metrics with valid cookie and no foreign `Origin`/cross-site stamp |
+| `POST /api/otlp/v1/traces` | Host, bearer | Counts trace spans ([6.5](#65-agent-traces)); 404 when bearer unset |
+| `GET /api/meta` | Cookie | Schema, manager version, interval, launch limits, Nomad job IDs, history flag (no local paths) |
+| `GET /api/sessions`, `/api/sessions/:id` | Cookie | `sortie ls` (strips `deploy_key`, keeps corrupt-record warnings) or `sortie status` |
+| `GET /api/sessions/:id/probe` | Cookie | Profile probe on machine (`src/probes.ts`) |
+| `GET /api/sessions/:id/timeline` | Cookie | `sortie history`, newest 100 events (`src/timeline.ts`) |
+| `GET /api/sessions/:id/artifacts` | Cookie | List/preview/download artifacts ([6.3](#63-session-files)) |
+| `GET /api/sessions/:id/usage` | Cookie | `sortie usage -- <id>` |
+| `GET /api/gauntlet` | Cookie | Review stats (<=512 sessions), 36×10-min token-rate trend (`number \| null`), trace counts |
+| `GET /api/history` | Cookie | Stored metrics/alerts (when history enabled) |
+| `GET /api/logs` | Cookie | Searches last 1,024 log lines |
+| `GET /api/doctor` | Cookie | `sortie doctor` for validated backend, profile, host, provider, dir, optional `--all` |
+| `GET /api/recover` | Cookie | `sortie recover --scan` for untracked Grok agents |
+| `GET /api/profiles` | Cookie | Built-in names and all custom scripts in full |
+| `GET /api/provisioning` | Cookie | Launch queue (checkout basename only, never full path); polled every 5 s while pending |
+| `GET /api/nomad` | Cookie | Catalog job status or task log |
+| `GET /api/sessions/:id/paseo` | Cookie | Paseo daemon version, agent counts, forward status |
+| `POST /api/perf` | Write | Numeric page timings logged at `debug` (not stored/returned) |
+| `POST /api/sessions/:id/pull` | Write | `sortie pull` (<=20 min) |
+| `POST /api/sessions/:id/pause` | Write | `sortie pause` (ends active Grok turn, marks no-hold) |
+| `POST /api/sessions/:id/resume` | Write | `sortie resume` (cloud session) |
+| `POST /api/sessions/:id/recover` | Write | `sortie recover -- <id>` |
+| `POST /api/sessions/:id/rename` | Write | `sortie rename <id> <name>` (validated name) |
+| `POST /api/sessions/:id/release` | Write | `sortie rm` (`--force` only when `force: true`) |
+| `POST /api/sessions/:id/components` | Write | Check/update gauntlet and microagent on machine |
+| `POST /api/sessions/:id/kill` | Write | `kill` one remote process |
+| `POST /api/prune` | Write | `sortie prune` (missing removed list treated as error) |
+| `POST /api/launch`, `/api/provisioning` | Write | Queues 1–20 machines (`/api/launch` awaits completion) |
+| `DELETE /api/provisioning/:id` | Write | Cancels waiting copies |
+| `PUT`, `DELETE /api/profiles/:name` | Write | Saves script or moves to `.trash/` |
 | `POST /api/nomad` | Write | `run` or `stop` for a catalog job |
-| `POST`, `DELETE /api/sessions/:id/paseo` | Write | Starts or ends a loopback forward |
-| `/ws/stats` | Write | Telemetry of one machine, shared by its viewers |
-| `/ws/term` | Write | Terminal: `attach`, `logs`, `shell`, `session-shell`, `components`, `dmesg`, `show` |
-| `/ws/launch` | Write | A launch shown in a terminal. A `started` frame says that `sortie` runs; the page keeps its form open until then |
-| `/ws/desktop` | Write | The machine's VNC stream; `viewOnly=1` for previews |
-| Anything else | Cookie or write | 404, after the same checks |
+| `POST`, `DELETE /api/sessions/:id/paseo` | Write | Starts or stops loopback Paseo forward |
+| `/ws/stats` | Write | Shared machine telemetry stream |
+| `/ws/term` | Write | Terminal (`attach`, `logs`, `shell`, `session-shell`, `components`, `dmesg`, `show`) |
+| `/ws/launch` | Write | Interactive launch terminal (`started` frame signals `sortie` spawned; form stays open until then) |
+| `/ws/desktop` | Write | VNC stream (`viewOnly=1` for previews) |
+| Unmatched routes | Cookie/Write | 404 after `denied()` |
 
-A terminal request that is refused after sign-in still opens its socket for a
-moment, because a browser hides the answer to a refused upgrade. The server
-sends the redacted reason, closes with 1008 and starts nothing (`refuseTerm`).
+Post-auth refused terminal upgrades open briefly to transmit the redacted reason and close with 1008 without spawning (`refuseTerm`), because browsers hide HTTP upgrade error bodies.
 
-### Commands without a listener
+### Non-listening commands
 
-- `bun src/server.ts --backup-history <dest>` writes a checked copy of the metric
-  history.
-- `bun src/server.ts --verify-history <source>` proves that a copy can be
-  restored. It reads no settings and changes nothing.
-- `--help` and `--version` answer before any setting is read. An unknown or empty
-  option exits with 2 (`src/cli.ts`, `src/argv.ts`).
-- `make sbom`, `make demo` and `make test-browser` are for development. The demo
-  and test stand-ins (`scripts/demo-sortie`, `tests/fixtures/fake-sortie`) start
-  no machine.
+- `bun src/server.ts --backup-history <dest>`: writes verified history snapshot.
+- `bun src/server.ts --verify-history <source>`: read-only restore verification (reads no config).
+- `--help`, `--version`: exit before reading config; unknown/empty flags exit 2 (`src/cli.ts`, `src/argv.ts`).
+- `make sbom`, `make demo`, `make test-browser`: dev tools (`scripts/demo-sortie`, `tests/fixtures/fake-sortie` start no machines).
 
 ### Files
 
-| File | Holds | Rule |
+| File | Contents | Rule |
 |---|---|---|
-| Profiles folder (`SORTIE_MANAGER_PROFILES_DIR`) | Scripts and their trash | An existing folder that others can enter stops startup |
-| Metric history (`SORTIE_MANAGER_HISTORY`), opt-in | SQLite database | [6.4](#64-metric-history) |
-| Nomad catalog (`SORTIE_MANAGER_NOMAD`), opt-in | Jobs, maybe a token | [6.1](#61-nomad) |
-| Browser storage | Presets, their trash, the launch form, panel sizes and view settings, and how many failures of each launch the opened queue has shown | Read as untrusted; unreadable presets are not overwritten (`web/launch-presets.ts`) |
+| Profiles dir (`SORTIE_MANAGER_PROFILES_DIR`) | Scripts + `.trash/` | Group/other permissions abort startup |
+| Metric history (`SORTIE_MANAGER_HISTORY`), opt-in | SQLite DB | [6.4](#64-metric-history) |
+| Nomad catalog (`SORTIE_MANAGER_NOMAD`), opt-in | Jobs, optional token | [6.1](#61-nomad) |
+| Browser `localStorage` | Presets, preset trash, launch draft, UI state, seen queue failures | Treated as untrusted; unreadable presets never overwritten (`web/launch-presets.ts`) |
 
-There is no session store on the server: the token and its age live in memory.
+No server-side session store: token and start timestamp live in memory only.
 
 ### Other inputs
 
-Environment variables named `SORTIE_MANAGER_*`, and `XDG_CONFIG_HOME` or `HOME`
-where the default profiles folder is used. Bun also loads `.env` files from the
-working directory; the real environment wins. Local paths in a launch or doctor
-request (`dir`, `envFile`, `profileFile`). `sortie schema`. Everything a machine
-prints.
+`SORTIE_MANAGER_*` env vars, `XDG_CONFIG_HOME`/`HOME` (for default profiles dir), cwd `.env` files loaded by Bun (real env wins), local paths in launch/doctor (`dir`, `envFile`, `profileFile`), `sortie schema`, and all remote machine output.
 
 ## 4. Trust boundaries
 
 ### 4.1 Browser and server
 
-Loopback HTTP and WebSocket, without TLS. Against other programs on this
-computer, the boundary is the operating system's user separation.
+Loopback HTTP/WS (no TLS); OS user isolation separates local programs.
 
-**Threats.** A web page the operator visits sends requests here or reads answers
-(cross-site requests, DNS rebinding). Someone learns, guesses or plants a token
-(T1). A page or program reads the fleet without a token (T6). The page is framed
-or its content reinterpreted.
+**Threats:** Cross-site requests/reads, DNS rebinding, token theft/guessing/fixation (T1), unauthenticated fleet reads on `/metrics` (T6), clickjacking/MIME sniffing.
 
-**Controls**, all in `src/server.ts` unless named:
+**Controls** (`src/server.ts` unless noted):
 
-| Control | How it works |
+| Control | Mechanism |
 |---|---|
-| Loopback only | `BIND_HOST` is a constant (`src/config.ts`), not a setting |
-| Host allowlist | Every route. `127.0.0.1:<port>`, `localhost:<port>` and `[::1]:<port>`; on port 80 also the three names alone, as browsers send them (`loopbackHosts`). Case does not matter, a trailing dot does. Otherwise 421 |
-| Origin allowlist | Required for writes and WebSockets. A read may have none, but a foreign one is refused. 403 |
-| Cross-site stamp | `Sec-Fetch-Site` with `cross-site` or `same-site` in any comma-separated element, in any case, is refused with 403 (`crossSiteFetch`) |
-| Order of checks | `denied(req, acts)`: Host, Origin, stamp, cookie (401). Unknown paths pass through it before they answer 404 |
-| Malformed address | A request whose target cannot be parsed gets 421, one log line with the method only, and a count on `/metrics` |
-| Token | 32 random bytes for each start (`TOKEN_BYTES`). Compared as SHA-256 digests with `timingSafeEqual` |
-| Cookie | `sortie_manager_<port>` with `HttpOnly; SameSite=Strict; Max-Age=604800; Path=/`. The bare name `sortie_manager` is accepted too. No `Secure`: browsers drop such a cookie over loopback HTTP. Of several cookies with one name the last counts, so one planted earlier cannot hide it (`cookieOf` in `src/httpbody.ts`) |
-| End of a session | 7 days after the start (`SESSION_MAX_MS`), by a clock that counts sleep (`bootClock` in `src/clock.ts`). After that the right token is refused as well, and only a restart gives a new one |
-| Link | Printed once on stdout, never on stderr or in the log. The token is in the fragment (`/login#<token>`), which browsers do not send. The page removes it from the address and posts it. In a query it is refused, even when right |
-| Guessing | Ten failed sign-ins in 60 seconds, then every attempt gets the same 401, the right token too. An attempt counts before its body is read, so parallel guesses do not get past. A success clears the count (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW_MS`) |
-| Path segments | Session and profile names are decoded once and then checked; the verbs are not decoded |
+| Loopback only | Constant `BIND_HOST` (`src/config.ts`) |
+| `Host` allowlist | Every route: `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` (+ bare hosts on port 80; `loopbackHosts`). Case-insensitive, trailing dot rejected → 421 |
+| `Origin` allowlist | Required on writes/WS; optional on reads, foreign rejected → 403 |
+| Cross-site stamp | `Sec-Fetch-Site` containing `cross-site` or `same-site` in any comma-separated item (any case) → 403 (`crossSiteFetch`) |
+| Check order | `denied(req, acts)`: Host → Origin → stamp → cookie (401); unmatched paths run `denied()` before 404 |
+| Malformed URL | 421, logs method only, increments `/metrics` |
+| Token | 32 random bytes per start (`TOKEN_BYTES`), SHA-256 `timingSafeEqual` |
+| Cookie | `sortie_manager_<port>` (`HttpOnly; SameSite=Strict; Max-Age=604800; Path=/`; bare `sortie_manager` also accepted; no `Secure` for loopback HTTP). Last matching cookie wins (`cookieOf`, `src/httpbody.ts`) |
+| Session expiry | 7 days (`SESSION_MAX_MS`) via sleep-inclusive `bootClock` (`src/clock.ts`); expired valid token returns 401 until restart |
+| Sign-in link | Printed once to stdout (never stderr/logs); fragment `/login#<token>` stripped and POSTed by page; query tokens refused even if valid |
+| Throttling | 10 failures / 60 s (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW_MS`) → all attempts return 401 (including valid token); counted before body read to block races; success resets |
+| Path segments | Session/profile segments decoded once before validation; route verbs not decoded |
 
-A refused sign-in is logged as `login refused` with the request ID and one
-reason: `throttled`, `malformed body`, `bad token`, `query token`,
-`expired session`. The presented value is never logged. `/metrics` counts
-sign-ins in `sortie_manager_logins_total`.
+Refused logins log `login refused` with `rid` and reason (`throttled`, `malformed body`, `bad token`, `query token`, `expired session`), never the value; counted in `sortie_manager_logins_total`.
 
-**Response headers.** `securityHeaders(port)` covers pages, assets, API answers
-and errors, `POST /login` included:
+**Response headers:** `securityHeaders(port)` on pages, assets, API, errors, `POST /login`:
+- CSP: `default-src 'none'`; self-only script/style/font; images `+ blob: data:`; workers `+ blob:`; `connect-src` self + bound `ws://127.0.0.1:<port>` & `ws://localhost:<port>`; no frames/objects/base; self-only `form-action`.
+- `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`.
+- `Permissions-Policy` denies camera, mic, geolocation, payment, USB, serial, sensors, clipboard, fullscreen, wake-lock (`/` allows `fullscreen` and `clipboard-read` for desktop tab).
 
-- `Content-Security-Policy` starts at `default-src 'none'`. Scripts, styles and
-  fonts come from this server only, images also from `blob:` and `data:`, workers
-  also from `blob:`. Connections go to this server and to
-  `ws://127.0.0.1:<port>` and `ws://localhost:<port>` at the port it is bound to.
-  Frames, plugins and `<base>` are forbidden, and forms post here only.
-- `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
-  `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`.
-- `Permissions-Policy` denies camera, microphone, geolocation, payment, USB,
-  serial, motion sensors, clipboard, full screen and wake lock. `/` alone may use
-  `fullscreen` and `clipboard-read`, for its desktop tab.
+`GET /login` and refused `/` use `loginHeaders(port)` (`'unsafe-inline'` script/style, `data:` images, self connect, no framing); both are static constants with zero request interpolation (`src/loginpage.ts`). `/metrics` and `/healthz` carry `nosniff`, `DENY`, `no-referrer`, and denying `Permissions-Policy` (no CSP).
 
-Two pages have their script and style inline: `GET /login` and the page for a
-refused visit to `/`. For them `loginHeaders(port)` allows `'unsafe-inline'`
-scripts and styles, `data:` images and requests to this server, and denies the
-rest, framing included. Both are constants that hold nothing from the request
-(`src/loginpage.ts`). `/metrics` and `/healthz` are not documents and carry only
-`nosniff`, `DENY`, `no-referrer` and the denying `Permissions-Policy`.
+`/api/*` responses use `no-store`, except polled reads (`private, no-cache` + ETag).
 
-Answers of `/api/*` are `no-store`, except the reads that the page repeats: these
-are `private, no-cache` with an ETag.
+**Page:** Remote text uses `textContent`. HTML insertion (`mountDialog` in `web/dialog.ts`, `web/operations.ts`, `web/paseo.ts`, `setupLaunchBudget` in `web/presets.ts`) uses bundled markup only. Terminals pass to xterm, desktops to noVNC. Terminal links open only `http`/`https` in a new tab with `noopener` (`openTerminalLink`, `web/term.ts`). Stored presets are re-validated on every read (`parsePresets`, `web/presets.ts`).
 
-**Page.** Remote text is set with `textContent`. The places that insert HTML
-(`mountDialog` in `web/dialog.ts`, `web/operations.ts`, `web/paseo.ts` and
-`setupLaunchBudget` in `web/presets.ts`) insert markup from the bundle, without
-remote values. Terminal bytes go to xterm and desktop pixels to noVNC. A link in
-terminal output opens only as `http` or `https`, in a new tab without an opener
-(`openTerminalLink` in `web/term.ts`). Stored presets are checked each time they
-are read (`parsePresets` in `web/presets.ts`).
+**Tests:** `tests/server.test.ts`, `tests/server-clock.test.ts`, `tests/fuzz-http-boundary.test.ts`, `tests/log.test.ts`, `tests/term.test.ts`, `tests/presets.test.ts`, `tests/web-dialogs.test.ts`.
 
-**Tests.** `tests/server.test.ts`, `tests/server-clock.test.ts`,
-`tests/fuzz-http-boundary.test.ts`, `tests/log.test.ts`, `tests/term.test.ts`,
-`tests/presets.test.ts`, `tests/web-dialogs.test.ts`.
+**Open risks:** Same-user processes can forge headers/steal token; another local web server on a different port receives the cookie (cannot act due to Origin/stamp, but sees cookie value); any local process can trigger 60 s login/OTLP lockout (no access gained); any local process can read self `/metrics` with valid Host; token rotation requires restart.
 
-**Open risks.**
+### 4.2 Server and local `sortie`
 
-- A process of the same user can forge every header, read the token from the
-  browser's storage or the terminal, and act as the operator.
-- Browsers send a cookie to every port of a host. A web server on another local
-  port, for example behind a `sortie port` forward, receives the cookie when the
-  operator opens it. Its page cannot act here (Origin and stamp), but the server
-  behind it has the token.
-- Any local process can use up the ten sign-in or trace attempts and lock the
-  operator or the exporter out for up to a minute at a time. It gains no access.
-- Any local process can read this server's own series on `/metrics` by sending
-  the right Host.
-- The token cannot be changed or withdrawn without a restart.
+Server spawns `sortie`, which holds cloud/SSH credentials.
 
-### 4.2 Server and the local `sortie`
+**Threats:** Argument injection, untrusted binary path, server secret leakage to child env, profile script loss/tampering/exposure (T10).
 
-The server starts `sortie`, which holds the cloud and SSH credentials.
+**Controls:**
 
-**Threats.** A form value becomes an option or a second argument of `sortie`. A
-setting points to the wrong program. A secret of this server reaches a child
-process. A profile script is lost, replaced or readable by others (T10).
-
-**Controls.**
-
-| Control | How it works | Where |
+| Control | Mechanism | Where |
 |---|---|---|
-| Arguments are built here | The browser sends a specification or a kind, never arguments. No shell is involved | `launchArgv` in `src/launch.ts`, `termArgv` in `src/termargv.ts` |
-| Launch fields | Each value has a type, a length and a character check. A name must be in the lists of `sortie schema`. Paths must be absolute and exist. A value that is no boolean is refused, not read as "no" | `src/launch.ts` |
-| Optional launch fields | `name`, `labels`, `rendezvous`, `holdMode` (`--no-hold`, `--hold`) and a lifetime are taken only where `sortie schema` offers them | `parseSchema` in `src/sortie.ts` |
-| Session IDs | Only `SESSION_ID` passes. `status`, `history`, `pull`, `rm`, `usage` and `recover` get it after `--`. `ssh`, `port`, `attach`, `logs`, `pause`, `resume` and `rename` (with a checked `SESSION_NAME` that does not start with `bc-`) take the ID directly, so for these the check is the only guard, and it is made in the route, in `termArgv`, in `Collector` and in `PaseoTunnels` | `src/session.ts`, `src/launch.ts` |
-| Doctor | `host` only with the `ssh` backend (`validateHost`), `provider` only with the `provider` backend (`PROVIDER_NAME`), `dir` must exist, `all` only when `sortie schema` lists `doctor --all` | `src/server.ts`, `src/launch.ts` |
-| Schema | A blank version, or a profile or backend that a launch could never name (blank, padded, invisible characters, too long, listed twice), stops startup | `enumOf` in `src/sortie.ts` |
-| Settings | An unknown or misspelled `SORTIE_MANAGER_*` name stops startup, as do paths that are relative or hold invisible characters | `src/config.ts` |
-| `sortie` itself | `SORTIE_MANAGER_SORTIE` is a name on `PATH` or an absolute path, never an option or a command line | `src/config.ts` |
-| Child environment | Children get the environment without every spelling of `SORTIE_MANAGER_*` ([5.5](#55-secrets)) | `src/childenv.ts` |
-| Process groups | Each child runs in its own group with a limit on time and output ([5.1](#51-limits)) | `src/spawn.ts` |
-| Stop | At SIGINT, SIGTERM or SIGHUP (ignored under `nohup`) every step of the cleanup runs, even after one failed, and a second signal does not cut it short. A failure is logged as `shutdown cleanup failed` and the exit code is 1 | `stopAll`, `main` in `src/server.ts` |
+| Server-built argv | Browser sends spec/kind only; no shell | `launchArgv` (`src/launch.ts`), `termArgv` (`src/termargv.ts`) |
+| Launch validation | Type/length/char checks, schema enum membership, existing absolute paths, strict booleans | `src/launch.ts` |
+| Schema-gated flags | `name`, `labels`, `rendezvous`, `holdMode` (`--no-hold`/`--hold`), TTL accepted only if in `sortie schema` | `parseSchema` (`src/sortie.ts`) |
+| Session IDs | Must match `SESSION_ID`. `status`, `history`, `pull`, `rm`, `usage`, `recover` pass after `--`; `ssh`, `port`, `attach`, `logs`, `pause`, `resume`, `rename` (with validated non-`bc-` `SESSION_NAME`) take ID directly so `SESSION_ID` check in route/`termArgv`/`Collector`/`PaseoTunnels` is the sole guard | `src/session.ts`, `src/launch.ts` |
+| Doctor | `host` (`validateHost`) only for `ssh`; `provider` (`PROVIDER_NAME`) only for `provider`; existing `dir`; `all` only if schema lists `doctor --all` | `src/server.ts`, `src/launch.ts` |
+| Schema sanity | Blank version or unlaunchable profile/backend (blank, padded, invisible chars, too long, duplicate) aborts startup | `enumOf` (`src/sortie.ts`) |
+| Config strictness | Unknown/misspelled `SORTIE_MANAGER_*`, relative paths, invisible chars abort startup | `src/config.ts` |
+| `sortie` binary | `PATH` name or absolute path only (no flags/command lines) | `src/config.ts` |
+| Child env | Strips all `SORTIE_MANAGER_*` spellings ([5.5](#55-secrets)) | `src/childenv.ts` |
+| Process groups | Own group + time/output caps ([5.1](#51-limits)) | `src/spawn.ts` |
+| Shutdown | SIGINT/SIGTERM/SIGHUP (ignored under `nohup`) runs all cleanup steps ignoring re-signals; failure logs `shutdown cleanup failed` and exits 1 | `stopAll`, `main` (`src/server.ts`) |
 
-**Profile scripts** (`src/profiles.ts`):
+**Profile scripts (`src/profiles.ts`):**
+- Profiles dir must have no group/other bits (`ensureUsableDir`, `src/config.ts`).
+- Scripts require `#!`, <=256 KiB, no NUL; names 1–40 lowercase `[a-z0-9-]`, no Windows reserved names; written `0700`, fsynced, atomic rename.
+- Overwrites/deletes copy prior script to `.trash/` first (retains newest 32 per name); trash failure aborts save/delete.
+- Symlinked scripts preserve the symlink (target updated with mode `0700`).
+- `GET /api/profiles` serves scripts in full; token holder sees any secrets inside. Launch form warns against secrets in provider-visible instructions.
 
-- The folder must be private: with any group or other access the server does not
-  start (`ensureUsableDir` in `src/config.ts`).
-- A script needs a `#!` line, is at most 256 KiB and holds no NUL. Its name is 1
-  to 40 lowercase letters, digits and hyphens, and none that Windows reserves. It
-  is written with mode `0700`, synced and renamed into place.
-- Before a script is replaced or deleted, the old one goes to `.trash/`, which
-  keeps the newest 32 for each name. If that copy fails, the save or delete is
-  refused and the script stays.
-- A script that is a symbolic link stays one. The file behind it, which may be
-  outside the folder, gets the new text and mode `0700`.
-- `GET /api/profiles` returns every script in full. The page needs them, so a
-  secret in a script is visible to whoever holds the token. The launch form warns
-  not to put secrets into the instructions, which the provider reads.
+**Tests:** `tests/launch.test.ts`, `tests/fuzz-launch.test.ts`, `tests/termargv.test.ts`, `tests/schema-sortie.test.ts`, `tests/config.test.ts`, `tests/fuzz-config.test.ts`, `tests/childenv.test.ts`, `tests/profiles.test.ts`, `tests/fuzz-profiles.test.ts`, `tests/spawn.test.ts`.
 
-**Tests.** `tests/launch.test.ts`, `tests/fuzz-launch.test.ts`,
-`tests/termargv.test.ts`, `tests/schema-sortie.test.ts`, `tests/config.test.ts`,
-`tests/fuzz-config.test.ts`, `tests/childenv.test.ts`, `tests/profiles.test.ts`,
-`tests/fuzz-profiles.test.ts`, `tests/spawn.test.ts`.
-
-**Open risks.** Whoever controls the operator's environment, `PATH` or `.env`
-file chooses the program that runs. A profile script runs with all rights of its
-machine. Copies of the profiles on another computer are the operator's work
-([recovery](recovery.md)).
+**Open risks:** Control over env/`PATH`/`.env` controls executed binary; profile scripts run with full remote machine privileges; off-host backup is operator's responsibility ([recovery](recovery.md)).
 
 ### 4.3 Server and machines
 
-Every read of a machine is `sortie ssh <id> -- <script>`, with a script this
-server wrote. A machine, its workloads and its output are untrusted.
+Every machine read runs `sortie ssh <id> -- <script>` with server-authored POSIX `sh` scripts. Remote output is untrusted.
 
-**Threats.** A value put into a script runs as shell code (T7). Output is false,
-torn, endless or made to break a parser, the page or the metrics page (T3). It
-carries credentials (T9). A machine does not answer (T5).
+**Threats:** Shell injection (T7), hostile/malformed/unbounded output breaking parsers/UI/metrics (T3), credential leakage (T9), hung machines (T5).
 
-**Values that go into a script.** Everything else is a constant of the program, a
-separate argument or standard input.
+**Only spliced values** (everything else is constant, separate argv, or stdin):
 
-| Value | Check | Where |
+| Value | Validation | Where |
 |---|---|---|
-| Session ID | `SESSION_ID`: digits and one hyphen | `src/session.ts`, `requireSessionId` in each script builder |
-| Process ID and start time for `kill` | Whole numbers; the ID from 2 to 4,194,304 (`PID_MAX`). With a start time, the machine compares it to `/proc/<pid>/stat` first, so a reused ID is not hit | `src/server.ts`, `src/pid.ts` |
-| Commit for `show` | `COMMIT_ID`: 7 to 40 hexadecimal digits | `src/termargv.ts` |
-| Sampling interval | Whole number of seconds, at least 1 | `collectorScript` in `src/stats.ts` |
-| Socket path of `tailscaled` | Comes from the machine. An absolute path of plain characters, or it is not used; always quoted | `TAILSCALE_STATUS` in `src/probes.ts` |
-| Port of the VNC server | Comes from the machine. Tested as a number in the script | `DESKTOP_SCRIPT` in `src/desktop.ts` |
+| Session ID | `SESSION_ID` (digits + one hyphen) | `src/session.ts`, `requireSessionId` per builder |
+| Kill `pid` & `started` | Integers; `pid` in `2..4194304` (`PID_MAX`). With `started`, script verifies `/proc/<pid>/stat` start time before killing (prevents PID reuse race) | `src/server.ts`, `src/pid.ts` |
+| `show` commit | `COMMIT_ID` (7–40 hex digits) | `src/termargv.ts` |
+| Sampling interval | Safe integer >= 1 s | `collectorScript` (`src/stats.ts`) |
+| `tailscaled` socket | Machine-reported; plain-char absolute path or omitted, always quoted | `TAILSCALE_STATUS` (`src/probes.ts`) |
+| VNC port | Machine-reported; validated numeric in-script | `DESKTOP_SCRIPT` (`src/desktop.ts`) |
 
-A `tailscale` program beside the daemon runs only when it belongs to the probe's
-user or to root. Remote scripts are POSIX `sh`, test the tools they need and set
-`LC_ALL=C` where they match text, because machines with BusyBox or musl are
-supported too.
+A sibling `tailscale` binary runs only if owned by the probe user or root. Scripts are POSIX `sh`, verify tools, and pin `LC_ALL=C` for text matching (BusyBox/musl safe).
 
-**What the parsers refuse.**
+**Parser defenses:**
 
 | Input | Rule | Where |
 |---|---|---|
-| Framing | A section ends at a line that starts with `@@end`; the same text inside a line is data | `src/frames.ts` |
-| Telemetry | Numbers are plain decimals. Negative, torn, overflowing or impossible readings count as missing, never as zero. Percentages stop at 100, CPU use of one process at 100% per core | `src/stats.ts`, `pct.ts` |
-| Processes | A row that is cut off, whose ID is outside 2 to `PID_MAX` or whose start time is no whole number is dropped | `src/stats.ts` |
-| Disks | `df` counts only when it printed a data row. Impossible rows are dropped | `src/stats.ts` |
-| Probe output | Long lines are cut on the machine, process lines to 200 characters (300 for Blender) | `src/probes.ts` |
-| gauntlet journal | 5,000 events of one run. Agent names are cut to 128 characters, and past 32 agents the rest are added up as `other` | `src/gauntlet.ts` |
-| Metrics page of a machine | At most 2 MiB, or the read fails; it is never cut short. Without `curl`, `wget` writes the page to a temporary file on the machine, which is removed when the script exits. Lines that are not valid samples are dropped. Labels this server adds win: a label of the machine with the same name becomes `exported_…`. Series named `sortie_manager_*` are dropped. Time stamps become milliseconds; one that is negative, ambiguous or past 2100 is removed | `src/metrics.ts` |
-| Another run on the same machine | A journal, a metrics port or a process that belongs to another session or another user is left out | `otherSessionsRun` in `src/gauntlet.ts`, `scrapeScript` in `src/metrics.ts`, `notOtherSessions` in `src/probes.ts` |
-| Text | Broken UTF-16 becomes U+FFFD, control characters are removed from history, Nomad and file previews, and names are compared in one Unicode form | `src/text.ts`, `invisible.ts` |
-| Keys from outside | Tables keyed by remote names have no prototype, so `__proto__` is only a name | `src/gauntlet.ts`, `src/log-search.ts`, `src/agent-telemetry.ts` |
-| JSON from `sortie` | At most 1,000 levels deep, or it is a protocol error | `MAX_JSON_DEPTH` in `src/sortie.ts` |
-| Readings in the page | Drawn only when they are finite numbers | `web/resources.ts`, `web/telemetry.ts`, `web/mean.ts`, `web/bytes.ts` |
+| Framing | Sections close only on lines starting with `@@end` | `src/frames.ts` |
+| Telemetry | Plain decimals only; negative/torn/overflow/impossible → `null` (never 0). Percentages <=100; per-process CPU <=100%×cores | `src/stats.ts`, `pct.ts` |
+| Processes | Truncated rows, out-of-range PIDs (`2..PID_MAX`), or non-integer start times dropped | `src/stats.ts` |
+| Disks | `df` requires valid data row; impossible rows dropped | `src/stats.ts` |
+| Probes | Remote lines truncated (200 chars; 300 for Blender) | `src/probes.ts` |
+| Gauntlet journal | <=5,000 events; agent names <=128 chars; >32 agents fold into `other` | `src/gauntlet.ts` |
+| Machine Prometheus | <=2 MiB (oversize fails, never truncated); `wget` fallback cleans temp file on exit; invalid samples dropped; server labels override (machine labels become `exported_…`); `sortie_manager_*` dropped; timestamps normalized to ms, negative/ambiguous/>2100 stripped | `src/metrics.ts` |
+| Shared hosts | Journals, metrics ports, and processes from other sessions/users excluded | `otherSessionsRun` (`src/gauntlet.ts`), `scrapeScript` (`src/metrics.ts`), `notOtherSessions` (`src/probes.ts`) |
+| Text | Lone surrogates → U+FFFD; controls stripped in history/Nomad/previews; Unicode-normalized comparisons | `src/text.ts`, `invisible.ts` |
+| Untrusted keys | Null-prototype maps prevent `__proto__` pollution | `src/gauntlet.ts`, `src/log-search.ts`, `src/agent-telemetry.ts` |
+| `sortie` JSON | Max depth 1,000 (`MAX_JSON_DEPTH`), else protocol error | `src/sortie.ts` |
+| UI readings | Rendered only when finite | `web/resources.ts`, `web/telemetry.ts`, `web/mean.ts`, `web/bytes.ts` |
 
-A failed read is not kept: the next request asks again, and one dead machine does
-not spoil the answer for the others (`ttlCached` in `src/server.ts`). Missing
-telemetry stays `null` and is shown as `n/a`.
+Failed probes are never cached; one dead machine cannot poison fleet results (`ttlCached`, `src/server.ts`). Missing telemetry stays `null` / `n/a`.
 
-**Tests.** `tests/fuzz-shell-splice.test.ts`, `tests/probes.test.ts`,
-`tests/stats.test.ts`, `tests/gauntlet.test.ts`, `tests/metrics.test.ts`,
-`tests/frames.test.ts`, `tests/fuzz-remote-parsers.test.ts`,
-`tests/fuzz-remote-json.test.ts`, `tests/server-cache.test.ts`.
+**Tests:** `tests/fuzz-shell-splice.test.ts`, `tests/probes.test.ts`, `tests/stats.test.ts`, `tests/gauntlet.test.ts`, `tests/metrics.test.ts`, `tests/frames.test.ts`, `tests/fuzz-remote-parsers.test.ts`, `tests/fuzz-remote-json.test.ts`, `tests/server-cache.test.ts`.
 
-**Open risks.** A machine can still report plausible false values. Terminals and
-desktops show what the machine sends.
+**Open risks:** Machines can fabricate plausible values; terminals and desktops display raw machine output.
 
 ### 4.4 Services on the machine's own loopback
 
-Remote scripts talk to services on the machine and trust that the port belongs to
-the service they expect: gauntlet's metrics (the port in
-`~/.sortie/<id>/env`, or 9464), the Nomad client API (4646), the kubelet health
-page (10248) and a VNC server. Their answers are parsed like all other output.
+Remote scripts query loopback services assuming expected port ownership: gauntlet metrics (port from `~/.sortie/<id>/env` or 9464), Nomad client (4646), kubelet health (10248), VNC. Outputs pass normal parser checks.
 
-- **Nomad.** On workers with TLS, the probe uses the worker's client key and
-  access token on the machine and returns neither (`nomadFetch` in
-  `src/probes.ts`).
-- **gauntlet metrics.** Only the port number is read from the session's
-  environment file. No value of that file is returned.
-- **VNC.** The port is the one the server was started with, or the lowest from
-  5900 to 5999 that listens on `127.0.0.1`, `[::1]`, `::ffff:127.0.0.1` or on
-  every address, or 5901. The server needs no password; SSH is the protection.
-  If it asks for one, the desktop closes and says so.
+- **Nomad:** TLS workers use remote client key/token locally without returning either (`nomadFetch`, `src/probes.ts`).
+- **Gauntlet metrics:** Extracts only port number from env file; no env values returned.
+- **VNC:** Uses `-rfbport`, else lowest listener in 5900–5999 on `127.0.0.1`, `[::1]`, `::ffff:127.0.0.1`, or wildcard, else 5901. Expects passwordless VNC (SSH protects it); closes with error if password requested.
 
-**View-only previews (T8).** The page opens previews with `viewOnly=1`, and
-`viewOnlyFilter` in `src/desktop.ts` then decides in the server what may pass:
-the opening handshake once, and messages that ask for a picture
-(`SetPixelFormat`, `SetEncodings`, `FramebufferUpdateRequest`,
-`EnableContinuousUpdates`, `ClientFence`, `SetDesktopSize`). Keys, pointer,
-clipboard and power commands are dropped. The bytes of a clipboard message
-(`ClientCutText`) are dropped as they arrive, whatever its length, and the
-messages after it are judged as usual. A message of an unknown type ends the
-passage: it and everything after it is held, at most 4,096 bytes, and never passed
-on. A desktop that is opened in full takes input; that is its purpose.
+**View-only previews (T8):** `viewOnly=1` activates `viewOnlyFilter` (`src/desktop.ts`) server-side: permits handshake once and display-only client messages (`SetPixelFormat`, `SetEncodings`, `FramebufferUpdateRequest`, `EnableContinuousUpdates`, `ClientFence`, `SetDesktopSize`); drops keys, pointer, clipboard (`ClientCutText` streamed-discarded regardless of length), and power commands; unknown message type halts forwarding (buffering <=4,096 B, never forwarded). Interactive desktops allow input by design.
 
-**Tests.** `tests/desktop.test.ts`, `tests/fuzz-desktop.test.ts`,
-`tests/server.test.ts`.
+**Tests:** `tests/desktop.test.ts`, `tests/fuzz-desktop.test.ts`, `tests/server.test.ts`.
 
-**Open risk.** Another program on the machine can answer on an expected port and
-feed the page false data.
+**Open risk:** Another remote local process on an expected port can spoof data.
 
 ### 4.5 Build and runtime
 
-**Threats.** A dependency, a tool or a CI step is replaced. The build differs
-from the source.
+**Threats:** Compromised dependency/tool/CI step, build divergence from source.
 
 | Control | Where |
 |---|---|
-| Every dependency has an exact version, and `bun.lock` holds a SHA-512 for each package | `package.json`, `bun.lock` |
-| `make install` deletes `node_modules` and installs from the lock file only. A new version must be 7 days old before it can enter the lock file. No dependency may run an install script (`trustedDependencies: []`) | `Makefile`, `bunfig.toml`, `package.json` |
-| The registry is named in every install and audit | `Makefile`, `bunfig.toml` |
-| Gates run without `.env` files, with a pinned Bun, locale, time zone and time stamp, and name a missing tool instead of skipping it | `Makefile`, `package.json`, `.bun-version` |
-| `make check` type-checks with `skipLibCheck: false`, tests, audits and checks the shell scripts. `make validate` lints without a warning allowed; the rules refuse `eval` and its implied forms | `package.json`, `tsconfig.json`, `bunfig.toml` |
-| The page is built in memory at the first request, without source maps, from files checked as UTF-8. Two builds of one tree are identical | `src/page.ts` |
-| The optional single program (`make build`) holds the page in one packed file and cannot generate code from strings | `scripts/compile.ts`, `src/embedded.ts` |
-| `make sbom` lists every package of the lock file as CycloneDX | `scripts/sbom.ts` |
-| CI has read access only, does not keep the checkout token, pins each action to a commit, pins the runner systems and the shellcheck archive by hash, and stops after 15 minutes. It saves the package cache only after a successful install | `.github/workflows/ci.yml` |
-| Dependabot proposes updates for packages and actions and may not run foreign code. The versions of Bun, uv, Python and the browser tests are raised by hand | `.github/dependabot.yml`, `.tool-versions` |
-| The browser tests use pinned uv, Python and packages, the public index only, and caches in the checkout | `tests/browser/run.py`, `Makefile` |
+| Exact dependency pins + SHA-512 lockfile hashes | `package.json`, `bun.lock` |
+| `make install` wipes `node_modules`, installs frozen lockfile only; 7-day `minimumReleaseAge`; `trustedDependencies: []` (no install scripts) | `Makefile`, `bunfig.toml`, `package.json` |
+| Explicit npm registry in install and audit | `Makefile`, `bunfig.toml` |
+| Gates run `--no-env-file` with pinned Bun, `LC_ALL=C`, `TZ=UTC`, `SOURCE_DATE_EPOCH`; fail fast on missing tools | `Makefile`, `package.json`, `.bun-version` |
+| `make check`: `skipLibCheck: false`, tests, audit, shell lint; `make validate`: 0 warnings, bans `eval` and equivalents | `package.json`, `tsconfig.json`, `bunfig.toml` |
+| Deterministic in-memory page build (no sourcemaps, fatal UTF-8 reads) | `src/page.ts` |
+| Optional single binary (`make build`) embeds deterministic zstd pack with `disallowCodeGenerationFromStrings: "strict"` | `scripts/compile.ts`, `src/embedded.ts` |
+| `make sbom`: deterministic CycloneDX inventory from `bun.lock` | `scripts/sbom.ts` |
+| CI: `contents: read`, `persist-credentials: false`, SHA-pinned actions, pinned runners, SHA-256-verified shellcheck, 15 min timeout, cache saved only on green install | `.github/workflows/ci.yml` |
+| Dependabot (`bun`, `github-actions`) with `insecure-external-code-execution: deny`; Bun/uv/Python/Playwright bumped manually | `.github/dependabot.yml`, `.tool-versions` |
+| Browser E2E pins uv, Python, and Playwright + transitives using public PyPI and local `.scratch/` caches | `tests/browser/run.py`, `Makefile` |
 
-**Tests.** `tests/release.test.ts`, `tests/embedded.test.ts`,
-`tests/assets.test.ts`.
+**Tests:** `tests/release.test.ts`, `tests/embedded.test.ts`, `tests/assets.test.ts`.
 
-**Open risks.** The Python packages of the browser tests are pinned by version,
-not by hash. The checksums of gauntlet and microagent updates are checked by
-those programs, not here (`src/components.ts`).
+**Open risks:** Browser E2E Python packages pin versions without hashes; gauntlet/microagent update checksums are verified by those tools (`src/components.ts`).
 
 ## 5. Controls shared by the boundaries
 
 ### 5.1 Limits
 
-Past a limit the request is refused, the oldest entry goes or the output is cut.
-None of them waits without an end.
+Limits reject excess input, evict oldest entries, or cap output—nothing waits unbounded.
 
-| What | Limit | Constant, file |
+| Resource | Limit | Constant / file |
 |---|---|---|
-| Request body, and the launch in a `/ws/launch` address | 512 KiB | `MAX_BODY_BYTES`, `src/httpbody.ts` |
-| Request line and headers | 528 KiB | `MAX_HEAD_BYTES`, `src/server.ts` |
-| Terminal size | 1 to 1,000 rows or columns | `MAX_DIM`, `src/httpbody.ts` |
-| Launch field | 4,096 characters; 64 items in a list; instructions 4,000 bytes; label value 256 bytes | `src/launch.ts` |
-| SSH reads | 16 at a time, 1,024 waiting, 60 seconds in the queue, 60 seconds each | `SSH_PARALLEL`, `SSH_MAX_WAITING`, `SSH_WAIT_TIMEOUT_MS`, `SSH_PROBE_TIMEOUT_MS`, `src/server.ts` |
-| Output of one SSH read | 8 MiB | `SSH_STDOUT_KEEP_BYTES`, `src/server.ts` |
-| `sortie` call | 10 minutes, pull 20 minutes, output 16 MiB | `CALL_TIMEOUT_MS`, `STDOUT_KEEP_BYTES`, `src/sortie.ts`; `PULL_TIMEOUT_MS`, `src/server.ts` |
-| Component check or update | 10 minutes | `COMPONENTS_TIMEOUT_MS`, `src/server.ts` |
-| Live streams (telemetry, terminals, desktops) | 256 together | `STREAMING_MAX`, `src/server.ts` |
-| Idle telemetry streams kept for the fleet view | 32, for 45 seconds. They make room for new streams | `src/server.ts` |
-| Reader that takes no data | 30 seconds, then the stream ends | `DESKTOP_STALL_MS`, `TERM_STALL_MS`, `src/desktopws.ts` |
-| Work that goes on after its tab closed | Component update 10 minutes, launch 65 minutes | `ORPHAN_MS`, `src/server.ts`; `PROVISION_RUNTIME_MS`, `src/provisioning.ts` |
-| Telemetry without a sample | The longer of 60 seconds and two intervals plus 30 seconds, then the stream restarts | `stallMsFor`, `src/collector.ts` |
-| Telemetry without a frame end | 2 MiB | `FRAME_TAIL_KEEP`, `src/collector.ts` |
-| Error output of a stream | 2,048 characters, cut from at most 18,433 | `STDERR_KEEP`, `src/spawn.ts` |
-| Sessions in one `/api/gauntlet` request, and in each cache | 512 | `MAX_FLEET_IDS`, `src/server.ts` |
-| Log search | 1,024 lines kept, 100 returned, 2,048 bytes for each text, 256 bytes for the search | `src/log-search.ts` |
-| Custom profiles | 256 KiB each, read 16 at a time | `src/profiles.ts` |
+| Request body & `/ws/launch` query spec | 512 KiB | `MAX_BODY_BYTES`, `src/httpbody.ts` |
+| Request line + headers | 528 KiB | `MAX_HEAD_BYTES`, `src/server.ts` |
+| Terminal dimensions | 1–1,000 rows/cols | `MAX_DIM`, `src/httpbody.ts` |
+| Launch fields | 4,096 chars; 64 list items; 4,000 B instructions; 256 B label value | `src/launch.ts` |
+| SSH probes | 16 concurrent, 1,024 queued, 60 s wait, 60 s run | `SSH_PARALLEL`, `SSH_MAX_WAITING`, `SSH_WAIT_TIMEOUT_MS`, `SSH_PROBE_TIMEOUT_MS`, `src/server.ts` |
+| SSH probe stdout | 8 MiB | `SSH_STDOUT_KEEP_BYTES`, `src/server.ts` |
+| `sortie` calls | 10 min (pull 20 min), 16 MiB stdout | `CALL_TIMEOUT_MS`, `STDOUT_KEEP_BYTES` (`src/sortie.ts`); `PULL_TIMEOUT_MS` (`src/server.ts`) |
+| Component check/update | 10 min | `COMPONENTS_TIMEOUT_MS`, `src/server.ts` |
+| Live streams (telemetry/term/desktop) | 256 concurrent total | `STREAMING_MAX`, `src/server.ts` |
+| Idle summary telemetry streams | 32 kept 45 s (evicted for new streams) | `src/server.ts` |
+| Stalled WS reader | 30 s then close | `DESKTOP_STALL_MS`, `TERM_STALL_MS`, `src/desktopws.ts` |
+| Orphaned work after tab close | Component update 10 min; launch 65 min | `ORPHAN_MS` (`src/server.ts`); `PROVISION_RUNTIME_MS` (`src/provisioning.ts`) |
+| Silent telemetry stream | `max(60 s, 2*interval + 30 s)` then restart | `stallMsFor`, `src/collector.ts` |
+| Unframed telemetry buffer | 2 MiB | `FRAME_TAIL_KEEP`, `src/collector.ts` |
+| Stream stderr kept | 2,048 chars (from <=18,433) | `STDERR_KEEP`, `src/spawn.ts` |
+| `/api/gauntlet` & cache sessions | 512 | `MAX_FLEET_IDS`, `src/server.ts` |
+| Log search | 1,024 stored, 100 returned, 2,048 B/field, 256 B query | `src/log-search.ts` |
+| Custom profiles | 256 KiB each, 16 concurrent reads | `src/profiles.ts` |
 
-The limits of the optional parts are in [section 6](#6-optional-parts).
+Optional feature limits: [section 6](#6-optional-parts).
 
-`collectOutput` reads a child's output to the end but keeps no more than the
-limit. At the time limit it kills the whole process group. A timer longer than a
-JavaScript timer can hold is split instead of firing at once (`src/timers.ts`).
-`/api/*` and `/metrics` have no HTTP timeout of their own; the limits of the
-calls behind them apply. The refusal of an SSH read is
-`too many SSH reads at once, try again`.
+`collectOutput` drains stdout capping retained bytes and kills the process group on timeout. Long timers split across `MAX_TIMER_MS` (`src/timers.ts`). `/api/*` and `/metrics` rely on underlying call timeouts. Full SSH queue responds `too many SSH reads at once, try again`.
 
-**Tests.** `tests/spawn.test.ts`, `tests/fuzz-spawn.test.ts`,
-`tests/collector.test.ts`, `tests/desktop-backpressure.test.ts`,
-`tests/fuzz-desktopws.test.ts`, `tests/fuzz-concurrency.test.ts`,
-`tests/server.test.ts`, `tests/server-cache.test.ts`.
+**Tests:** `tests/spawn.test.ts`, `tests/fuzz-spawn.test.ts`, `tests/collector.test.ts`, `tests/desktop-backpressure.test.ts`, `tests/fuzz-desktopws.test.ts`, `tests/fuzz-concurrency.test.ts`, `tests/server.test.ts`, `tests/server-cache.test.ts`.
 
 ### 5.2 Redaction
 
-`redact` in `src/redact.ts` replaces credential values with `[redacted]`. It
-removes terminal escapes first, so they cannot split a name from its value. It
-knows:
+`redact` (`src/redact.ts`) strips terminal escapes first (preventing key/value splitting), then replaces credentials with `[redacted]`:
+- Values after sensitive keys (`token`, `secret`, `password`, `key`, `credential`, etc.) in flags, assignments, JSON, YAML, quoted lists;
+- `Authorization` headers and bearer tokens;
+- URL passwords and `curl -u`;
+- Single- and multi-line private keys;
+- Known bare prefixes (`ghp_`, `github_pat_`, `sk-`, `xoxb-`, `AKIA`, `glpat-`, `npm_`, etc. in `SECRET_BARE`).
 
-- values after names such as token, secret, password, key and credential, in
-  flags, assignments, JSON, YAML and quoted lists;
-- `Authorization` headers and bearer values;
-- passwords in addresses and in `curl -u`;
-- private keys, also when they run over several lines;
-- bare tokens with known beginnings, for example `ghp_`, `github_pat_`, `sk-`,
-  `xoxb-`, `AKIA`, `glpat-` and `npm_` (`SECRET_BARE`).
+Always redact before truncating (`redactedTail`, `redactedHead`). `redactDeep` traverses JSON responses.
 
-Text is redacted before it is cut (`redactedTail`, `redactedHead`), so a cut
-never separates a value from its name. `redactDeep` does the same for every text
-in a JSON answer.
+Applies to: probe cards, component output, remote errors, `sortie` answers/errors (`fromSortie`), every 400 (`bad`), doctor reports (`cleanDoctorReport`), launch results (`cleanLaunchResult`), warnings, Nomad responses/logs, artifact previews, history workloads/alerts, log fields, and fleet Prometheus labels/help. No stack traces are logged or sent (no `stack` field). Spawn failures return only `cannot run sortie` to the browser (path/cause stay in logs).
 
-It covers probe cards, component output, the error text of every remote call,
-`sortie` answers and errors (`fromSortie`), every 400 (`bad`), doctor reports
-(`cleanDoctorReport`), launch results (`cleanLaunchResult`), warnings, Nomad text
-and task logs, file previews, workload names and alerts in the history, log
-fields, and labels and help texts on the fleet's metrics page. Log lines and
-answers carry no stack trace: there is no `stack` field. When `sortie` cannot be started, the page reads only
-`cannot run sortie`; the path and the cause are in the log.
+Fleet Prometheus labels with credential-like names (`isCredentialLabel` in `src/metrics.ts`: `token`, `secret`, `password`, `passwd`, `passphrase`, `credential(s)`, `authorization`, `api`/`access`/`private`/`auth` key, including underscore-delimited compounds like `openai_api_key`, `aws_access_key_id`; excluding `*type` like `gauntlet_token_type`) have their entire value redacted.
 
-A label of a machine's metrics page that is named like a credential loses its
-whole value (`isCredentialLabel` in `src/metrics.ts`), because a value alone shows
-no known form. That holds for `token`, `secret`, `password`, `passwd`,
-`passphrase`, `credential`, `credentials`, `authorization`, and an `api`,
-`access`, `private` or `auth` key, also as a part of a longer name between
-underscores, for example `openai_api_key` or `aws_access_key_id`. A name that ends in `type`, such as
-`gauntlet_token_type`, says what kind of value it is and keeps it.
+Redacted text is display-only—never re-parsed as data.
 
-Redacted text is for reading. It is never parsed again as data.
+**Not redacted:** terminals (including `git show`), desktops, and downloaded artifacts.
 
-**Not redacted:** terminals, `git show` included, desktops, and downloaded files.
+**Tests:** `tests/fuzz-redact.test.ts`, `tests/error-causes.test.ts`, `tests/server.test.ts`, `tests/metrics.test.ts`.
 
-**Tests.** `tests/fuzz-redact.test.ts`, `tests/error-causes.test.ts`,
-`tests/server.test.ts`, `tests/metrics.test.ts`.
-
-**Open risk.** Redaction recognises shapes. A credential in a form it does not
-know is shown.
+**Open risk:** Unknown credential shapes pass unredacted.
 
 ### 5.3 Repeated requests
 
-A browser may send an action again after it lost the answer. Without a check, a
-second launch would bill a second machine (T4b).
+Prevents duplicate billed launches or repeated actions after dropped responses (T4b):
 
-| Case | Answer |
+| Scenario | Behavior |
 |---|---|
-| The same `Idempotency-Key` with the same content | The first result again; the action does not run twice |
-| The same key with other content | 409 |
-| The same action while the first still runs, with or without a key | It joins the running one |
-| A launch that already runs as a terminal, or the other way round | 409. The queue and `/ws/launch` claim the launch before anything waits |
-| A terminal update that already runs on the machine | 409 |
-| The action failed | The key is free, and the next try runs. In the launch queue the failed result stays |
+| Same `Idempotency-Key` + same payload | Replays first result without re-running |
+| Same `Idempotency-Key` + different payload | 409 |
+| Duplicate action while first runs (with or without key) | Joins in-flight run |
+| Launch conflicting between queue and `/ws/launch` | 409 (both claim key before awaiting) |
+| Duplicate terminal component update on same machine | 409 |
+| Failed action | Key freed for retry (queue retains failed job result) |
 
-Results stay for 10 minutes (`DedupLedger` in `src/idempotency.ts`, at most 512
-or 1,024 entries), launch jobs for 30 minutes (`src/provisioning.ts`). For an
-attached launch the key stays claimed after exit 0 or a signal. It is free after
-an exit of 1 to 127 or 130, which is `sortie`'s own report that the launch failed.
+Retention: 10 min in `DedupLedger` (`src/idempotency.ts`, max 512/1,024 entries), 30 min in launch queue (`src/provisioning.ts`). Attached launches stay claimed after exit 0 or signal, and free on exit 1–127 or 130 (`sortie` launch failure).
 
-The page sends one key for each click and keeps it while the outcome is unknown
-(`submitKey`, `releaseSubmitKey` in `web/app.ts`). Saving a profile without a
-change does nothing.
+Browser generates one key per click and keeps it while outcome is uncertain (`submitKey`, `releaseSubmitKey`, `web/app.ts`). Unchanged profile saves are no-ops.
 
-**Tests.** `tests/idempotency.test.ts`, `tests/fuzz-idempotency.test.ts`,
-`tests/provisioning.test.ts`, `tests/server.test.ts`.
+**Tests:** `tests/idempotency.test.ts`, `tests/fuzz-idempotency.test.ts`, `tests/provisioning.test.ts`, `tests/server.test.ts`.
 
-**Open risk.** A retry that comes after the window, or with a new key, runs
-again.
+**Open risk:** Retries after retention expiry or with a new key execute again.
 
 ### 5.4 Logs and metrics
 
-The log is one JSON object per line on stderr (`src/log.ts`). `/api/*`,
-`/metrics` and `/healthz` get a line for each request, with route, status,
-duration and a request ID, which the answer carries as `x-request-id`. A client
-may choose the ID, but not one that contains the session token or the trace
-bearer. Refusals (`request denied`, `login refused`), failed calls, failed
-streams, uncaught errors and the start and stop of the server are logged too.
-Lines from work without a request, such as streams, have no request ID
-(`bindProcessContext` in `src/requestctx.ts`).
+Stderr emits JSON lines (`src/log.ts`). `/api/*`, `/metrics`, and `/healthz` log route, status, duration, and `rid` (mirrored in `x-request-id`; caller-supplied IDs containing session token or OTLP bearer are rejected). Refusals (`request denied`, `login refused`), failed calls/streams, uncaught errors, and start/stop are logged. Background work omits `rid` (`bindProcessContext`, `src/requestctx.ts`).
 
-`/metrics` counts requests, SSH reads, `sortie` calls, streams, sign-ins, page
-failures, trace spans and alerts (`src/registry.ts`). Outcomes and routes come
-from fixed lists, so a client cannot create series (`src/route.ts`).
+`/metrics` tracks requests, SSH probes, `sortie` calls, streams, logins, page failures, OTLP spans, and alerts (`src/registry.ts`) using closed route/outcome label sets (`src/route.ts`) to prevent cardinality explosion.
 
-Durations use a monotonic clock and time stamps the wall clock, so a clock change
-does not break a time limit (`src/clock.ts`).
+Durations use monotonic clocks and timestamps use wall clocks so wall-clock jumps never break deadlines (`src/clock.ts`).
 
-**Tests.** `tests/log.test.ts`, `tests/fuzz-log-registry.test.ts`,
-`tests/server.test.ts`.
+**Tests:** `tests/log.test.ts`, `tests/fuzz-log-registry.test.ts`, `tests/server.test.ts`.
 
-**Open risks (T11).** The token names no person. An opened WebSocket is not
-logged, and neither is what an action was about to do (target, process,
-launch). Nothing rotates the log; whoever keeps stderr does that.
+**Open risks (T11):** No actor identity, no WebSocket open logs, no action-intent details, no built-in log rotation.
 
 ### 5.5 Secrets
 
-| Secret | Path |
+| Secret | Lifecycle |
 |---|---|
-| Session token | Made at the start, in memory. Printed once on stdout, then in the browser's cookie. Never in a child's environment |
-| Trace bearer (`SORTIE_MANAGER_OTLP_TOKEN`) | 43 to 128 base64url characters from the environment. Allows trace counts only and keeps its own digest, even when it equals the session token. Changed by a restart; there is no list of withdrawn ones. [agents.md](agents.md) says how to make one |
-| Nomad token and key | [6.1](#61-nomad) |
-| Cloud and SSH credentials | Stay with `sortie`. This server does not read them |
-| Secrets in profile scripts | [4.2](#42-server-and-the-local-sortie) |
+| Session token | Generated in memory at start, printed once to stdout, carried in cookie; never in child env |
+| Trace bearer (`SORTIE_MANAGER_OTLP_TOKEN`) | 43–128 base64url chars from env; trace ingest only (separate digest even if equal to session token); rotated by restart ([agents.md](agents.md)) |
+| Nomad token & key | [6.1](#61-nomad) |
+| Cloud & SSH credentials | Owned by `sortie`; never read by manager |
+| Profile script secrets | [4.2](#42-server-and-the-local-sortie) |
 
-Children that are not terminals get `childEnv`, terminals `sessionEnv`, which
-also sets `TERM` (`src/childenv.ts`). Both leave out every name that reads as
-`SORTIE_MANAGER_*` after case, padding, invisible characters and separators are
-evened out. A workload can read its own `/proc/<pid>/environ`, so the bearer must
-not be there. `XDG_CONFIG_HOME` stays: `sortie` finds its own settings with it.
-At the start, `scrubOtlpEnv` also removes the bearer from this process's
-environment, as a second line of defence. A variable set after a child has
-started stays in that child.
+Spawns receive `childEnv`, terminals `sessionEnv` (+ fixed `TERM`) (`src/childenv.ts`). Both strip every `SORTIE_MANAGER_*` spelling after folding case, padding, invisible chars, and separators so workloads cannot read the bearer from `/proc/<pid>/environ`; `XDG_CONFIG_HOME` is preserved for `sortie`. `scrubOtlpEnv` also strips the bearer from `process.env` at startup as defense in depth.
 
-**Tests.** `tests/childenv.test.ts`, `tests/config.test.ts`.
+**Tests:** `tests/childenv.test.ts`, `tests/config.test.ts`.
 
 ## 6. Optional parts
 
 ### 6.1 Nomad
 
-The operator lists jobs in a catalog file, and the page can start, stop and read
-these jobs only. [nomad.md](nomad.md) describes the setup.
+Catalog-restricted job submit/stop/status/logs ([nomad.md](nomad.md)):
+- **Catalog (`readNomad`, `src/nomad.ts`):** Single `O_NOFOLLOW` open, <=1 MiB; rejects unknown top-level keys, duplicate `ID`, `Stop: true`, non-`default` namespace, non-`global` region, and folded variants of `ID`/`Stop`/`Namespace`/`Region`/`Token`. Catalog with inline `token` requires `0600`.
+- **Transport:** `127.0.0.1` only, no redirects/proxies, 8 s idle timeout, <=2 MiB body (64 MiB for allocation list).
+- **Managed server:** Port 4646, no inline token. With `tlsDir`, pins exact `server.pem` cert; `cli-key.pem` and `tokenFile` require `0600`; no symlinks. `sortie nomad start` runs only on writes (reads never wake a stopped server).
+- **Status:** Max 32 allocations; links worker to session only if present in fleet.
+- **Task logs:** Allocation/task must belong to catalog job; fetches 32 KiB, skips leading 8 KiB when truncated (avoiding partial secrets), returns <=16 KiB with ACL token and credentials redacted.
 
-- **Catalog** (`readNomad` in `src/nomad.ts`). One open, without following a
-  link, at most 1 MiB. Refused are an unknown key at the top, a repeated `ID`,
-  `Stop: true`, a namespace other than `default`, a region other than `global`,
-  and `ID`, `Stop`, `Namespace`, `Region` or `Token` in a spelling that Nomad
-  would accept but this check would miss. A file that holds a token must have no
-  group or other access.
-- **Connection.** Always `127.0.0.1`, no redirects, no proxy, 8 seconds without
-  data, answers up to 2 MiB (the allocation list 64 MiB).
-- **Managed server.** Port 4646 only and no token in the catalog. With `tlsDir`,
-  the server must present exactly the certificate in that folder. `cli-key.pem`
-  and the token file must have no group or other access, and none of these files
-  may be a link. `sortie nomad start` runs for a write only, so a look at the page
-  does not wake a stopped server.
-- **Status** shows at most 32 allocations. A worker is linked to a session only
-  when that session is in the fleet.
-- **Task logs** need an allocation and a task of a catalog job. The server reads
-  32 KiB, does not show the first 8 KiB of a longer log, because they could begin
-  in the middle of a secret, and returns at most 16 KiB with the access token and
-  known credentials removed.
-
-Tests: `tests/nomad.test.ts`, `tests/nomad-replay.test.ts`,
-`tests/fuzz-artifacts-nomad.test.ts`. Open risk: whoever can write the catalog
-chooses what runs on the cluster.
+Tests: `tests/nomad.test.ts`, `tests/nomad-replay.test.ts`, `tests/fuzz-artifacts-nomad.test.ts`. Open risk: catalog writer controls cluster workloads.
 
 ### 6.2 Paseo
 
-The page can forward the Paseo daemon of a session to a local port
-([operations.md](operations.md#paseo)). The session must have the `paseo` profile,
-and a forward needs a machine that is not stopped, failed or refused. On the
-machine, the profile's process must be a Paseo program from
-`~/.sortie/paseo-bun/` that listens on `127.0.0.1` (`paseoProbe` in
-`src/paseo.ts`). At most 16 forwards are open, one for each session, and each has
-20 seconds to start.
-A forward ends with a stop, a release, the end of the server, or when `sortie`
-no longer knows the session. The agent list returns counts only.
+Forwards loopback Paseo daemon ([operations.md](operations.md#paseo)). Requires `paseo` profile and non-stopped/failed/refused machine; remote PID must run Paseo from `~/.sortie/paseo-bun/` listening on `127.0.0.1` (`paseoProbe`, `src/paseo.ts`). Max 16 forwards (1/session), 20 s startup timeout. Closes on stop, release, server shutdown, or session disappearance. Agent list returns counts only.
 
-Tests: `tests/paseo.test.ts`. Open risk: every program on this computer can use
-the forwarded port.
+Tests: `tests/paseo.test.ts`. Open risk: any local process on the manager host can access the forwarded port.
 
 ### 6.3 Session files
 
-The page lists `~/.sortie/<id>/artifacts/` on the machine (`src/artifacts.ts`). A
-Python script opens each part of the path from the session folder down without
-following links, and serves only regular files without a second hard link.
-`~/.sortie` itself may be a link to another disk. The requested path goes over
-standard input, not into the script.
+Reads `~/.sortie/<id>/artifacts/` (`src/artifacts.ts`) via Python opening path segments below session dir with `O_NOFOLLOW`, regular files with `nlink == 1` only (`~/.sortie` itself may be a symlink). Path travels over stdin, never spliced.
 
-It lists at most 250 files, 16 folders deep, out of 20,000 entries. A preview is
-32 KiB of UTF-8 text, redacted. A download is at most 4 MiB, unchanged, sent as
-`application/octet-stream` with a cleaned file name and a policy that allows
-nothing.
+Limits: <=250 files, depth <=16, <=20,000 entries scanned; 32 KiB UTF-8 redacted preview; 4 MiB raw download (`application/octet-stream`, sanitized filename, deny-all CSP).
 
-Tests: `tests/artifacts.test.ts`, `tests/fuzz-artifacts-nomad.test.ts`. Open
-risk: a downloaded file is untrusted and not redacted.
+Tests: `tests/artifacts.test.ts`, `tests/fuzz-artifacts-nomad.test.ts`. Open risk: downloaded files are untrusted and unredacted.
 
 ### 6.4 Metric history
 
-An SQLite file that the operator names, off by default
-([metric-history.md](metric-history.md)). The server creates it with mode `0600`.
-An existing one must be a regular file without a second hard link, owned by the
-operator, with no group or other access. Keep its folder private as well, because
-SQLite puts two more files beside it.
+Opt-in SQLite DB ([metric-history.md](metric-history.md)), created `0600`. Existing file must be user-owned, regular, `nlink == 1`, mode `0600` (keep parent dir private for `-wal`/`-shm`).
 
-Every open checks integrity, foreign keys and the schema version
-(`HISTORY_SCHEMA_VERSION`). One older version is taken over; any other is
-refused. `--backup-history` writes a copy with mode `0600`, never over an
-existing file, and checks what it wrote. `--verify-history` makes the same checks
-without writing.
+Every open checks integrity, foreign keys, and `HISTORY_SCHEMA_VERSION` (adopts one prior version; rejects others). `--backup-history` writes `0600` non-clobbering verified copy; `--verify-history` verifies read-only.
 
-It keeps one reading for each 15 seconds of up to 16 watched sessions for 7 days,
-in at most 256 MiB, and drops the oldest ten minutes when it is full. A request
-covers at most 8 sessions.
+Limits: 1 sample/15 s, <=16 watched sessions, 7-day retention, <=256 MiB (evicts oldest 10 min when full), <=8 sessions per query.
 
-Tests: `tests/history.test.ts`, `tests/fuzz-history-store.test.ts`. Open risk:
-workload names are stored as they are after redaction.
+Tests: `tests/history.test.ts`, `tests/fuzz-history-store.test.ts`. Open risk: redacted command names are stored.
 
 ### 6.5 Agent traces
 
-`POST /api/otlp/v1/traces` counts gauntlet and microagent spans
-([agents.md](agents.md)). It takes the bearer, never the cookie. A foreign Origin
-or a cross-site stamp is refused before the attempt counts, because any web page
-can make the browser post here. After ten wrong bearers in 60 seconds every
-attempt gets the same 401 (`OTLP_MAX_FAILURES`, `OTLP_WINDOW_MS`). An invalid
-body gets a 400 without detail; the cause is in the log.
+`POST /api/otlp/v1/traces` counts gauntlet/microagent spans ([agents.md](agents.md)) using bearer auth (never cookie). Foreign `Origin` or cross-site stamp is rejected before counting failures. 10 bad bearers / 60 s (`OTLP_MAX_FAILURES`, `OTLP_WINDOW_MS`) → 401 for all bearers. Invalid payloads return detail-free 400 (cause logged).
 
 | Limit | Value |
 |---|---|
-| Per request | 64 resources, 64 scopes in each, 1,024 spans |
+| Per request | 64 resources, 64 scopes/resource, 1,024 spans |
 | Accepted per minute | 8,192 spans |
-| Kept | 8,192 spans, for 30 minutes |
+| Retained in memory | 8,192 spans, 30 min |
 
-Of a span only its IDs, its parent, its kind and its session are kept, no other
-attribute and no content, and the page gets counts (`src/agent-telemetry.ts`).
-Tests: `tests/agent-telemetry.test.ts`. Open risk: whoever has the bearer can
-invent counts for any session.
+Stores only span/trace/parent IDs, kind, and session ID—no other attributes or content; UI receives counts (`src/agent-telemetry.ts`). Tests: `tests/agent-telemetry.test.ts`. Open risk: bearer holder can forge counts for any session.
 
 ### 6.6 Launch budgets
 
-`SORTIE_MANAGER_MAX_MACHINES` limits the saved sessions plus the launches in
-progress, `SORTIE_MANAGER_MAX_TTL_SECONDS` the lifetime of a workload
-([launch-budgets.md](launch-budgets.md)). All launches pass one check in turn
-(`LocalLaunchBudget` in `src/launch-budget.ts`), at most 16 wait for it. When the
-number of sessions cannot be read, or `sortie` warns that it could not read some,
-the launch is refused with 503.
+`SORTIE_MANAGER_MAX_MACHINES` caps saved sessions + pending copies; `SORTIE_MANAGER_MAX_TTL_SECONDS` sets/caps workload TTL ([launch-budgets.md](launch-budgets.md)). Serialized via `LocalLaunchBudget` (`src/launch-budget.ts`, max 16 waiting). Unreadable session counts or `sortie` corrupt-record warnings return 503 (fail closed).
 
-The budget counts this computer's `sortie` records. It does not see launches
-from elsewhere, does not add up what was spent, and the lifetime depends on
-`sortie` to end the machine.
-
-Tests: `tests/launch-budget.test.ts`, `tests/fuzz-provisioning-budget.test.ts`.
+Counts only local `sortie` records (blind to external launches and total spend; TTL enforcement relies on `sortie` supervisor). Tests: `tests/launch-budget.test.ts`, `tests/fuzz-provisioning-budget.test.ts`.
 
 ### 6.7 Launch queue
 
-Launches from the page and from `/ws/launch` share four places
-(`src/provisioning.ts`, [fleet-provisioning.md](fleet-provisioning.md)). A
-request starts at most 20 machines, 80 copies may wait, each at most 10 minutes,
-and 64 jobs are kept. A launch may take 65 minutes, a little more than `sortie`
-allows itself to start a machine and to undo a failed start.
+Queue and `/ws/launch` share 4 concurrent slots (`src/provisioning.ts`, [fleet-provisioning.md](fleet-provisioning.md)): <=20 copies/request, <=80 waiting, 10 min wait cap, <=64 retained jobs (30 min), 65 min setup timeout.
 
-Cancelling removes copies that still wait. When the server stops, running
-launches get SIGTERM, and `sortie` removes the machine and the deploy key it had
-made, which can take two minutes longer than the server lives.
-
-Tests: `tests/provisioning.test.ts`, `tests/copies.test.ts`. Open risk: with
-`sortie` before 0.33.1, or when a launch is killed, a machine and its key can
-stay behind.
+Cancel drops waiting copies only. Shutdown sends SIGTERM so `sortie` rolls back in-flight VMs and deploy keys (up to 2 min after exit). Tests: `tests/provisioning.test.ts`, `tests/copies.test.ts`. Open risk: `sortie` <0.33.1 or `SIGKILL` can leave orphaned VMs/keys.
 
 ## 7. What a hostile token holder can do
 
-The token holder is meant to be the operator, so these are not defects. They show
-what a stolen token is worth.
-
-- **Spend without a limit.** Repeat a launch with new keys. The queue slows this
-  down, and `SORTIE_MANAGER_MAX_MACHINES` limits the machines that exist at one
-  time, not the sum.
-- **Destroy the fleet.** Release with `force`, prune, and kill any process from
-  ID 2 on. The confirmation dialogs are in the browser; a direct request skips
-  them. A bulk action also covers ticked machines that the filter hides.
-- **Tie up the server.** Open many streams or ask for statistics again and again,
-  up to the limits in [5.1](#51-limits).
-- **Read everything.** Profile scripts, repositories, hosts, folders, files,
-  desktops.
-- **Type and click** on every desktop and in every shell.
+Intended for the operator, illustrating compromise impact:
+- **Unbounded spend:** Repeat launches with fresh keys (throttled by queue; `SORTIE_MANAGER_MAX_MACHINES` caps concurrency, not cumulative cost).
+- **Destroy fleet:** Force release, prune, kill PID >=2 (browser confirms are client-side only; bulk actions include filter-hidden checked rows).
+- **Resource exhaustion:** Saturate streams/probes up to [5.1](#51-limits).
+- **Full read access:** Profile scripts, repos, hosts, directories, artifacts, desktops.
+- **Full interactive control:** Keyboard/mouse on desktops and shells on every machine.
 
 ## 8. Open risks
 
-| Risk | Why it stays |
+| Risk | Rationale |
 |---|---|
-| Processes of the same user can act as the operator (T1) | The operating system gives them the same rights |
-| A web server on another local port receives the cookie (T1) | Cookies do not separate ports |
-| A local process can lock out sign-in or trace ingest for a minute at a time (T1) | Attempts are counted for the whole server, since every client has the same address |
-| One token, no roles (T2) | There is one operator |
-| No rate limit or total for signed-in actions (T4) | Only the optional budgets limit launches |
-| No limits beyond those in 5.1 (T5) | Enough for one operator |
-| A credential in an unknown form is shown (T9) | Redaction knows shapes |
-| No person in the log, no record of what an action intended, no log rotation (T11) | One token; stderr belongs to whoever runs the server |
-| No HSTS (T12) | It has no meaning for loopback HTTP |
+| Same-user process impersonation (T1) | OS grants same-user processes identical privileges |
+| Cross-port local web server receives cookie (T1) | Browsers share cookies across ports on one host |
+| Local DoS against 10-attempt login/OTLP lockout (T1) | Single-host loopback shares source address |
+| Single token, no roles (T2) | Single-operator model |
+| No rate/spend cap on signed-in actions (T4) | Optional budgets cap concurrency/TTL only |
+| No limits beyond 5.1 (T5) | Sufficient for single operator |
+| Unrecognized credential formats unredacted (T9) | Pattern-based redaction |
+| No actor attribution, action intent, or log rotation (T11) | Single token; operator owns stderr |
+| No HSTS (T12) | Inapplicable to loopback HTTP |
 
 ## 9. Defects that came back
 
-These kinds of mistakes were made more than once. Check a new route, probe or
-parser for them.
-
-- A new way to show or log text that skips redaction, or that cuts before it
-  redacts.
-- Trust in an exit code where only the output shows that a tool worked.
-- A bad line from one machine that breaks the metrics page of all.
-- A negative, torn or too large reading shown as a number, or a missing one as
-  zero.
-- `__proto__`, control characters, invisible characters or a second Unicode
-  spelling that split or merge names.
-- A check that is separated from its record by an `await`.
-- A child process that gets the environment unfiltered.
-- Shell syntax that only bash knows, and Windows line ends in a file read on the
-  machine.
-- A time limit that a change of the wall clock breaks.
+Checklist for every new route, probe, or parser:
+- Unredacted display/log path, or truncating before redacting.
+- Trusting exit status when only stdout proves a tool worked.
+- One machine's bad metric line breaking fleet `/metrics`.
+- Negative/torn/overflow reading rendered as number, or missing rendered as zero.
+- `__proto__`, control/invisible chars, or Unicode variants splitting/merging keys.
+- `await` between check and reservation/record.
+- Spawning child with raw `process.env`.
+- Bash-only syntax in remote scripts or CRLF in remote files.
+- Deadlines broken by wall-clock jumps.

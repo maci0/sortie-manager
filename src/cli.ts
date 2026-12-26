@@ -1,17 +1,7 @@
 /*
- * Command line of the one executable entry point (`bun src/server.ts`, `bun start`): argv parsing, help and
- * version text, the ready line, last-resort error capture. No subcommands and two flags beyond `--help` and
- * `--version`; every setting is a `SORTIE_MANAGER_*` environment variable (`loadConfig`, `config.example`).
- *
- * Exit codes: 0 success (help, version, backup or check done, a stop by SIGINT, SIGTERM or SIGHUP); 1 runtime
- * failure (sortie missing or schema unreadable, port taken, uncaught escape); 2 usage or configuration
- * failure (unknown argument, invalid `SORTIE_MANAGER_*` value). Diagnostics are JSON lines on stderr
- * (`logLine`); stdout carries help or version text or, on a successful start, the sign-in link, the one line
- * that bears the token (`sortie manager` reads it there). `--help` and `--version` read no configuration and
- * spawn no `sortie`, so they work with a broken environment and no sortie installed.
- *
- * `--help`, `--version` and `--verify-history` write nothing; `--backup-history` writes one snapshot file and
- * exits. Starting twice is safe: the second start finds the port taken and exits 1.
+ * CLI for `bun src/server.ts`: argv parsing (`--help`, `--version`, `--backup-history`, `--verify-history`),
+ * ready-log fields, and global error capture. Exit codes: 0 ok/help/version/signal-stop, 1 runtime error,
+ * 2 usage/config error. Diagnostics go to stderr JSON; stdout emits help, version, or sign-in link.
  */
 import { codepoint } from "../codepoint.ts";
 import { suggestedFlag } from "./argv.ts";
@@ -32,9 +22,7 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
     logUnhandled("uncaughtException", e, now);
     process.exit(1);
   });
-  // A closed stderr (`2>&1 | head`, a dead log collector) fails asynchronously, past `logLine`'s catch: with
-  // no listener here EPIPE is itself an uncaught exception, and the next log line would end the server
-  // through the capture above. The lines are lost, the server stays.
+  // Swallow async EPIPE on closed stderr so log writes never kill the server.
   process.stderr.on("error", () => {});
 }
 
@@ -198,12 +186,7 @@ export function parseCliArgs(args: string[]): CliParse {
   return { kind: "usage", message: hint ? `sortie-manager: unknown argument: ${arg} (did you mean ${hint}?)` : `sortie-manager: unknown argument: ${arg}` };
 }
 
-/**
- * Settings in effect, for the `ready` line. Secrets stay out: no session token,
- * no OTLP token, no Nomad token, only whether each is set. An unset option is
- * logged as `null` or `false`, so a `.env` that dropped a setting reads
- * differently from one that set it.
- */
+/** Effective non-secret config fields for the `ready` log line (`null`/`false` when unset). */
 export function readyFields(cfg: Config, port: number, schema: Schema): Record<string, string | number | boolean | null> {
   return {
     sortie_version: schema.version,

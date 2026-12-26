@@ -10,13 +10,7 @@ export const NOVNC_ROOT: string = IS_EMBEDDED ? "" : dirname(dirname(Bun.resolve
 /** The only paths `/novnc/` serves: noVNC's own modules and the pako it vendors. */
 export const NOVNC_MODULE: RegExp = /^\/novnc\/((?:core|vendor)(?:\/[\w-]+)+\.js)$/;
 
-/**
- * Lengths in bytes of the fixed-size RFB client-to-server messages, including those a view-only
- * desktop may not send: a message must be framed to be dropped. `viewOnlyFilter` passes the display
- * requests 0, 2 (SetEncodings), 3, 150 and 251 (SetDesktopSize) and the barrier 248 (ClientFence).
- * It drops 4, 5 (PointerEvent), 6 (ClientCutText), 250 and 255, so a modified client cannot send
- * keys, pointer, clipboard or desktop control through a thumbnail.
- */
+/** Fixed-size RFB client->server lengths (including dropped input types 4/5/6/250/255 so they frame cleanly; allowed: 0, 2, 3, 150, 248, 251). */
 const VIEW_ONLY_FIXED: Readonly<Record<number, number>> = {
   0: 20, // SetPixelFormat
   3: 10, // FramebufferUpdateRequest
@@ -32,12 +26,7 @@ function cutTextLen(buf: Uint8Array): number {
   return 8 + Math.abs(len);
 }
 
-/**
- * Length in bytes of the client message starting at `type` in `buf`, or 0 when more bytes are needed.
- * 251 (SetDesktopSize) is variable: 8-byte head (type, pad, width, height, number-of-screens at byte 6, pad), then 16 bytes per screen.
- * Framing it as a fixed 24 would desync filter and VNC server by 16*(n-1) bytes, letting payload bytes of a later
- * allowed message land on a KeyEvent boundary at the server. Unknown types return 0 (held, never forwarded).
- */
+/** RFB client message length at `type`, or 0 if incomplete/unknown (251 SetDesktopSize is 8 + 16*screens; unknown types hold). */
 export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
   if (type === 251) {
     if (buf.length < 8) return 0;
@@ -73,11 +62,7 @@ export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
   return buf.length >= fixed ? fixed : 0;
 }
 
-/**
- * Largest RFB client message the filter frames, and the most bytes it holds back. The largest
- * SetDesktopSize fits: 16 bytes for each of at most 255 screens. ClientCutText has no useful bound:
- * its bytes are counted off as they come, and none is held.
- */
+/** Max framed RFB client message / carry cap (fits max 255-screen SetDesktopSize; ClientCutText streams without buffering). */
 const VIEW_ONLY_MAX_MESSAGE_BYTES = 8 + 255 * 16 + 8;
 
 /** Held bytes once the handshake is over. Any other carry is the start of the stream. */
@@ -102,12 +87,9 @@ function handshake(buf: Uint8Array): { ready: number; total: number; login: bool
 }
 
 /**
- * Drops input messages (keys, pointer, clipboard, XVP, QEMUExtendedKeyEvent) from RFB
- * client-to-server bytes for a view-only desktop. The opening handshake, display and fence messages
- * pass through. A chunk that ends mid-message holds its tail in `carry` for the next chunk; an unknown
- * type holds the whole remainder (it cannot be framed). Start with an empty `carry` and pass each
- * returned one back: it also records that the handshake is over. Returns the bytes to forward, and
- * `login` when the client chose a security type other than None: the stream then never gets further.
+ * Server-side view-only RFB filter: forwards handshake (security type None only; others set `login: true`),
+ * display requests, and fences; drops keys, pointer, clipboard, XVP, and QEMUExtendedKeyEvent; holds
+ * partial/unknown tails in `carry` (pass returned `carry` into next call).
  */
 export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uint8Array; carry: Uint8Array; login?: boolean } {
   let buf: Uint8Array;
@@ -160,9 +142,7 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
     fwd.set(c, at);
     at += c.length;
   }
-  // Copy the held tail: a subarray would pin the whole chunk's buffer (one WS
-  // message, up to Bun's 16 MB payload cap) behind at most
-  // VIEW_ONLY_MAX_MESSAGE_BYTES of carry for the socket's life.
+  // Copy held tail (a subarray would pin the entire WS chunk buffer up to 16 MB).
   const heldEnd = Math.min(buf.length, off + VIEW_ONLY_MAX_MESSAGE_BYTES);
   if (heldEnd === off && skip === 0) return { fwd, carry: EMPTY_CARRY };
   const carryOut = new MessageCarry(heldEnd - off);
@@ -175,17 +155,8 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
 const DEFAULT_RFB_PORT = 5901;
 
 /**
- * Remote command joining stdio to the VNC port. The port is the running server's own
- * `-rfbport`, else the lowest from 5900 to 5999 (hex 170C to 176F in `/proc/net/tcp` and
- * `/proc/net/tcp6`) that listens on IPv4/IPv6 loopback (`127.0.0.1`, `[::1]`, `::ffff:127.0.0.1`)
- * or every address (`0.0.0.0`, `::`), as `sortie screenshot` picks it. Both are discovered in the
- * outer (login) shell, which runs everywhere; one `grep -l`
- * picks the candidate cmdlines, since a `tr` fork per process cost ~2 s on 1,450. Words come
- * from `$(…)`, which every shell splits: zsh leaves a bare `$a` whole. The connector is
- * bash's /dev/tcp where bash is present (these machines carry no nc or socat), else a python
- * socket pump: a musl image may ship python without bash, and only as `python`, with no
- * `python3` name. With neither, the script says so and exits 127, which closes the stream.
- * The bash connector uses `wait -n` on bash 4.3+ (zero polling) and falls back to a 1 s
- * `kill -0` loop on older bash.
+ * Remote stdio->VNC bridge: discovers `-rfbport`, else lowest listener in 5900–5999 (hex 170C–176F)
+ * on IPv4/IPv6 loopback or wildcard (`0.0.0.0`, `::`), else 5901. Connects via bash `/dev/tcp`
+ * (`wait -n` on bash 4.3+, fallback 1 s `kill -0`) or `python3`/`python` socket pump; exits 127 if neither exists.
  */
 export const DESKTOP_SCRIPT: string = `port=; for f in $(grep -l -e -rfbport /proc/[0-9]*/cmdline 2>/dev/null); do a=$(tr "\\000" " " 2>/dev/null < $f); case "$a" in *vnc*-rfbport*) prev=; for w in $(printf "%s" "$a"); do [ "$prev" = -rfbport ] && [ "$w" -gt 0 ] 2>/dev/null && port=$w; prev=$w; done;; esac; done; [ -n "$port" ] || { p=$(cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | LC_ALL=C awk '$4=="0A" {split($2,a,":"); if ((a[1]=="0100007F" || a[1]=="00000000000000000000000001000000" || a[1]=="0000000000000000FFFF00000100007F" || a[1]~/^0+$/) && a[2]~/^17[0-6][0-9A-F]$/ && a[2]>="170C" && (p=="" || a[2]<p)) p=a[2]} END {print p}' 2>/dev/null); port=${DEFAULT_RFB_PORT}; [ -z "$p" ] || port=$((0x$p)); }; if command -v bash >/dev/null 2>&1; then bash -c '{ exec 3<>/dev/tcp/127.0.0.1/$1; } 2>/dev/null || { exec 3<>/dev/tcp/::1/$1; } 2>/dev/null || { echo "no VNC server on port $1" >&2; exit 1; }; exec 4<&0; cat <&3 & r=$!; cat <&4 >&3 & w=$!; if [ "\${BASH_VERSINFO[0]}" -gt 4 ] || { [ "\${BASH_VERSINFO[0]}" -eq 4 ] && [ "\${BASH_VERSINFO[1]}" -ge 3 ]; }; then wait -n 2>/dev/null; else while kill -0 $r && kill -0 $w; do sleep 1; done 2>/dev/null; fi; kill $r $w 2>/dev/null; exit 0' _ "$port"; else py=$(command -v python3 || command -v python || true); if [ -z "$py" ]; then echo "desktop: bash or python3/python required" >&2; exit 127; fi; exec $py -c 'import socket,sys,threading,os\ntry: s=socket.create_connection(("127.0.0.1",int(sys.argv[1])))\nexcept OSError: s=socket.create_connection(("::1",int(sys.argv[1])))\ndef pump():\n while True:\n  try: d=os.read(0,65536)\n  except OSError: break\n  if not d: break\n  try: s.sendall(d)\n  except OSError: break\n try: s.shutdown(socket.SHUT_WR)\n except OSError: pass\nthreading.Thread(target=pump,daemon=True).start()\nwhile True:\n try: d=s.recv(65536)\n except OSError: break\n if not d: break\n try:\n  while d: d=d[os.write(1,d):]\n except OSError: break' "$port"; fi`;

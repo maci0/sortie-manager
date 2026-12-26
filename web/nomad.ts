@@ -3,8 +3,7 @@ import { fillSelect, lamp, mountDialog, reading } from "./dialog.ts";
 import { beginBusy, byId, el, errMessage, remoteText, showDialogRestoringFocus } from "./dom.ts";
 import { backoffMs, pollTimer, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
-/** The first 8 graphemes. A cut by UTF-16 units can leave half a surrogate pair, and one by code points can
- * split a flag, a joined emoji or a letter with combining marks. A browser without a segmenter counts code points. */
+/** First 8 graphemes (code-point fallback without `Intl.Segmenter`). */
 const head8 = (s: string): string => {
   if (!graphemeSegmenter) return [...s].slice(0, 8).join("");
   let out = "";
@@ -234,9 +233,7 @@ export function mountNomad(
         clearFailure();
         status.textContent = notice;
       }
-      // Rows and options written again at every poll would move a screen reader's cursor and take the focus out of
-      // the task select (WCAG 4.1.3, 2.4.3). So only a changed snapshot is written, and none while the select has
-      // the focus.
+      // Rewrite DOM only when snapshot changes and task `<select>` is unfocused (preserves SR cursor/focus, WCAG 4.1.3/2.4.3).
       const taskFocused = dialog.contains(task) && task.contains(document.activeElement);
       if (taskFocused) {
         // Held back until the focus leaves the select. Rows that a failed load emptied come back at once.

@@ -25,10 +25,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
   const seq = ++desktopSeq;
   const note = el("p", { className: "desktop-note", role: "status", id: `desktop-note-${id}-${seq}` }, `Connecting to the desktop of ${id}…`);
   const screen = el("div", { className: "desktop-screen" });
-  // The full pane holds noVNC's canvas, which takes keys, so it is a labeled group and never
-  // role=img (WCAG 4.1.2). A desktop is an image without a text alternative (WCAG 1.1.1): its
-  // description says so and names Shell and Logs. That text stands outside `screen`, which
-  // connect() empties. A thumbnail is silent: the button of its tile names it.
+  // Interactive pane is a labeled group (not `role=img`, WCAG 4.1.2) with non-text alternative naming Shell/Logs (WCAG 1.1.1); kept outside `screen` which `connect()` clears.
   const altNote = thumbnail ? null : el("p", { className: "visually-hidden", id: `desktop-alt-${id}-${seq}` }, `The desktop of machine ${id} is shown as an image. Its contents have no text alternative and are not announced. Use Shell or Logs for text access to this machine.`);
   if (thumbnail) {
     screen.setAttribute("aria-hidden", "true");

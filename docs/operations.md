@@ -1,23 +1,23 @@
 # Fleet operations
 
-## Act on several machines
+## Bulk actions
 
-Tick machines in the fleet list and press **Pull work**, **Check updates**, **Update** or **Release** below it. A bar shows how many are done, the failed ones included. At the end, a line says how many worked, how many were not started, and which machines failed and why.
+Select machines in the fleet list and click **Pull work**, **Check updates**, **Update**, or **Release**. Progress tracks completed machines (including failures); summary reports succeeded, skipped/unstarted, and per-machine failures.
 
-**Cancel the rest** starts no more machines. What was already sent goes on, releases too.
+**Cancel the rest** stops starting new machines; in-flight requests (including releases) finish.
 
-**Retry failed machines** runs the last action again on the machines where it failed and where it can still be done. It leaves out those that worked and those that were not started; tick these again for a new action. A release or an update asks again before it starts.
+**Retry failed machines** re-runs the last action on still-eligible failed machines only (re-select others manually); release and update re-prompt for confirmation.
 
-A bulk release makes the same checks as the release of one machine. A retry after a lost answer sends the same key, so it does not run twice. The manager forgets these keys when it restarts, so look at the fleet if an answer was lost around a restart.
+Bulk release applies the same checks as single release. Retries after lost responses reuse the same idempotency key (keys clear on server restart—check fleet before retrying across a restart).
 
-A deleted profile can be brought back from `.trash/`: [recovery](recovery.md#restore-a-profile).
+Deleted profiles are recoverable from `.trash/` ([recovery](recovery.md#restore-a-profile)).
 
 ## Paseo
 
-Select a machine that runs the built-in **paseo** profile. The card **Paseo daemon** shows the version of the daemon, and how many agents it has and how many of them run, background agents included and archived ones not. The manager asks the daemon over SSH and takes only the counts. **n/a** can mean an older daemon, one that has not answered yet, a launch in a container, or an old profile: the manager finds the daemon through the profile's process on Linux.
+On a machine running the built-in **paseo** profile, the **Paseo daemon** card shows daemon version, total agents, and running agents (including background, excluding archived), queried over SSH (counts only). `n/a` indicates an older daemon, no response yet, container launch, or old profile (discovery inspects the Linux profile process).
 
-To use the daemon from this computer, choose a free **Local Paseo port** and press **Start Paseo forward**. The manager runs `sortie port`, which goes through the session's SSH connection. Both ends listen on loopback only. The page shows the address on the computer where the manager runs. A Paseo client on that computer takes it, for example `paseo --host 127.0.0.1:6767 ls`.
+To connect locally, pick a free **Local Paseo port** and click **Start Paseo forward** (runs `sortie port` over session SSH, loopback-only on both ends). Connect local clients to the displayed address (e.g. `paseo --host 127.0.0.1:6767 ls`).
 
-The forward needs a `sortie` with `sortie port`, and an SSH server that allows TCP forwarding. Every local program on the manager's computer can then talk to the daemon, so use it only on a computer that you trust.
+Requires `sortie port` and SSH TCP forwarding enabled. Any local process on the manager host can access the forwarded port—use only on trusted hosts.
 
-**Stop Paseo forward** ends the forward, and the daemon goes on. The forward also ends when the machine is released, when the manager is stopped in an orderly way, and at the next read of the fleet after the session was pruned or was removed outside the manager.
+**Stop Paseo forward** closes the tunnel while leaving the daemon running. Forwards also close on machine release, clean manager shutdown, or next fleet poll after external removal/pruning.

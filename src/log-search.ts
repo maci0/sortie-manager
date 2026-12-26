@@ -7,17 +7,7 @@ const RESULT_LIMIT = 100;
 
 type LogQuery = { q: string; level: LogLevel | ""; rid: string };
 
-/** Case fold for matching, in step with the fleet filter of the page (`fold`,
- * `web/app.ts`):
- * lone surrogates to U+FFFD, as `truncateUtf8` stores them;
- * NFC, so "Cafe\u0301" matches "Café";
- * invisible format characters dropped (zero-width space and joiners, bidi marks and
- * controls, word joiner, soft hyphen, variation selectors, BOM), as a pasted query may
- * carry one that `trim()` does not remove; ZWJ and ZWNJ too, which `invisible.ts` keeps for
- * names;
- * upper and lower, twice: ß becomes ss, so "STRASSE" matches "Straße", and capital ẞ
- * becomes ß in the first round and ss in the second;
- * final sigma to σ, as "ΟΣ" lowers to "ος". */
+/** Case/Unicode fold matching `web/app.ts` `fold`: lone surrogates -> U+FFFD, NFC, strip invisibles (incl. ZWJ/ZWNJ), 2-round case fold (`ß`/`ẞ` -> `ss`), final sigma -> `σ`. */
 const fold = (s: string): string => replaceLoneSurrogates(s).normalize("NFC").replace(INVISIBLE_FORMAT, "").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
 const INVISIBLE_FORMAT = /(?:[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]|[\ufe00-\ufe0f])/gu;
 
@@ -34,15 +24,11 @@ export function logQuery(params: URLSearchParams): LogQuery | null {
 
 export class LogSearch {
   private readonly rows: LogEntry[] = [];
-  // The search text of each row, folded once when it is added: folding all 1,024 rows on
-  // every search would repeat the same work. The fields of a row are joined with "\u0001",
-  // so a query matches across two fields only if it holds that character itself.
+  // Pre-folded row haystacks joined with `\u0001` to avoid cross-field false matches.
   private readonly folded: string[] = [];
   private next = 0;
 
-  // `src/server.ts` binds this as the log capture of every request except `/api/logs`, and
-  // as the process default for background work. A caller that bound it there too would make
-  // each search find the log lines of the searches before it.
+  // Bound by `src/server.ts` for all requests except `/api/logs` (avoids self-logging search queries).
   append = (entry: LogEntry): void => {
     // Null prototype, as in `logLine`: a `__proto__` field is stored as data.
     const row: LogEntry = Object.assign(Object.create(null), {

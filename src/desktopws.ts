@@ -1,9 +1,4 @@
-/**
- * WebSocket delivery with backpressure for desktops and terminals: a stream whose
- * reader never drains is torn down through `onStall`. The socket types are
- * structural, so this module imports nothing from `server.ts`; `DesktopData` there
- * satisfies `DesktopWsData`.
- */
+/** Backpressured WebSocket delivery and stall teardown (`onStall`) for desktops and terminals (structural types, no `server.ts` import). */
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
@@ -21,18 +16,8 @@ interface DesktopWs {
   data: DesktopWsData;
 }
 
-/**
- * How long a desktop socket may go without draining before `wsDesktopSend` tears its
- * stream down. A slow reader only slows the pipe read; a dead one never drains and
- * would hold a streaming slot and its fds for the socket's life.
- */
+/** Max time without WS drain before `wsDesktopSend` / `termStall` tears down a stalled stream. */
 const DESKTOP_STALL_MS = 30_000;
-
-/**
- * The same bound for a terminal socket (`termStall` below), whose dead reader would hold
- * the process group as well. The timer sits on the socket's data (`TermData.stallTimer`
- * in `server.ts`); `drain`, `close`, the exited handler and `stopAll` clear it.
- */
 export const TERM_STALL_MS = 30_000;
 
 /** Holder of a stall timer; `TermData` in `server.ts` satisfies it. The handle is opaque: clear it only through the `CollectTimers` that armed it, never with a global timer function. */
@@ -40,14 +25,7 @@ interface TermStallData {
   stallTimer?: unknown;
 }
 
-/**
- * Arm the stall bound after a backpressured terminal send (`sendBinary` returned -1).
- * Further full sends neither stack timers nor move the deadline, so a reader that
- * never drains is torn down `TERM_STALL_MS` after the first one. `onStall` (kill the
- * group, close the socket) runs only if no `drain` cleared the timer first. `ms` is
- * for tests; `timers` is `Config.timers`, so a seeded replay fires the teardown on
- * simulated time.
- */
+/** Arms single stall timer on backpressured terminal send (`sendBinary` < 0); cleared on `drain`/`close`/exit. */
 export function termStall(d: TermStallData, onStall: () => void, ms: number = TERM_STALL_MS, timers: CollectTimers = REAL_TIMERS): void {
   if (d.stallTimer) return;
   // Past MAX_TIMER_MS, or for a non-finite or negative wait, the runtime fires after
@@ -71,15 +49,8 @@ export function clearTermStall(d: TermStallData, timers?: CollectTimers): void {
 }
 
 /**
- * Send one VNC frame. The promise settles when the caller may read the next one.
- *
- * Bun's `sendBinary` returns -1 when the socket is backed up: that frame is queued and still
- * delivered, but reading on would grow the queue without bound on a slow or dead socket. So hold
- * the pipe read, which slows the child through the kernel pipe. Never pause the socket: that
- * stops the page's keys and pointer, not the display. A reader that does not drain within
- * `DESKTOP_STALL_MS` is torn down through `onStall`. Waiters queue in `d.resumeDesktop`:
- * overwriting one would strand it until its timer killed a healthy stream. `drain` and `close`
- * release all of them.
+ * Sends one VNC frame, pausing pipe reads on WS backpressure (`sendBinary` < 0) until `drain`/`close`
+ * (never pauses socket input). Fires `onStall` if undrained past `DESKTOP_STALL_MS`; queues waiters in `d.resumeDesktop`.
  */
 export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => void, now?: () => number, timers: CollectTimers = REAL_TIMERS): Promise<void> {
   const d = ws.data;

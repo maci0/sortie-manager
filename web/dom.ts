@@ -6,7 +6,7 @@ export const natural: (a: string, b: string) => number = new Intl.Collator(undef
 /** `text` without one final period, for error text whose caller adds its own; an ellipsis stays. */
 export const dropPeriod = (text: string): string => text.replace(/(?<!\.)\.$/, "");
 
-/** `e` as a displayable message without trusting its shape: Error message, else String(e). No final period: callers add their own. A failed `import()` gives only the browser's words and a URL; an updated server no longer has the chunks of a page loaded before. */
+/** Displayable error string without trailing period (maps failed lazy `import()` to reload hint). */
 export const errMessage = (e: unknown): string => {
   const text = e instanceof Error ? e.message : String(e);
   return /imported module|module script/.test(text) ? "this part of the page did not load; if sortie-manager was updated, reload the page" : dropPeriod(text);
@@ -78,11 +78,7 @@ export function valueUnit(text: string): (Node | string)[] {
   return m ? [el("b", {}, m[1] ?? ""), ...(m[3] ? [m[2] ?? "", el("span", { className: "unit" }, m[3])] : [])] : [text];
 }
 
-/**
- * Hands focus back to `before` after a rebuild detached it (WCAG 2.4.3): to the element itself when it
- * was put back, else to the control in `container` with its focus key. Never scrolls: the user may have
- * scrolled away from it. `gone` takes the focus when no control has that key any more.
- */
+/** Restores focus after DOM rebuild without scrolling: `before` if re-attached, else matching `data-focus-key` in `container`, else `gone` (WCAG 2.4.3). */
 export function refocus(before: HTMLElement | null, container: ParentNode, gone?: HTMLElement): void {
   if (!before || before === document.activeElement) return;
   const key = before.isConnected ? null : before.getAttribute("data-focus-key");
@@ -108,12 +104,7 @@ export function keepFocus(): void {
   }).observe(document, { subtree: true, attributeFilter: ["disabled"] });
 }
 
-/**
- * Runs `fn`, which opens `dialog` with showModal, and gives the focus back to the opener on close
- * (WCAG 2.4.3): a dialog that opens after an await has no opener for the browser to return to. If a
- * poll rebuilt the opener, its successor with the same focus key gets it. Focus that has gone
- * elsewhere while the dialog was open stays there.
- */
+/** Runs `fn` to open `dialog` modally and restores focus to opener (or matching focus-key successor) on close if focus stayed inside (WCAG 2.4.3). */
 export async function withRestoredFocus<T>(dialog: HTMLDialogElement, fn: () => T | Promise<T>, openerArg?: HTMLElement | null): Promise<T> {
   const opener = openerArg instanceof HTMLElement ? openerArg : document.activeElement instanceof HTMLElement ? document.activeElement : null;
   // Added before `fn` runs, as `fn` can last until the dialog has closed (`ask`).
@@ -145,12 +136,7 @@ export function showDialogRestoringFocus(dialog: HTMLDialogElement, openerArg?: 
   });
 }
 
-/**
- * Puts the focus on the first field of a dialog that was just opened (WCAG 2.4.3); the browser
- * would take the first control, often Close. In this order: `data-autofocus`, the first input,
- * select or textarea, the first control that is not a Close, the first control, each only if it is
- * enabled and visible. Returns what got the focus, or null.
- */
+/** Focuses first enabled visible control in `dialog`: `[data-autofocus]` -> input/select/textarea -> non-Close control -> any control (WCAG 2.4.3). */
 export function focusDialogFirstControl(dialog: HTMLDialogElement): HTMLElement | null {
   const isUsable = (e: HTMLElement): boolean => {
     if (e.tabIndex < 0 || e.closest("[hidden]")) return false;

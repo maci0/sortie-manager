@@ -2,7 +2,7 @@ import { defined } from "../../defined.ts";
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
 import { el } from "../dom.ts";
 import { band, onPaper, packet, picture, type Layout, type Shape, type TopologyView } from "./flow.ts";
-import { COLORS, canvasScale, watchScale, type Chart, type Graph, type ScopeView } from "./model.ts";
+import { COLORS, canvasScale, isWin2k, THEME_CHANGE_EVENT, watchScale, WIN2K_SCOPE, type Chart, type Graph, type ScopeView } from "./model.ts";
 import { MITER_LIMIT, TRACE_PX, traces } from "./trace.ts";
 
 /** Forced colors do not reach a canvas: the plate behind it and the names over it keep the same palette. */
@@ -14,7 +14,7 @@ const makeCanvas = (): HTMLCanvasElement => {
 };
 
 /** Sizes the bitmap and starts an empty picture on it. */
-function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
+function fit(canvas: HTMLCanvasElement, bg: string = COLORS.night): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
   const dpr = canvasScale();
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
@@ -28,7 +28,7 @@ function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: num
   if (!ctx) throw new Error("no 2D canvas context");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   // Opaque, as the GPU views clear: print drops the panel color behind the canvas, and names and traces are near-white.
-  ctx.fillStyle = COLORS.night;
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
   return { ctx, w, h };
 }
@@ -105,28 +105,30 @@ export class PotatoScope implements ScopeView {
   private readonly unwatchScale: () => void;
   private readonly offPaper: () => void;
   private readonly onVisible = () => { if (document.hidden !== true && this.dirty && this.last) this.render(...this.last); };
+  private readonly onTheme = () => {
+    if (this.last) this.render(...this.last);
+    else if (document.hidden !== true) fit(this.canvas, isWin2k() ? WIN2K_SCOPE.face : COLORS.night);
+  };
   private readonly hasDocEvents = typeof document.addEventListener === "function";
+  private readonly hasWinEvents = typeof window !== "undefined" && typeof window.addEventListener === "function";
   private last: Parameters<ScopeView["render"]> | null = null;
   private dirty = false;
 
   constructor(host: HTMLElement) {
     keepPalette(host);
     host.prepend(this.canvas);
-    const again = () => {
-      if (this.last) this.render(...this.last);
-      else if (document.hidden !== true) fit(this.canvas);
-    };
-    this.ro = new ResizeObserver(again);
+    this.ro = new ResizeObserver(this.onTheme);
     this.ro.observe(host);
-    this.unwatchScale = watchScale(again); // a new display scale fires no ResizeObserver
-    this.offPaper = onPaper(host, again);
+    this.unwatchScale = watchScale(this.onTheme); // a new display scale fires no ResizeObserver
+    this.offPaper = onPaper(host, this.onTheme);
     if (this.hasDocEvents) document.addEventListener("visibilitychange", this.onVisible);
+    if (this.hasWinEvents) window.addEventListener(THEME_CHANGE_EVENT, this.onTheme);
   }
 
   render(charts: Chart[], rows: HTMLElement[], stepS: number): void {
     this.last = [charts, rows, stepS];
     if (document.hidden === true) { this.dirty = true; return; }
-    const fitted = fit(this.canvas);
+    const fitted = fit(this.canvas, isWin2k() ? WIN2K_SCOPE.face : COLORS.night);
     if (!fitted) return;
     this.dirty = false;
     const { ctx } = fitted;
@@ -147,6 +149,7 @@ export class PotatoScope implements ScopeView {
 
   dispose(): void {
     if (this.hasDocEvents) document.removeEventListener("visibilitychange", this.onVisible);
+    if (this.hasWinEvents) window.removeEventListener(THEME_CHANGE_EVENT, this.onTheme);
     this.ro.disconnect();
     this.unwatchScale();
     this.offPaper();

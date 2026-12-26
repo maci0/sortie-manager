@@ -1,14 +1,9 @@
 import { defined } from "./defined.ts";
 
 /**
- * Strict parsing of instants from sortie and gauntlet journals. A root leaf
- * like `defined.ts`, so that the server and the browser (`web/time.ts`) share
- * one parser and `web/` never imports `src/`.
- *
- * It requires a zone and a date that exists, else returns `null`. `Date.parse`
- * takes a stamp without a zone as local time, which shifts journal ages between
- * zones and makes the hour a clock change repeats ambiguous, and it rolls
- * invalid dates forward (2026-02-29 to 2026-03-01).
+ * Strict zone-requiring ISO instant parser (root leaf shared with `web/time.ts`).
+ * Returns `null` on missing timezone or non-existent calendar dates (avoids `Date.parse`
+ * local-time defaults and silent date rollover).
  */
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const isLeapYear = (y: number): boolean => y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
@@ -83,8 +78,7 @@ export function parseInstantMs(s: unknown): number | null {
   const h = h0 * 10 + h1;
   const mi = mi0 * 10 + mi1;
   const sec = s0 * 10 + s1;
-  // Computed from the fields, never by Date.parse: forms like a space separator,
-  // `+0100`, lowercase `t` or `z`, and >3 fraction digits are left to the engine.
+  // Compute directly (never Date.parse) so space sep, `+0100`, lowercase `t`/`z`, and >3 fractional digits are uniform.
   let pos = 19;
   let fracMs = 0;
   if (str.charCodeAt(pos) === 46) {

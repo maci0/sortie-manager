@@ -1,51 +1,49 @@
 # Agent telemetry
 
-For a gauntlet machine, the section **Run** shows reviews, tokens and throughput from gauntlet's own journal and Prometheus page. If gauntlet and microagent also send their traces to the manager, it shows a line **Traces, last 30 minutes** with three counts for the session:
+On gauntlet machines, **Run** shows reviews, tokens, and throughput from gauntlet's journal and Prometheus endpoint. When gauntlet and microagent also export traces to the manager, **Traces, last 30 minutes** adds three per-session counts:
 
-- review spans, one for each review of gauntlet;
-- microagent runs;
-- linked microagent runs, which belong to a review that the manager has received. The run must have the same `sortie.session.id` and trace ID as the review, and name the review's span as its parent. Gauntlet passes these on to the review agent in `TRACEPARENT`.
+- **review spans** (one per gauntlet review);
+- **microagent runs**;
+- **linked microagent runs** matching a received review by `sortie.session.id`, trace ID, and parent span ID (propagated by gauntlet via `TRACEPARENT`).
 
-A count without data is `n/a`. A run whose review has not arrived yet counts as a microagent run, and is linked when the review arrives.
+Missing counts show `n/a`. Microagent runs arriving before their review count immediately and link once the review arrives.
 
 ## Turn it on
 
-The manager takes traces only if `SORTIE_MANAGER_OTLP_TOKEN` is set when it starts. The token is a random secret of its own, 43 to 128 base64url characters. This prints one, made from 32 random bytes and 43 characters long:
+Trace ingestion is enabled only when `SORTIE_MANAGER_OTLP_TOKEN` is set at startup (43–128 base64url chars). Generate a 43-char secret from 32 random bytes:
 
 ```sh
 openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'
 ```
 
-Keep it in the environment of the manager and of each exporter only. Do not put it in a committed file or on a command line.
+Keep it only in manager and exporter environments—never in committed files or CLI args. It authorizes trace ingestion only (any holder can submit counts for any session).
 
-The token allows sending traces and nothing else. Whoever has it can send counts for any session.
-
-To change the token, start the manager with a new one, then restart each exporter with it. The manager reads the token only when it starts, and an exporter sends the old one until it is restarted.
+To rotate, restart the manager with the new token, then restart every exporter (both read the token only at startup).
 
 ## Send traces
 
-Set these variables in the environment of the launch, for example in its env file:
+Set in the launch environment (e.g. env file):
 
 | Variable | Value |
 |---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | The manager's address with `/api/otlp`. For an exporter on the same computer that is `http://127.0.0.1:7777/api/otlp` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Manager base URL + `/api/otlp` (local: `http://127.0.0.1:7777/api/otlp`) |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/json` |
-| `OTEL_EXPORTER_OTLP_HEADERS` | `authorization=Bearer%20<ingest-token>`. This is the token from above, never the session cookie of your browser |
-| `OTEL_METRICS_EXPORTER` | `none`, unless gauntlet serves Prometheus (see [below](#gauntlet-with-prometheus-and-traces)). The manager takes no OTLP metrics |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `authorization=Bearer%20<ingest-token>` (never the browser session cookie) |
+| `OTEL_METRICS_EXPORTER` | `none`, unless gauntlet exposes Prometheus ([below](#gauntlet-with-prometheus-and-traces)); manager accepts no OTLP metrics |
 
-If the endpoint is set, `sortie` adds `sortie.session.id`, `sortie.backend` and `sortie.profile` to the run.
+When the endpoint is set, `sortie` attaches `sortie.session.id`, `sortie.backend`, and `sortie.profile`.
 
-The manager listens on loopback only. An exporter on another machine needs a private connection to it, for example an SSH tunnel that you already have. To send metrics somewhere else, put a collector in between that separates them from the traces.
+Because the manager binds loopback only, remote exporters need a private tunnel (e.g. existing SSH tunnel). To export metrics elsewhere, route through a collector that splits metrics from traces.
 
 ## Gauntlet with Prometheus and traces
 
-The manager reads gauntlet's Prometheus page on the machine if gauntlet serves one and `OTEL_PROMETHEUS_TOKEN` is not set. The manager sends no token, so with one gauntlet answers 401.
+The manager scrapes gauntlet's Prometheus page when enabled and `OTEL_PROMETHEUS_TOKEN` is unset (manager sends no token, so a token causes 401).
 
-**Several sessions on one SSH server** share gauntlet's state directory and its default port for metrics, 9464. The page shows each session the journal of its own run. Only the first gauntlet gets the port. The others print a warning and run without metrics. Give each session its own `OTEL_EXPORTER_PROMETHEUS_PORT` in its env file. A port that serves the run of another session counts as down: `sortie_manager_scrape_up` is 0, and there is no live rate of tokens.
+**Multiple sessions on one SSH host** share gauntlet's state directory and default port 9464. Each session sees only its own journal, but only the first claims port 9464 (others warn and run without metrics). Set distinct `OTEL_EXPORTER_PROMETHEUS_PORT` values per session env file; a port serving another session counts as down (`sortie_manager_scrape_up` = 0, no live token rate).
 
-**A gauntlet that keeps the exporters of its agents apart** needs nothing more: it serves Prometheus itself with `OTEL_METRICS_EXPORTER=prometheus`, and microagent still sends its traces. If both metrics exporters are chosen, microagent keeps OTLP.
+**Gauntlet isolating agent exporters** works directly: set `OTEL_METRICS_EXPORTER=prometheus` for gauntlet while microagent exports traces (if both metrics exporters are set, microagent keeps OTLP).
 
-**An older gauntlet** passes the Prometheus setting on to microagent, which can then exit before its first review. Give gauntlet this wrapper, made executable, and leave the Prometheus port in gauntlet's own environment:
+**Older gauntlet** forwards Prometheus settings to microagent (causing early exit). Wrap microagent with an executable script while keeping Prometheus port on gauntlet:
 
 ```sh
 #!/bin/sh
@@ -54,23 +52,23 @@ export OTEL_METRICS_EXPORTER=none
 exec microagent "$@"
 ```
 
-Start gauntlet with `--agents microagent --bin microagent=/absolute/path/to/wrapper`.
+Launch gauntlet with `--agents microagent --bin microagent=/absolute/path/to/wrapper`.
 
 ## Limits
 
-- The counts cover the last 30 minutes and at most 8,192 spans of all sessions together. They are in memory only, and a restart clears them.
-- One request may have 512 KiB, 64 resources, 64 scopes for each resource, and 1,024 spans.
-- In one minute the manager takes 8,192 new spans. Later ones are dropped, so that a flood cannot push out what is stored. A span that is sent again does not count twice.
-- Only traces are taken, as JSON at `POST /api/otlp/v1/traces`. The request must name the manager's own host. Requests from pages of other sites are refused.
+- Window: 30 minutes, max 8,192 spans across all sessions, in-memory only (cleared on restart).
+- Per request: 512 KiB, 64 resources, 64 scopes/resource, 1,024 spans.
+- Per minute: 8,192 accepted new spans; excess spans drop rather than evicting stored spans. Duplicates are deduplicated.
+- Accepts JSON traces only at `POST /api/otlp/v1/traces` with allowed `Host`; cross-site browser requests are refused.
 
-`sortie_manager_otlp_spans_total` on `/metrics` says what happened to the spans. `outcome="dropped"` counts those over a limit, without a valid session or ID, or from another program. `outcome="ignored"` counts the other spans of gauntlet and microagent, such as tool calls. If a request loses spans, the log has a line `OTLP spans dropped`.
+`sortie_manager_otlp_spans_total` on `/metrics` tracks outcomes: `dropped` (over limit, invalid session/ID, other service), `ignored` (non-review/non-run gauntlet/microagent spans like tool calls). Dropped spans log `OTLP spans dropped`.
 
-## The API
+## API
 
-`GET /api/gauntlet?ids=...` has a map `traces` from session ID to `reviews`, `microagentRuns` and `linkedRuns`. A missing count is `null`.
+`GET /api/gauntlet?ids=...` includes `traces[sessionId] = { reviews, microagentRuns, linkedRuns }` (missing counts `null`).
 
-## Test with the real programs
+## Live integration test
 
-`bun tests/native-telemetry.ts` needs Linux, gauntlet, microagent and curl. It runs three real reviews against a model server on loopback and a stand-in for `sortie`, with a clock that puts 60 seconds between two reads of the metrics. It checks the totals of the journal, the output tokens per second, the linked traces, a failed read of the metrics, and that several readers share one stream.
+`bun tests/native-telemetry.ts` (requires Linux, gauntlet, microagent, curl) runs 3 reviews against a loopback mock model and fake `sortie` with a 60 s simulated clock gap, verifying journal totals, output tok/s, linked traces, failed scrapes, and shared streams.
 
-With `--direct` it runs microagent without the wrapper, for a gauntlet that keeps the exporters apart. It also checks that a retry keeps the temperature when the model insists on reasoning.
+`--direct` runs microagent without the wrapper (for exporter-isolating gauntlet) and verifies temperature preservation on reasoning-forced retries.

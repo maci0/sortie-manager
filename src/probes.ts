@@ -1,10 +1,4 @@
-/**
- * Profile panels: one `sortie ssh ID SCRIPT` per refresh, printing `@@name` sections that
- * parseProbe turns into cards. Paths follow sortie's remote layout: a script profile runs in
- * ~/.sortie/<id>, appends to run.log there and writes exit-code when it ends (launch.sh);
- * k0s keeps its data in /var/lib/k0s-sortie (profile_k0s.sh); nomad's client API listens on
- * 127.0.0.1:4646 (profile_nomad.sh).
- */
+/** Profile probes: one `sortie ssh ID SCRIPT` per refresh -> `@@name` sections -> `parseProbe` cards. Paths follow sortie (`~/.sortie/<id>/{run.log,exit-code}`, `/var/lib/k0s-sortie`, Nomad `127.0.0.1:4646`). */
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { duration } from "../duration.ts";
@@ -34,14 +28,9 @@ const RESULT_LINE_BYTES = 1_000_000;
 /** Byte cap on the remote `agent/self` fetch: past it the card's JSON is cut rather than buffered unbounded. */
 const NOMAD_SELF_BYTES = 200_000;
 /**
- * Process listing as `pid etimes args` rows, for every probe card that reads processes.
- * BSD and BusyBox ps have no `etimes`: the second leg lists pid and args, with `-` for the
- * elapsed time. Some BusyBox builds have no `-o` either, so the third leg is bare `ps`. Its
- * columns differ by build (`PID USER TIME COMMAND`, or `PID USER VSZ STAT COMMAND` where `-o`
- * is compiled out), so the command starts at the header's COMMAND column, or at the fourth
- * field where the header has none. A leg counts only when it printed a row, whatever its exit
- * status: the awk pipe exits 0 for an empty listing too (POSIX sh has no pipefail). The
- * numeric-pid test drops header rows.
+ * Portable `pid etimes args` listing: GNU/Linux (`-o pid=,etimes=,args=`), BSD/BusyBox (`-o pid=,args=`
+ * with `-` etimes), fallback bare `ps` (slicing from header COMMAND column or col 4). Accepts a leg
+ * only when output contains a numeric-PID data row (POSIX sh lacks `pipefail`).
  */
 const PSLIST =
   // `LC_ALL=C`: in a UTF-8 locale `[0-9]` is a collation range, and `substr` counts
@@ -49,37 +38,19 @@ const PSLIST =
   "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, \"-\", substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, \"-\", substr($0, c ? c : index($0,$4)); next} !c {c=index($0,\"COMMAND\")}'; }; ";
 /** Minimal images have no `ps`: an empty list then says nothing. */
 const NO_PS = "command -v ps >/dev/null 2>&1 || echo @@nops;";
-/**
- * Loopback HTTP fetch for the kubelet and Nomad cards: curl where present, else wget (BusyBox
- * images ship wget without curl), else a line that names the missing tools. The kubelet and
- * Nomad end their answers without a newline, so one is added: a section header or the frame
- * end must start its own line. A proxy set for the login is skipped: it cannot reach this loopback.
- */
+/** Loopback fetch (curl -> wget -> error) bypassing login proxy and ensuring trailing newline before next `@@` header. */
 const fetchCmd = (url: string): string =>
   `(if command -v curl >/dev/null 2>&1; then curl -fsS --noproxy '*' --max-time 3 ${url}; echo; elif command -v wget >/dev/null 2>&1; then http_proxy= wget -q -O - -T 3 ${url}; echo; else echo 'curl or wget required'; fi) 2>&1`;
-/**
- * Fetch from the Nomad client's API. A worker with TLS (profile_nomad.sh keeps its files in nomad-tls/)
- * serves HTTPS and requires a client certificate. The optional ACL token goes to curl on stdin, never
- * argv. That profile needs curl, so there is no wget leg for it.
- */
+/** Nomad client fetch (curl only; uses `nomad-tls/` mTLS and stdin ACL token when TLS is configured). */
 const nomadFetch = (id: string, path: string): string =>
   `(t=~/.sortie/${id}/nomad-tls; if [ -r "$t/key.pem" ]; then { [ ! -r "$t/token" ] || printf 'header = "X-Nomad-Token: %s"\\n' "$(cat "$t/token")"; } | curl -K - -fsS --noproxy '*' --max-time 3 --cacert "$t/ca.pem" --cert "$t/cert.pem" --key "$t/key.pem" 'https://${NOMAD_API}${path}'; echo; else ${fetchCmd(`'http://${NOMAD_API}${path}'`)}; fi) 2>&1`;
-/**
- * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
- * binary sits beside tailscaled and its socket is tailscaled's --socket (the k0s lab runs both
- * from a private directory: docs/labs/grok-tailscale-kubernetes.md in sortie).
- */
+/** Single-line `tailscale status --json` using the running `tailscaled`'s sibling binary and `--socket`. */
 const TAILSCALE_STATUS = [
   "echo @@tailscale;",
-  // Bare `ps` where there is no `-o`, as in PSLIST above. `!/@@/` drops the login shell
-  // running this very script, whose text names tailscaled.
+  // Bare `ps` fallback where `-o` is absent; `!/@@/` skips this shell's own command line.
   `tsd=$(ps -eo args 2>/dev/null | LC_ALL=C awk '/[t]ailscaled/ && !/@@/ {print; exit}'); [ -n "$tsd" ] || tsd=$(ps 2>/dev/null | LC_ALL=C awk '/[t]ailscaled/ && !/@@/ {print; exit}');`,
   'if [ -n "$tsd" ]; then',
-  // Any process on the machine can carry an args line that looks like tailscaled. So the client beside the
-  // daemon runs only when ps names an absolute daemon path and that client file is owned by this user or
-  // root; otherwise PATH lookup decides. A file planted by another uid never runs, and one of this uid gains
-  // nothing the user could not already do. awk, not `grep -o`, which some BusyBox builds lack: the pick
-  // would silently be empty.
+  // Run sibling client only if daemon path is absolute and client is owned by current uid or root (else PATH); uses awk (BusyBox lacks `grep -o`).
   `daemon=$(printf '%s' "$tsd" | LC_ALL=C awk '{for(i=1;i<=NF;i++) if($i ~ /tailscaled/) {print $i; exit}}'); ts=tailscale; case "$daemon" in /*) cand="$(dirname "$daemon")/tailscale"; me=$(id -u); if [ -x "$cand" ]; then cown=$(stat -L -c %u "$cand" 2>/dev/null || stat -L -f %u "$cand" 2>/dev/null); if [ "$cown" = "$me" ] || [ "$cown" = "0" ]; then ts="$cand"; fi; fi;; esac;`,
   // The socket must be a plain absolute path. `LC_ALL=C`: in a UTF-8 locale `[A-Za-z]` is a
   // collation range, which can admit other characters and refuse some of these.
@@ -90,10 +61,7 @@ const TAILSCALE_STATUS = [
   "fi;",
 ].join(" ");
 
-/**
- * Passes on the process rows that are not another session's: several can run gauntlet on one server. run.sh sets
- * MICROAGENT_CONFIG in its session's directory and every agent inherits it. A process without it counts as this session's.
- */
+/** Excludes processes whose `MICROAGENT_CONFIG` belongs to another session on the same host. */
 const notOtherSessions = (id: string): string =>
   `while IFS= read -r l; do p=\${l#"\${l%%[0-9]*}"}; _env=/proc/\${p%% *}/environ; if [ -r "$_env" ]; then case $(tr '\\000' '\\n' 2>/dev/null < "$_env" | sed -n '/^MICROAGENT_CONFIG=/{p;q;}') in *"/.sortie/${id}/"*) ;; *"/.sortie/"*) continue;; esac; fi; printf '%s\\n' "$l"; done`;
 
@@ -104,9 +72,7 @@ function scriptRunLog(id: string): string {
     `echo @@exit; cat ${d}/exit-code 2>/dev/null || ! command -v tmux >/dev/null 2>&1 || tmux has-session -t '=sortie-${id}' 2>/dev/null || echo @@gone;`,
     // Check the last 200 lines first so a huge run.log is not scanned from byte 0 on every refresh.
     `echo @@result; (tail -n 200 ${d}/run.log 2>/dev/null | grep '^{' || grep '^{' ${d}/run.log 2>/dev/null) | tail -n 1 | LC_ALL=C cut -c1-${RESULT_LINE_BYTES};`,
-    // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
-    // ends a line the job is still writing. A progress bar rewrites its line after a carriage return,
-    // for hours: only the last state is sent, or the line outgrows the output cap and takes `@@end` with it.
+    // Escape leading `@@` lines, keep only final `\r`-rewritten progress state, and ensure trailing newline.
     `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed -e 's/\r*$//' -e 's/.*\r//' -e 's/^@@/ @@/' | LC_ALL=C cut -c1-${LOG_LINE_BYTES}; echo;`,
   ].join(" ");
 }
@@ -343,10 +309,7 @@ export function parseProbe(profile: string, output: string): Card[] {
   const s = splitFrames(output).frames[0];
   if (!s) return [{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }];
   const psLimit = profile === "blender" ? BLENDER_PS_ARGS_CHARS : PS_ARGS_CHARS;
-  // Every displayed line is redacted, since a workload can print a secret anywhere, and before the
-  // cut, which could take a flag from its value and show the value alone. JSON sections (result,
-  // tailscale, agent) go to their cards as received and are redacted there, field by field.
-  // Memoized, since redaction is costly and `worktree` and `runlog` are read twice below.
+  // Redact before cutting (preserves flag+value context); JSON sections redact field-by-field; memoized for double reads.
   const memo = new Map<string, string[]>();
   const get = (k: string): string[] => {
     let hit = memo.get(k);

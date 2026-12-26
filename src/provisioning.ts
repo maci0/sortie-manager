@@ -56,9 +56,7 @@ export class Provisioning {
   private active = 0;
   private readonly claims = new Set<string>();
 
-  // Clocks and ids a test can replace (`Config.now`, `Config.jobId`), so retention and listed job
-  // ids repeat exactly; the ids are no credentials. `now` measures retention and is monotonic, so
-  // it must never stamp a log line (see clock.ts): `ts`, the wall clock, does.
+  // Injectable monotonic `now` (retention), wall `ts` (logs), and `jobId` for deterministic tests.
   constructor(parallel = 4, waitMs: number = QUEUE_WAIT_MS, now: () => number = () => performance.now(), mintId: () => string = () => Bun.randomUUIDv7(), ts: () => number = () => Date.now(), timers?: CollectTimers) {
     // A NaN `parallel` would admit any number of launches (`active >= NaN` is never true), and a
     // wait of zero or NaN would cancel every queued copy on the first timer tick.
@@ -80,9 +78,7 @@ export class Provisioning {
         this.jobs.delete(id);
         continue;
       }
-      // The key is compared with every job, settled ones included, before any match by hash
-      // counts: a key used again with another hash must answer `mismatch`, also when a job in
-      // flight has the new hash.
+      // Check key against all retained jobs before hash match so key reuse with a new hash always yields `mismatch`.
       if (key && (j.key === key || j.keys?.has(key))) {
         if (j.hash !== hash) return { kind: "mismatch" };
         return { kind: "ok", id, done: j.done, replay: true };

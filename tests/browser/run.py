@@ -27,10 +27,7 @@ Effects: read-only against the manager; writes screenshots and run
 state under .scratch/ only. No arguments needed.
 """
 
-# The arguments are read before playwright is imported, so --help and --version
-# work without a browser driver. They exit as those of the server do. os.write
-# leaves nothing in a buffer: with print, a closed pipe (`--help | head`) would
-# end the interpreter with a BrokenPipeError and exit 120.
+# Parse CLI before importing playwright (`--help`/`--version` work without driver); `os.write` avoids BrokenPipeError exit 120 on closed pipe.
 def _cli_write(text: str, err: bool = False) -> None:
     try:
         os.write(2 if err else 1, text.encode())
@@ -354,9 +351,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         capture("08-connections")
         grip.press("Home")
         assert_presented_canvas(page, "topology")
-        # Another height and back must give the same pixels: a target of the old size, stretched to the box, has
-        # lit pixels as well and passes assert_presented_canvas. Under reduced motion no review or pulse moves
-        # between the two captures.
+        # Resize and restore must match pixel-for-pixel (under reduced motion so nothing animates).
         page.emulate_media(reduced_motion="reduce")
         for _ in range(3):
             shown = page.locator("#lanes").inner_text()

@@ -15,9 +15,9 @@ import type { Metrics } from "./stats.ts";
 
 const DAY_MS = 86400000;
 const RETENTION_MS = 7 * DAY_MS;
-/** SQLite schema pin (`PRAGMA user_version`): bumped only with a schema change below. An existing file with any other version is refused, so an incompatible file or snapshot fails at startup instead of being misread; a fresh 0-byte file gets the current version. One exception: files from 0.10.0 and earlier predate the pin and have version 0. One whose tables are exactly `PRE_PIN_TABLES` is adopted and restamped, so an upgrade needs no manual migration. See `docs/recovery.md`. */
+/** SQLite `PRAGMA user_version` pin (refuses mismatches; adopts v0 files matching exact `PRE_PIN_TABLES` from <=0.10.0). */
 export const HISTORY_SCHEMA_VERSION = 1;
-/** The tables of 0.10.0, which this build creates unchanged below. A version-0 file that lacks one, or has another, is not such a database and is refused. */
+/** Exact 0.10.0 table set eligible for v0 adoption. */
 const PRE_PIN_TABLES = ["history_alert", "history_host", "history_workload"] as const;
 const SAMPLE_MS = 15000;
 const ORPHAN_WINDOW_MS = 600000;
@@ -47,9 +47,7 @@ export function historyConfig(file: string | undefined, watch: string | undefine
   if (!isAbsolute(file) || file.includes("\0")) throw new Error("SORTIE_MANAGER_HISTORY must be an absolute database path");
   // An invisible character in the path would name another file than the one the operator sees.
   if (hasInvisible(file)) throw new Error("SORTIE_MANAGER_HISTORY contains control or invisible characters");
-  // Refuse a directory, a missing parent and a symlink here, with the variable's name:
-  // `privateDatabase` opens the file only after the listener is up and would fail with a bare
-  // EISDIR, ENOENT or ELOOP. It checks mode, owner and link count itself.
+  // Validate dir/parent/symlink upfront naming the env var (before post-listen open).
   let st: ReturnType<typeof statSync> | undefined;
   try {
     st = statSync(file);
@@ -83,14 +81,7 @@ export function historyConfig(file: string | undefined, watch: string | undefine
   return { file, watch: ids, routes: destinations };
 }
 
-/**
- * Prove that `privateDatabase` would accept a history file, for `--verify-history`
- * (`docs/recovery.md`). It makes the same checks: the file is regular, single-link, user-owned
- * and closed to group and others, and `quick_check`, `foreign_key_check` and the schema pin pass.
- * A version-0 file with exactly `PRE_PIN_TABLES` passes, since the next real open restamps it.
- * The open is readonly, so a live file is never restamped or checkpointed under a running
- * manager, and nothing is created beside a file that has no `-wal`. Throws the first failure.
- */
+/** Read-only restore check (`--verify-history`): enforces file privacy, `quick_check`, `foreign_key_check`, and schema pin (allows v0 `PRE_PIN_TABLES`) without writing or creating `-wal`. */
 function assertPrivateFile(stat: Stats): void {
   if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
     throw new Error("SORTIE_MANAGER_HISTORY needs a private, user-owned database file");
@@ -127,9 +118,7 @@ export function verifyHistoryFile(path: string): void {
     if ((stat.mode & 0o600) !== 0o600) throw new Error("history verify source is read-only: a restore needs mode 0600");
     if (stat.size === 0) throw new Error("history verify source is empty");
   } finally { closeSync(fd); }
-  // A stopped database keeps its WAL header, and a plain readonly open of one creates `-wal` and `-shm`
-  // beside it, or fails where it cannot (macOS, see `backup`). With no `-wal` there is no log to read
-  // and `immutable` skips both; a live file has one and opens normally.
+  // Use `immutable=1` when no `-wal` exists so readonly open never creates `-wal`/`-shm` (or fails on macOS).
   const db = existsSync(`${path}-wal`) ? new Database(path, { readonly: true })
     : new Database(`${pathToFileURL(path).href}?immutable=1`, sqlite.SQLITE_OPEN_READONLY | sqlite.SQLITE_OPEN_URI);
   try {
@@ -141,17 +130,14 @@ export function verifyHistoryFile(path: string): void {
 function privateDatabase(path: string, ts?: () => number): Database {
   const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   let stat: Stats;
-  // Closed before SQLite opens the file: closing any descriptor of a file drops every POSIX lock the process holds on it. Without
-  // SQLite's lock, another program that opens and closes the database takes the live `-wal` away, and the readings written after that.
+  // Close fd before SQLite opens (closing any fd to a file releases process-wide POSIX locks).
   try { stat = fstatSync(fd); } finally { closeSync(fd); }
   assertPrivateFile(stat);
   const db = new Database(path);
   try {
     // Apple's SQLite keeps `-wal` and `-shm` after the last close unless told not to: a stopped database is one file.
     db.fileControl(sqlite.SQLITE_FCNTL_PERSIST_WAL, 0);
-    // Check an existing file before any write: `CREATE TABLE IF NOT EXISTS` can succeed on a
-    // corrupt file whose reads fail later, and new rows in a damaged file make it harder to
-    // recover. `quick_check` verifies the b-tree structure, not every index row.
+    // Check integrity before creating tables or writing rows.
     if (stat.size > 0) {
       if (checkDatabase(db, "SORTIE_MANAGER_HISTORY database", "SORTIE_MANAGER_HISTORY", true, true)) {
         db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
@@ -299,9 +285,7 @@ export class MetricHistory {
     this.pruneHost = this.db.query("DELETE FROM history_host WHERE at < ?");
     this.pruneAlert = this.db.query("DELETE FROM history_alert WHERE at < ?");
     this.oldestHost = this.db.query("SELECT MIN(at) AS at FROM history_host");
-    // The recursive query finds the distinct sessions by seeks on the primary key: a GROUP BY scans
-    // every host row (52 ms for 16 sessions over 7 days, against 0.05 ms). Alerts are few, and
-    // `history_alert_at` covers their range.
+    // Recursive CTE uses PK seeks (~0.05 ms vs ~52 ms full scan on GROUP BY).
     this.selectSessions = this.db.query<HistoryResult["sessions"][number], [number, number]>(`
       SELECT id, MAX(at) AS at FROM (
         WITH RECURSIVE s(session) AS (
@@ -353,11 +337,7 @@ export class MetricHistory {
     });
     // Without the history route no alert is stored, so any in the file are from an earlier setting.
     if (!this.routes.has("history")) return;
-    // Restore each session's incident from its stored alerts, or a restart would alert again on a
-    // condition that is still active. The first fresh sample without the condition clears it.
-    // `ORDER BY seq`: for `oom` the last row sets the baseline, so it must be the newest one, or a
-    // frame with the latest count would alert again.
-    // A stored reading newer than the disconnect proves that outage ended, so the next one must alert.
+    // Restore active incidents from stored alerts (`ORDER BY seq` preserves latest OOM baseline; newer host row clears disconnect).
     const recovered = this.db.query<unknown, [string, number]>("SELECT 1 FROM history_host WHERE session = ? AND at > ? LIMIT 1");
     for (const row of this.db.query<{ session: string; kind: AlertKind; detail: string; at: number }, []>(
       "SELECT session, kind, detail, at FROM history_alert WHERE seq IN (SELECT MAX(seq) FROM history_alert GROUP BY session, kind, detail) ORDER BY seq",
@@ -389,15 +369,11 @@ export class MetricHistory {
     this.db.close();
   }
 
-  /** Consistent snapshot of the whole database at `dest` (mode `0600`, must not exist), safe to copy off-host while the manager runs; a plain file copy of the live DB and its WAL is not. Before it returns, the written bytes are verified with the checks of `privateDatabase` and fsynced, so a power loss cannot leave a torn copy. The parent directory is fsynced where the filesystem allows it; a refusal logs a warning, and then only the file's name may be lost. A failure unlinks `dest`: a torn file would pass for a snapshot until the restore. See `docs/recovery.md`. */
+  /** Online consistent `0600` snapshot (O_EXCL, verified + fsynced; unlinks `dest` on failure; warns if dir fsync unsupported). */
   backup(dest: string): void {
     if (!isAbsolute(dest) || dest.includes("\0")) throw new Error("history backup destination must be an absolute path");
     const bytes = this.db.serialize();
-    // The live file is WAL, and so is the serialized header (bytes 18/19 = 2).
-    // A readonly open of a WAL file with no `-shm` beside it fails with
-    // SQLITE_CANTOPEN on macOS's system SQLite, so the verify below and
-    // `verifyHistoryFile` could not read a fresh snapshot. Stamp it rollback
-    // journal (1/1); `privateDatabase` switches a restored copy back to WAL.
+    // Stamp rollback journal mode (1/1) instead of WAL (2/2) so readonly verify without `-shm` succeeds on macOS; restore re-enables WAL.
     bytes[18] = 1;
     bytes[19] = 1;
     // Never overwrites: the caller gets the EEXIST as it is.
@@ -449,9 +425,7 @@ export class MetricHistory {
     const state = this.incident(session, now);
     if (state.down) return;
     this.prune(now);
-    // Store first, then notify: a restart restores `down` from the row, so a notification whose
-    // insert failed would be sent again. A failed insert leaves `down` false, and the next
-    // disconnect tries both again.
+    // Persist alert before notifying; rollback on failed insert keeps `down` false for retry.
     if (this.routes.has("history")) this.write(() => { this.insertAlert.run(now, session, "disconnect", "Telemetry disconnected"); });
     state.down = true;
     if (this.routes.has("log")) this.emit(session, "disconnect", "Telemetry disconnected");
@@ -501,9 +475,7 @@ export class MetricHistory {
     // bucket again: `insertHost` keeps a row that already has a CPU value.
     const at = Math.floor(now / SAMPLE_MS) * SAMPLE_MS;
     const cpuVal = finiteOrNull(m.cpuPct);
-    // When this 15 s bucket is already committed with non-null CPU (or with null CPU and this
-    // sample is also null) and no alerts are pending, `insertHost` makes zero changes and workload
-    // rows are untouched. Skip the `synchronous = FULL` write transaction entirely.
+    // Skip `synchronous = FULL` write when this 15 s bucket is already saved with CPU (or null-only) and no alerts are pending.
     if (pending.length === 0 && state.savedAt === at && (state.savedHasCpu || cpuVal === null)) return;
     try {
       this.write(() => this.sampleTx(session, now, at, pending, m, cpuVal));
@@ -520,9 +492,7 @@ export class MetricHistory {
   }
 
   private prune(now: number): void {
-    // Retention follows the wall clock of the stored stamps, so a forward step prunes as that much
-    // elapsed time would. Hourly, by the absolute gap since the last run: after a step back, a next
-    // run scheduled ahead would not come until the clock had caught up.
+    // Prune hourly by absolute wall-clock delta (stays active after clock rollback).
     if (!Number.isFinite(now)) return;
     if (this.lastPrune !== null && Math.abs(now - this.lastPrune) < 3600000) return;
     this.lastPrune = now;
@@ -531,9 +501,7 @@ export class MetricHistory {
     for (const [id, state] of this.incidents) if (ageOf(monoNow, state.seenMono) >= ORPHAN_WINDOW_MS) this.incidents.delete(id);
   }
 
-  /** Runs one write. At the page limit the oldest ten minutes of readings and alerts make room: refusing the write would
-   *  lose every new reading and `log` alert until the oldest rows expire, days later. Ten, so that little is lost and the
-   *  delete, which blocks the event loop, stays short. */
+  /** Runs write; at `MAX_PAGES`, evicts oldest 10 min so new readings/alerts keep landing with bounded event-loop pause. */
   private write(run: () => void): void {
     for (;;) {
       try { run(); return; } catch (e) {

@@ -1,9 +1,5 @@
 import { defined } from "../defined.ts";
-/**
- * This process's Prometheus series for `/metrics`: request counters, latency histograms and SSH
- * probe gauges, with labels from closed sets (route, status class, kind, outcome). Apart from
- * `log.ts`, so the log sink stays a sink.
- */
+/** Process Prometheus metrics (`sortie_manager_*`) with closed label sets; kept separate from `log.ts`. */
 import { escLabel } from "./promlabel.ts";
 import { codepoint } from "../codepoint.ts";
 
@@ -38,11 +34,7 @@ function folded(set: ReadonlySet<string>, v: string): string {
   return set.has(v) ? v : "other";
 }
 
-/**
- * The counters, histograms and gauges of one server, so tests can run several side by side.
- * `bindClock` sets the uptime clock once: a registry made without one and passed to `startServer`
- * takes `cfg.now`, so tests advance uptime, TTLs and durations together.
- */
+/** Per-server metrics container (isolated across test instances; `bindClock` binds uptime clock once). */
 export class Registry {
   private clock: () => number = () => performance.now();
   private bound = false;
@@ -163,12 +155,12 @@ export class Registry {
     this.sshOutcome(k0, outcome, seconds);
   }
 
-  /** Counts a probe that never started (queue full, or its wait ran out). No in-flight decrement, as it never ran, and no duration (`NaN` is no sample): 0 s would land in the fastest bucket, and a burst of refusals would read as fast probes. */
+  /** Counts a refused probe (queue full/timeout); omits in-flight decrement and duration sample. */
   sshRefused(kind = "other"): void {
     this.sshOutcome(folded(SSH_KINDS, kind), "error", NaN);
   }
 
-  /* One finished `sortie -o json` call, by command and outcome. Each copy of a launch counts once, so 20 copies read as 20 calls. `cancelled` (aborted by a shutdown) keeps its own label, apart from failures. */
+  /* Finished `sortie -o json` call by command and outcome (`cancelled` stays distinct from failures). */
   sortieEnd(kind: string, outcome: string, seconds: number): void {
     const k = folded(SORTIE_KINDS, kind);
     const label = SORTIE_OUTCOME.test(outcome) || SSH_EXIT.test(outcome) ? outcome : "error";

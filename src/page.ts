@@ -8,19 +8,9 @@ import { basename, join } from "node:path";
 import { IS_EMBEDDED, loadEmbeddedAssets } from "./embedded.ts";
 
 /**
- * The built document, and its chunks and fonts by file name. Built on the first request for
- * the page and kept.
- *
- * Bun's chunk hash is not a content hash: the same source built in another directory gets
- * other chunk names, with contents that differ only in those names. So every chunk is renamed
- * to `chunk-<hash[:8]>.<ext>`, hashed over its content (every reference to a chunk, by file
- * name or by bare hash in the preload table, replaced by one placeholder) and over the hashes
- * of the chunks it references, transitively. A name then depends on source content only, and
- * it never outlives its bytes: chunks are served `immutable`, so a chunk that imports a
- * renamed one must be renamed too. Two chunks with the same name fail the build.
- *
- * Fonts keep their pinned file name under `/fonts/`; the preloads in the HTML are rewritten to
- * it, so they share the CSS request.
+ * Built page assets (HTML, content-hashed `chunk-<sha[:8]>.<ext>` assets, pinned `/fonts/*.woff2`).
+ * Renames Bun's path-dependent chunk names to deterministic transitive content hashes (for `immutable` caching)
+ * and fails on name collisions.
  */
 export type BuiltPage = { html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> };
 
@@ -64,10 +54,7 @@ export async function buildPage(): Promise<BuiltPage> {
     // is no woff2 would ship corrupt with a 200. This fails the build.
     let text = new TextDecoder("utf-8", { fatal: true }).decode(await out.arrayBuffer());
     if (name.endsWith(".css")) {
-      // Bun inlines small fonts as base64: point at the woff2 files, so the CSS stays small
-      // and the fonts cache on their own. @fontsource adds a woff fallback per face (142 KB as
-      // base64) that no browser with woff2 reads: drop it, which leaves one @font-face per
-      // family and weight.
+      // Replace inlined base64 woff2 with `/fonts/` URLs and drop legacy woff fallbacks (142 KB).
       text = text.replace(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g, (_m, b64: string) => {
         const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
         const size = Math.ceil((b64.length * 3) / 4) - padding;
@@ -112,9 +99,7 @@ export async function buildPage(): Promise<BuiltPage> {
     refs.set(name, targets);
     hashes.set(name, hash8(canonical));
   }
-  // Chunks import each other in cycles (every lazy chunk imports the entry), so no
-  // leaf-first order exists. Each round folds the references' hashes in, one hop further
-  // per round; one round per chunk covers the longest path.
+  // Fixed-point hash rounds over cyclic chunk graph (N rounds cover longest path).
   for (let round = 0; round < chunks.length; round++) {
     const prev = hashes;
     hashes = new Map(chunks.map((name) => [name, hash8([prev.get(name), ...defined(refs.get(name)).map((to) => prev.get(to) ?? to)].join(" "))]));
@@ -136,10 +121,7 @@ export async function buildPage(): Promise<BuiltPage> {
   const assets = new Map<string, Uint8Array>();
   for (const name of chunks) assets.set(defined(names.get(name)), new TextEncoder().encode(rewrite(defined(raw.get(name)))));
   let html = rewrite(defined(raw.get("index.html")));
-  // The entry stylesheet blocks the first paint, but Bun writes its link without a priority,
-  // so on a slow connection it can wait behind the meta fetch preload and the module preloads
-  // the server adds. The attribute only changes the order of the browser's queue; a browser
-  // without support ignores it. The document has one stylesheet.
+  // Mark render-blocking entry stylesheet high priority (ahead of preload hints).
   html = html.replace(/<link rel="stylesheet"([^>]*)>/, '<link rel="stylesheet"$1 fetchpriority="high">');
   // Preload the URL the CSS requests, so one fetch serves both.
   for (const [name, file] of fontNames) html = html.split(name).join(`fonts/${file}`);

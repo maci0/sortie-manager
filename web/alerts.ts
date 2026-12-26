@@ -70,20 +70,14 @@ type Logged = { at: Date | null; event: FleetEvent };
 const MAX_CARRIED_DISKS = 32;
 export type Health = { fs: { mount: string; sizeKiB: number; usedKiB: number }[]; psiMemory: number | null; oomKills: number | null };
 
-/**
- * What is wrong in one telemetry sample, by a key that stays the same while the condition lasts.
- * A key in `carry` stays, with an empty text, while its signal has no reading (`null`, or a disk that is not listed,
- * as when `df` had to leave some out): dropping it would announce the same condition again with a later sample.
- */
+/** Active telemetry alerts keyed by episode; retains `carry` keys with empty text while signal is missing so episodes do not re-fire. */
 export function troubles(m: Health, prevOomKills: number | null, carry?: ReadonlySet<string>): Map<string, string> {
   const out = new Map<string, string>();
   const listed = new Set(m.fs.map((f) => `disk:${f.mount.normalize("NFC")}`));
   for (const key of carry ?? []) if (key.startsWith("disk:") && !listed.has(key) && out.size < MAX_CARRIED_DISKS) out.set(key, "");
   for (const f of m.fs) {
     if (!Number.isFinite(f.sizeKiB) || !Number.isFinite(f.usedKiB)) continue;
-    // Divided first: `100 * usedKiB` overflows near 1e308 (a broken `df`), and a full disk would stay silent.
-    // The ratio decides; the percentage shown stops at MAX_SAFE_INTEGER, as x100 can still overflow.
-    // The key is in NFC, one trouble per mount; the text keeps the spelling reported.
+    // Divide first to avoid `100 * usedKiB` overflow; NFC mount key deduplicates, display keeps raw spelling.
     const ratio = f.sizeKiB > 0 ? f.usedKiB / f.sizeKiB : 0;
     const pct = ratio * 100;
     if (ratio >= DISK_FULL_PCT / 100) out.set(`disk:${f.mount.normalize("NFC")}`, `${f.mount} is ${Number.isFinite(pct) ? Math.floor(pct) : Number.MAX_SAFE_INTEGER}% full`);

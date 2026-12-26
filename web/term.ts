@@ -29,11 +29,7 @@ function loadXtermCss(): void {
   document.head.append(link);
 }
 
-/**
- * xterm writes the rules of its DOM renderer and scrollbar into style blocks, which this page's policy
- * (`style-src 'self'`) blocks: text would have no monospace font, colors, cursor or selection. The policy
- * allows an adopted sheet, so one carries the same text. Returns the function that removes it.
- */
+/** Mirrors xterm's CSP-blocked inline `<style>` blocks into an adopted `CSSStyleSheet`. Returns cleanup. */
 function adoptXtermStyles(screen: Element): () => void {
   const sheet = new CSSStyleSheet();
   const observed = new WeakSet<Element>();
@@ -72,12 +68,7 @@ type XtermRenderer = { _rowFactory?: XtermRows };
 /** Prototypes whose contrast check is already wrapped. */
 const patched = new WeakSet<object>();
 
-/**
- * xterm's DOM renderer writes 24-bit colors into `style` attributes, which the policy blocks too. It allows
- * the same text set through `style`. For inverse text xterm checks the contrast of the foreground color where it
- * draws the background color, and turns dark text on white gray: it is given the color that it draws.
- * The patched prototype serves every later renderer. Call it after `open`.
- */
+/** Patches xterm's DOM renderer prototype once post-`open()` to set 24-bit colors via `.style` (CSP-safe) and fix inverse-text contrast. */
 function allowXtermColors(term: Terminal): void {
   const core = (term as unknown as { _core?: { _renderService?: { _renderer?: { value?: XtermRenderer } } } })._core;
   const rows = core?._renderService?._renderer?.value?._rowFactory;
@@ -108,12 +99,7 @@ function widenEmoji(term: Terminal): void {
 /** The most output one terminal keeps waiting for xterm, twice: handed over, and still queued. */
 const BACKLOG_BYTES = 8_000_000;
 
-/**
- * Remote output controls the links in a terminal. xterm's own OSC 8 handler asks once and does not
- * check the scheme, so a javascript: or data: link from a machine or its workload could run in
- * this origin with the session cookie. Only http(s) opens, in a new tab with noopener; every
- * other scheme is ignored. Exported for tests.
- */
+/** OSC 8 link handler: opens only `http:`/`https:` in a new tab with `noopener` (blocks `javascript:`/`data:`). */
 export function openTerminalLink(uri: string): boolean {
   let url: URL;
   try {
@@ -153,10 +139,7 @@ const THEME = {
 /** The DOM renderer puts the selection in place of a cell's background, so dark text needs another color there. WebGL mixes the two and dark text stays readable. */
 const DOM_THEME = { ...THEME, selectionForeground: COLORS.text };
 
-/**
- * The size in px at which the browser draws text of `size`. Its minimum font size applies to the letters of the DOM
- * renderer, but not to the canvas where xterm measures a cell, and larger letters would stand in cells for the smaller size.
- */
+/** Measured rendered px size for `size` (accounts for browser minimum font size affecting DOM cells). */
 const drawnFontCache = new Map<number, number>();
 function drawnSize(size: number): number {
   const hit = drawnFontCache.get(size);
@@ -281,10 +264,7 @@ export class Dock {
     this.activate(n);
   }
 
-  /**
-   * Opens a terminal on a server WebSocket path; resolves with the process exit code, null when the connection ended without one.
-   * `live` is a connection that runs already. `quiet` leaves the keyboard, the page and the shown terminal where they are.
-   */
+  /** Opens a terminal WS tab (reuses optional `live` socket; `quiet` keeps current focus/tab); resolves exit code or `null`. */
   open(title: string, path: string, params: Record<string, string>, live?: WebSocket, quiet = false): Promise<number | null> {
     let dispose = () => {};
     const { n, pane, entry } = this.addTab(title, () => dispose(), quiet);

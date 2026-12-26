@@ -4,15 +4,11 @@ import { SESSION_ID } from "./session.ts";
 
 const RETENTION_MS = 30 * 60 * 1000;
 const MAX_SPANS = 8192;
-/** Caps on what one request may make `ingest` walk: the 512 KiB body cap still admits long arrays of
- * tiny spans or empty containers. The spans past a cap count as
- * `sortie_manager_otlp_spans_total{outcome="dropped"}`. Real exporters batch well under these. */
+/** Per-request OTLP traversal caps (excess counts as `outcome="dropped"`). */
 const MAX_REQUEST_RESOURCES = 64;
 const MAX_REQUEST_SCOPE_SPANS = 64;
 const MAX_REQUEST_SPANS = 1024;
-/** Accepted spans per minute. The store holds 8,192 spans for 30 minutes and evicts the oldest:
- *  without a rate cap a holder of the bearer could replace them all in seconds (8 requests of
- *  1,024). New spans past the cap count as dropped. Real fleets stay far under it. */
+/** Per-minute accepted-span cap (drops excess instead of evicting stored 30 min window). */
 const MAX_MINUTE_SCOPED_SPANS = 8192;
 const MINUTE_MS = 60_000;
 
@@ -40,11 +36,7 @@ function spanKey(session: string, trace: string, id: string): string {
 
 export class AgentTraces {
   private readonly spans = new Map<string, Span>();
-  // Ingest outcomes since construction. When every span of an exporter is dropped (wrong scope name,
-  // zeroed ids, missing session attribute) the fleet shows `null`, and `dropped` is what tells why.
-  // `deduped` counts re-deliveries inside the retention window, which are expected on OTLP retry.
-  // `ignored` counts the other spans of gauntlet and microagent (tool calls, model requests), which
-  // every healthy export carries.
+  // Cumulative ingest counters (`deduped`: retries; `ignored`: non-review/non-run gauntlet/microagent spans).
   accepted = 0;
   dropped = 0;
   ignored = 0;

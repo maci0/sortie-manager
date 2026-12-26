@@ -4,10 +4,7 @@ import { DedupLedger, idempotencyKey, validIdempotencyKey } from "../src/idempot
 import { bindProcessContext, clearProcessContext } from "../src/requestctx.ts";
 
 test("DedupLedger refuses a retention or capacity that is no count", () => {
-  // `size >= NaN` never holds, so a NaN or infinite capacity never evicts and the
-  // ledger grows without bound; a negative or fractional ttl expires entries too
-  // early. A ttl of 0 (expire at once, as in the fuzz model) and a capacity of 1
-  // are valid.
+  // Reject non-integer/negative/non-finite TTL or cap (TTL 0 and cap 1 are valid).
   for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => new DedupLedger<string>(bad, 8), String(bad)).toThrow("dedup ttl must be a non-negative integer");
   }
@@ -32,9 +29,7 @@ test("DedupLedger keeps a settled entry for its ttl when the clock steps back", 
 });
 
 test("DedupLedger: a duplicate that arrives before the run's first await joins that run", async () => {
-  // The claim is stored before `run` is called, so a `run` that calls the ledger again
-  // before its first await joins its own entry. The joiner must get the result, or the
-  // error when `run` throws synchronously, and not a null placeholder.
+  // Claim registered before `run()` so synchronous re-entry joins the same promise/error.
   const ledger = new DedupLedger<string>(60_000, 8, () => 0);
   let joined: unknown = "unset";
   const first = ledger.once("k", "h", async () => {
@@ -592,10 +587,7 @@ test("/ws/launch starts one machine for overlapping duplicates, with other keys 
 });
 
 test("a launch already in flight on one transport refuses the same spec on the other", async () => {
-  // The page chooses HTTP provisioning or an attached terminal per submit, so the
-  // same launch can arrive on both (a second tab, a changed attach toggle, a retry
-  // after a lost socket). With a ledger for each, an HTTP job and a terminal with the
-  // same spec started two machines.
+  // Cross-transport guard: identical launch arriving on HTTP and `/ws/launch` must provision once.
   rmSync(countFile, { force: true });
   await Bun.write(launchGateFile, "held");
   const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
@@ -958,10 +950,7 @@ test("kill under one Idempotency-Key sends one SIGTERM: a retry replays, a new p
 });
 
 test("a keyed Nomad action that was not accepted frees its key", async () => {
-  // The dialog keeps one key across retries. A null outcome (no evaluation in the
-  // cluster's reply) must free it, as pull, release, kill and prune do, or every retry
-  // in the window replays the 404. nomad() returns null only for a log target, so the
-  // test calls the ledger directly and then checks that the server forgets.
+  // Null Nomad outcome (no evaluation) must free the key so retries resubmit instead of replaying 404.
   const ledger = new DedupLedger<null>(60_000, 8, () => 0);
   let runs = 0;
   const run = async (): Promise<null> => {

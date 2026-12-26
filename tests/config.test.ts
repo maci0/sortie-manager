@@ -174,10 +174,7 @@ test("loadConfig validates HOME only when the default profiles dir falls back to
 });
 
 test("loadConfig rejects inexact spellings of XDG_CONFIG_HOME and HOME", () => {
-  // Both only move the default profiles folder. An inexact spelling with a value would
-  // leave the profiles where the operator believes they no longer are. Exact spellings take
-  // effect, and their value is not checked when an explicit profiles folder makes them
-  // unused.
+  // Reject inexact `XDG_CONFIG_HOME`/`HOME` spellings with a value; skip checks when `SORTIE_MANAGER_PROFILES_DIR` overrides them.
   for (const k of ["xdg_config_home", " XDG_CONFIG_HOME", "XDG_CONFIG_HOME ", "XDG\u200b_CONFIG_HOME", "xdg_conf\u0131g_home", "home", " HOME", "HOM\u200bE"]) {
     expect(() => loadConfig({ [k]: "/somewhere" }), k).toThrow("is not a known configuration variable");
   }
@@ -200,10 +197,7 @@ test("loadConfig rejects relative directories and a sortie that is neither PATH 
 });
 
 test("loadConfig rejects separator-variant known keys and strips them from children", () => {
-  // A doubled underscore, a hyphen or a dot (`SORTIE__MANAGER_PORT`,
-  // `SORTIE-MANAGER-PORT`) folds onto the canonical key only through the
-  // manager fold; foldedKey keeps separators as they are. Otherwise the port
-  // would stay at 7777 and the variable would reach spawned children.
+  // Separator variants (`__`, `-`, `.`) must fail config load and be stripped from child envs.
   for (const k of ["SORTIE__MANAGER_PORT", "SORTIE-MANAGER-PORT", "SORTIE.MANAGER.PORT", "SORTIE__MANAGER__PORT"]) {
     expect(() => loadConfig({ [k]: "9999", SORTIE_MANAGER_PROFILES_DIR: profilesDir }), k).toThrow("is not a known configuration variable");
     expect(foldedManagerKey(k), k).toBe("SORTIE_MANAGER_PORT");
@@ -329,10 +323,7 @@ test("loadConfig rejects a key with invisible characters in its name, and childr
 });
 
 test("loadConfig rejects an invisible character in a path value", () => {
-  // A path with U+200B in it is another folder or binary than the one it looks like,
-  // and passes the absolute-path check: profiles, history or the sortie executable
-  // would be somewhere else while every dump looks right. Integers and the OTLP
-  // token fail their own grammar.
+  // Reject invisible chars (e.g. U+200B) in free-text path/binary values.
   const zwsp = "\u200b";
   for (const [name, e4] of [
     ["SORTIE_MANAGER_PROFILES_DIR", { SORTIE_MANAGER_PROFILES_DIR: `/tmp/x${zwsp}` }],
@@ -389,10 +380,7 @@ test("wallClock and monoClock return the injected clock verbatim, else wall and 
 });
 
 test("ageOf and pastMs read a clock that stepped back as no age, never as a negative one", () => {
-  // Production runs on a monotonic clock, but an injected wall clock can step
-  // back. An age of -90 s must neither expire a TTL early (pastMs) nor count as
-  // fresh for ever in an `age < ttl` test: ageOf stops at 0, and both say "not
-  // expired".
+  // Backward clock steps clamp `ageOf` to 0 so TTLs neither expire early nor hang forever.
   expect(ageOf(10_000, 100_000)).toBe(0);
   expect(ageOf(160_001, 100_000)).toBe(60_001);
   expect(ageOf(Number.NaN, 0)).toBe(0);
@@ -430,10 +418,7 @@ test("Nomad catalog is optional and rejects ambiguous IDs, path segments and inv
       // An unknown top-level key is a typo: read as absent, `tlsdir` turned HTTPS
       // with pinning into plain HTTP. tests/nomad.test.ts has all the cases.
       { port: 4646, jobs: [job], tlsdir: "/abs/tls" },
-      // Nomad's JSON decoder folds the case of keys, so a variant of a guarded
-      // job key arrives as that key: `stop` or `STOP` starts a stopped job,
-      // `namespace` or `region` submits outside default/global, and a job-level
-      // `Token` or `token` carries an undeclared ACL token.
+      // Reject case-folded Nomad job keys (`stop`/`STOP`, `namespace`, `region`, `Token`/`token`).
       { port: 4646, jobs: [{ ID: "demo", stop: true }] },
       { port: 4646, jobs: [{ ID: "demo", STOP: true }] },
       // Go's `EqualFold` also folds ſ (U+017F) to s, which `toLowerCase()` does

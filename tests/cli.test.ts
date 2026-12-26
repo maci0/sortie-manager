@@ -80,10 +80,7 @@ test("parseCliArgs knows help, version, --backup-history and --verify-history, a
   expect(parseCliArgs(["--verson"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --verson (did you mean --version?)" });
   expect(parseCliArgs(["-v"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: -v (did you mean -V?)" });
   expect(parseCliArgs(["--HELP"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --HELP (did you mean --help?)" });
-  // The suggestion folds like the fleet search (NFC and full case folding), not with
-  // toLowerCase alone: long s and dotless i fold to s and i, and an NFD spelling folds like
-  // NFC. Dotted capital I never folds to plain i; the extra edit for its dot is within the
-  // limit here.
+  // Near-miss suggestions use NFC + full case folding (long s/dotless i fold; dotted capital I stays distinct).
   expect(parseCliArgs(["--VER\u017fION"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --VER\u017fION (did you mean --version?)" });
   expect(parseCliArgs(["--HE\u0131P"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --HE\u0131P (did you mean --help?)" });
   expect(parseCliArgs(["--he\u0301lp"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --he\u0301lp (did you mean --help?)" });
@@ -128,10 +125,7 @@ test("readyFields names every option, also those that are off, and never a secre
     history: "/tmp/metrics.sqlite", historyWatch: "20261211-122115",
     alertRoutes: "history,log", otlpIngest: true,
   });
-  // The ready line shows port, transport and whether a token is set, enough to
-  // check the Nomad configuration from the startup log, and never the token or a
-  // credential path. The token catalog loads only at 0600 (see
-  // tests/nomad.test.ts), so the fixture has that mode.
+  // Ready line exposes Nomad port/transport/has-token without secrets (0600 catalog required for inline token).
   const nomadDir = mkdtempSync(join(tmpdir(), "manager-ready-nomad-"));
   try {
     const nomadPath = join(nomadDir, "jobs.json");
@@ -258,10 +252,7 @@ test("a corrupt history database at startup is named as a history open failure, 
 });
 
 test("a taken port with history configured is a bind failure, not a history failure", async () => {
-  // `startServer` binds before it opens the history, so main's catch sees a
-  // taken port with a history configured. The EADDRINUSE of the error itself
-  // decides: `cannot open history database` would send the operator to a
-  // healthy file.
+  // Taken port with history configured must log `cannot bind` (EADDRINUSE), not `cannot open history database`.
   const dir = mkdtempSync(join(tmpdir(), "manager-bind-history-"));
   const blocker = createServer();
   try {
@@ -819,10 +810,7 @@ test("the sortie stand-ins refuse arguments after a command that takes none, any
 });
 
 test("every CLI keeps its exit code when the reader closes the pipe, without a write-error trace", async () => {
-  // Bun reports EPIPE from process.stdout.write asynchronously, as an uncaught
-  // stack trace with exit 1, so `--help | head -c0` read as a failure. A
-  // python3 helper closes the read end and execs the target with the write end
-  // as stdout; stderr stays a pipe that this test reads.
+  // Closed stdout (`--help | head -c0`) must exit 0 without async Bun EPIPE trace (simulated via python3 pipe).
   if (!Bun.which("python3")) throw new Error("test prerequisite missing from PATH: python3 (install python3; see README)");
   const helper = "import os,sys\nr,w=os.pipe();os.close(r)\nos.dup2(w,1);os.close(w)\nos.execvp(sys.argv[1],sys.argv[1:])\n";
   const closedStdout = async (argv: string[]): Promise<Run> => {
@@ -1091,10 +1079,7 @@ test("demo-sortie exits with a message when no date conversion works, instead of
 });
 
 test("a closed stderr pipe loses log lines, not the server process", async () => {
-  // `bun start 2>&1 | head`, or a log collector that dies: Bun reports EPIPE from
-  // process.stderr.write asynchronously, past logLine's catch. The global capture then took
-  // its own log line for an uncaught exception and exited 1 with every stream still
-  // running.
+  // Closed stderr (`2>&1 | head`) must not trigger global uncaughtException handler on async EPIPE.
   const code = `
     import { installGlobalErrorCapture } from "./src/cli.ts";
     import { logLine } from "./src/log.ts";
@@ -1108,12 +1093,7 @@ test("a closed stderr pipe loses log lines, not the server process", async () =>
 });
 
 test("installGlobalErrorCapture logs each escaped error once, redacted, and exits 1", () => {
-  // log.test.ts covers `logUnhandled` itself; this covers the wiring in
-  // `installGlobalErrorCapture` (`src/cli.ts`): the right kind for each
-  // handler, redaction, the injected clock and `process.exit(1)`.
-  // `process.exit` is replaced by one that records and throws. Each installed
-  // listener is called directly, and only those are removed: the runner's own
-  // unhandledRejection listener must survive.
+  // Test `installGlobalErrorCapture` wiring (kinds, redaction, clock, exit(1)) without removing runner's own listeners.
   const at = Date.parse("2026-12-11T13:40:00Z");
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const origExit = process.exit.bind(process);

@@ -1,18 +1,8 @@
 /**
- * Keep page bytes here so `src/server.ts` contains no inline HTML/CSS/JS.
- * Auth, routing and relaxed CSP headers (`loginHeaders`) stay there.
- *
- * The printed `/login#<token>` keeps the credential out of requests for the page, logs and
- * Referer headers, where a query string would put it. The inline script reads `location.hash`, clears the
- * fragment and posts the token in one same-origin fetch to `/login`, which sets the cookie
- * and redirects to `/`. Nonce-free `script-src 'self'` would block it. Only this page allows
- * `script-src 'unsafe-inline'`, retaining `default-src 'none'` and bans on framing and
- * objects.
- *
- * The page is one drawing in the mark's 32-unit grid. The gaps in the mark are the route to the
- * manager: `wait` lights it to its end, `ask` and `bad` stop it at a ring or a diamond, the
- * shapes of the unknown and failed lamps. Colors repeat `web/style.css`, which this page does
- * not load; no font may load either, so the name is drawn as B612 outlines.
+ * Static `/login` and refused-visit HTML/CSS/JS (auth/CSP stay in `src/server.ts`).
+ * Inline script reads token from `/login#<token>`, clears fragment, and POSTs same-origin to set cookie
+ * (sole page with `script-src 'unsafe-inline'`; keeps `default-src 'none'` and no framing).
+ * Draws the 32-unit mark + B612 logo outlines inline with `web/style.css` palette (no external assets).
  */
 
 /** The mark on a 32-unit grid: levels 4, 8, 18, 20, 28 and four parallel edges that rise 14 for every 11 across. `web/index.html` and `docs/assets/brand/` repeat it. */

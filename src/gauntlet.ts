@@ -39,10 +39,7 @@ const DEAD = "dead";
 /** That note's start instant, from the run id, and the reviews in progress. gauntlet cuts it at 120 characters. */
 const LOCK_NOTE = /^gauntlet \S+ \(pid \d+, run (\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z-[0-9a-f]+\): (.{0,240})$/;
 
-/** Shell test on the journal `$f`: true when its run started in another session's directory. Sessions on one SSH server
- *  each check out under `~/.sortie/<id>/` but share gauntlet's state directory and its default metrics port. gauntlet
- *  writes no journal line until the first review ends: until then the lock in the checkout names the run. A run outside
- *  any session directory (a Grok VM's `/workspace`) counts as this session's. */
+/** Shell test on `$f`: true if journal started in another session's `~/.sortie/<id>/` dir (falls back to checkout lock before first review ends; non-session dirs like `/workspace` match this session). */
 export function otherSessionsRun(id: string): string {
   requireSessionId(id);
   return `{ d=$(sed -n '/"ev":"run_start"/{p;q;}' "$f"); [ -n "$d" ] || { d=$(cd ~/.sortie && grep -l ${RUN_NOTE} */*/.gauntlet.lock 2>/dev/null); d=\${d:+"/.sortie/"$d}; }; case $d in *"/.sortie/${id}"[/\\"]*) false ;; *"/.sortie/"*) true ;; *) false ;; esac; }`;
@@ -58,10 +55,7 @@ export function journalScript(id: string): string {
     "echo @@now; date -u +%s;",
     // `LC_ALL=C`: the names match byte for byte, whatever the locale of the machine.
     `echo @@moved; LC_ALL=C awk -F= '/^(GAUNTLET_HOME|XDG_STATE_HOME)=./{print $1}' ~/.sortie/${id}/env 2>/dev/null;`,
-    // Newest run first by name: DAY is YYYY-MM-DD and RUN begins with the start instant (20261211T120000Z-...). Not by
-    // mtime, which a clock step on the machine or a touched or copied file puts out of order. `LC_ALL=C` keeps a locale
-    // from sorting the separators in another way. `sort -r`, since BusyBox `ls` has no `-r` on common musl builds and
-    // no journal would be read. `ls` prints nothing for a pattern without a match, so the pattern never passes as a file name.
+    // Sort newest by filename (`LC_ALL=C sort -r`, not mtime or BusyBox-missing `ls -r`).
     `echo @@journal; LC_ALL=C ls ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | LC_ALL=C sort -r | head -n ${MAX_RUNS} | while IFS= read -r f; do _rs=$(sed -n '/"ev":"run_start"/{p;q;}' "$f"); d=$_rs; [ -n "$d" ] || { d=$(cd ~/.sortie && grep -l ${RUN_NOTE} */*/.gauntlet.lock 2>/dev/null); d=\${d:+"/.sortie/"$d}; }; case $d in *"/.sortie/${id}"[/\\"]*) ;; *"/.sortie/"*) continue;; esac;`,
     // Print the run_start captured above instead of scanning `$f` again. One event more than is kept shows that the journal was cut.
     `[ -z "$_rs" ] || printf '%s\\n' "$_rs"; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1};`,
@@ -270,9 +264,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       continue; // a line cut by tail or a concurrent write
     }
     if (typeof e !== "object" || e === null) continue;
-    // Path and review name in NFC: a start in one spelling and its end in another (macOS writes NFD) would not
-    // match, and the review would stay in flight. A lone surrogate (a `\ud800` escape in the journal) becomes
-    // U+FFFD first, as in `agentKey`, so both spellings give one key.
+    // NFC-clean keys (lone surrogates -> U+FFFD) so NFD/NFC start and end events match.
     const keyDir = typeof e.dir === "string" ? memoGet(dirMemo, e.dir, nfcClean) : "";
     const keyReview = typeof e.review === "string" ? memoGet(reviewMemo, e.review, nfcClean) : "";
     // The lane tells two passes of one review apart: `-r sec,sec --jobs 2` runs both at once.
@@ -311,9 +303,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       }
       if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + Math.floor(Math.max(0, e.ins));
       if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + Math.floor(Math.max(0, e.del));
-      // NFC, so both spellings of one name are summed together. Cut first (MAX_AGENT_CHARS), so the rest works on a
-      // short text. Redacted like all displayed remote text: the workload writes the journal, and the page shows
-      // these keys as they come, a name shaped like a credential (`Bearer …`, `token=…`) included.
+      // NFC-fold, cap graphemes, and redact displayed agent keys.
       const rawAgent = typeof e.agent === "string" && e.agent ? e.agent : "unknown";
       const agentKey = memoGet(agentMemo, rawAgent, cleanAgentKey);
       const a = (st.byAgent[agentKey] ??= { reviews: 0, tokens: 0 });
@@ -331,9 +321,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       }
     }
   }
-  // gauntlet writes `run_start` and each `review_start` only once a review ends: until then the lock alone knows of them.
-  // Its note is cut, so with many lanes the count is a lower bound. Sixteen notes: one per directory of the run.
-  // One process holds every lock of a run, so one dead note ends all its reviews.
+  // Before first review completes, `.gauntlet.lock` is sole source of in-flight reviews (up to 16 dirs; dead lock ends all).
   const notes = s.get("lock")?.slice(0, 16) ?? [];
   if (notes.includes(DEAD)) open.clear();
   const known = [...open.keys()].map((k) => k.slice(k.lastIndexOf("|") + 1));
@@ -384,9 +372,7 @@ function sortedByAgent(byAgent: Record<string, AgentCounts>): RunStats["byAgent"
   return sorted;
 }
 
-/** At most MAX_AGENTS named agents, and the rest summed under `other`. Ranked by tokens, as the fleet panel
- * lists them, then by name, so the order of the journal or of the machines never decides which names stay.
- * The rest is added to an agent that is really called `other`. */
+/** Keeps top `MAX_AGENTS` by tokens (tie-break by name) and folds remainder into `other`. */
 function capAgents(byAgent: Record<string, AgentCounts>): RunStats["byAgent"] {
   const names = Object.keys(byAgent);
   if (names.length <= MAX_AGENTS + 1) return sortedByAgent(byAgent);

@@ -168,11 +168,7 @@ export function refusedField(message: string): string {
 }
 
 type Refusal = { refused: string; held: boolean };
-/**
- * Asks for a launch in a terminal. Resolves with the open connection once sortie runs, and with the server's words when nothing ran:
- * `held` because it has this launch already. Null is a connection that ended without an answer, "unreached" one that never came about:
- * the server starts sortie only on an open connection.
- */
+/** Opens `/ws/launch`: resolves open `WebSocket` on `started`, `Refusal` on server reject (`held` = duplicate), `"unreached"` if WS never opened, or `null` if closed without answer. */
 export function askLaunch(spec: string, idem: string): Promise<WebSocket | Refusal | "unreached" | null> {
   const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/launch?${new URLSearchParams({ spec, idem, cols: "80", rows: "24" })}`);
   ws.binaryType = "arraybuffer";
@@ -632,9 +628,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     await refreshFleet();
     const added = fleet().filter((i) => !before.has(i.id));
     if (code !== 0) {
-      // No exit frame (null: the socket closed mid-launch) or a client killed by signal (128 and
-      // up: the server's provisioning cap) may still have launched: keep the key so a resubmit
-      // cannot provision twice. Any other exit, 130 after Ctrl-C too, is sortie's own answer: the server frees the key as well.
+      // Keep key on missing exit (`null`) or signal kill (>=128, except 130 Ctrl-C) where launch may still succeed; release on sortie exit.
       const cancelled = code === 130;
       const lost = code === null || (code > 127 && !cancelled);
       if (!lost) freeKey();
