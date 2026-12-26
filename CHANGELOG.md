@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-26
+
 - [Added] Parity with `sortie` `0.37` to `0.39`:
   - Grok agent hold mode (`--no-hold` / `--hold`) in `sortie schema` capability detection, `launchArgv`, launch form, and saved presets.
   - Session control endpoints and machine actions: `POST /api/sessions/:id/pause`, `POST /api/sessions/:id/resume`, `POST /api/sessions/:id/rename` (with modal rename dialog), and `POST /api/sessions/:id/recover`, plus `GET /api/recover` (`sortie recover --scan`) in the Preflight dialog.
