@@ -80,6 +80,9 @@
 [data-theme="win2k"] button.primary:active:not(:disabled) {
   background: var(--win2k-pressed), var(--sys-face);
 }
+[data-theme="win2k"] button.primary:is(:disabled, [aria-disabled="true"]) {
+  outline: 0;
+}
 [data-theme="win2k"] button.danger {
   background: var(--win2k-raised), var(--sys-face);
   color: var(--sys-error);
@@ -271,6 +274,10 @@
   background: var(--win2k-raised), var(--sys-error);
   color: var(--sys-title-text);
 }
+[data-theme="win2k"] #alarm[aria-pressed="true"] {
+  background: var(--win2k-pressed), var(--sys-error);
+  color: var(--sys-title-text);
+}
 [data-theme="win2k"] .bar-actions { padding-left: 0.5rem; gap: 2px; align-items: center; }
 [data-theme="win2k"] .bar-actions button {
   align-self: center;
@@ -326,10 +333,11 @@
 [data-theme="win2k"] .fleet-list .row:hover {
   background: #ece9e2;
 }
-[data-theme="win2k"] .fleet-list .row:has(.lamp.failed) {
+[data-theme="win2k"] .fleet-list .row:has(.lamp.failed):not(:has([aria-current="true"])) {
   background: #fde8e8;
 }
-[data-theme="win2k"] .fleet-list .row:has([aria-current="true"]) {
+[data-theme="win2k"] .fleet-list .row:has([aria-current="true"]),
+[data-theme="win2k"] .fleet-list .row:has([aria-current="true"]):hover {
   background: var(--sys-sel);
   color: var(--sys-sel-text);
   box-shadow: none;
@@ -594,10 +602,21 @@
   border-radius: 0;
   background: var(--win2k-sunken-thin), var(--sys-face);
 }
+[data-theme="win2k"] .render-mode label { border-radius: 0; }
 [data-theme="win2k"] .render-mode label:has(input:checked) {
   background: var(--sys-sel);
   color: var(--sys-sel-text);
 }
+[data-theme="win2k"] .history .cursor { background: #a6b0c6; }
+[data-theme="win2k"] .history .cursor i { background: #f2f5ff; }
+[data-theme="win2k"] .history .flag {
+  border: var(--win2k-px) solid var(--sys-frame);
+  background: var(--sys-info);
+  color: var(--sys-info-text);
+}
+[data-theme="win2k"] .history .event { border: 0; background: transparent; color: var(--sys-text); }
+[data-theme="win2k"] .history button.event:hover { background: var(--sys-sel); color: var(--sys-sel-text); }
+[data-theme="win2k"] .history button.event:hover :is(b, .when) { color: var(--sys-sel-text); }
 
 /* Notices: classic Windows 2000 yellow tooltip/balloon style. */
 [data-theme="win2k"] .toast {
@@ -761,6 +780,14 @@
   [data-theme="win2k"] .bar-actions .icon { margin: 0; }
 }
 
+@media (forced-colors: active) {
+  [data-theme="win2k"] .render-mode label:has(input:checked) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}
+
 @media print {
   [data-theme="win2k"] body,
   [data-theme="win2k"] .bar,
@@ -768,5 +795,19 @@
   [data-theme="win2k"] :is(.fleet, .map, .card, #run, #machine-body .sheet) {
     background: #ffffff;
     color: #0b0e16;
+  }
+  [data-theme="win2k"] .mark,
+  [data-theme="win2k"] .mark svg,
+  [data-theme="win2k"] .mark-name span,
+  [data-theme="win2k"] .fleet-count {
+    color: #0b0e16;
+  }
+  [data-theme="win2k"] #alarm {
+    background: none;
+    color: var(--sys-error);
+    border: 1px solid var(--sys-error);
+  }
+  [data-theme="win2k"] .fleet-list input {
+    display: none;
   }
 }
