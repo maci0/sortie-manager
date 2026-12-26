@@ -1,4 +1,4 @@
-/* Windows 2000 theme built on vendored win2kcss 0.4.2. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
+/* Windows 2000 theme built on vendored win2kcss 0.5.1. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
 
 :root[data-theme="win2k"] {
   /* Keep browser root font size intact so rem-based layout breakpoints and 200% zoom work as designed. */
@@ -138,6 +138,46 @@
   --_arrow: var(--sys-gray-text);
   background-color: var(--sys-face);
   color: var(--sys-gray-text);
+}
+@supports (appearance: base-select) {
+  [data-theme="win2k"] select:not([multiple], [size]),
+  [data-theme="win2k"] select:not([multiple], [size])::picker(select) {
+    appearance: base-select;
+  }
+  [data-theme="win2k"] select:not([multiple], [size]) {
+    align-items: center;
+    overflow: clip;
+    overflow-clip-margin: content-box;
+    white-space: nowrap;
+  }
+  [data-theme="win2k"] select:not([multiple], [size])::picker-icon,
+  [data-theme="win2k"] select:not([multiple], [size]) option::checkmark {
+    display: none;
+  }
+  [data-theme="win2k"] select:not([multiple], [size])::picker(select) {
+    margin: 0;
+    padding: 0;
+    border: var(--win2k-px) solid var(--sys-frame);
+    border-radius: 0;
+    background: var(--sys-window);
+    color: var(--sys-window-text);
+    font: inherit;
+  }
+  [data-theme="win2k"] select:not([multiple], [size]) option {
+    min-height: max(15px, var(--win2k-target));
+    padding: 1px 4px;
+    background: none;
+    color: inherit;
+  }
+  [data-theme="win2k"] select:not([multiple], [size]) option:is(:hover, :focus, :checked) {
+    outline: 0;
+    background: var(--sys-sel);
+    color: var(--sys-sel-text);
+  }
+  [data-theme="win2k"] select:not([multiple], [size]):has(option:hover) option:checked:not(:hover) {
+    background: none;
+    color: inherit;
+  }
 }
 [data-theme="win2k"] select:is([multiple], [size]) {
   border: var(--win2k-edge) solid transparent;
@@ -373,7 +413,8 @@
   padding: 0.25rem 0.5rem;
   margin-top: 0.5rem;
 }
-[data-theme="win2k"] #artifact-preview {
+[data-theme="win2k"] #artifact-preview,
+[data-theme="win2k"] #nomad-log-text {
   border: var(--win2k-edge) solid transparent;
   border-radius: 0;
   background: var(--win2k-sunken), var(--sys-window);
@@ -394,10 +435,14 @@
   color: var(--sys-text);
   font-weight: 700;
 }
-[data-theme="win2k"] dialog .readings thead button {
+[data-theme="win2k"] dialog .readings thead button,
+[data-theme="win2k"] .dashboard .board thead button {
   border: 0;
   background: transparent;
   color: inherit;
+}
+[data-theme="win2k"] dialog .readings [aria-sort] button::after {
+  background: none;
 }
 [data-theme="win2k"] .grid tbody th,
 [data-theme="win2k"] dialog .readings tbody th {
@@ -426,6 +471,18 @@
 }
 [data-theme="win2k"] .dashboard .dash-row:hover:not(:disabled) :is(.where, .num, .share, .state) {
   color: var(--sys-sel-text);
+}
+[data-theme="win2k"] .dashboard .link {
+  border: 0;
+  background: transparent;
+  color: var(--sys-hot);
+}
+[data-theme="win2k"] .dashboard .link:hover { color: var(--sys-title); }
+[data-theme="win2k"] .dashboard .link:active { background: transparent; }
+[data-theme="win2k"] .wall-screen {
+  border: var(--win2k-edge) solid transparent;
+  border-radius: 0;
+  background: var(--win2k-sunken), #0b0e16;
 }
 [data-theme="win2k"] .card > summary { justify-content: flex-start; gap: 0.5rem; }
 [data-theme="win2k"] summary::after { display: none; }
@@ -485,6 +542,7 @@
   color: #f2f5ff;
 }
 [data-theme="win2k"] #machine-body .under {
+  --cache: #8ec5e8;
   background: var(--sys-face);
   color: var(--sys-text);
   border-top: var(--win2k-edge) solid transparent;
@@ -496,6 +554,8 @@
 [data-theme="win2k"] #machine-body .instrument .grid th {
   padding: 0.2rem 0.375rem;
 }
+[data-theme="win2k"] #machine-body .instrument .grid :is(th, td):first-child { padding-left: 0.375rem; }
+[data-theme="win2k"] #machine-body .instrument .grid :is(th, td):last-child { padding-right: 0.375rem; }
 [data-theme="win2k"] #refresh-fleet {
   border: var(--win2k-px) solid transparent;
   background: transparent;
@@ -567,6 +627,7 @@
   color: var(--sys-title-text);
 }
 [data-theme="win2k"] .dialog-head h2 { color: var(--sys-title-text); font-size: var(--step-0); }
+[data-theme="win2k"] .dialog-head h2 .icon { color: var(--sys-title-text); }
 [data-theme="win2k"] .dialog-head .shut {
   width: 1.5rem;
   height: 1.5rem;
@@ -593,9 +654,30 @@
   text-shadow: 1px 1px var(--sys-hilight);
   opacity: 1;
 }
+[data-theme="win2k"] dialog .profile-list:not(:empty) {
+  border: var(--win2k-edge) solid transparent;
+  background: var(--win2k-sunken), var(--sys-window);
+  padding: 2px;
+}
+[data-theme="win2k"] dialog .profile-list button {
+  border: 0;
+  background: transparent;
+  color: var(--sys-window-text);
+}
+[data-theme="win2k"] dialog .profile-list button:hover { background: #ece9e2; }
 [data-theme="win2k"] dialog .profile-list button[aria-current="true"] {
   background: var(--sys-sel);
   color: var(--sys-sel-text);
+}
+@container (width <= 60rem) {
+  [data-theme="win2k"] dialog .readings thead tr {
+    background: var(--sys-face);
+    gap: 0.25rem;
+    padding-block: 0.375rem;
+  }
+  [data-theme="win2k"] dialog .readings thead th { padding: 0 0.5rem; }
+  [data-theme="win2k"] dialog .readings tbody td { height: auto; padding: 0; border: 0; }
+  [data-theme="win2k"] dialog .readings tbody th { border-bottom: 0; }
 }
 [data-theme="win2k"] #confirm .dialog-body { padding: 0; }
 [data-theme="win2k"] #confirm h2 {
