@@ -1,0 +1,1181 @@
+//! The Flight deck interface: connects the interaction [`Core`], the 3D [`Scene`], the wgpu
+//! [`Renderer`], the [`Net`] layer and the [`Term`] dock inside an `eframe::App`.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use egui::{Align, Align2, Color32, Frame, Key, KeyboardShortcut, Layout, Margin, Modifiers, Rect, RichText, ScrollArea, Sense, Stroke, Ui, pos2, vec2};
+use fastframe_ui::{AlertDialog, AlertDialogAction, Button, Command, CommandDialog, CommandGroup, CommandItem, Icon, Input, Size};
+
+use crate::core::{Action, Core, Lamp, NONE, Op, PICK_H, PICK_W, Panel, Query, Slot, Sort, View};
+use crate::data::{self, Card, Info, Machine, Meta, Metrics, NA, Run, Stat};
+use crate::gpu::{self, Renderer};
+use crate::lab::{BUDGET_NS, CASES, full_fleet, time};
+use crate::net::{Event, Net, initial_session_id, now_ms, prefers_reduced_motion};
+use crate::scene::{DEPTH, Free, Lens, Scene};
+use crate::term::{Term, TermKind, TermStatus};
+use crate::theme::{self, AMBER, BODY, CYAN, DIM, FIGURE, GREEN, IDLE, PANEL, RAISED, RED, ROUTE, SEAM, SELECT, SMALL, TEXT, TITLE, beacon, bold, choice, clipped, icon_button, lamp, mono, plain, text};
+
+const SESSIONS_POLL_S: f64 = 10.0;
+const GAUNTLET_POLL_S: f64 = 15.0;
+const REPLAY_DURATION_S: f32 = 3.5;
+const TOAST_TTL_S: f64 = 6.0;
+
+struct Toast {
+    message: String,
+    ok: bool,
+    until: f64,
+}
+
+#[derive(Default)]
+struct LiveStats {
+    info: Option<Info>,
+    metrics: Option<Metrics>,
+    down: Option<String>,
+}
+
+pub struct FlightApp {
+    core: Core,
+    scene: Scene,
+    net: Net,
+    backend: &'static str,
+
+    meta: Meta,
+    fleet: Vec<Machine>,
+    over_cap: usize,
+    fleet_run: Run,
+    warnings: Vec<String>,
+    load_error: Option<String>,
+    pending_select_id: Option<String>,
+
+    /// Last probe cards per machine id.
+    cards: BTreeMap<String, Result<Vec<Card>, String>>,
+    /// Live `/ws/stats` for the currently selected machine.
+    stats: LiveStats,
+
+    /// Search box backing text.
+    search: String,
+
+    /// Bottom terminal dock state.
+    term: Term,
+    term_kind: TermKind,
+    term_target: Option<(String, TermKind)>,
+
+    /// Speed panel benchmark results (`name`, `ns/op`).
+    bench: Vec<(&'static str, f64)>,
+    last_dt_ms: f32,
+
+    /// Polling clocks (in egui `input.time` seconds).
+    next_sessions: f64,
+    next_gauntlet: f64,
+    last_uploaded_version: u32,
+    last_free: Free,
+    toasts: Vec<Toast>,
+}
+
+impl FlightApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let motion = !prefers_reduced_motion();
+        theme::install(&cc.egui_ctx, motion);
+        let backend = cc.wgpu_render_state.as_ref().map_or("GPU", |rs| {
+            Renderer::install(rs);
+            gpu::backend(rs)
+        });
+
+        let mut core = Core::default();
+        if !motion {
+            core.apply(Op::Toggle(Panel::Motion));
+            core.apply(Op::Scrub(1.0));
+        }
+
+        let net = Net::new(cc.egui_ctx.clone());
+        net.fetch_meta();
+        net.fetch_sessions();
+
+        Self {
+            core,
+            scene: Scene::default(),
+            net,
+            backend,
+            meta: Meta::default(),
+            fleet: Vec::new(),
+            over_cap: 0,
+            fleet_run: Run::default(),
+            warnings: Vec::new(),
+            load_error: None,
+            pending_select_id: initial_session_id(),
+            cards: BTreeMap::new(),
+            stats: LiveStats::default(),
+            search: String::new(),
+            term: Term::default(),
+            term_kind: TermKind::Attach,
+            term_target: None,
+            bench: Vec::new(),
+            last_dt_ms: 16.0,
+            next_sessions: SESSIONS_POLL_S,
+            next_gauntlet: GAUNTLET_POLL_S,
+            last_uploaded_version: 0,
+            last_free: [300.0, 48.0, 1280.0, 800.0],
+            toasts: Vec::new(),
+        }
+    }
+
+    fn selected_machine(&self) -> Option<&Machine> {
+        (self.core.selected != NONE).then(|| self.fleet.get(self.core.selected as usize)).flatten()
+    }
+
+    fn fetch_gauntlet(&self) {
+        let ids: Vec<String> = self
+            .fleet
+            .iter()
+            .filter(|m| m.is_gauntlet() && m.item.machine == "running")
+            .map(|m| m.item.id.clone())
+            .collect();
+        self.net.fetch_gauntlet(&ids);
+    }
+
+    fn sync_fleet(&mut self) {
+        let entries = self.fleet.iter().map(Machine::entry).collect();
+        self.core.ingest(entries);
+        self.scene.ingest(&self.fleet);
+        if let Some(id) = self.pending_select_id.take() {
+            if let Some(slot) = self.core.slot_of(&id) {
+                self.core.apply(Op::Select(slot));
+                self.core.dirty.reveal = true;
+            } else {
+                self.pending_select_id = Some(id);
+            }
+        }
+    }
+
+    fn handle_events(&mut self, now_s: f64) {
+        for ev in self.net.drain() {
+            match ev {
+                Event::Meta(Ok(meta)) => self.meta = meta,
+                Event::Meta(Err(e)) => self.push_toast(format!("Meta failed: {e}"), false, now_s),
+                Event::Sessions(Ok(sessions)) => {
+                    self.load_error = None;
+                    self.warnings = sessions.warnings.clone().unwrap_or_default();
+                    let prev_runs: BTreeMap<String, (Option<Run>, Option<String>)> = self
+                        .fleet
+                        .iter()
+                        .map(|m| (m.item.id.clone(), (m.run.clone(), m.fault.clone())))
+                        .collect();
+                    let (mut next, over) = data::machines(sessions);
+                    for m in &mut next {
+                        if let Some((run, fault)) = prev_runs.get(&m.item.id) {
+                            m.run = run.clone();
+                            m.fault = fault.clone();
+                        }
+                    }
+                    let first = self.fleet.is_empty();
+                    self.fleet = next;
+                    self.over_cap = over;
+                    self.sync_fleet();
+                    if first {
+                        self.fetch_gauntlet();
+                    }
+                }
+                Event::Sessions(Err(e)) => {
+                    self.load_error = Some(e);
+                }
+                Event::Gauntlet(Ok(g)) => {
+                    self.fleet_run = g.fleet;
+                    for m in &mut self.fleet {
+                        match g.machines.get(&m.item.id) {
+                            Some(data::Answer::Run(r)) => {
+                                m.run = Some((**r).clone());
+                                m.fault = None;
+                            }
+                            Some(data::Answer::Fault { error }) => {
+                                m.run = None;
+                                m.fault = Some(error.clone());
+                            }
+                            None => {}
+                        }
+                    }
+                    self.sync_fleet();
+                }
+                Event::Gauntlet(Err(_)) => {}
+                Event::Probe { id, res } => {
+                    self.cards.insert(id, res);
+                }
+                Event::ActionDone { action, id: _, name, res } => {
+                    match res {
+                        Ok(_) => {
+                            self.push_toast(format!("{} on {name}: done", action.name()), true, now_s);
+                            self.net.fetch_sessions();
+                            self.fetch_gauntlet();
+                        }
+                        Err(err) => self.push_toast(format!("{} on {name}: {err}", action.name()), false, now_s),
+                    }
+                }
+                Event::Stat { id, frame } => {
+                    if self.selected_machine().is_some_and(|m| m.item.id == id) {
+                        match frame {
+                            Stat::Info { info } => {
+                                self.stats.info = Some(info);
+                                self.stats.down = None;
+                            }
+                            Stat::Metrics { m } => {
+                                self.stats.metrics = Some(*m);
+                                self.stats.down = None;
+                            }
+                            Stat::Down { message } => {
+                                self.stats.down = Some(message);
+                            }
+                        }
+                    }
+                }
+                Event::StatClosed { id } => {
+                    if self.selected_machine().is_some_and(|m| m.item.id == id) && self.stats.down.is_none() {
+                        self.stats.down = Some("telemetry stream closed".into());
+                    }
+                }
+                Event::TermOpen { seq } if seq == self.term.seq => {
+                    self.term.status = TermStatus::Open;
+                }
+                Event::TermData { seq, bytes } if seq == self.term.seq => {
+                    self.term.feed(&bytes);
+                }
+                Event::TermExit { seq, code, note } if seq == self.term.seq => {
+                    self.term.status = TermStatus::Closed(code, note);
+                }
+                Event::TermError { seq, message } if seq == self.term.seq => {
+                    self.term.status = TermStatus::Error(message);
+                }
+                Event::TermOpen { .. } | Event::TermData { .. } | Event::TermExit { .. } | Event::TermError { .. } => {}
+            }
+        }
+        self.toasts.retain(|t| t.until > now_s);
+    }
+
+    fn push_toast(&mut self, message: String, ok: bool, now_s: f64) {
+        self.toasts.push(Toast { message, ok, until: now_s + TOAST_TTL_S });
+        if self.toasts.len() > 5 {
+            self.toasts.remove(0);
+        }
+    }
+
+    fn flush_core(&mut self, now_s: f64) {
+        self.core.settle();
+
+        if self.core.refused > 0 {
+            let n = self.core.refused;
+            self.core.refused = 0;
+            self.push_toast(format!("{n} queued request(s) refused (queue full)"), false, now_s);
+        }
+
+        for req in self.core.take_requests() {
+            for slot in req.on {
+                if let Some(m) = self.fleet.get(slot as usize) {
+                    self.net.send_action(req.action, m.item.id.clone(), m.name.clone());
+                }
+            }
+        }
+
+        let keys = self.core.take_keys();
+        if !keys.is_empty() {
+            self.net.send_term_keys(&keys);
+        }
+
+        if self.core.dirty.selected {
+            self.core.dirty.selected = false;
+            self.stats = LiveStats::default();
+            if let Some(m) = self.selected_machine() {
+                let id = m.item.id.clone();
+                let up = m.is_up();
+                if up {
+                    self.net.watch_stats(Some(&id));
+                    self.net.fetch_probe(id);
+                } else {
+                    self.net.watch_stats(None);
+                }
+            } else {
+                self.net.watch_stats(None);
+            }
+        }
+
+        self.sync_terminal();
+    }
+
+    fn sync_terminal(&mut self) {
+        if !self.core.is_open(Panel::Dock) {
+            if self.term_target.is_some() {
+                self.net.close_term();
+                self.term_target = None;
+                self.term.status = TermStatus::Idle;
+            }
+            return;
+        }
+        let want = self.selected_machine().map(|m| (m.item.id.clone(), self.term_kind));
+        if want != self.term_target {
+            self.term_target = want.clone();
+            if let Some((id, kind)) = want {
+                self.connect_terminal(&id, kind);
+            } else {
+                self.net.close_term();
+                self.term.reset(self.term.cols, self.term.rows);
+            }
+        }
+    }
+
+    fn connect_terminal(&mut self, id: &str, kind: TermKind) {
+        self.term.reset(self.term.cols, self.term.rows);
+        self.term.status = TermStatus::Connecting;
+        self.term.seq = self.net.open_term(id, kind.wire(), self.term.cols, self.term.rows);
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        // Cmd/Ctrl+K always toggles the command palette.
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::K))) {
+            self.core.apply(Op::Toggle(Panel::Palette));
+            return;
+        }
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        ctx.input(|i| {
+            if i.key_pressed(Key::Escape) {
+                if self.core.asking.is_some() {
+                    self.core.apply(Op::Dismiss);
+                } else if self.core.is_open(Panel::Palette) {
+                    self.core.apply(Op::Toggle(Panel::Palette));
+                } else if self.core.selected != NONE {
+                    self.core.apply(Op::Deselect);
+                }
+            } else if i.key_pressed(Key::Num1) {
+                self.core.apply(Op::View(View::Airspace));
+            } else if i.key_pressed(Key::Num2) {
+                self.core.apply(Op::View(View::Front));
+            } else if i.key_pressed(Key::Num3) {
+                self.core.apply(Op::View(View::Side));
+            } else if i.key_pressed(Key::Num4) {
+                self.core.apply(Op::View(View::Top));
+            } else if i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::J) {
+                self.core.apply(Op::Step(1));
+            } else if i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::K) {
+                self.core.apply(Op::Step(-1));
+            } else if i.key_pressed(Key::Space) {
+                self.core.apply(Op::Play);
+            }
+        });
+    }
+
+    fn draw_top_bar(&mut self, ui: &mut Ui) {
+        egui::Panel::top("flight_top")
+            .exact_size(48.0)
+            .frame(Frame::new().fill(PANEL.gamma_multiply(0.94)).inner_margin(Margin::symmetric(12, 8)).stroke(Stroke::new(1.0, SEAM)))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(RichText::new("SORTIE").font(bold(TITLE)).color(TEXT));
+                    ui.label(RichText::new(format!("FLIGHT · {}", self.backend)).font(mono(SMALL)).color(CYAN));
+                    ui.separator();
+
+                    for view in View::ALL {
+                        if choice(ui, view.name(), self.core.view == view, view.hint()).clicked() {
+                            self.core.apply(Op::View(view));
+                        }
+                    }
+
+                    ui.separator();
+                    // Fleet state counters (clickable filters).
+                    for state in Lamp::ALL {
+                        let count = self.core.lamp_count(state);
+                        let active = self.core.state == Some(state);
+                        let (rect, resp) = ui.allocate_exact_size(vec2(46.0, 28.0), Sense::click());
+                        let fill = if active { SELECT } else if resp.hovered() { RAISED } else { Color32::TRANSPARENT };
+                        ui.painter().rect_filled(rect, 6.0, fill);
+                        beacon(ui.painter(), pos2(rect.left() + 12.0, rect.center().y), state);
+                        text(ui.painter(), pos2(rect.left() + 24.0, rect.center().y), Align2::LEFT_CENTER, count, mono(BODY), if count > 0 { TEXT } else { DIM });
+                        if resp.on_hover_text(format!("Filter: {}", state.name())).clicked() {
+                            self.core.apply(Op::State(Some(state)));
+                        }
+                    }
+
+                    let rate_txt = match self.fleet_run.rate() {
+                        Some(r) => format!("{} tok/s", data::count(Some(r))),
+                        None => format!("{NA} tok/s"),
+                    };
+                    ui.separator();
+                    ui.label(RichText::new(rate_txt).font(mono(BODY)).color(CYAN));
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.link(RichText::new("Classic UI").font(plain(SMALL)).color(DIM)).clicked()
+                            && let Some(w) = web_sys::window()
+                        {
+                            let _ = w.location().set_href("/");
+                        }
+                        if icon_button(ui, Icon::RefreshCw, "Refresh fleet", false).clicked() {
+                            self.net.fetch_sessions();
+                            self.fetch_gauntlet();
+                        }
+                        if icon_button(ui, Icon::Search, "Command palette (Ctrl+K)", self.core.is_open(Panel::Palette)).clicked() {
+                            self.core.apply(Op::Toggle(Panel::Palette));
+                        }
+                        if icon_button(ui, Icon::Clock, "Speed & budget lab", self.core.is_open(Panel::Speed)).clicked() {
+                            self.core.apply(Op::Toggle(Panel::Speed));
+                        }
+                        if icon_button(ui, Icon::Monitor, "Terminal dock", self.core.is_open(Panel::Dock)).clicked() {
+                            self.core.apply(Op::Toggle(Panel::Dock));
+                        }
+                        if icon_button(ui, Icon::PanelLeft, "Fleet list", self.core.is_open(Panel::Fleet)).clicked() {
+                            self.core.apply(Op::Toggle(Panel::Fleet));
+                        }
+                    });
+                });
+            });
+    }
+
+    fn draw_fleet_panel(&mut self, ui: &mut Ui) -> f32 {
+        if !self.core.is_open(Panel::Fleet) {
+            return 0.0;
+        }
+        let resp = egui::Panel::left("flight_fleet")
+            .resizable(true)
+            .default_size(300.0)
+            .min_size(240.0)
+            .max_size(440.0)
+            .frame(Frame::new().fill(PANEL.gamma_multiply(0.93)).inner_margin(Margin::same(10)).stroke(Stroke::new(1.0, SEAM)))
+            .show(ui, |ui| {
+                // Search field
+                let input = Input::new(&mut self.search).placeholder("Filter fleet…").size(Size::Small).show(ui);
+                if input.response.changed() {
+                    self.core.apply(Op::Query(Query::new(&self.search)));
+                }
+                ui.add_space(6.0);
+
+                // Sort row
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{}/{}", self.core.shown().len(), self.fleet.len())).font(mono(SMALL)).color(DIM));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        egui::ComboBox::from_id_salt("sort_combo")
+                            .selected_text(self.core.sort.name())
+                            .width(130.0)
+                            .show_ui(ui, |ui| {
+                                for s in Sort::ALL {
+                                    if ui.selectable_label(self.core.sort == s, s.name()).clicked() {
+                                        self.core.apply(Op::Sort(s));
+                                    }
+                                }
+                            });
+                    });
+                });
+
+                // Bulk tick controls
+                let ticked_n = self.core.ticked.count();
+                ui.horizontal(|ui| {
+                    if ui.add(Button::ghost("All").size(Size::XSmall)).clicked() {
+                        self.core.apply(Op::TickShown);
+                    }
+                    if ticked_n > 0 {
+                        if ui.add(Button::ghost("Clear").size(Size::XSmall)).clicked() {
+                            self.core.apply(Op::Untick);
+                        }
+                        ui.label(RichText::new(format!("{ticked_n} ticked")).font(mono(SMALL)).color(ROUTE));
+                    }
+                });
+                if ticked_n > 0 {
+                    ui.horizontal_wrapped(|ui| {
+                        for action in [Action::Pull, Action::Check, Action::Update, Action::Release] {
+                            let btn = Button::ghost(action.name()).size(Size::XSmall);
+                            if ui.add(btn).clicked() {
+                                self.core.apply(Op::Ask(action));
+                            }
+                        }
+                    });
+                }
+
+                if let Some(err) = &self.load_error {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(err).font(plain(SMALL)).color(RED));
+                }
+                if self.over_cap > 0 {
+                    ui.label(RichText::new(format!("{} machines past cap omitted", self.over_cap)).font(plain(SMALL)).color(AMBER));
+                }
+                ui.separator();
+
+                // Machine rows (virtualized via show_rows)
+                let shown: Vec<Slot> = self.core.shown().to_vec();
+                let row_h = 42.0;
+                let reveal_rank = self.core.dirty.reveal.then(|| self.core.rank_of(self.core.selected)).flatten();
+                self.core.dirty.reveal = false;
+
+                let mut scroll = ScrollArea::vertical().auto_shrink([false, false]);
+                if let Some(rank) = reveal_rank {
+                    scroll = scroll.vertical_scroll_offset((rank as f32 * row_h - 120.0).max(0.0));
+                }
+                scroll.show_rows(ui, row_h, shown.len(), |ui, range| {
+                    for &slot in &shown[range] {
+                        let Some(m) = self.fleet.get(slot as usize) else { continue };
+                        let selected = self.core.selected == slot;
+                        let hovered = self.core.hover == slot;
+                        let ticked = self.core.ticked.get(slot);
+
+                        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h - 2.0), Sense::click());
+                        let fill = if selected { SELECT } else if hovered || resp.hovered() { RAISED } else { Color32::TRANSPARENT };
+                        ui.painter().rect_filled(rect, 6.0, fill);
+                        if selected {
+                            ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.0, ROUTE), egui::StrokeKind::Inside);
+                        }
+
+                        // Tick checkbox on left
+                        let check_rect = Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0));
+                        ui.painter().rect_stroke(check_rect, 3.0, Stroke::new(1.2, if ticked { ROUTE } else { DIM }), egui::StrokeKind::Inside);
+                        if ticked {
+                            ui.painter().rect_filled(check_rect.shrink(3.0), 1.5, ROUTE);
+                        }
+                        let check_resp = ui.interact(check_rect.expand(4.0), ui.scope_id().with(("tick", slot)), Sense::click());
+                        if check_resp.clicked() {
+                            self.core.apply(Op::Tick(slot));
+                        } else if resp.clicked() {
+                            self.core.apply(Op::Select(slot));
+                        }
+                        if resp.hovered() {
+                            self.core.apply(Op::Hover(slot));
+                        }
+
+                        beacon(ui.painter(), pos2(rect.left() + 34.0, rect.center().y), m.lamp());
+
+                        let rate_str = match m.rate() {
+                            Some(r) => format!("{}", data::count(Some(r))),
+                            None => NA.to_owned(),
+                        };
+                        let rate_rect = text(ui.painter(), pos2(rect.right() - 8.0, rect.top() + 13.0), Align2::RIGHT_CENTER, rate_str, mono(SMALL), if m.rate().is_some() { CYAN } else { DIM });
+                        let name_w = (rate_rect.left() - (rect.left() + 48.0) - 6.0).max(20.0);
+                        clipped(ui.painter(), pos2(rect.left() + 48.0, rect.top() + 13.0), &m.name, bold(BODY), TEXT, name_w);
+                        let sub = format!("{} · {}", m.hub, m.item.profile);
+                        clipped(ui.painter(), pos2(rect.left() + 48.0, rect.top() + 29.0), &sub, plain(SMALL), DIM, (rect.width() - 56.0).max(20.0));
+                    }
+                });
+            });
+        resp.response.rect.width()
+    }
+
+    fn draw_detail_panel(&mut self, ui: &mut Ui) -> f32 {
+        if !self.core.is_open(Panel::Detail) || self.core.selected == NONE {
+            return 0.0;
+        }
+        let Some(m) = self.selected_machine().cloned() else { return 0.0 };
+        let resp = egui::Panel::right("flight_detail")
+            .resizable(true)
+            .default_size(340.0)
+            .min_size(280.0)
+            .max_size(480.0)
+            .frame(Frame::new().fill(PANEL.gamma_multiply(0.93)).inner_margin(Margin::same(12)).stroke(Stroke::new(1.0, SEAM)))
+            .show(ui, |ui| {
+                // Header
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                    beacon(ui.painter(), r.center(), m.lamp());
+                    ui.label(RichText::new(&m.name).font(bold(TITLE)).color(TEXT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if icon_button(ui, Icon::X, "Deselect (Esc)", false).clicked() {
+                            self.core.apply(Op::Deselect);
+                        }
+                    });
+                });
+                ui.label(RichText::new(format!("{} · {} · {}", m.item.id, m.hub, m.item.machine)).font(mono(SMALL)).color(DIM));
+                if let Some(repo) = &m.item.repo {
+                    let branch = m.item.branch.as_deref().unwrap_or("");
+                    let label = if branch.is_empty() { repo.clone() } else { format!("{repo} ({branch})") };
+                    ui.label(RichText::new(label).font(plain(SMALL)).color(DIM));
+                }
+                ui.add_space(6.0);
+
+                // Actions
+                ui.horizontal_wrapped(|ui| {
+                    let mut actions = vec![Action::Pull, Action::Check, Action::Update];
+                    if self.meta.pause {
+                        actions.push(Action::Pause);
+                    }
+                    if self.meta.resume {
+                        actions.push(Action::Resume);
+                    }
+                    if self.meta.recover {
+                        actions.push(Action::Recover);
+                    }
+                    actions.push(Action::Release);
+                    for action in actions {
+                        let btn = if action == Action::Release {
+                            Button::ghost(RichText::new(action.name()).color(RED)).size(Size::XSmall)
+                        } else {
+                            Button::new(action.name()).size(Size::XSmall)
+                        };
+                        if ui.add(btn).clicked() {
+                            self.core.apply(Op::Ask(action));
+                        }
+                    }
+                    if ui.add(Button::primary("Terminal").size(Size::XSmall)).clicked() && !self.core.is_open(Panel::Dock) {
+                        self.core.apply(Op::Toggle(Panel::Dock));
+                    }
+                });
+                ui.separator();
+
+                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    // Gauntlet run stats
+                    if let Some(run) = &m.run {
+                        section_heading(ui, "GAUNTLET");
+                        ui.horizontal(|ui| {
+                            let rate = match run.rate() {
+                                Some(r) => data::count(Some(r)),
+                                None => NA.to_owned(),
+                            };
+                            ui.label(RichText::new(rate).font(bold(FIGURE)).color(CYAN));
+                            ui.label(RichText::new("tok/s").font(plain(SMALL)).color(DIM));
+                        });
+                        kv_row(ui, "Reviews", &format!("{} ({} ok, {} fail, {} active)", data::grouped(Some(run.reviews)), data::grouped(Some(run.ok)), data::grouped(Some(run.failed)), data::grouped(Some(run.in_flight))));
+                        kv_row(ui, "Tokens", &data::count(Some(run.tokens)));
+                        if run.lines_added.is_some() || run.lines_removed.is_some() {
+                            kv_row(ui, "Diff", &format!("+{} / -{}", data::grouped(run.lines_added), data::grouped(run.lines_removed)));
+                        }
+                        if !run.by_agent.is_empty() {
+                            ui.add_space(4.0);
+                            for (agent, stats) in &run.by_agent {
+                                kv_row(ui, agent, &format!("{} rev · {} tok", data::grouped(Some(stats.reviews)), data::count(Some(stats.tokens))));
+                            }
+                        }
+                        ui.add_space(8.0);
+                    } else if let Some(fault) = &m.fault {
+                        section_heading(ui, "GAUNTLET");
+                        ui.label(RichText::new(fault).font(plain(SMALL)).color(RED));
+                        ui.add_space(8.0);
+                    }
+
+                    // Live machine telemetry (/ws/stats)
+                    section_heading(ui, "TELEMETRY");
+                    if let Some(down) = &self.stats.down {
+                        ui.label(RichText::new(down).font(plain(SMALL)).color(AMBER));
+                    }
+                    if let Some(info) = &self.stats.info {
+                        kv_row(ui, "Host", &format!("{} ({} vCPU)", info.hostname, info.cpus as u32));
+                        if let Some(os) = &info.os {
+                            kv_row(ui, "OS", os);
+                        }
+                    }
+                    if let Some(met) = &self.stats.metrics {
+                        kv_row(ui, "CPU", &data::percent(met.cpu_pct));
+                        kv_row(ui, "IOwait", &data::percent(met.iowait_pct));
+                        let mem = match (met.mem_used_kib, met.mem_total_kib) {
+                            (Some(u), Some(t)) if t > 0.0 => format!("{} / {} ({:.0}%)", data::bytes(Some(u), 1), data::bytes(Some(t), 1), (u / t * 100.0).clamp(0.0, 100.0)),
+                            _ => NA.to_owned(),
+                        };
+                        kv_row(ui, "Memory", &mem);
+                        if met.gpu_pct.is_some() || met.gpu_temperature_c.is_some() {
+                            let temp = met.gpu_temperature_c.map_or_else(|| NA.to_owned(), |t| format!("{t:.0}°C"));
+                            kv_row(ui, "GPU", &format!("{} · {temp}", data::percent(met.gpu_pct)));
+                        }
+                        kv_row(ui, "Uptime", &data::duration(met.uptime_s));
+                        kv_row(ui, "Net", &format!("↓ {}/s · ↑ {}/s", data::bytes(met.net_rx_bps, 0), data::bytes(met.net_tx_bps, 0)));
+                        kv_row(ui, "Disk", &format!("R {}/s · W {}/s", data::bytes(met.disk_read_bps, 0), data::bytes(met.disk_write_bps, 0)));
+                        for fs in &met.fs {
+                            let pct = if fs.size_kib > 0.0 { format!("{:.0}%", (fs.used_kib / fs.size_kib * 100.0).clamp(0.0, 100.0)) } else { NA.to_owned() };
+                            kv_row(ui, &fs.mount, &format!("{} / {} ({pct})", data::bytes(Some(fs.used_kib), 1), data::bytes(Some(fs.size_kib), 1)));
+                        }
+                        if !met.top.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Top processes").font(bold(SMALL)).color(DIM));
+                            for p in met.top.iter().take(5) {
+                                kv_row(ui, &format!("{} ({:.0})", p.comm, p.pid), &format!("{:.1}% CPU", p.cpu));
+                            }
+                        }
+                    } else if self.stats.down.is_none() {
+                        ui.label(RichText::new(if m.is_up() { "Waiting for sample…" } else { "Machine not running" }).font(plain(SMALL)).color(DIM));
+                    }
+
+                    // Probe cards
+                    if let Some(res) = self.cards.get(&m.item.id) {
+                        ui.add_space(8.0);
+                        match res {
+                            Ok(cards) => {
+                                for card in cards {
+                                    match card {
+                                        Card::Kv { title, rows } => {
+                                            section_heading(ui, title);
+                                            for (k, v) in rows {
+                                                kv_row(ui, k, v);
+                                            }
+                                        }
+                                        Card::Lines { title, lines } => {
+                                            section_heading(ui, title);
+                                            for line in lines.iter().take(12) {
+                                                ui.label(RichText::new(line).font(mono(SMALL)).color(DIM));
+                                            }
+                                        }
+                                        Card::Progress { title, done, total, label } => {
+                                            section_heading(ui, title);
+                                            let frac = if *total > 0.0 { (*done / *total).clamp(0.0, 1.0) as f32 } else { 0.0 };
+                                            ui.add(egui::ProgressBar::new(frac).text(label));
+                                        }
+                                    }
+                                    ui.add_space(6.0);
+                                }
+                            }
+                            Err(e) => {
+                                section_heading(ui, "PROBE");
+                                ui.label(RichText::new(e).font(plain(SMALL)).color(RED));
+                            }
+                        }
+                    }
+                });
+            });
+        resp.response.rect.width()
+    }
+
+    fn draw_dock(&mut self, ui: &mut Ui) -> f32 {
+        if !self.core.is_open(Panel::Dock) {
+            return 0.0;
+        }
+        let resp = egui::Panel::bottom("flight_dock")
+            .resizable(true)
+            .default_size(260.0)
+            .min_size(140.0)
+            .max_size(520.0)
+            .frame(Frame::new().fill(PANEL.gamma_multiply(0.96)).inner_margin(Margin::same(8)).stroke(Stroke::new(1.0, SEAM)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let target = self.selected_machine().map(|m| (m.item.id.clone(), m.name.clone()));
+                    let title = target.as_ref().map_or("No machine selected", |(_, n)| n.as_str());
+                    ui.label(RichText::new(title).font(bold(BODY)).color(TEXT));
+                    ui.separator();
+
+                    for kind in TermKind::ALL {
+                        if choice(ui, kind.label(), self.term_kind == kind, "").clicked() {
+                            self.term_kind = kind;
+                        }
+                    }
+
+                    ui.separator();
+                    let status_color = match self.term.status {
+                        TermStatus::Open => GREEN,
+                        TermStatus::Connecting => AMBER,
+                        TermStatus::Error(_) => RED,
+                        _ => DIM,
+                    };
+                    ui.label(RichText::new(self.term.status.label()).font(mono(SMALL)).color(status_color));
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if icon_button(ui, Icon::X, "Close dock", false).clicked() {
+                            self.core.apply(Op::Toggle(Panel::Dock));
+                        }
+                        if let Some((id, _)) = target
+                            && icon_button(ui, Icon::RefreshCw, "Reconnect terminal", false).clicked()
+                        {
+                            self.connect_terminal(&id, self.term_kind);
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+
+                let interactive = matches!(self.term.status, TermStatus::Open);
+                if let Some((cols, rows)) = self.term.paint(ui, &mut self.core, interactive) {
+                    self.net.send_term_resize(cols, rows);
+                }
+            });
+        resp.response.rect.height()
+    }
+
+    fn paint_background(&mut self, ctx: &egui::Context, free: Free) -> Lens {
+        let full = ctx.content_rect();
+        let size = [full.width().max(1.0), full.height().max(1.0)];
+        let pixels = [size[0] * ctx.pixels_per_point(), size[1] * ctx.pixels_per_point()];
+
+        self.scene.fit(&mut self.core, size, free);
+        let lens = self.scene.lens();
+
+        // Upload geometry once per fleet version
+        let geometry = (self.scene.version != self.last_uploaded_version).then(|| {
+            self.last_uploaded_version = self.scene.version;
+            (self.scene.version, self.scene.segments.clone(), self.scene.flyers.clone())
+        });
+        let frame = gpu::Frame {
+            globals: self.scene.globals(&lens, self.core.time, pixels),
+            poses: self.scene.poses.clone(),
+            wires: self.scene.wires(&lens),
+            geometry,
+            reversed: lens.right[0] < 0.0,
+        };
+        ctx.layer_painter(egui::LayerId::background()).add(
+            eframe::egui_wgpu::Callback::new_paint_callback(full, gpu::Paint(Arc::new(Mutex::new(frame)))),
+        );
+        lens
+    }
+
+    fn draw_airspace(&mut self, ui: &mut Ui, free: Free, lens: &Lens) {
+        let full = ui.ctx().content_rect();
+        let size = [full.width().max(1.0), full.height().max(1.0)];
+
+        egui::CentralPanel::default()
+            .frame(Frame::NONE)
+            .show(ui, |ui| {
+                let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+
+                // Pointer interactions on the 3D airspace
+                if let Some(pos) = response.hover_pos() {
+                    let cx = ((pos.x / size[0]) * PICK_W as f32).clamp(0.0, (PICK_W - 1) as f32) as u16;
+                    let cy = ((pos.y / size[1]) * PICK_H as f32).clamp(0.0, (PICK_H - 1) as f32) as u16;
+                    self.core.apply(Op::Point(cx, cy));
+                }
+                if response.clicked() {
+                    if self.core.hover != NONE {
+                        self.core.apply(Op::Select(self.core.hover));
+                        self.core.dirty.reveal = true;
+                    } else {
+                        self.core.apply(Op::Deselect);
+                    }
+                }
+                if response.double_clicked() {
+                    self.core.apply(Op::View(self.core.view));
+                }
+                if response.dragged() {
+                    let delta = response.drag_delta();
+                    let shift = ui.input(|i| i.modifiers.shift);
+                    if response.dragged_by(egui::PointerButton::Secondary) || shift {
+                        let scale = self.scene.cam.dist * 0.0018;
+                        let dx = -delta.x * scale * lens.right[0] + delta.y * scale * lens.right[2];
+                        let dz = -delta.x * scale * lens.right[2] - delta.y * scale * lens.right[0];
+                        self.core.apply(Op::Pan(dx, dz));
+                    } else {
+                        self.core.apply(Op::Orbit(-delta.x * 0.007, delta.y * 0.006));
+                    }
+                }
+                if response.hovered() {
+                    let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+                    if scroll.abs() > 0.5 {
+                        self.core.apply(Op::Zoom(scroll * 0.002));
+                    }
+                }
+
+                // 2D projected labels & hover-grid index
+                let labels = self.draw_scene_overlays(ui, lens, free);
+                self.scene.index(&mut self.core, lens, &labels);
+
+                // Floating time scrubber bar at the bottom of the free airspace
+                self.draw_scrubber(ui, free, rect);
+            });
+    }
+
+    fn draw_scene_overlays(&self, ui: &Ui, lens: &Lens, free: Free) -> Vec<(Slot, [f32; 4])> {
+        let p = ui.painter();
+        let half = self.scene.layout.width / 2.0 + self.scene.layout.spacing.max(0.6);
+        let far = if lens.right[2] >= 0.0 { half } else { -half };
+
+        // Scale ticks
+        for (val, y) in self.scene.ticks() {
+            if let Some([x, py]) = lens.project([far, y, -DEPTH])
+                && x >= free[0] && x <= free[2] && py >= free[1] && py <= free[3]
+            {
+                text(p, pos2(x + 6.0, py), Align2::LEFT_CENTER, format!("{} tok/s", data::count(Some(val as f64))), mono(11.0), DIM);
+            }
+        }
+
+        // Hub labels
+        for (hub, count, start, end) in &self.scene.layout.hubs {
+            if let Some([x, y]) = lens.project([(start + end) * 0.5, 0.0, 1.0])
+                && x >= free[0] && x <= free[2] && y >= free[1] && y <= free[3]
+            {
+                text(p, pos2(x, y + 6.0), Align2::CENTER_TOP, format!("{hub} ({count})"), mono(11.0), DIM);
+            }
+        }
+
+        // Aircraft callout pills (selected + hovered first, then visible machines without overlap)
+        let mut placed: Vec<Rect> = Vec::new();
+        let mut label_boxes: Vec<(Slot, [f32; 4])> = Vec::new();
+        let mut order: Vec<Slot> = Vec::new();
+        if self.core.selected != NONE && self.core.visible.get(self.core.selected) {
+            order.push(self.core.selected);
+        }
+        if self.core.hover != NONE && self.core.hover != self.core.selected && self.core.visible.get(self.core.hover) {
+            order.push(self.core.hover);
+        }
+        for &slot in self.core.shown().iter().take(24) {
+            if slot != self.core.selected && slot != self.core.hover {
+                order.push(slot);
+            }
+        }
+
+        for slot in order {
+            let Some(m) = self.fleet.get(slot as usize) else { continue };
+            let Some([x, y]) = lens.project(self.scene.head(slot, self.core.time)) else { continue };
+            if x < free[0] + 10.0 || x > free[2] - 10.0 || y < free[1] + 20.0 || y > free[3] - 48.0 {
+                continue;
+            }
+            let rate = self.scene.rate_at(slot, self.core.time).map_or_else(|| NA.to_owned(), |r| data::count(Some(f64::from(r))));
+            let label = format!("{}  {rate}", m.name);
+            let galley = p.layout_no_wrap(label, mono(11.0), TEXT);
+            let box_rect = Rect::from_center_size(pos2(x, y - 18.0), galley.size() + vec2(14.0, 6.0));
+            let priority = slot == self.core.selected || slot == self.core.hover;
+            if !priority && placed.iter().any(|r| r.expand(3.0).intersects(box_rect)) {
+                continue;
+            }
+            placed.push(box_rect);
+            label_boxes.push((slot, [box_rect.left(), box_rect.top(), box_rect.right(), box_rect.bottom()]));
+            let bg = if slot == self.core.selected { SELECT.gamma_multiply(0.95) } else { PANEL.gamma_multiply(0.82) };
+            let border = if slot == self.core.selected { ROUTE } else if slot == self.core.hover { CYAN } else { lamp(m.lamp()).gamma_multiply(0.6) };
+            p.rect_filled(box_rect, 4.0, bg);
+            p.rect_stroke(box_rect, 4.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+            p.galley(box_rect.min + vec2(7.0, 3.0), galley, TEXT);
+        }
+        label_boxes
+    }
+
+    fn draw_scrubber(&mut self, ui: &mut Ui, free: Free, _rect: Rect) {
+        let width = (free[2] - free[0] - 40.0).clamp(200.0, 420.0);
+        let center_x = (free[0] + free[2]) * 0.5;
+        let bar_rect = Rect::from_center_size(pos2(center_x, free[3] - 28.0), vec2(width, 34.0));
+        ui.painter().rect_filled(bar_rect, 8.0, PANEL.gamma_multiply(0.88));
+        ui.painter().rect_stroke(bar_rect, 8.0, Stroke::new(1.0, SEAM), egui::StrokeKind::Inside);
+
+        let inner = bar_rect.shrink2(vec2(8.0, 2.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            ui.horizontal_centered(|ui| {
+                let icon = if self.core.playing { Icon::Pause } else { Icon::Play };
+                if icon_button(ui, icon, if self.core.playing { "Pause replay (Space)" } else { "Play 6h replay (Space)" }, self.core.playing).clicked() {
+                    self.core.apply(Op::Play);
+                }
+                let mut t = self.core.time;
+                let slider = ui.add(egui::Slider::new(&mut t, 0.0..=1.0).show_value(false));
+                if slider.changed() {
+                    self.core.apply(Op::Scrub(t));
+                }
+                let label = if self.core.time >= 0.995 {
+                    "Now".to_owned()
+                } else {
+                    let mins = ((1.0 - self.core.time) * 360.0).round() as u32;
+                    format!("-{}h {:02}m", mins / 60, mins % 60)
+                };
+                ui.label(RichText::new(label).font(mono(SMALL)).color(if self.core.time >= 0.995 { GREEN } else { AMBER }));
+            });
+        });
+    }
+
+    fn draw_speed_window(&mut self, ctx: &egui::Context) {
+        if !self.core.is_open(Panel::Speed) {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Speed & Budget Lab")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(360.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("Renderer: {}", self.backend)).font(mono(SMALL)).color(CYAN));
+                    ui.separator();
+                    ui.label(RichText::new(format!("Frame: {:.1} ms", self.last_dt_ms)).font(mono(SMALL)).color(DIM));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(Button::primary("Run benchmark").size(Size::XSmall)).clicked() {
+                            let mut core = full_fleet();
+                            self.bench = CASES.iter().map(|c| (c.name, time(c, &mut core, now_ms, 8, 1 << 11))).collect();
+                        }
+                    });
+                });
+                ui.label(RichText::new(format!("Core::apply budget: < {BUDGET_NS:.0} ns at 512 machines")).font(plain(SMALL)).color(DIM));
+                ui.separator();
+                if self.bench.is_empty() {
+                    ui.label(RichText::new("Click 'Run benchmark' to measure all 21 interactions in WebAssembly.").font(plain(SMALL)).color(DIM));
+                } else {
+                    ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                        for &(name, ns) in &self.bench {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(name).font(plain(SMALL)).color(TEXT));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let col = if ns < BUDGET_NS { GREEN } else { RED };
+                                    ui.label(RichText::new(format!("{ns:>5.1} ns")).font(mono(SMALL)).color(col));
+                                });
+                            });
+                        }
+                    });
+                }
+            });
+        if !open {
+            self.core.apply(Op::Toggle(Panel::Speed));
+        }
+    }
+
+    fn draw_palette(&mut self, ctx: &egui::Context) {
+        let mut open = self.core.is_open(Panel::Palette);
+        if !open {
+            return;
+        }
+        let mut views: Vec<View> = Vec::new();
+        let mut view_group = CommandGroup::new("Views");
+        for v in View::ALL {
+            views.push(v);
+            view_group = view_group.item(CommandItem::new(v.name()).checked(self.core.view == v));
+        }
+        let mut panels: Vec<Option<Panel>> = Vec::new();
+        let mut panel_group = CommandGroup::new("Panels & Controls");
+        for (p, label) in [
+            (Panel::Fleet, "Toggle Fleet list"),
+            (Panel::Detail, "Toggle Machine detail"),
+            (Panel::Dock, "Toggle Terminal dock"),
+            (Panel::Speed, "Toggle Speed & Budget lab"),
+            (Panel::Motion, "Toggle Motion"),
+        ] {
+            panels.push(Some(p));
+            panel_group = panel_group.item(CommandItem::new(label).checked(self.core.is_open(p)));
+        }
+        panels.push(None);
+        panel_group = panel_group.item(CommandItem::new("Refresh fleet"));
+
+        let mut fleet_group = CommandGroup::new("Machines");
+        for m in &self.fleet {
+            fleet_group = fleet_group.item(CommandItem::new(format!("{} — {}", m.name, m.hub)).keywords([m.item.id.clone(), m.item.profile.clone()]));
+        }
+
+        let cmd = Command::new("flight_cmd")
+            .placeholder("Jump to machine, view or panel…")
+            .group(view_group)
+            .group(panel_group)
+            .group(fleet_group);
+
+        if let Some(resp) = CommandDialog::new(&mut open).width(460.0).show(ctx, cmd)
+            && let Some(idx) = resp.confirmed
+        {
+            match idx.group {
+                0 => {
+                    if let Some(&v) = views.get(idx.item) {
+                        self.core.apply(Op::View(v));
+                    }
+                }
+                1 => match panels.get(idx.item).copied().flatten() {
+                    Some(p) => self.core.apply(Op::Toggle(p)),
+                    None => {
+                        self.net.fetch_sessions();
+                        self.fetch_gauntlet();
+                    }
+                },
+                2 => {
+                    if idx.item < self.fleet.len() {
+                        self.core.apply(Op::Select(idx.item as Slot));
+                        self.core.dirty.reveal = true;
+                    }
+                }
+                _ => {}
+            }
+            open = false;
+        }
+        if !open && self.core.is_open(Panel::Palette) {
+            self.core.apply(Op::Toggle(Panel::Palette));
+        }
+    }
+
+    fn draw_confirm_dialog(&mut self, ctx: &egui::Context) {
+        let Some(req) = self.core.asking else { return };
+        let names: Vec<&str> = req.on.iter().filter_map(|s| self.fleet.get(s as usize).map(|m| m.name.as_str())).collect();
+        let desc = if names.len() <= 3 {
+            format!("{} {}? This stops the run and deletes its deploy key.", req.action.name(), names.join(", "))
+        } else {
+            format!("{} {} machines? This stops their runs and deletes their deploy keys.", req.action.name(), names.len())
+        };
+        let mut open = true;
+        let resp = AlertDialog::new("confirm_action")
+            .title(format!("Confirm {}", req.action.name()))
+            .description(desc)
+            .destructive()
+            .ok_text(req.action.name())
+            .cancel_text("Cancel")
+            .show(ctx, &mut open);
+        match resp.action {
+            Some(AlertDialogAction::Ok) => self.core.apply(Op::Confirm),
+            Some(AlertDialogAction::Cancel) => self.core.apply(Op::Dismiss),
+            None if !open => self.core.apply(Op::Dismiss),
+            None => {}
+        }
+    }
+
+    fn draw_toasts(&self, ctx: &egui::Context) {
+        if self.toasts.is_empty() {
+            return;
+        }
+        let screen = ctx.content_rect();
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("toasts")));
+        let mut y = screen.bottom() - 18.0;
+        for toast in self.toasts.iter().rev() {
+            let galley = painter.layout_no_wrap(toast.message.clone(), plain(SMALL), TEXT);
+            let w = (galley.size().x + 24.0).min(420.0);
+            let h = galley.size().y + 14.0;
+            let rect = Rect::from_min_size(pos2(screen.right() - w - 16.0, y - h), vec2(w, h));
+            painter.rect_filled(rect, 6.0, PANEL);
+            painter.rect_stroke(rect, 6.0, Stroke::new(1.0, if toast.ok { GREEN } else { RED }), egui::StrokeKind::Inside);
+            painter.galley(rect.min + vec2(12.0, 7.0), galley, TEXT);
+            y -= h + 8.0;
+        }
+    }
+}
+
+impl eframe::App for FlightApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let (now_s, dt) = ctx.input(|i| (i.time, i.stable_dt.clamp(0.001, 0.1)));
+        self.last_dt_ms = dt * 1000.0;
+
+        self.handle_events(now_s);
+        self.handle_shortcuts(&ctx);
+
+        // Periodic polling
+        if now_s >= self.next_sessions {
+            self.next_sessions = now_s + SESSIONS_POLL_S;
+            self.net.fetch_sessions();
+        }
+        if now_s >= self.next_gauntlet {
+            self.next_gauntlet = now_s + GAUNTLET_POLL_S;
+            self.fetch_gauntlet();
+        }
+
+        // Advance replay clock
+        if self.core.playing {
+            let next = (self.core.time + dt / REPLAY_DURATION_S).min(1.0);
+            self.core.time = next;
+            if next >= 1.0 {
+                self.core.playing = false;
+            }
+        }
+
+        self.flush_core(now_s);
+
+        // Paint the 3D airspace FIRST on the background layer so every panel renders on top of it.
+        let motion = self.core.is_open(Panel::Motion);
+        let moving = self.scene.step(&self.core, self.last_free, dt, motion);
+        let lens = self.paint_background(&ctx, self.last_free);
+
+        // Layout panels and record the free airspace rectangle for the next frame
+        self.draw_top_bar(ui);
+        let left_w = self.draw_fleet_panel(ui);
+        let right_w = self.draw_detail_panel(ui);
+        let bottom_h = self.draw_dock(ui);
+
+        let full = ctx.content_rect();
+        let free: Free = [left_w, 48.0, (full.width() - right_w).max(left_w + 80.0), (full.height() - bottom_h).max(120.0)];
+        self.last_free = free;
+
+        self.draw_airspace(ui, free, &lens);
+        self.draw_speed_window(&ctx);
+        self.draw_palette(&ctx);
+        self.draw_confirm_dialog(&ctx);
+        self.draw_toasts(&ctx);
+
+        // Repaint continuously while animating or replaying; otherwise wake for next poll.
+        if moving || self.core.playing || !self.toasts.is_empty() {
+            ctx.request_repaint();
+        } else {
+            let wait = (self.next_sessions - now_s).min(self.next_gauntlet - now_s).max(0.25);
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        }
+    }
+}
+
+fn section_heading(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title).font(bold(SMALL)).color(IDLE));
+    ui.add_space(2.0);
+}
+
+fn kv_row(ui: &mut Ui, key: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(key).font(plain(SMALL)).color(DIM));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(value).font(mono(SMALL)).color(TEXT));
+        });
+    });
+}

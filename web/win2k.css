@@ -1,9 +1,10 @@
-/* Windows 2000 theme built on vendored win2kcss 0.10.1. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
+/* Windows 2000 theme built on vendored win2kcss 0.12.1. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
 
 :root[data-theme="win2k"] {
   /* Keep browser root font size intact so rem-based layout breakpoints and 200% zoom work as designed. */
   font-size: revert;
   font-family: var(--win2k-font);
+  --win2k-graph-grid-color: #006800;
   --night: var(--sys-face);
   --panel: var(--sys-face);
   --panel-raised: var(--sys-window);
@@ -355,6 +356,19 @@
   border-radius: 0;
   background-image: var(--win2k-raised);
 }
+/* Management Console (MMC) sunken pane header bars. */
+[data-theme="win2k"] .fleet-heading {
+  margin-inline: 0.5rem;
+  padding: 0.125rem 0.5rem;
+  border: var(--win2k-px) solid transparent;
+  background: var(--win2k-sunken-thin), var(--sys-face);
+}
+[data-theme="win2k"] .map .map-head {
+  margin: 2px 2px 0;
+  padding: 0.375rem 0.625rem;
+  border: var(--win2k-px) solid transparent;
+  background: var(--win2k-sunken-thin), var(--sys-face);
+}
 [data-theme="win2k"] .fleet-list {
   margin-inline: 0.5rem;
   border: var(--win2k-edge) solid transparent;
@@ -423,8 +437,31 @@
   background: var(--win2k-raised-thin), var(--sys-face);
   color: var(--sys-text);
 }
-[data-theme="win2k"] #clear-filters { color: var(--sys-hot); }
+[data-theme="win2k"] #clear-filters { color: var(--sys-hot); margin-right: 0; }
 [data-theme="win2k"] #clear-filters:hover { background: var(--sys-sel); color: var(--sys-sel-text); }
+/* Compact Win2K badges (win2k-badge / win2k-badge-info pattern). */
+[data-theme="win2k"] #open-provisioning .badge {
+  padding: 0 3px;
+  border: var(--win2k-px) solid transparent;
+  background: var(--win2k-sunken-thin), var(--sys-face);
+  color: var(--sys-text);
+}
+[data-theme="win2k"] #open-provisioning .badge.failed {
+  color: var(--sys-error);
+}
+[data-theme="win2k"] .activity-unseen {
+  padding: 0 4px;
+  border: var(--win2k-px) solid var(--sys-frame);
+  background: var(--sys-info);
+  color: var(--sys-info-text);
+}
+[data-theme="win2k"] #machine-body .label-chip {
+  padding: 1px 5px;
+  border: var(--win2k-px) solid transparent;
+  border-radius: 0;
+  background: var(--win2k-sunken-thin), var(--sys-face);
+  color: var(--sys-text);
+}
 [data-theme="win2k"] .bulk {
   border-top: var(--win2k-edge) solid transparent;
   background: var(--win2k-raised), var(--sys-face);
@@ -587,10 +624,35 @@
 }
 [data-theme="win2k"] .dashboard .link:hover { color: var(--sys-title); }
 [data-theme="win2k"] .dashboard .link:is(:focus, :active) { border: 0; background: transparent; padding: 0; }
+/* Explorer thumbnail cards for start-page desktop previews (win2k-thumb-frame pattern). */
+[data-theme="win2k"] .wall-tile {
+  padding: 4px;
+  border: var(--win2k-px) solid var(--sys-shadow);
+  background: var(--sys-window);
+  color: var(--sys-window-text);
+}
+[data-theme="win2k"] .wall-tile:has(.wall-open:hover) {
+  border-color: var(--sys-sel);
+}
 [data-theme="win2k"] .wall-screen {
   border: var(--win2k-edge) solid transparent;
   border-radius: 0;
   background: var(--win2k-sunken), #000000;
+}
+[data-theme="win2k"] .wall-open {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--sys-window-text);
+  padding: 0.125rem 0.25rem;
+}
+[data-theme="win2k"] .wall-open:hover:not(:disabled),
+[data-theme="win2k"] .wall-open:focus-visible {
+  background: var(--sys-sel);
+  color: var(--sys-sel-text);
+}
+[data-theme="win2k"] .wall-open:is(:focus, :active) {
+  border: 0;
 }
 [data-theme="win2k"] .card > summary { justify-content: flex-start; gap: 0.5rem; }
 [data-theme="win2k"] summary::after { display: none; }
@@ -653,7 +715,7 @@
 [data-theme="win2k"] #machine-body .shares > span:nth-child(n + 5),
 [data-theme="win2k"] #machine-body .shares-key li:nth-child(n + 5) .swatch { background: #800080 !important; }
 [data-theme="win2k"] #machine-body .swatch {
-  border: 1px solid var(--sys-dk-shadow);
+  border: var(--win2k-px) solid var(--sys-text);
 }
 @media (forced-colors: none) {
   [data-theme="win2k"] .js-progress-skin,
@@ -703,10 +765,7 @@
   color: #d8ffd8;
 }
 [data-theme="win2k"] .dashboard .rate-plot {
-  background:
-    linear-gradient(#004400 1px, transparent 1px) 0 0 / 12px 12px,
-    linear-gradient(90deg, #004400 1px, transparent 1px) 0 0 / 12px 12px,
-    #000000;
+  background: var(--win2k-graph-grid), #000000;
 }
 [data-theme="win2k"] .dashboard .rate-plot .newest {
   background: #00ff00;
@@ -768,19 +827,21 @@
   color: var(--sys-text);
   border-top: var(--win2k-edge) solid transparent;
 }
-/* Task Manager CPU Usage segmented phosphor-green LED vertical gauges. */
+/* Task Manager CPU Usage segmented phosphor-green LED vertical gauges (dithered unlit segments after win2k-gauge). */
 [data-theme="win2k"] #machine-body .core::before {
   box-sizing: border-box;
   border: var(--win2k-edge) solid transparent;
   background:
     var(--win2k-sunken),
     linear-gradient(90deg, transparent calc(50% - 0.5px), #000000 calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)),
-    repeating-linear-gradient(to top, #003c00 0 2px, #000000 2px 3px);
+    repeating-linear-gradient(to top, #0000 0 2px, #000000 0 3px),
+    conic-gradient(#008000 25%, #000000 0 50%, #008000 0 75%, #000000 0) 0 0 / 2px 2px;
 }
 [data-theme="win2k"] #machine-body .cores.many .core::before {
   background:
     var(--win2k-sunken),
-    repeating-linear-gradient(to top, #003c00 0 2px, #000000 2px 3px);
+    repeating-linear-gradient(to top, #0000 0 2px, #000000 0 3px),
+    conic-gradient(#008000 25%, #000000 0 50%, #008000 0 75%, #000000 0) 0 0 / 2px 2px;
 }
 [data-theme="win2k"] #machine-body .core .level {
   inset: auto 2px calc(1.125rem + 2px) 2px;
@@ -910,17 +971,42 @@
 [data-theme="win2k"] .state-chips button[aria-pressed="true"] {
   background: var(--win2k-sunken-thin), var(--win2k-dither);
 }
+/* Win2K segmented toggle (win2k-segmented / win2k-segment pattern). */
 [data-theme="win2k"] .render-mode {
   border: var(--win2k-px) solid transparent;
   border-radius: 0;
   background: var(--win2k-sunken-thin), var(--sys-face);
   padding: 2px;
+  gap: 2px;
 }
-[data-theme="win2k"] .render-mode label { border-radius: 0; }
+[data-theme="win2k"] .render-mode label {
+  border: var(--win2k-edge) solid transparent;
+  border-radius: 0;
+  padding: 0.125rem 0.625rem;
+  background: var(--win2k-raised), var(--sys-face);
+  color: var(--sys-text);
+}
 [data-theme="win2k"] .render-mode label:has(input:checked) {
-  background: var(--sys-sel);
-  color: var(--sys-sel-text);
+  background: var(--win2k-pressed), var(--win2k-dither);
+  color: var(--sys-text);
+  font-weight: 700;
   box-shadow: none;
+}
+/* Win2K status bar panes along the bottom of the topology window (win2k-statusbar-pane pattern). */
+[data-theme="win2k"] .map-foot {
+  border-top: 0;
+  background: var(--win2k-etched-h), var(--sys-face);
+  padding-top: 0.375rem;
+}
+[data-theme="win2k"] #renderer:not(:empty),
+[data-theme="win2k"] #sync-time:not(:empty) {
+  padding: 1px 6px;
+  border: var(--win2k-px) solid transparent;
+  background: var(--win2k-sunken-thin), var(--sys-face);
+  color: var(--sys-text);
+}
+[data-theme="win2k"] #renderer:not(:empty)::after {
+  content: none;
 }
 [data-theme="win2k"] .history .sessions {
   padding: 0.375rem 0.625rem 0.5rem;
@@ -931,7 +1017,7 @@
 }
 [data-theme="win2k"] .history .lane-plot {
   border: var(--win2k-edge) solid transparent;
-  background: var(--win2k-sunken), #000000;
+  background: var(--win2k-sunken), var(--win2k-graph-grid), #000000;
 }
 [data-theme="win2k"] .history .lanes > li {
   padding-block: 0.375rem;
@@ -1015,6 +1101,31 @@
   color: var(--sys-gray-text);
   text-shadow: 1px 1px var(--sys-hilight);
   opacity: 1;
+}
+/* Setup-style checklist markers in Launch dialog (win2k-steps pattern). */
+[data-theme="win2k"] #launch .step::before {
+  width: 7px;
+  height: 7px;
+  margin: 0.75rem 0 0 0.25rem;
+  border: 0;
+  border-radius: 0;
+  transform: none;
+  background-color: var(--sys-text);
+  -webkit-mask: var(--win2k-tick) center no-repeat;
+  mask: var(--win2k-tick) center no-repeat;
+  forced-color-adjust: none;
+}
+[data-theme="win2k"] #launch .step:has(:invalid, [aria-invalid="true"])::before {
+  width: 4px;
+  height: 7px;
+  margin: 0.75rem 0 0 0.375rem;
+  border: 0;
+  border-radius: 0;
+  color: var(--sys-error);
+  background: var(--win2k-arrow-right);
+  -webkit-mask: none;
+  mask: none;
+  forced-color-adjust: none;
 }
 [data-theme="win2k"] dialog .profile-list:not(:empty) {
   border: var(--win2k-edge) solid transparent;
@@ -1161,6 +1272,9 @@
   }
   [data-theme="win2k"] .fleet-list .row:has([aria-current="true"]) .lamp:is(.running, .caution, .failed, .idle) {
     color: HighlightText;
+  }
+  [data-theme="win2k"] :is(.fleet-heading, .map .map-head, #renderer:not(:empty), #sync-time:not(:empty), #open-provisioning .badge, #machine-body .label-chip, .render-mode, .render-mode label) {
+    border-color: ButtonBorder;
   }
 }
 

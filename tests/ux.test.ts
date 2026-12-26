@@ -1139,7 +1139,8 @@ test("Windows 2000 theme loads lazily, toggles data-theme, and carries its vendo
   expect(app).toContain('document.documentElement.dataset.theme = "win2k"');
   expect(app).toContain("delete document.documentElement.dataset.theme");
   const loader = readFileSync("web/win2k.ts", "utf8");
-  expect(loader).toContain("./win2k/win2k.min.css");
+  expect(loader).toContain("./win2k/win2k-core.min.css");
+  expect(loader).toContain("./win2k/displays.min.css");
   expect(loader).toContain("./win2k/native.min.css");
   expect(loader).toContain("./win2k.css");
   const license = readFileSync("web/win2k/LICENSE", "utf8");

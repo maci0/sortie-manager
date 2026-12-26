@@ -5,7 +5,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 ## Security
 
 - Bind `127.0.0.1` only (`BIND_HOST`, `src/config.ts`). Never widen.
-- `denied(req, acts)` (`src/server.ts`) guards routes: checks `Host` allowlist, requires the session cookie (expires after 7 days: `SESSION_MAX_MS`, cookie `Max-Age`), and refuses foreign `Origin` or `Sec-Fetch-Site: cross-site` / `same-site`. With `acts` (all `/ws/*`, and `/api/*` outside GET/HEAD), missing `Origin` is also refused. Page routes (`/`, chunks, fonts, `/xterm.css`, `/novnc/`) allow GET/HEAD only via `denied(req, false)`. Exceptions (never widen):
+- `denied(req, acts)` (`src/server.ts`) guards routes: checks `Host` allowlist, requires the session cookie (expires after 7 days: `SESSION_MAX_MS`, cookie `Max-Age`), and refuses foreign `Origin` or `Sec-Fetch-Site: cross-site` / `same-site`. With `acts` (all `/ws/*`, and `/api/*` outside GET/HEAD), missing `Origin` is also refused. Page routes (`/`, `/flight`, chunks, fonts, `/xterm.css`, `/novnc/`) allow GET/HEAD only via `denied(req, false)`. Exceptions (never widen):
   - `GET`/`POST /login`: checks `Host`; `POST` also checks `Origin`, sets the cookie instead of requiring it, and throttles after 10 failures in 60 s (`LOGIN_MAX_FAILURES`, `LOGIN_WINDOW_MS`). After session expiry, even the valid token gets 401; only a restart issues a fresh token.
   - `GET /metrics`: without a cookie, checks `Host` and returns `selfMetrics()` only (read-only `Registry` counts in `src/registry.ts`, no SSH). With the cookie and no foreign `Origin` or cross-site stamp, adds `fleetMetrics()`.
   - `GET`/`HEAD /healthz`: checks `Host`, returns `ok`, starts no SSH, counted under `/healthz`.
@@ -115,6 +115,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 
 - `compile.ts`: `make build` single binary `dist/sortie-manager` (Bun 1.5 AOT: `aot: true`, `trim`, `disallowCodeGenerationFromStrings: "strict"`) embedding page, fonts, `xterm.css`, noVNC.
 - `demo-sortie`: synthetic `sortie` for `make demo`.
+- `flight.ts`: builds experimental Rust/egui WASM cockpit (`flight/`) into `flight/dist/` (`--quick` for dev, default release LTO + `wasm-opt`).
 - `sbom.ts`: `make sbom` CycloneDX inventory from `bun.lock` (`Bun.JSONC.parse`).
 
 ### `web/` (first load)
@@ -176,7 +177,7 @@ Loaded via `import()` from `app.ts` or each other.
 - `css.d.ts`, `novnc.d.ts`: ambient module declarations.
 - `style.css`: first-load stylesheet (with `index.html`).
 - `shell.css`, `branches.css`, `insights.css`, `machine.css`, `history.css`, `panels.css` (dialogs/terminals), `desktop.css`, `win2k.css` (scoped `[data-theme="win2k"]`): adopted via `adoptStyles`. Sheets persist, so every rule must scope to its area (`tests/ux.test.ts`).
-- `win2k/`: vendored `win2kcss` 0.10.1 (`win2k.min.css`, `native.min.css`, MIT `LICENSE`), bundled only in lazy `win2k.ts`.
+- `win2k/`: vendored `win2kcss` 0.12.1 (`win2k-core.min.css`, `displays.min.css`, `native.min.css`, MIT `LICENSE`), bundled only in lazy `win2k.ts`.
 - `xterm.css`, `fonts/`: byte-for-byte copies of pinned packages (`tests/release.test.ts`).
 
 ## Invariants

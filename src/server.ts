@@ -115,6 +115,11 @@ function cspFor(port: number): string {
   const wsHosts = `ws://127.0.0.1:${port} ws://localhost:${port}`;
   return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 }
+/** CSP for the experimental `/flight` WebAssembly cockpit: adds `'wasm-unsafe-eval'` for WASM instantiation and `'unsafe-inline'` styles for eframe's IME text agent. */
+function flightCspFor(port: number): string {
+  const wsHosts = `ws://127.0.0.1:${port} ws://localhost:${port}`;
+  return `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
+}
 /** Shared per-server security headers (scoped to bound port). */
 function securityHeaders(port: number): Readonly<Record<string, string>> {
   return {
@@ -1716,6 +1721,36 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           page.headers.set("permissions-policy", permissionsPolicy("(self)"));
           return page;
         }, "page_build"));
+      }
+      if (isRead && (url.pathname === "/flight" || url.pathname === "/flight/" || url.pathname.startsWith("/flight/"))) {
+        const isDoc = url.pathname === "/flight" || url.pathname === "/flight/";
+        const no = denied(req, false);
+        if (no) return finish(isDoc ? refusedVisit(req, no) : no);
+        const FLIGHT_FILES: Readonly<Record<string, { file: string; type: string }>> = {
+          "/flight": { file: "index.html", type: "text/html; charset=utf-8" },
+          "/flight/": { file: "index.html", type: "text/html; charset=utf-8" },
+          "/flight/flight.css": { file: "flight.css", type: "text/css; charset=utf-8" },
+          "/flight/boot.js": { file: "boot.js", type: "text/javascript; charset=utf-8" },
+          "/flight/flight.js": { file: "flight.js", type: "text/javascript; charset=utf-8" },
+          "/flight/flight_bg.wasm": { file: "flight_bg.wasm", type: "application/wasm" },
+        };
+        const entry = FLIGHT_FILES[url.pathname];
+        if (!entry) return finish(bad("not found", 404));
+        const diskFile = Bun.file(join(import.meta.dir, "..", "flight", "dist", entry.file));
+        if (!(await diskFile.exists())) {
+          return finish(bad("Flight deck is not built yet. Run `bun scripts/flight.ts`.", 404));
+        }
+        const bytes = await diskFile.bytes();
+        const res = new Response(req.method === "HEAD" ? null : bytes, {
+          status: 200,
+          headers: {
+            ...secHeaders,
+            ...(isDoc ? { "content-security-policy": flightCspFor(serverPort) } : {}),
+            "content-type": entry.type,
+            "cache-control": "no-cache",
+          },
+        });
+        return finish(res);
       }
       if (isRead && url.pathname === "/xterm.css") {
         return serveAsset(async () => {

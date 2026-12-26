@@ -59,6 +59,7 @@ Binds `127.0.0.1:<port>` (default 7777; `BIND_HOST` in `src/config.ts`, `Bun.ser
 | Route | Auth | Behavior |
 |---|---|---|
 | `GET`, `HEAD` `/`, `/chunk-*`, `/fonts/*`, `/xterm.css` | Cookie | App assets; refused `/` gets prose 401/403 (`refusedVisit`) |
+| `GET`, `HEAD` `/flight`, `/flight/*` | Cookie | Experimental egui/WASM cockpit allowlist (`flight/dist/`); document CSP adds `'wasm-unsafe-eval'` and `style-src 'unsafe-inline'` only on `/flight` |
 | `GET`, `HEAD` `/novnc/*` | Cookie | Pinned noVNC modules matching `NOVNC_MODULE` allowlist (`src/desktop.ts`) |
 | `GET /login` | Host | Sign-in page (`src/loginpage.ts`); `?t=` returns 401 |
 | `POST /login` | Host, Origin | Validates token, sets session cookie |

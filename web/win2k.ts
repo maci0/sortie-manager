@@ -1,4 +1,5 @@
-import win2k from "./win2k/win2k.min.css" with { type: "text" };
+import win2kCore from "./win2k/win2k-core.min.css" with { type: "text" };
+import win2kDisplays from "./win2k/displays.min.css" with { type: "text" };
 import native from "./win2k/native.min.css" with { type: "text" };
 import bridge from "./win2k.css" with { type: "text" };
 
@@ -7,7 +8,7 @@ let active = false;
 
 function getSheets(): CSSStyleSheet[] {
   if (!sheets) {
-    sheets = [win2k, native, bridge].map((css) => {
+    sheets = [win2kCore, win2kDisplays, native, bridge].map((css) => {
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(css);
       return sheet;

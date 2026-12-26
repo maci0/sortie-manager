@@ -1,0 +1,70 @@
+[package]
+name = "sortie-flight"
+description = "Flight deck: the experimental egui + fastframe WebAssembly cockpit of sortie-manager"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.98"
+license = "LicenseRef-UNLICENSED"
+publish = false
+
+[lib]
+name = "sortie_flight"
+
+[[bin]]
+name = "sortie-flight"
+path = "src/main.rs"
+
+[dependencies]
+egui = { version = "=0.38.1", default-features = false }
+# Not on crates.io: pinned to the release tag, and to its commit by Cargo.lock.
+fastframe-ui = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The terminal's screen model (cursor, scrollback, SGR, alternate screen).
+vt100 = "0.18"
+bytemuck = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# WebGPU first, WebGL2 when the browser has none: both backends are in the one binary.
+eframe = { version = "=0.38.1", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["webgpu", "webgl", "wgsl"] }
+log = "0.4"
+js-sys = "0.3"
+# Must equal the installed wasm-bindgen CLI, which refuses a module of another version.
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+  "AbortSignal", "BinaryType", "CloseEvent", "Crypto", "Document", "DomRectReadOnly", "Element", "Headers",
+  "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "Location", "MediaQueryList", "MessageEvent", "Performance",
+  "PointerEvent", "Request", "RequestInit", "Response", "UrlSearchParams", "WebSocket", "WheelEvent", "Window",
+] }
+
+[lints.rust]
+unsafe_code = "deny"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+# Tests carry the interaction budget, so they are optimised like the shipped code.
+[profile.test]
+opt-level = 3
+
+# `bun scripts/flight.ts --quick`: seconds instead of minutes per edit, for work on the interface.
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
