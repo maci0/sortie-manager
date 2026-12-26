@@ -33,7 +33,7 @@ const markup = `<dialog id="profiles" aria-labelledby="profiles-title">
         <p class="hint">The Launch form lists your scripts too. sortie gets each one as the path of its file.</p>
       </div>
       <div class="profile-edit">
-        <label>Name <input name="name" pattern="[a-z0-9][a-z0-9\\-]{0,39}" aria-describedby="profile-name-hint" autocomplete="off" spellcheck="false" placeholder="my-profile"></label>
+        <label>Name <input name="name" data-autofocus pattern="[a-z0-9][a-z0-9\\-]{0,39}" aria-describedby="profile-name-hint" autocomplete="off" spellcheck="false" placeholder="my-profile"></label>
         <p class="hint" id="profile-name-hint">Lowercase letters, digits and hyphens, up to 40 characters.</p>
         <label>Script <textarea name="script" rows="16" spellcheck="false" placeholder="#!/usr/bin/env bash"></textarea></label>
       </div>
@@ -101,23 +101,28 @@ export function mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubm
     mark();
   }
 
-  async function open(keepEdit: boolean, opener?: HTMLElement): Promise<void> {
-    const r = await readCustoms();
-    if (!r) return;
+  let cachedList: ProfileList | null = null;
+  let lastCustomSnap = "";
+
+  function renderProfileList(r: ProfileList, keepEdit: boolean): void {
     const customs = r.custom;
     saved = new Set(customs.map((c) => c.name.normalize("NFC")));
-    $("builtin-profiles").textContent = r.builtin.join(", ");
-    if (!keepEdit) blank();
-    else if (nameEl.value) {
+    const builtinText = r.builtin.join(", ");
+    if ($("builtin-profiles").textContent !== builtinText) $("builtin-profiles").textContent = builtinText;
+    if (keepEdit && nameEl.value) {
       const found = customs.find((c) => c.name.normalize("NFC") === nameEl.value.normalize("NFC"));
       if (found) loaded = { name: found.name, script: found.script };
     }
     syncUnsaved();
+    const activeName = keepEdit ? nameEl.value.normalize("NFC") : "";
+    const snap = `${activeName}\x1e${customs.map((c) => `${c.name}\x1f${c.path}\x1f${c.script}`).join("\x1e")}`;
+    if (snap === lastCustomSnap) return;
+    lastCustomSnap = snap;
     $("custom-profiles").replaceChildren(
       ...(customs.length
         ? customs.map((c) => {
             const b = el("button", { type: "button" }, c.name);
-            if (keepEdit && nameEl.value.normalize("NFC") === c.name.normalize("NFC")) b.setAttribute("aria-current", "true");
+            if (keepEdit && activeName === c.name.normalize("NFC")) b.setAttribute("aria-current", "true");
             b.addEventListener("click", async () => {
               // `ask` opens above this dialog and gives the focus back to this button (WCAG 2.1.1, 2.4.3).
               if (syncUnsaved() && !(await ask("Discard unsaved profile edits and load this profile?", "The unsaved edits to the profile in the editor are lost.", "Discard edits", true))) { setStatus("profile-status", `Load cancelled. The unsaved profile edits are kept. Press ${c.name} again to load it and discard them.`); return; }
@@ -133,9 +138,20 @@ export function mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubm
           })
         : [el("li", { className: "hint" }, "None yet. Give the script a name, then save it.")]),
     );
-    // After a save the dialog may have been closed meanwhile: it stays closed.
-    if (!keepEdit && !dialog.open) showDialogRestoringFocus(dialog, opener);
-    if (dialog.open) nameEl.focus();
+  }
+
+  async function open(keepEdit: boolean, opener?: HTMLElement): Promise<void> {
+    const pending = readCustoms();
+    if (!keepEdit) {
+      blank();
+      if (cachedList) renderProfileList(cachedList, false);
+      if (!dialog.open) showDialogRestoringFocus(dialog, opener);
+      else nameEl.focus();
+    }
+    const r = await pending;
+    if (!r) return;
+    cachedList = r;
+    renderProfileList(r, keepEdit);
   }
 
   async function save(remove: boolean): Promise<void> {

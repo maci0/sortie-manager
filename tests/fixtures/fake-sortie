@@ -70,7 +70,7 @@ fake_usage() {
     'Usage: fake-sortie [-o json] <command> [args]' \
     '       fake-sortie --help | --version' \
     '' \
-    'Commands: schema ls run rm pull prune doctor nomad history <id> status <id> ssh <id> <script>' \
+    'Commands: schema ls run rm pull pause resume rename recover usage prune doctor nomad history <id> status <id> ssh <id> <script>' \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
@@ -96,8 +96,16 @@ case ${1:-} in
   schema)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: schema takes no arguments (try --help)"}}'; exit 2; }
     prune_args='{"name":"--dry-run"}'
-    [[ ${FAKE_SORTIE_RELEASE:-} == 0.31 ]] || prune_args+=',{"name":"--yes"}'
-    printf '%s\n' '{"version":"9.9.9","commands":[{"name":"prune","args":['"$prune_args"']},{"name":"run","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"--profile","enum":["gauntlet","shell"]}]}]}'
+    run_extra=''
+    doctor_extra=''
+    cmds_extra=''
+    if [[ ${FAKE_SORTIE_RELEASE:-} != 0.31 ]]; then
+      prune_args+=',{"name":"--yes"}'
+      run_extra=',{"name":"--no-hold"},{"name":"--hold"}'
+      doctor_extra=',{"name":"--all"}'
+      cmds_extra=',{"name":"pause","args":[{"name":"ID"}]},{"name":"resume","args":[{"name":"ID"}]},{"name":"rename","args":[{"name":"ID"},{"name":"NAME"}]},{"name":"recover","args":[{"name":"--scan"},{"name":"ID"}]},{"name":"usage","args":[{"name":"ID"}]}'
+    fi
+    printf '%s\n' '{"version":"9.9.9","commands":[{"name":"prune","args":['"$prune_args"']},{"name":"run","args":[{"name":"--backend","enum":["grok","ssh"]}'"$run_extra"',{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"--profile","enum":["gauntlet","shell"]}'"$doctor_extra"']}'"$cmds_extra"']}'
     ;;
   ls)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: ls takes no arguments (try --help)"}}'; exit 2; }
@@ -128,6 +136,28 @@ case ${1:-} in
     [[ $# == 2 ]] || { cli_err '{"error":{"kind":"usage","message":"fake-sortie: pull requires a session id (try --help)"}}'; exit 2; }
     printf '%s\n' '{"refs":[{"ref":"refs/heads/main","subject":"work"}]}'
     ;;
+  pause | resume)
+    [[ $# == 2 && -n ${2:-} ]] || { cli_err '{"error":{"kind":"usage","message":"fake-sortie: %s requires a session id (try --help)"}}\n' "$1"; exit 2; }
+    printf '{"id":"%s","action":"%s"}\n' "$(json_cwd "$2")" "$1"
+    ;;
+  rename)
+    [[ $# == 3 && -n ${2:-} && -n ${3:-} ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: rename expects ID NAME (try --help)"}}'; exit 2; }
+    printf '{"id":"%s","name":"%s"}\n' "$(json_cwd "$2")" "$(json_cwd "$3")"
+    ;;
+  recover)
+    if [[ $# == 2 && ${2:-} == --scan ]]; then
+      printf '%s\n' '{"agents":["bc-untracked-1"],"saved":null,"connected":null}'
+    else
+      [[ ${2:-} == -- ]] && shift
+      [[ $# == 2 && -n ${2:-} ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: recover expects --scan or ID (try --help)"}}'; exit 2; }
+      printf '{"agents":[],"saved":null,"connected":"%s"}\n' "$(json_cwd "$2")"
+    fi
+    ;;
+  usage)
+    [[ ${2:-} == -- ]] && shift
+    [[ $# == 2 && -n ${2:-} ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: usage requires a session id (try --help)"}}'; exit 2; }
+    printf '{"id":"%s","delta":false,"source":"api","cache_read_tokens":42000,"cache_write_tokens":8000,"input_tokens":12000,"output_tokens":3000,"total_tokens":65000,"cache_hit_percent":77.8,"model_steps":4,"followups":1,"launch_tokens":50000,"followup_tokens":15000}\n' "$(json_cwd "$2")"
+    ;;
   prune)
     # sortie 0.32.0 and later only preview without --yes. FAKE_SORTIE_RELEASE=0.31
     # answers like 0.31.0: prune at once, --yes is an unknown flag.
@@ -143,14 +173,16 @@ case ${1:-} in
     printf '%s\n' '{"removed":["20261211-000001"]}'
     ;;
   doctor)
-    # The server passes only --backend=<v>, --profile=<v>, --host=<v> and --provider=<v>. Anything else
-    # is a usage error, not an ignored argument.
+    # The server passes only --backend=<v>, --profile=<v>, --host=<v>, --provider=<v> and --all.
+    # Anything else is a usage error, not an ignored argument.
+    extra=''
     for a in "${@:2}"; do
-      [[ $a == --backend=* || $a == --profile=* || $a == --host=* || $a == --provider=* ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}'; exit 2; }
-      [[ $a != --backend= && $a != --profile= && $a != --host= && $a != --provider= ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}'; exit 2; }
+      [[ $a == --all || $a == --backend=* || $a == --profile=* || $a == --host=* || $a == --provider=* ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host>, --provider=<name> or --all (try --help)"}}'; exit 2; }
+      [[ $a != --backend= && $a != --profile= && $a != --host= && $a != --provider= ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host>, --provider=<name> or --all (try --help)"}}'; exit 2; }
+      [[ $a == --all ]] && extra=',{"name":"mux","status":"ok","message":"tmux available"}'
     done
     # doctor exits 1 with kind "check_failed" on stderr (sortie 0.28+) and still prints its report on stdout.
-    printf '%s\n' '{"ok":false,"checks":[{"name":"disk","status":"fail","message":"low space"}]}'
+    printf '{"ok":false,"checks":[{"name":"disk","status":"fail","message":"low space"}%s]}\n' "$extra"
     cli_err '%s\n' '{"error":{"kind":"check_failed","message":"a doctor check failed"}}'
     exit 1
     ;;
@@ -210,7 +242,7 @@ case ${1:-} in
     fi
     ;;
   *)
-    _hint=$(near_miss "${1:-}" schema ls run rm pull prune doctor nomad history status ssh --help --version -h -V)
+    _hint=$(near_miss "${1:-}" schema ls run rm pull pause resume rename recover usage prune doctor nomad history status ssh --help --version -h -V)
     if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
     cli_err '{"error":{"kind":"usage","message":"fake-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_cwd "${1:-}")" "$_hint"
     exit 2

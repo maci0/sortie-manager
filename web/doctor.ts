@@ -26,11 +26,26 @@ const markup = `<dialog id="doctor" aria-labelledby="doctor-title">
       <div class="step">
         <label for="doctor-dir">Checkout</label>
         <p class="hint" id="doctor-dir-hint">Blank checks the manager's own</p>
-        <div class="fields"><input id="doctor-dir" aria-describedby="doctor-dir-hint" placeholder="/home/you/src/project" autocomplete="off" spellcheck="false"></div>
+        <div class="fields">
+          <input id="doctor-dir" data-autofocus aria-describedby="doctor-dir-hint" placeholder="/home/you/src/project" autocomplete="off" spellcheck="false">
+          <div class="checks" data-doctor-all hidden>
+            <label><input type="checkbox" id="doctor-all"> Check all backends, rendezvous, mux and agent</label>
+          </div>
+        </div>
       </div>
       <div id="doctor-result">
         <p id="doctor-status" role="status">Run the checks to see what would stop a launch with these choices. Nothing is started.</p>
         <ul id="doctor-checks" class="checks-list"></ul>
+      </div>
+      <div class="step" id="doctor-recover-step" hidden>
+        <span class="step-name">Untracked Grok agents</span>
+        <div class="fields">
+          <div class="row">
+            <button type="button" id="doctor-recover-scan">Scan untracked agents</button>
+          </div>
+          <p class="status-line" id="doctor-recover-status" role="status"></p>
+          <ul id="doctor-recover-list" class="checks-list"></ul>
+        </div>
       </div>
     </div>
     <div class="dialog-foot">
@@ -55,10 +70,11 @@ export function verdict(checks: Check[]): string {
 }
 
 /** Adds the dialog to the page. Returns what opens it, with the choices of the launch form and the machine on screen. */
-export function mountDoctor({ api, needMeta, current, sshHostOf }: {
+export function mountDoctor({ api, needMeta, peekMeta, current, sshHostOf }: {
   api: <T>(path: string) => Promise<T>;
   /** The manager settings, or null after the page has said why there are none. */
-  needMeta: (otherwise: string) => Promise<{ backends: string[]; profiles: string[] } | null>;
+  needMeta: (otherwise: string) => Promise<{ backends: string[]; profiles: string[]; doctorAll?: boolean; recover?: boolean } | null>;
+  peekMeta?: () => { backends: string[]; profiles: string[]; doctorAll?: boolean; recover?: boolean } | undefined;
   current: () => Item | undefined;
   sshHostOf: (i: Item) => string;
 }): (opener?: HTMLElement | null) => Promise<void> {
@@ -68,10 +84,17 @@ export function mountDoctor({ api, needMeta, current, sshHostOf }: {
   const dirEl = $<HTMLInputElement>("doctor-dir");
   const hostEl = $<HTMLInputElement>("doctor-host");
   const providerEl = $<HTMLInputElement>("doctor-provider");
+  const allWrap = dialog.querySelector<HTMLElement>("[data-doctor-all]");
+  const allEl = $<HTMLInputElement>("doctor-all");
+  const recoverStep = $("doctor-recover-step");
+  const recoverBtn = $<HTMLButtonElement>("doctor-recover-scan");
+  const recoverStatus = $("doctor-recover-status");
+  const recoverList = $("doctor-recover-list");
   const runBtn = $<HTMLButtonElement>("doctor-run");
   const list = $("doctor-checks");
   const status = $("doctor-status");
   let running = false;
+  let scanning = false;
   /** The choices the rows on screen were checked for. */
   let checked = "";
 
@@ -79,6 +102,7 @@ export function mountDoctor({ api, needMeta, current, sshHostOf }: {
     const q = new URLSearchParams({ backend: backendEl.value, profile: profileEl.value, dir: dirEl.value.trim() });
     if (backendEl.value === "ssh" && hostEl.value.trim()) q.set("host", hostEl.value.trim());
     if (backendEl.value === "provider" && providerEl.value.trim()) q.set("provider", providerEl.value.trim());
+    if (allEl.checked && allWrap && !allWrap.hidden) q.set("all", "1");
     return String(q);
   }
 
@@ -132,6 +156,39 @@ export function mountDoctor({ api, needMeta, current, sshHostOf }: {
     }
   }
 
+  async function scanRecover() {
+    if (scanning) return;
+    scanning = true;
+    recoverBtn.disabled = true;
+    recoverBtn.textContent = "Scanning…";
+    recoverStatus.textContent = "";
+    recoverStatus.className = "status-line";
+    recoverStatus.textContent = "Scanning for untracked Grok agents…";
+    recoverList.replaceChildren();
+    try {
+      const result = await api<{ agents?: string[] }>("recover");
+      const agents = Array.isArray(result.agents) ? result.agents : [];
+      if (!agents.length) {
+        recoverStatus.className = "status-line good";
+        recoverStatus.textContent = "No untracked Grok agents found.";
+      } else {
+        recoverStatus.className = "status-line";
+        recoverStatus.textContent = `Found ${agents.length} untracked Grok ${agents.length === 1 ? "agent" : "agents"}. Inspect or remove with sortie rm --force <id>.`;
+        recoverList.replaceChildren(...agents.map((agent) => el("li", {},
+          lamp("caution"),
+          el("span", { lang: "und", dir: "auto" }, agent),
+          el("span", { className: "message" }, "Not tracked in local sortie store"))));
+      }
+    } catch (e) {
+      recoverStatus.className = "status-line bad";
+      recoverStatus.textContent = `Could not scan untracked agents: ${errMessage(e)}. Press Scan untracked agents to try again.`;
+    } finally {
+      scanning = false;
+      recoverBtn.disabled = false;
+      recoverBtn.textContent = "Scan untracked agents";
+    }
+  }
+
   const syncFields = () => {
     for (const l of dialog.querySelectorAll<HTMLElement>("[data-doctor-backend]")) l.hidden = l.dataset.doctorBackend !== backendEl.value;
   };
@@ -145,21 +202,31 @@ export function mountDoctor({ api, needMeta, current, sshHostOf }: {
   const chosen = (id: string) => (document.getElementById(id) as HTMLSelectElement | null)?.value || undefined;
   backendEl.addEventListener("change", syncFields);
   for (const field of [backendEl, profileEl, dirEl, hostEl, providerEl]) for (const kind of ["input", "change"]) field.addEventListener(kind, markStale);
+  allEl.addEventListener("change", markStale);
   // Reopening refills the selects without a change event, then focuses the directory.
   dialog.addEventListener("focusin", markStale);
   runBtn.addEventListener("click", () => void run());
+  recoverBtn.addEventListener("click", () => void scanRecover());
   $("doctor-close-top").addEventListener("click", () => dialog.close());
   bindDialogKey(dialog, "doctor-run");
   return async (opener) => {
-    const meta = await needMeta("Preflight options did not load. Press Preflight again.");
+    const meta = peekMeta?.() ?? (await needMeta("Preflight options did not load. Press Preflight again."));
     if (!meta) return;
     fillSelect(backendEl, meta.backends.map((b) => [b, b]), pickOption(meta.backends, chosen("launch-backend"), "grok"));
     fillSelect(profileEl, meta.profiles.map((p) => [p, p]), pickOption(meta.profiles, chosen("launch-profile"), "gauntlet"));
+    if (allWrap) {
+      allWrap.hidden = !meta.doctorAll;
+      if (!meta.doctorAll) allEl.checked = false;
+    }
+    recoverStep.hidden = !meta.recover;
+    if (!meta.recover) {
+      recoverStatus.textContent = "";
+      recoverList.replaceChildren();
+    }
     const picked = current();
     prefill(dirEl, picked?.dir ?? "");
     prefill(hostEl, picked ? sshHostOf(picked) : "");
     syncFields();
     showDialogRestoringFocus(dialog, opener);
-    dirEl.focus();
   };
 }

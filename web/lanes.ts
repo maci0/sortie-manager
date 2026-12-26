@@ -34,7 +34,8 @@ const LOW_PX = 132;
 /** The map as it stands: what was drawn, from what, and for whom. */
 let drawn: {
   host: HTMLElement; panel: HTMLElement; from: DrawnKey; L: Layout; view: () => TopologyView | null;
-  tips: Map<string, string>; names: Map<string, string>; selected: string | null; select: (id: string, focus: boolean) => void;
+  tips: Map<string, string>; names: Map<string, string>; tiles: Map<string, HTMLButtonElement>;
+  tabStop: string | undefined; selected: string | null; select: (id: string, focus: boolean) => void;
 } | undefined;
 let wired: HTMLElement | undefined;
 /** The machine whose route is lit: under the pointer, or the one the arrow keys stand on. */
@@ -45,7 +46,7 @@ let pointer: { x: number; y: number } | null = null;
 let again: (() => void) | undefined;
 
 const tile = (id: string | null): HTMLButtonElement | undefined =>
-  id === null ? undefined : defined(drawn).panel.querySelector<HTMLButtonElement>(`[data-machine="${CSS.escape(id)}"]`) ?? undefined;
+  id === null ? undefined : drawn?.tiles.get(id);
 
 /** Lights the route to `id` and names the machine beside it, where the map has no room for all of it. */
 function trace(id: string | null): void {
@@ -62,8 +63,11 @@ function sign(): void {
   const tip = defined(document.getElementById("topo-tip"));
   const id = traced ?? (L.lines ? null : selected);
   const at = id === null ? undefined : L.machines.get(id);
-  tip.hidden = !at;
-  if (!at || id === null) return;
+  if (!at || id === null) {
+    if (!tip.hidden) tip.hidden = true;
+    return;
+  }
+  tip.hidden = false;
   tip.className = traced === null ? "topo-tip picked" : "topo-tip";
   tip.textContent = (traced === null ? names : tips).get(id) ?? "";
   const below = at.y + L.block + TIP_GAP_PX;
@@ -75,12 +79,17 @@ function sign(): void {
 /** Puts the keyboard on `id`: one stop in the tab order, the arrow keys go on from it. */
 function stand(id: string | null): void {
   const to = tile(id);
-  if (!to || !drawn) return;
-  for (const b of drawn.panel.querySelectorAll<HTMLButtonElement>("[data-machine]")) b.tabIndex = b === to ? 0 : -1;
+  if (!to || !drawn || id === null) return;
+  if (drawn.tabStop && drawn.tabStop !== id) {
+    const prev = drawn.tiles.get(drawn.tabStop);
+    if (prev) prev.tabIndex = -1;
+  }
+  to.tabIndex = 0;
+  drawn.tabStop = id;
   to.focus({ preventScroll: true });
   // The button says which machine; its place says where the arrows stand, and that they wrapped (WCAG 4.1.3).
   const placed = [...drawn.L.machines.keys()];
-  defined(document.getElementById("topo-live")).textContent = `${placed.indexOf(defined(id ?? undefined)) + 1} of ${placed.length}`;
+  defined(document.getElementById("topo-live")).textContent = `${placed.indexOf(id) + 1} of ${placed.length}`;
 }
 
 /** The machine the keyboard stands on. */
@@ -214,8 +223,8 @@ type DrawnKey = {
   machines: { id: string; label: string; detail: string; lamp: MachineNode["lamp"]; backend: string; rate: number | null | undefined; flight: number | null | undefined; age: string | undefined }[];
   items: { profile: string; repo: string | null; machine: string }[];
 };
-const sameDrawnKey = (prev: DrawnKey, mode: string, w: number, h: number, text: number, emptyFleet: string, graph: Graph, items: Item[]): boolean => {
-  if (prev.mode !== mode || prev.w !== w || prev.h !== h || prev.text !== text || prev.emptyFleet !== emptyFleet || prev.selected !== graph.selected) return false;
+const sameGeometryKey = (prev: DrawnKey, mode: string, w: number, h: number, text: number, emptyFleet: string, graph: Graph, items: Item[]): boolean => {
+  if (prev.mode !== mode || prev.w !== w || prev.h !== h || prev.text !== text || prev.emptyFleet !== emptyFleet) return false;
   if (prev.machines.length !== graph.machines.length || prev.items.length !== items.length) return false;
   for (let i = 0; i < prev.machines.length; i++) {
     const a = defined(prev.machines[i]);
@@ -244,9 +253,30 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const { clientWidth: w, clientHeight: h } = host;
   if (w <= 0 || h <= 0) return; // hidden: the observer draws it at its next real size
   const text = textScale();
-  // Telemetry ticks redraw with only `activity` changed, which no button shows. Rebuilding then
-  // would drop a click held across the tick and focus the focused button again.
-  if (drawn?.panel === panel && sameDrawnKey(drawn.from, mode, w, h, text, emptyFleet, graph, items)) {
+  // Telemetry ticks redraw with only `activity` changed, and machine clicks change only `selected`.
+  // Updating the two buttons in place avoids tearing down the map DOM, recomputing layout, or losing a held click.
+  if (drawn?.panel === panel && sameGeometryKey(drawn.from, mode, w, h, text, emptyFleet, graph, items)) {
+    if (drawn.selected !== graph.selected) {
+      if (drawn.selected !== null) drawn.tiles.get(drawn.selected)?.setAttribute("aria-pressed", "false");
+      if (graph.selected !== null) drawn.tiles.get(graph.selected)?.setAttribute("aria-pressed", "true");
+      const nextStop = tile0(graph, drawn.L);
+      if (nextStop !== drawn.tabStop) {
+        if (drawn.tabStop) {
+          const oldStop = drawn.tiles.get(drawn.tabStop);
+          if (oldStop) oldStop.tabIndex = -1;
+        }
+        if (nextStop) {
+          const newStop = drawn.tiles.get(nextStop);
+          if (newStop) newStop.tabIndex = 0;
+        }
+        drawn.tabStop = nextStop;
+      }
+      drawn.selected = graph.selected;
+      drawn.from.selected = graph.selected;
+      drawn.view = view;
+      drawn.select = select;
+      if (!drawn.L.lines) sign();
+    }
     show(view(), graph, drawn.L);
     return;
   }
@@ -291,6 +321,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const best = fastest(L);
   const tips = new Map<string, string>();
   const named = new Map<string, string>();
+  const tiles = new Map<string, HTMLButtonElement>();
   const fragment = document.createDocumentFragment();
   const stop = tile0(graph, L);
   for (const s of L.stations) {
@@ -332,6 +363,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       button.dataset.machine = m.id;
       button.dataset.focusKey = `tile:${m.id}`;
       button.tabIndex = m.id === stop ? 0 : -1;
+      tiles.set(m.id, button);
       named.set(m.id, m.label);
       // A name that two machines share takes its id along.
       tips.set(m.id, [m.label, duplicates.has(m.label.normalize("NFC")) ? m.id : "", m.detail, mode === "state" ? "" : s.name, m.backend, machine, m.age, flight].filter((v, i, all) => v && all.indexOf(v) === i).join(" · "));
@@ -350,7 +382,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const inside = before && panel.contains(before) ? before : null;
   const kept = traced === null ? null : held(panel); // Escape took its name away
   panel.replaceChildren(fragment);
-  drawn = { host, panel, from, L, view, tips, names: named, selected: graph.selected, select };
+  drawn = { host, panel, from, L, view, tips, names: named, tiles, tabStop: stop, selected: graph.selected, select };
   // A machine that left the fleet takes the focused button along: the page's reading order goes on at the heading below.
   // Before the trace is set: focus that comes back traces its machine, over Escape and over the pointer.
   refocus(inside, panel, document.getElementById("machine-title") ?? undefined);

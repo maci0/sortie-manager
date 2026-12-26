@@ -83,7 +83,6 @@ button {
   padding: 0.3125rem 0.75rem;
   font-size: var(--step--1);
   cursor: pointer;
-  transition: 140ms cubic-bezier(0.2, 0.8, 0.2, 1); transition-property: border-color, background-color, color;
 }
 button:hover:not(:disabled) { border-color: var(--route); }
 /* Held down, every kind of button goes darker than its hover, words and all. One that cannot act does not. */
@@ -246,7 +245,7 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 .map-head, .map-foot, .state-chips { display: flex; align-items: center; flex-wrap: wrap; }
 .state-chips .n { font-weight: 700; color: var(--text); }
 /* Scroll padding keeps keyboard focus out from under the sticky header: up to three rows of actions and a long name. */
-.machine { padding-bottom: 1rem; scroll-padding-top: min(16rem, 100% - 2.5rem); }
+.machine { padding-bottom: 1rem; scroll-padding-top: min(16rem, 100% - 2.5rem); contain: style; }
 .machine:has(#machine-body[hidden]) { scroll-padding-top: 3rem; }
 .fleet-heading { display: flex; align-items: center; justify-content: space-between; gap: 0 0.5rem; flex-wrap: wrap; min-height: 1.8125rem; }
 #visible-count { color: var(--dim); font-weight: 400; font-variant-numeric: tabular-nums; margin-left: 0.25rem; }
@@ -285,7 +284,7 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 #machine-actions:not([hidden]) + #action-status { margin-block: -0.125rem -0.375rem; }
 #bulk-status, #fleet-warnings { margin-block: 0; }
 
-.fleet-list { list-style: none; margin: 0; padding: 0 0 0.5rem; flex: 1; min-height: 8rem; overflow: auto; border-block: 1px solid var(--seam); }
+.fleet-list { list-style: none; margin: 0; padding: 0 0 0.5rem; flex: 1; min-height: 8rem; overflow: auto; border-block: 1px solid var(--seam); contain: layout style; }
 .fleet-list .row { display: flex; align-items: center; min-height: var(--row); gap: 0.25rem; flex-wrap: nowrap; border-bottom: 1px solid var(--seam); padding-inline: 1.125rem; }
 /* A failed row is found by its tone before a word is read. */
 .fleet-list .row:has(.lamp.failed) { background: color-mix(in srgb, var(--red) 12%, transparent); }
@@ -341,7 +340,7 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 @media (forced-colors: active) { .lamp.lamp, #alarm .lamp { color: CanvasText; } }
 
 .topology {
-  position: relative; flex: 1; min-height: 4.75rem; overflow: hidden;
+  position: relative; flex: 1; min-height: 4.75rem; overflow: hidden; contain: layout style;
   background: var(--night); border-top: 1px solid var(--seam);
 }
 

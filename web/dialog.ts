@@ -27,6 +27,20 @@ export function reading(text: string): (Node | string)[] {
 }
 
 export function fillSelect(sel: HTMLSelectElement, values: [string, string][], chosen?: string): void {
+  // Reuse existing options when identical so reopening dialogs skips DOM churn and layout invalidation.
+  const existing = sel.options;
+  if (existing && existing.length === values.length) {
+    let same = true;
+    for (let i = 0; i < values.length; i++) {
+      const opt = existing[i];
+      const pair = values[i];
+      if (!opt || !pair || opt.value !== pair[0] || opt.textContent !== pair[1]) { same = false; break; }
+    }
+    if (same) {
+      if (chosen !== undefined) sel.value = chosen;
+      return;
+    }
+  }
   // Names of backends, hosts and presets are remote text in an unknown language (WCAG 3.1.2).
   sel.replaceChildren(...values.map(([v, label]) => el("option", { value: v, selected: v === chosen, lang: "und", dir: "auto" }, label)));
 }
@@ -92,4 +106,94 @@ export function ask(title: string, text: string, okLabel: string, danger = false
     (danger ? $("confirm-cancel") : ok).focus();
     return new Promise<boolean>((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true }));
   }, opener);
+}
+
+const promptMarkup = `<dialog id="prompt" aria-labelledby="prompt-title">
+  <form method="dialog" id="prompt-form">
+    <div class="dialog-head">
+      <h2 id="prompt-title">Enter value</h2>
+      <button type="button" class="shut" id="prompt-close">Close</button>
+    </div>
+    <div class="dialog-body">
+      <label for="prompt-input" id="prompt-label">Value</label>
+      <input id="prompt-input" autocomplete="off" spellcheck="false" aria-describedby="prompt-hint">
+      <p class="hint" id="prompt-hint"></p>
+      <p class="status-line" id="prompt-status" role="status"></p>
+    </div>
+    <div class="dialog-foot">
+      <button type="button" id="prompt-cancel">Cancel</button>
+      <button type="submit" value="ok" id="prompt-ok" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>`;
+
+/** Single-field modal prompt (replaces window.prompt). Returns trimmed value or null on cancel. */
+export function promptText(options: {
+  title: string;
+  label: string;
+  initial?: string;
+  placeholder?: string;
+  hint?: string;
+  okLabel?: string;
+  validate?: (value: string) => string | null;
+  opener?: HTMLElement | null | undefined;
+}): Promise<string | null> {
+  const $ = byId;
+  const d = mountDialog("prompt", promptMarkup);
+  if (d.open) return Promise.resolve(null);
+  $("prompt-title").textContent = options.title;
+  $("prompt-label").textContent = options.label;
+  const input = $<HTMLInputElement>("prompt-input");
+  const hint = $("prompt-hint");
+  const status = $("prompt-status");
+  input.value = options.initial ?? "";
+  input.placeholder = options.placeholder ?? "";
+  input.removeAttribute("aria-invalid");
+  hint.textContent = options.hint ?? "";
+  hint.hidden = !options.hint;
+  status.textContent = "";
+  status.className = "status-line";
+  $("prompt-ok").textContent = options.okLabel || "Save";
+  d.returnValue = "";
+  let accepted: string | null = null;
+  const form = $<HTMLFormElement>("prompt-form");
+  const onSubmit = (e: SubmitEvent) => {
+    e.preventDefault();
+    const value = input.value.trim();
+    const error = options.validate?.(value) ?? null;
+    if (error) {
+      status.textContent = "";
+      status.className = "status-line bad";
+      status.textContent = error;
+      input.setAttribute("aria-invalid", "true");
+      describeByStatus(input, "prompt-status");
+      input.focus();
+      return;
+    }
+    accepted = value;
+    d.close("ok");
+  };
+  const onCancel = () => d.close("cancel");
+  const onInput = () => {
+    if (!input.hasAttribute("aria-invalid")) return;
+    input.removeAttribute("aria-invalid");
+    status.textContent = "";
+    status.className = "status-line";
+  };
+  form.addEventListener("submit", onSubmit);
+  $("prompt-cancel").addEventListener("click", onCancel);
+  $("prompt-close").addEventListener("click", onCancel);
+  input.addEventListener("input", onInput);
+  return withRestoredFocus(d, () => {
+    d.showModal();
+    input.focus();
+    input.select();
+    return new Promise<string | null>((resolve) => d.addEventListener("close", () => {
+      form.removeEventListener("submit", onSubmit);
+      $("prompt-cancel").removeEventListener("click", onCancel);
+      $("prompt-close").removeEventListener("click", onCancel);
+      input.removeEventListener("input", onInput);
+      resolve(d.returnValue === "ok" ? accepted : null);
+    }, { once: true }));
+  }, options.opener);
 }

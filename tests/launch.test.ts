@@ -256,3 +256,48 @@ test("a symlinked profile file reaches sortie as its target, which sortie opens 
   // An env file holds secrets, and sortie refuses a symlink there. Its refusal must stand.
   expect(launchArgv({ dir, profileFile: join(d, "target.sh"), envFile: join(d, "linked.sh") }, schema).argv).toEqual(["run", `--env-file=${join(d, "linked.sh")}`, join(d, "target.sh")]);
 });
+
+test("parseSchema reads sortie 0.39 capabilities and launchArgv validates Grok holdMode", () => {
+  const s39 = parseSchema({
+    version: "0.39.0",
+    commands: [
+      {
+        name: "run",
+        args: [
+          { name: "--backend", enum: ["grok", "agy", "ssh"] },
+          { name: "--no-hold" },
+          { name: "--hold" },
+        ],
+      },
+      { name: "doctor", args: [{ name: "--profile", enum: ["gauntlet", "shell"] }, { name: "--all" }] },
+      { name: "pause", args: [{ name: "ID" }] },
+      { name: "resume", args: [{ name: "ID" }] },
+      { name: "rename", args: [{ name: "ID" }, { name: "NAME" }] },
+      { name: "recover", args: [{ name: "--scan" }, { name: "ID" }] },
+      { name: "usage", args: [{ name: "ID" }] },
+    ],
+  });
+  expect(s39).toEqual({
+    version: "0.39.0",
+    noHold: true,
+    hold: true,
+    pause: true,
+    resume: true,
+    rename: true,
+    recover: true,
+    usage: true,
+    doctorAll: true,
+    profiles: ["gauntlet", "shell"],
+    backends: ["grok", "agy", "ssh"],
+  });
+  expect(launchArgv({ dir, backend: "grok", profile: "gauntlet", holdMode: "no-hold" }, s39).argv).toEqual([
+    "run", "--backend=grok", "--no-hold", "gauntlet",
+  ]);
+  expect(launchArgv({ dir, backend: "grok", profile: "gauntlet", holdMode: "hold" }, s39).argv).toEqual([
+    "run", "--backend=grok", "--hold", "gauntlet",
+  ]);
+  expect(() => launchArgv({ dir, backend: "ssh", host: "box", profile: "gauntlet", holdMode: "no-hold" }, s39)).toThrow("grok backend only");
+  expect(() => launchArgv({ dir, backend: "grok", profile: "gauntlet", holdMode: "bogus" }, s39)).toThrow("Agent hold must be");
+  expect(() => launchArgv({ dir, backend: "grok", profile: "gauntlet", holdMode: "no-hold" }, schema)).toThrow("run --no-hold");
+  expect(() => launchArgv({ dir, backend: "grok", profile: "gauntlet", holdMode: "hold" }, schema)).toThrow("run --hold");
+});

@@ -30,10 +30,14 @@ export type Plot = { x: number; y: number; w: number; h: number };
 const figure = (chart: Chart, share: number): string => (!share ? "0" : chart.key === "net" || chart.key === "disk" ? formatBytes(chart.max * share, "/s").replace(".0 ", " ") : `${chart.max * share}%`);
 const FIGURES = [1, 0.5, 0];
 
+/** Cached border offsets read in the measurement pass (`plotOf`) before any `.scope-axis` DOM write, preventing forced layout in `label`. */
+const rowClient = new WeakMap<HTMLElement, [number, number]>();
+
 function plotOf(chart: Chart, row: HTMLElement, base: DOMRect, text: number): { plot: Plot; rect: DOMRect } | null {
   const r = row.getBoundingClientRect();
   const head = scopeHeaderInset(row, r.top);
   const inset = (row.children[0]?.getBoundingClientRect().left ?? r.left) - r.left; // the name of the chart starts here
+  rowClient.set(row, [row.clientLeft, row.clientTop]);
   const plot = {
     x: r.left - base.left + inset, y: r.top - base.top + head,
     w: r.width - 2 * inset - PAD_PX - Math.max(...FIGURES.map((f) => figure(chart, f).replace("%", "%%").length)) * CHAR_PX * text, h: r.height - head - TIME_PX * text,
@@ -51,8 +55,9 @@ function label(chart: Chart, row: HTMLElement, plot: Plot, r: DOMRect, base: DOM
     axis = el("div", { className: "scope-axis", "aria-hidden": "true" }, ...[...FIGURES, "ago", "now"].map(() => el("span")));
     row.append(axis);
   }
-  const x = plot.x + base.left - r.left - row.clientLeft;
-  const y = plot.y + base.top - r.top - row.clientTop;
+  const [clientLeft, clientTop] = rowClient.get(row) ?? [0, 0];
+  const x = plot.x + base.left - r.left - clientLeft;
+  const y = plot.y + base.top - r.top - clientTop;
   const span = (spanOf(Math.max(0, ...chart.series.map((s) => s.values.length))) - 1) * stepS;
   const texts = [...FIGURES.map((f) => figure(chart, f)), `${spell(Math.round(span / 5) * 5 || span)} ago`, "now"];
   const kids = axis.children;

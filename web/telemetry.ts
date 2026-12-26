@@ -337,10 +337,13 @@ export function mountTelemetry(scope: HTMLElement, endButton: (pid: number, star
   defined(document.getElementById("run")).after(el("div", { className: "sheets" }, el("section", { className: "sheet", id: "busiest" }, el("h3", {}, "Busiest processes"), processes)));
   const averaged = el("p", { className: "hint", id: "telemetry-window" });
   document.getElementById("telemetry-state")?.after(averaged);
-  const part = (key: ChartKey) => defined(scope.querySelector<HTMLElement>(`#v-${key}`));
-  const list = (key: ChartKey) => defined(part(key).closest(".instrument")?.querySelector<HTMLElement>(".readings"));
+  const chartKeys = Object.keys(CHARTS) as ChartKey[];
+  const partMap = Object.fromEntries(chartKeys.map((k) => [k, defined(scope.querySelector<HTMLElement>(`#v-${k}`))])) as Record<ChartKey, HTMLElement>;
+  const listMap = Object.fromEntries(chartKeys.map((k) => [k, defined(partMap[k].closest(".instrument")?.querySelector<HTMLElement>(".readings"))])) as Record<ChartKey, HTMLElement>;
+  const lastReadouts: Partial<Record<ChartKey, string>> = {};
+  const lastReadings: Partial<Record<ChartKey, string>> = {};
 
-  const gpu = defined(part("gpu").closest<HTMLElement>(".instrument"));
+  const gpu = defined(partMap.gpu.closest<HTMLElement>(".instrument"));
   let last = NOTHING;
   let lastFs: Metrics["fs"] | null = null;
   let lastIfaces: Metrics["ifaces"] | null = null;
@@ -382,11 +385,26 @@ export function mountTelemetry(scope: HTMLElement, endButton: (pid: number, star
   };
 
   function draw(m: Metrics, { seconds, samples, means }: Summary): void {
-    for (const [key, values] of Object.entries(readouts(m)) as [ChartKey, [string, string][]][]) {
-      part(key).replaceChildren(...values.map(([text, name], i) => el("span", { className: `line-${i + 1} ${missing(text)}` }, ...valueUnit(text), ` ${name}`)));
+    const rOut = readouts(m);
+    for (const key of chartKeys) {
+      const values = rOut[key];
+      const snap = values.map(([t, n]) => `${t}\x1f${n}`).join("\x1e");
+      if (lastReadouts[key] !== snap) {
+        lastReadouts[key] = snap;
+        partMap[key].replaceChildren(...values.map(([text, name], i) => el("span", { className: `line-${i + 1} ${missing(text)}` }, ...valueUnit(text), ` ${name}`)));
+      }
     }
-    for (const [key, rows] of Object.entries(readings(m, means)) as [ChartKey, Reading[]][]) showReadings(list(key), rows);
-    averaged.textContent = samples ? `Averages over ${seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds)}, ${samples} sample${samples === 1 ? "" : "s"}` : "No samples yet";
+    const rList = readings(m, means);
+    for (const key of chartKeys) {
+      const rows = rList[key];
+      const snap = rows.map((r) => `${r.name}\x1f${r.text}\x1f${r.part ?? ""}\x1f${r.tone ?? ""}\x1f${r.kind ?? ""}`).join("\x1e");
+      if (lastReadings[key] !== snap) {
+        lastReadings[key] = snap;
+        showReadings(listMap[key], rows);
+      }
+    }
+    const avgText = samples ? `Averages over ${seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds)}, ${samples} sample${samples === 1 ? "" : "s"}` : "No samples yet";
+    if (averaged.textContent !== avgText) averaged.textContent = avgText;
     showCores(cores, m.corePct);
     showMemory(memory, m);
     if (!sameFs(lastFs, m.fs)) {

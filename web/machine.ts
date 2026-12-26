@@ -8,7 +8,7 @@ import { isGone } from "../machinestate.ts";
 import { TREND_SPANS } from "../trend.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import { formatCount } from "./bytes.ts";
-import { adoptStyles, dd, el, isProcessList, refocus, remoteText, valueUnit } from "./dom.ts";
+import { adoptStyles, dd, el, errMessage, isProcessList, refocus, remoteText, valueUnit } from "./dom.ts";
 import { sparkline } from "./instrument.ts";
 import styles from "./machine.css" with { type: "text" };
 import type { Card, Item, Run } from "./types.ts";
@@ -22,6 +22,21 @@ const asking = "…";
 export type Status = { run: string | null; machine: string; machine_error: string | null };
 export type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
 export type RunAnswer = Run | { error: string };
+export type GrokUsage = {
+  id: string;
+  delta?: boolean;
+  source?: string;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cache_hit_percent: number | null;
+  model_steps: number;
+  followups: number;
+  launch_tokens: number;
+  followup_tokens: number;
+};
 
 /** The exit code in a run state such as "exited 143", or null while it runs or is not known. */
 export function exitCode(run: string | null | undefined): number | null {
@@ -128,6 +143,8 @@ export type PageDeps = {
   localTime(iso: string): string;
   /** The time of today, else the day: it has room for one line. */
   shortTime(iso: string): string;
+  /** Reads on-demand Grok token usage for a session. */
+  readUsage?(id: string): Promise<GrokUsage>;
 };
 
 export type MachinePage = {
@@ -139,6 +156,8 @@ export type MachinePage = {
   uptime(text: string): void;
   /** The figures of the run. `expected`: this machine has a run to answer for, so its place is kept until it does. */
   run(expected: boolean, r: RunAnswer | undefined, traces: AgentTelemetry | undefined): void;
+  /** Shows or resets the on-demand Grok token usage card. */
+  usage(id: string | null, available: boolean): void;
   /** Says that the first cards are on their way, in the room that the last machine's cards of this profile took. */
   asking(profile: string): void;
   /** One line in place of the cards. */
@@ -155,8 +174,70 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
   const host = el("dl", { id: "kernel" });
   const uptime = el("dd");
   $("busiest").after(el("section", { className: "sheet", id: "about" }, el("h3", {}, "Session and host"), el("div", { className: "sheet-columns" }, session, host)));
+  const usageRefresh = el("button", { type: "button", className: "mini", id: "grok-usage-refresh" }, "Refresh usage") as HTMLButtonElement;
+  const usageSource = el("span", { className: "hint", id: "grok-usage-source" });
+  const usageStatus = el("p", { className: "status-line", id: "grok-usage-status", role: "status" });
+  const usageGrid = el("dl", { className: "readings", id: "grok-usage-grid" });
+  const usageCard = el("details", { className: "card", id: "grok-usage", hidden: true },
+    el("summary", {}, el("h3", {}, "Grok token usage")),
+    el("div", { className: "row", id: "grok-usage-controls" }, usageRefresh, usageSource),
+    usageStatus,
+    usageGrid,
+  ) as HTMLDetailsElement;
+  document.getElementById("job-timeline")?.before(usageCard);
+  let usageId: string | null = null;
+  let usageLoadedId: string | null = null;
+  let usageGen = 0;
+
+  async function loadUsage(id: string) {
+    if (!deps.readUsage) return;
+    const gen = ++usageGen;
+    usageRefresh.disabled = true;
+    usageRefresh.textContent = "Reading usage…";
+    usageStatus.className = "status-line";
+    usageStatus.textContent = "Reading Grok token usage…";
+    try {
+      const u = await deps.readUsage(id);
+      if (gen !== usageGen || id !== usageId) return;
+      usageLoadedId = id;
+      usageStatus.textContent = "";
+      usageSource.textContent = u.source ? `Source: ${u.source}` : "";
+      const num = (v: unknown): string => (typeof v === "number" && Number.isFinite(v) ? formatCount(v) : na);
+      const count = (v: unknown): string => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : na);
+      const hit = typeof u.cache_hit_percent === "number" && Number.isFinite(u.cache_hit_percent) ? `${u.cache_hit_percent.toFixed(1)}%` : na;
+      const rows: [string, string][] = [
+        ["Total tokens", num(u.total_tokens)],
+        ["Launch tokens", num(u.launch_tokens)],
+        ["Follow-up tokens", num(u.followup_tokens)],
+        ["Cache read", num(u.cache_read_tokens)],
+        ["Cache write", num(u.cache_write_tokens)],
+        ["Cache hit", hit],
+        ["Input tokens", num(u.input_tokens)],
+        ["Output tokens", num(u.output_tokens)],
+        ["Model steps", count(u.model_steps)],
+        ["Follow-ups", count(u.followups)],
+      ];
+      usageGrid.replaceChildren(...rows.map(([k, v]) => el("div", {}, el("dt", {}, k), dd(v))));
+    } catch (e) {
+      if (gen !== usageGen || id !== usageId) return;
+      usageStatus.className = "status-line bad";
+      usageStatus.textContent = `Could not read Grok token usage: ${errMessage(e)}. Press Refresh usage to try again.`;
+    } finally {
+      if (gen === usageGen) {
+        usageRefresh.disabled = false;
+        usageRefresh.textContent = "Refresh usage";
+      }
+    }
+  }
+  usageCard.addEventListener("toggle", () => {
+    if (usageCard.open && usageId && usageLoadedId !== usageId) void loadUsage(usageId);
+  });
+  usageRefresh.addEventListener("click", () => {
+    if (usageId) void loadUsage(usageId);
+  });
   let said = "";
   let listed = "";
+  let lastRunSnap = "";
   let room = { profile: "", height: 0 };
 
   const fact = (name: string, value: HTMLElement) => el("div", { className: "fact" }, el("dt", {}, name), value);
@@ -250,6 +331,9 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
       const agents = $("run-agents");
       const traceBox = $("run-traces");
       const known = r && !("error" in r) ? r : undefined;
+      const runSnap = !expected ? "off" : JSON.stringify([known ? [known.live, known.tokPerS, known.tokPerAgentS, known.tokens, known.thinking, known.reviews, known.ok, known.failed, known.timeouts, known.skipped, known.other, known.linesAdded, known.linesRemoved, known.started, known.truncated, known.trend, known.byAgent] : Boolean(r), traces]);
+      if (runSnap === lastRunSnap) return;
+      lastRunSnap = runSnap;
       box.hidden = agents.hidden = !expected;
       const spans = known && traces ? [["review span", traces.reviews], ["microagent run", traces.microagentRuns], ["linked microagent run", traces.linkedRuns]] as const : [];
       traceBox.hidden = !spans.some(([, n]) => n !== null);
@@ -271,6 +355,30 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
       ] : []));
       if (expected && peak > 0) box.querySelector(".figure-line")?.append(sparkline(trend, peak));
       agents.replaceChildren(...(expected ? [agentShares(known?.byAgent ?? {}, none)] : []));
+    },
+
+    usage(id, available) {
+      if (!available || !id) {
+        usageGen++;
+        usageId = null;
+        usageLoadedId = null;
+        usageCard.open = false;
+        usageCard.hidden = true;
+        usageStatus.textContent = "";
+        usageSource.textContent = "";
+        usageGrid.replaceChildren();
+        return;
+      }
+      if (usageId !== id) {
+        usageGen++;
+        usageId = id;
+        usageLoadedId = null;
+        usageCard.open = false;
+        usageStatus.textContent = "";
+        usageSource.textContent = "";
+        usageGrid.replaceChildren();
+      }
+      usageCard.hidden = false;
     },
 
     asking(profile) {

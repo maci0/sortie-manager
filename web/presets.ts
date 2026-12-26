@@ -13,7 +13,7 @@ export { NO_ARGS_PROFILES };
  */
 
 export const PRESET_TEXT_FIELDS = ["dir", "backend", "host", "provider", "profile", "envFile", "image", "message", "args"] as const;
-export const PRESET_OPTIONAL_TEXT_FIELDS = ["name", "labels", "rendezvous"] as const;
+export const PRESET_OPTIONAL_TEXT_FIELDS = ["name", "labels", "rendezvous", "holdMode"] as const;
 const MAX_PRESET_NAME = 64;
 const MAX_PRESETS = 200;
 
@@ -25,6 +25,7 @@ export type PresetForm = Record<(typeof PRESET_TEXT_FIELDS)[number], string> & {
   name?: string;
   labels?: string;
   rendezvous?: string;
+  holdMode?: string;
 };
 
 function validTtl(ttl: unknown): ttl is number {
@@ -40,6 +41,7 @@ function isPreset(v: unknown): v is Preset {
   const f = p.form as Record<string, unknown>;
   return typeof f.keep === "boolean" && PRESET_TEXT_FIELDS.every((k) => typeof f[k] === "string") &&
     PRESET_OPTIONAL_TEXT_FIELDS.every((k) => f[k] === undefined || typeof f[k] === "string") &&
+    (f.holdMode === undefined || f.holdMode === "" || f.holdMode === "no-hold" || f.holdMode === "hold") &&
     (f.count === undefined || validCount(f.count)) && (f.attach === undefined || typeof f.attach === "boolean") &&
     (f.ttlSeconds === undefined || validTtl(f.ttlSeconds));
 }
@@ -114,6 +116,7 @@ function pickForm(f: PresetForm): PresetForm {
     ...(f.name === undefined ? {} : { name: f.name }),
     ...(f.labels === undefined ? {} : { labels: f.labels }),
     ...(f.rendezvous === undefined ? {} : { rendezvous: f.rendezvous }),
+    ...(f.holdMode === undefined ? {} : { holdMode: f.holdMode }),
   };
 }
 

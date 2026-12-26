@@ -22,7 +22,7 @@ import { ageOf, bootClock, durationMsOf, monoClock, pastMs, wallClock } from "./
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { TERM_STALL_MS, clearTermStall, termStall, wsDesktopSend } from "./desktopws.ts";
 import { LOGIN_PAGE, refusedPage } from "./loginpage.ts";
-import { existing, launchArgv, PROVIDER_NAME, validateHost } from "./launch.ts";
+import { existing, launchArgv, PROVIDER_NAME, SESSION_NAME, validateHost } from "./launch.ts";
 import { termArgv } from "./termargv.ts";
 import { cookieOf, dim, MAX_BODY_BYTES, parseBody as body } from "./httpbody.ts";
 import { LaunchError } from "./launcherror.ts";
@@ -1401,6 +1401,70 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redactedTail(err.trim(), 500) || `probe exited ${code}` } }, 502);
       return json({ cards: parseProbe(profile, out) }, 200, req);
     }
+    if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "usage") {
+      if (!schema.usage) return bad("sortie on this host does not support usage");
+      return fromSortie(await readSortie(["usage", "--", id]));
+    }
+    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pause") {
+      if (!schema.pause) return bad("sortie on this host does not support pause");
+      const pauseKey = idempotencyKey(req.headers);
+      const pauseHash = `pause:${id}`;
+      const done = await guardedRoute(fleetActions, req, pauseHash, pauseHash,
+        () => sortieJSON(cfg, ["pause", id], undefined, { logFailure: true }),
+        "pause", {
+          key: pauseKey,
+          mismatch: pauseKey ? "a different pause already used this idempotency-key" : "pause already in progress for this machine",
+          forgetWhen: (v) => !v.ok,
+          after: lsBust,
+        });
+      return done.ok ? fromSortie(done.value) : done.response;
+    }
+    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "resume") {
+      if (!schema.resume) return bad("sortie on this host does not support resume");
+      const resumeKey = idempotencyKey(req.headers);
+      const resumeHash = `resume:${id}`;
+      const done = await guardedRoute(fleetActions, req, resumeHash, resumeHash,
+        () => sortieJSON(cfg, ["resume", id], undefined, { logFailure: true }),
+        "resume", {
+          key: resumeKey,
+          mismatch: resumeKey ? "a different resume already used this idempotency-key" : "resume already in progress for this machine",
+          forgetWhen: (v) => !v.ok,
+          after: lsBust,
+        });
+      return done.ok ? fromSortie(done.value) : done.response;
+    }
+    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "recover") {
+      if (!schema.recover) return bad("sortie on this host does not support recover");
+      const recoverKey = idempotencyKey(req.headers);
+      const recoverHash = `recover:${id}`;
+      const done = await guardedRoute(fleetActions, req, recoverHash, recoverHash,
+        () => sortieJSON(cfg, ["recover", "--", id], undefined, { logFailure: true }),
+        "recover", {
+          key: recoverKey,
+          mismatch: recoverKey ? "a different recover already used this idempotency-key" : "recover already in progress for this machine",
+          forgetWhen: (v) => !v.ok,
+          after: lsBust,
+        });
+      return done.ok ? fromSortie(done.value) : done.response;
+    }
+    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "rename") {
+      if (!schema.rename) return bad("sortie on this host does not support rename");
+      const name = ((await body(req)) as { name?: unknown }).name;
+      if (typeof name !== "string" || !SESSION_NAME.test(name) || name.startsWith("bc-")) {
+        return bad("name must start with a letter, use up to 63 letters, digits, dots, underscores or hyphens, and not start with bc-");
+      }
+      const renameKey = idempotencyKey(req.headers);
+      const renameHash = opHash("rename", { id, name });
+      const done = await guardedRoute(fleetActions, req, `rename:${id}:${renameHash}`, renameHash,
+        () => sortieJSON(cfg, ["rename", id, name], undefined, { logFailure: true }),
+        "rename", {
+          key: renameKey,
+          mismatch: renameKey ? "a different rename already used this idempotency-key" : "rename already in progress for this machine",
+          forgetWhen: (v) => !v.ok,
+          after: lsBust,
+        });
+      return done.ok ? fromSortie(done.value) : done.response;
+    }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") {
       // Overlapping pulls of one machine (double-click, retry after a lost response) run once: a
       // second `sortie pull` would fetch into the same checkout. A keyed retry also replays after
@@ -1584,6 +1648,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (!profile) return bad("unknown profile");
         args.push(`--profile=${profile}`);
       }
+      const allIn = url.searchParams.get("all");
+      if (allIn !== null && allIn !== "" && allIn !== "0" && allIn !== "false") {
+        if (allIn !== "1" && allIn !== "true") return bad("all must be 1 or true");
+        if (!schema.doctorAll) return bad("sortie on this host does not support doctor --all");
+        args.push("--all");
+      }
       // Doctor checks the checkout it runs in; without one it checks the server's cwd.
       const dir = existing("Checkout", url.searchParams.get("dir") || undefined, "dir");
       const r = await readSortie(args, dir === undefined ? {} : { cwd: dir });
@@ -1605,6 +1675,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
       }
       return fromSortie(r);
+    }
+    if (m === "GET" && route === "recover") {
+      if (!schema.recover) return bad("sortie on this host does not support recover");
+      return fromSortie(await readSortie(["recover", "--scan"]));
     }
     if (route === "provisioning" && m === "GET") return json({ jobs: provisioning.list() }, 200, req);
     if (p[0] === "provisioning" && p.length === 2 && m === "DELETE") {

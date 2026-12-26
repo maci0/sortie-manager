@@ -1,15 +1,32 @@
-import { adoptStyles } from "./dom.ts";
 import win2k from "./win2k/win2k.min.css" with { type: "text" };
 import native from "./win2k/native.min.css" with { type: "text" };
 import bridge from "./win2k.css" with { type: "text" };
 
-let loaded = false;
+let sheets: CSSStyleSheet[] | null = null;
+let active = false;
 
-/** Installs the vendored win2kcss sheets and sortie-manager bridge once. Every rule is scoped to `[data-theme="win2k"]`. */
+function getSheets(): CSSStyleSheet[] {
+  if (!sheets) {
+    sheets = [win2k, native, bridge].map((css) => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      return sheet;
+    });
+  }
+  return sheets;
+}
+
+/** Installs the vendored win2kcss sheets and sortie-manager bridge. Every rule is scoped to `[data-theme="win2k"]`. */
 export function loadWin2kTheme(): void {
-  if (loaded) return;
-  loaded = true;
-  adoptStyles(win2k);
-  adoptStyles(native);
-  adoptStyles(bridge);
+  if (active || typeof document === "undefined" || !("adoptedStyleSheets" in document)) return;
+  active = true;
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, ...getSheets()];
+}
+
+/** Removes the Win2K sheets when dark mode is active so dark-mode style recalcs pay zero Win2K selector overhead. */
+export function unloadWin2kTheme(): void {
+  if (!active || !sheets || typeof document === "undefined" || !("adoptedStyleSheets" in document)) return;
+  active = false;
+  const drop = new Set(sheets);
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => !drop.has(s));
 }

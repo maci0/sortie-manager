@@ -69,7 +69,7 @@ export class PotatoTopology implements TopologyView {
   }
 
   render(graph: Graph, L: Layout): void {
-    if (this.drawn?.L === L) return; // a telemetry tick changes only the traffic of the open machine
+    if (this.drawn?.L === L && this.drawn.graph.selected === graph.selected) return; // a telemetry tick changes only the traffic of the open machine
     this.drawn = { graph, L };
     this.draw();
   }

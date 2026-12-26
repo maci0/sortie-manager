@@ -90,16 +90,22 @@ Origin. The rules are in [4.1](#41-browser-and-server).
 | `GET /api/sessions/:id/probe` | Cookie | Runs the profile's probe on the machine (`src/probes.ts`) |
 | `GET /api/sessions/:id/timeline` | Cookie | Runs `sortie history`, newest 100 events (`src/timeline.ts`) |
 | `GET /api/sessions/:id/artifacts` | Cookie | Lists, previews or downloads files ([6.3](#63-session-files)) |
+| `GET /api/sessions/:id/usage` | Cookie | Runs `sortie usage -- <id>` for a session's token usage |
 | `GET /api/gauntlet` | Cookie | Review statistics of up to 512 sessions, with the token rate in 36 spans of 10 minutes (numbers or null), and recent trace counts |
 | `GET /api/history` | Cookie | Stored metrics and alerts, when history is on |
 | `GET /api/logs` | Cookie | Searches the last 1,024 log lines |
-| `GET /api/doctor` | Cookie | `sortie doctor` for a checked backend, profile, host, provider and folder |
+| `GET /api/doctor` | Cookie | `sortie doctor` for a checked backend, profile, host, provider, folder and optional `--all` |
+| `GET /api/recover` | Cookie | Runs `sortie recover --scan` to list untracked Grok agents |
 | `GET /api/profiles` | Cookie | Built-in names and every custom script in full |
 | `GET /api/provisioning` | Cookie | Launch queue, with the folder name of each checkout and never its path. The page reads it every 5 seconds while a copy is pending |
 | `GET /api/nomad` | Cookie | Status or task log of a catalog job |
 | `GET /api/sessions/:id/paseo` | Cookie | Version, agent counts and forward of a Paseo session |
 | `POST /api/perf` | Write | Page timings, checked as numbers and logged at `debug`. Nothing is stored or returned |
 | `POST /api/sessions/:id/pull` | Write | `sortie pull`, up to 20 minutes |
+| `POST /api/sessions/:id/pause` | Write | `sortie pause` for a session (ends an active Grok agent turn and marks it no-hold) |
+| `POST /api/sessions/:id/resume` | Write | `sortie resume` for a cloud session |
+| `POST /api/sessions/:id/recover` | Write | `sortie recover -- <id>` to recover a saved session record or connection |
+| `POST /api/sessions/:id/rename` | Write | `sortie rename <id> <name>` with a checked session name |
 | `POST /api/sessions/:id/release` | Write | `sortie rm`, with `--force` only for `force: true` |
 | `POST /api/sessions/:id/components` | Write | Checks or updates gauntlet and microagent on the machine |
 | `POST /api/sessions/:id/kill` | Write | `kill` for one process of the machine |
@@ -248,9 +254,9 @@ process. A profile script is lost, replaced or readable by others (T10).
 |---|---|---|
 | Arguments are built here | The browser sends a specification or a kind, never arguments. No shell is involved | `launchArgv` in `src/launch.ts`, `termArgv` in `src/termargv.ts` |
 | Launch fields | Each value has a type, a length and a character check. A name must be in the lists of `sortie schema`. Paths must be absolute and exist. A value that is no boolean is refused, not read as "no" | `src/launch.ts` |
-| Optional launch fields | `name`, `labels`, `rendezvous` and a lifetime are taken only where `sortie schema` offers them | `parseSchema` in `src/sortie.ts` |
-| Session IDs | Only `SESSION_ID` passes. `status`, `history`, `pull` and `rm` get it after `--`. `ssh`, `port`, `attach` and `logs` take the ID first, so for these the check is the only guard, and it is made in the route, in `termArgv`, in `Collector` and in `PaseoTunnels` | `src/session.ts` |
-| Doctor | `host` only with the `ssh` backend (`validateHost`), `provider` only with the `provider` backend (`PROVIDER_NAME`), `dir` must exist | `src/server.ts`, `src/launch.ts` |
+| Optional launch fields | `name`, `labels`, `rendezvous`, `holdMode` (`--no-hold`, `--hold`) and a lifetime are taken only where `sortie schema` offers them | `parseSchema` in `src/sortie.ts` |
+| Session IDs | Only `SESSION_ID` passes. `status`, `history`, `pull`, `rm`, `usage` and `recover` get it after `--`. `ssh`, `port`, `attach`, `logs`, `pause`, `resume` and `rename` (with a checked `SESSION_NAME` that does not start with `bc-`) take the ID directly, so for these the check is the only guard, and it is made in the route, in `termArgv`, in `Collector` and in `PaseoTunnels` | `src/session.ts`, `src/launch.ts` |
+| Doctor | `host` only with the `ssh` backend (`validateHost`), `provider` only with the `provider` backend (`PROVIDER_NAME`), `dir` must exist, `all` only when `sortie schema` lists `doctor --all` | `src/server.ts`, `src/launch.ts` |
 | Schema | A blank version, or a profile or backend that a launch could never name (blank, padded, invisible characters, too long, listed twice), stops startup | `enumOf` in `src/sortie.ts` |
 | Settings | An unknown or misspelled `SORTIE_MANAGER_*` name stops startup, as do paths that are relative or hold invisible characters | `src/config.ts` |
 | `sortie` itself | `SORTIE_MANAGER_SORTIE` is a name on `PATH` or an absolute path, never an option or a command line | `src/config.ts` |
@@ -352,9 +358,9 @@ page (10248) and a VNC server. Their answers are parsed like all other output.
 - **gauntlet metrics.** Only the port number is read from the session's
   environment file. No value of that file is returned.
 - **VNC.** The port is the one the server was started with, or the lowest from
-  5900 to 5999 that listens on `127.0.0.1` or on every address, or 5901. The
-  server needs no password; SSH is the protection. If it asks for one, the
-  desktop closes and says so.
+  5900 to 5999 that listens on `127.0.0.1`, `[::1]`, `::ffff:127.0.0.1` or on
+  every address, or 5901. The server needs no password; SSH is the protection.
+  If it asks for one, the desktop closes and says so.
 
 **View-only previews (T8).** The page opens previews with `viewOnly=1`, and
 `viewOnlyFilter` in `src/desktop.ts` then decides in the server what may pass:

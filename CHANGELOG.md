@@ -4,7 +4,15 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
-- [Added] Optional Windows 2000 theme based on `win2kcss` 0.5.1, toggled from the header (**Win2K**) and persisted in browser storage. The theme stylesheets load lazily only when selected, keeping the default dark theme's first-load size unchanged, with full support for live telemetry charts, dialogs, history, print, and forced-colors mode.
+- [Added] Parity with `sortie` `0.37` to `0.39`:
+  - Grok agent hold mode (`--no-hold` / `--hold`) in `sortie schema` capability detection, `launchArgv`, launch form, and saved presets.
+  - Session control endpoints and machine actions: `POST /api/sessions/:id/pause`, `POST /api/sessions/:id/resume`, `POST /api/sessions/:id/rename` (with modal rename dialog), and `POST /api/sessions/:id/recover`, plus `GET /api/recover` (`sortie recover --scan`) in the Preflight dialog.
+  - On-demand Grok token usage (`GET /api/sessions/:id/usage`) in a collapsible card on Grok machine views.
+  - `GET /api/doctor?all=1` (`sortie doctor --all`) checkbox in Preflight.
+  - Launch queue warning notifications (`QueueWatch`) when a started copy returns `sortie` startup warnings.
+- [Fixed] Desktop VNC port discovery and connection (`DESKTOP_SCRIPT`) now detects and connects to IPv6 loopback listeners (`[::1]` and `::ffff:127.0.0.1`) in addition to `127.0.0.1`, `0.0.0.0`, and `::`.
+- [Added] Optional Windows 2000 theme based on `win2kcss` 0.10.1, toggled from the header (**Win2K**) and persisted in browser storage. The theme stylesheets load lazily only when selected, keeping the default dark theme's first-load size unchanged, with full support for live telemetry charts, dialogs, segmented progress bars, history, print, and forced-colors mode.
+- [Changed] Browser interaction responsiveness: removed button/dialog/core CSS transitions, added CSS containment to scroll panels, added hover/focus intent warming and synchronous fast paths for loaded lazy modules/dialogs/theme/dock, opened Launch and Profiles dialogs immediately with cached profiles before background refresh, added O(1) topology selection updates without map DOM rebuilds, cached the start-page dashboard across machine select/deselect, eliminated forced reflows in `open()`/`deselect()`/`panes.ts`/`term.ts`/`trace.ts` and `FormData` rebuilds in `launch.ts`, skipped redundant GPU `setSize` reallocations, and unloaded Win2K stylesheets when switching back to dark mode.
 
 ## [0.19.1] - 2026-12-25
 

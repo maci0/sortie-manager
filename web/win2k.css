@@ -1,4 +1,4 @@
-/* Windows 2000 theme built on vendored win2kcss 0.5.1. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
+/* Windows 2000 theme built on vendored win2kcss 0.10.1. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
 
 :root[data-theme="win2k"] {
   /* Keep browser root font size intact so rem-based layout breakpoints and 200% zoom work as designed. */
@@ -110,76 +110,67 @@
   box-shadow: inset 0 0 0 2px var(--sys-error);
 }
 [data-theme="win2k"] select:not([multiple], [size]) {
-  --_p: var(--win2k-px);
-  --_e: var(--win2k-edge);
-  --_i: calc(var(--_e) + var(--_p));
   border: var(--win2k-edge) solid transparent;
   border-radius: 0;
-  padding-right: 1.5rem;
-  background:
-    conic-gradient(from -45deg at 50% 100%, var(--_arrow, var(--sys-text)) 90deg, #0000 0) right calc(var(--_e) + 5px) top calc(50% - 0.5px) / 7px 4px,
-    var(--_d) right var(--_e) top var(--_e) / var(--_p) calc(100% - 2 * var(--_e)),
-    var(--_d) right var(--_e) bottom var(--_e) / 16px var(--_p),
-    var(--_s) right var(--_i) top var(--_i) / var(--_p) calc(100% - 2 * var(--_i)),
-    var(--_s) right var(--_i) bottom var(--_i) / 14px var(--_p),
-    var(--_w) right calc(2 * var(--_e)) top var(--_i) / calc(15px - var(--_e)) var(--_p),
-    var(--_w) right calc(15px + var(--_p)) top var(--_i) / var(--_p) calc(100% - 2 * var(--_i) - var(--_p)),
-    var(--_f) right var(--_e) top var(--_e) / 16px calc(100% - 2 * var(--_e)),
-    var(--_value, linear-gradient(#0000 0 0)) var(--_i) var(--_i) / calc(100% - 16px - 2 * var(--_i)) calc(100% - 2 * var(--_i)),
-    var(--win2k-sunken),
-    var(--sys-window);
-  background-origin: border-box;
-  background-repeat: no-repeat;
+  background-color: var(--sys-window);
   color: var(--sys-window-text);
 }
-[data-theme="win2k"] select:not([multiple], [size]):focus-visible {
-  --_value: linear-gradient(var(--sys-sel) 0 0);
-  outline: 0;
-  color: var(--sys-sel-text);
-}
 [data-theme="win2k"] select:not([multiple], [size]):disabled {
-  --_arrow: var(--sys-gray-text);
   background-color: var(--sys-face);
   color: var(--sys-gray-text);
 }
-@supports (appearance: base-select) {
-  [data-theme="win2k"] select:not([multiple], [size]),
-  [data-theme="win2k"] select:not([multiple], [size])::picker(select) {
-    appearance: base-select;
-  }
+@media (forced-colors: none) {
   [data-theme="win2k"] select:not([multiple], [size]) {
-    align-items: center;
-    overflow: clip;
-    overflow-clip-margin: content-box;
-    white-space: nowrap;
+    padding-right: 1.5rem;
+    background: var(--win2k-select), var(--sys-window);
   }
-  [data-theme="win2k"] select:not([multiple], [size])::picker-icon,
-  [data-theme="win2k"] select:not([multiple], [size]) option::checkmark {
-    display: none;
-  }
-  [data-theme="win2k"] select:not([multiple], [size])::picker(select) {
-    margin: 0;
-    padding: 0;
-    border: var(--win2k-px) solid var(--sys-frame);
-    border-radius: 0;
-    background: var(--sys-window);
-    color: var(--sys-window-text);
-    font: inherit;
-  }
-  [data-theme="win2k"] select:not([multiple], [size]) option {
-    min-height: max(15px, var(--win2k-target));
-    padding: 1px 4px;
-    background: none;
-    color: inherit;
-  }
-  [data-theme="win2k"] select:not([multiple], [size]) option:is(:hover, :focus, :checked) {
+  [data-theme="win2k"] select:not([multiple], [size]):focus-visible {
+    background: var(--win2k-select-focus), var(--sys-window);
     outline: 0;
-    background: var(--sys-sel);
     color: var(--sys-sel-text);
   }
-  [data-theme="win2k"] select:not([multiple], [size]):has(option:hover) option:checked:not(:hover) {
-    background: none;
-    color: inherit;
+  [data-theme="win2k"] select:not([multiple], [size]):disabled {
+    background: var(--win2k-select-disabled), var(--sys-face);
+  }
+  @supports (appearance: base-select) {
+    [data-theme="win2k"] select:not([multiple], [size]),
+    [data-theme="win2k"] select:not([multiple], [size])::picker(select) {
+      appearance: base-select;
+    }
+    [data-theme="win2k"] select:not([multiple], [size]) {
+      align-items: center;
+      overflow: clip;
+      overflow-clip-margin: content-box;
+      white-space: nowrap;
+    }
+    [data-theme="win2k"] select:not([multiple], [size])::picker-icon,
+    [data-theme="win2k"] select:not([multiple], [size]) option::checkmark {
+      display: none;
+    }
+    [data-theme="win2k"] select:not([multiple], [size])::picker(select) {
+      margin: 0;
+      padding: 0;
+      border: var(--win2k-px) solid var(--sys-frame);
+      border-radius: 0;
+      background: var(--sys-window);
+      color: var(--sys-window-text);
+      font: inherit;
+    }
+    [data-theme="win2k"] select:not([multiple], [size]) option {
+      min-height: max(15px, var(--win2k-target));
+      padding: 1px 4px;
+      background: none;
+      color: inherit;
+    }
+    [data-theme="win2k"] select:not([multiple], [size]) option:is(:hover, :focus, :checked) {
+      outline: 0;
+      background: var(--sys-sel);
+      color: var(--sys-sel-text);
+    }
+    [data-theme="win2k"] select:not([multiple], [size]):has(option:hover) option:checked:not(:hover) {
+      background: none;
+      color: inherit;
+    }
   }
 }
 [data-theme="win2k"] select:is([multiple], [size]) {
@@ -204,13 +195,14 @@
 }
 [data-theme="win2k"] .deck select {
   padding-block: 0.25rem;
-  background-color: var(--sys-window);
-  color: var(--sys-window-text);
 }
 [data-theme="win2k"] .fleet-tools select {
-  padding: 0.2rem 1.5rem 0.2rem 0.35rem;
-  background-color: var(--sys-window);
-  color: var(--sys-window-text);
+  padding: 0.2rem 0.35rem;
+}
+@media (forced-colors: none) {
+  [data-theme="win2k"] .fleet-tools select {
+    padding-right: 1.5rem;
+  }
 }
 [data-theme="win2k"] input[type="checkbox"] {
   display: inline-grid;
@@ -258,7 +250,7 @@
   border-image: linear-gradient(var(--sys-shadow) 50%, var(--sys-hilight) 0) 0 0 2 0 / 0 0 2px 0;
 }
 [data-theme="win2k"] .brand {
-  background: linear-gradient(90deg, var(--sys-title), var(--sys-title-mid) 65%, var(--sys-title-grad));
+  background: var(--win2k-titlebar);
   color: var(--sys-title-text);
   border: var(--win2k-edge) solid transparent;
   background-clip: padding-box;
@@ -495,7 +487,7 @@
 [data-theme="win2k"] .card > summary { justify-content: flex-start; gap: 0.5rem; }
 [data-theme="win2k"] summary::after { display: none; }
 
-/* Meters and progress bars: sunken well with navy or alert fill. */
+/* Meters and progress bars: sunken well with navy or alert fill, and segmented Win2K blocks on progress bars. */
 [data-theme="win2k"] :is(.bar-meter, .progress, .gauge, .dashboard .track, .dashboard .stack) {
   border: var(--win2k-px) solid transparent;
   background: var(--win2k-sunken-thin), var(--sys-window);
@@ -503,6 +495,19 @@
 [data-theme="win2k"] .bar-meter > span { background: var(--sys-sel); border-right-color: var(--sys-sel); }
 [data-theme="win2k"] .bar-meter.caution > span { background: var(--amber); border-right-color: var(--amber); }
 [data-theme="win2k"] .bar-meter.failed > span { background: var(--sys-error); border-right-color: var(--sys-error); }
+@media (forced-colors: none) {
+  [data-theme="win2k"] .js-progress-skin,
+  [data-theme="win2k"] .progress {
+    height: 17px;
+    padding: 1px;
+    border: var(--win2k-px) solid transparent;
+    background: var(--win2k-sunken-thin), var(--sys-face);
+  }
+  [data-theme="win2k"] .js-progress-skin::-webkit-progress-bar { background: none; }
+  [data-theme="win2k"] .js-progress-skin::-webkit-progress-value { background: var(--win2k-progress); }
+  [data-theme="win2k"] .js-progress-skin::-moz-progress-bar { background: var(--win2k-progress); }
+  [data-theme="win2k"] .progress > span { background: var(--win2k-progress); }
+}
 
 /* Sunken dark oscilloscope wells (Task Manager style) so canvas colors and overlays stay crisp. */
 [data-theme="win2k"] :is(.topology, .dashboard .rate-chart, .history-canvas) {
@@ -642,7 +647,7 @@
   min-height: 2.25rem;
   padding: 0.25rem 0.375rem 0.25rem 0.625rem;
   border-bottom: 0;
-  background: linear-gradient(90deg, var(--sys-title), var(--sys-title-mid) 65%, var(--sys-title-grad));
+  background: var(--win2k-titlebar);
   color: var(--sys-title-text);
 }
 [data-theme="win2k"] .dialog-head h2 { color: var(--sys-title-text); font-size: var(--step-0); }
@@ -659,7 +664,7 @@
 }
 [data-theme="win2k"] .dialog-foot {
   border-top: 0;
-  background: linear-gradient(var(--sys-shadow) 50%, var(--sys-hilight) 0) 0 0 / 100% 2px no-repeat, var(--sys-face);
+  background: var(--win2k-etched-h), var(--sys-face);
 }
 [data-theme="win2k"] dialog .quiet {
   border: var(--win2k-edge) solid transparent;
@@ -703,7 +708,7 @@
   margin: 0;
   padding: 0.375rem 0.625rem;
   font-size: var(--step-0);
-  background: linear-gradient(90deg, var(--sys-title), var(--sys-title-mid) 65%, var(--sys-title-grad));
+  background: var(--win2k-titlebar);
   color: var(--sys-title-text);
 }
 [data-theme="win2k"] #confirm p {
@@ -712,7 +717,7 @@
   color: var(--sys-text);
 }
 
-/* Terminal dock: Win2K tabs over a sunken black command prompt. */
+/* Terminal dock: Win2K chamfered tabs over a sunken black command prompt. */
 [data-theme="win2k"] .dock {
   border-top: var(--win2k-edge) solid transparent;
   background: var(--win2k-raised), var(--sys-face);
@@ -720,14 +725,19 @@
 [data-theme="win2k"] .dock-bar {
   background: var(--sys-face);
   border-bottom: 1px solid var(--sys-hilight);
-  padding-top: 3px;
+  padding-top: 1px;
+}
+[data-theme="win2k"] .tabs {
+  padding-top: 2px;
+  margin-bottom: -1px;
+  padding-bottom: 1px;
 }
 [data-theme="win2k"] .tab {
-  border: var(--win2k-edge) solid transparent;
-  border-bottom: 0;
-  background: var(--win2k-raised), var(--sys-face);
+  border: 0;
+  background: var(--win2k-tab);
   color: var(--sys-text);
   margin-right: 2px;
+  forced-color-adjust: none;
 }
 [data-theme="win2k"] .tab:has([aria-selected="true"])::before { display: none; }
 [data-theme="win2k"] .tab:has([aria-selected="true"]) {
@@ -735,7 +745,7 @@
   z-index: 1;
   margin-top: -2px;
   margin-bottom: -1px;
-  background: var(--win2k-raised), var(--sys-window);
+  padding-bottom: 1px;
   font-weight: 700;
 }
 [data-theme="win2k"] .tab-select,
@@ -781,10 +791,24 @@
 }
 
 @media (forced-colors: active) {
-  [data-theme="win2k"] .render-mode label:has(input:checked) {
+  [data-theme="win2k"] .bar-actions button[aria-current],
+  [data-theme="win2k"] .bar [aria-label="Layout"] button:is([aria-expanded="false"], [aria-pressed="true"]),
+  [data-theme="win2k"] #theme-toggle[aria-pressed="true"],
+  [data-theme="win2k"] #alarm[aria-pressed="true"],
+  [data-theme="win2k"] .state-chips button[aria-pressed="true"],
+  [data-theme="win2k"] .render-mode label:has(input:checked),
+  [data-theme="win2k"] .fleet-list .row:has([aria-current="true"]),
+  [data-theme="win2k"] dialog .profile-list button[aria-current="true"] {
     background: Highlight;
     color: HighlightText;
+    text-shadow: none;
     forced-color-adjust: none;
+  }
+  [data-theme="win2k"] :is(.bar-actions button[aria-current], .bar [aria-label="Layout"] button:is([aria-expanded="false"], [aria-pressed="true"]), #theme-toggle[aria-pressed="true"]) svg.icon {
+    stroke: HighlightText;
+  }
+  [data-theme="win2k"] .fleet-list .row:has([aria-current="true"]) .lamp:is(.running, .caution, .failed, .idle) {
+    color: HighlightText;
   }
 }
 

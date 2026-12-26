@@ -342,23 +342,30 @@ test("the map is as high with a machine open as without, and lower only where no
   });
 });
 
-test("the map is rebuilt only when what it shows changes, not on every telemetry tick", () => {
-  onMap(({ draw, picker, drawn }) => {
+test("the map is rebuilt only when what it shows changes, not on every telemetry tick or selection toggle", () => {
+  onMap(({ draw, picker, drawn, tiles }) => {
     const all = [item("a"), item("b")];
     const graph = (over: Partial<Graph> = {}): Graph => ({ ...graphOf(all, {}, "a"), ...over });
     const builds = (g: Graph, list = all) => { draw(list, g); return drawn.length; };
     expect(builds(graph())).toBe(1);
+    const tileA = tiles()["a"];
+    const tileB = tiles()["b"];
     // A tick of the open machine only moves its traffic, which the renderer reads from the graph.
     // A rebuild here drops a click held across it and focuses the focused button again.
     expect(builds(graph({ activity: 0.7 }))).toBe(1);
-    expect(builds(graph({ selected: "b" }))).toBe(2);
-    expect(builds(graph({ selected: "b", machines: graph().machines.map((m) => ({ ...m, rate: 5, detail: "5 tok/s" })) }))).toBe(3);
-    expect(builds(graph())).toBe(4);
+    // Picking another machine updates aria-pressed in place without tearing down the map DOM or recomputing layout.
+    expect(builds(graph({ selected: "b" }))).toBe(1);
+    expect(tiles()["a"]).toBe(tileA);
+    expect(tiles()["b"]).toBe(tileB);
+    expect(tileA?.getAttribute("aria-pressed")).toBe("false");
+    expect(tileB?.getAttribute("aria-pressed")).toBe("true");
+    expect(builds(graph({ selected: "b", machines: graph().machines.map((m) => ({ ...m, rate: 5, detail: "5 tok/s" })) }))).toBe(2);
+    expect(builds(graph())).toBe(3);
     picker.value = "repo";
-    expect(builds(graph())).toBe(5);
-    expect(builds(graph(), all.map((i) => ({ ...i, repo: "acme/site" })))).toBe(6);
+    expect(builds(graph())).toBe(4);
+    expect(builds(graph(), all.map((i) => ({ ...i, repo: "acme/site" })))).toBe(5);
     // Finished and unknown share a mark, and the button names which it is.
-    expect(builds(graph(), all.map((i) => ({ ...i, repo: "acme/site", machine: "unknown" })))).toBe(7);
+    expect(builds(graph(), all.map((i) => ({ ...i, repo: "acme/site", machine: "unknown" })))).toBe(6);
   });
 });
 

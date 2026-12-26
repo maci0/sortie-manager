@@ -2,7 +2,7 @@
 import { dropPeriod, el, errMessage } from "./dom.ts";
 import { backoffMs, pollTimer, type BrowserTimers, type PollTimer } from "./timers.ts";
 
-export type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; message?: string; session?: string };
+export type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; message?: string; session?: string; warnings?: string[] };
 /** `from` is the folder of the checkout. */
 export type Job = { id: string; from: string; copies: Copy[] };
 
@@ -13,7 +13,17 @@ const REASON_MAX = 160;
 
 const pending = (job: Job): number => job.copies.filter((c) => c.state === "queued" || c.state === "running").length;
 const lost = (job: Job): Copy[] => job.copies.filter((c) => c.state === "failed" || c.state === "cancelled");
+const warnedCopies = (job: Job): Copy[] => job.copies.filter((c) => c.state === "started" && Boolean(c.warnings?.length));
 const machines = (n: number): string => `${n} machine${n === 1 ? "" : "s"}`;
+
+/** What warned so far on started copies, with the warning text when short enough. */
+export function warningText(job: Job): string {
+  const hits = warnedCopies(job);
+  const unique = [...new Set(hits.flatMap((c) => c.warnings ?? []).map((w) => dropPeriod(w.trim())).filter(Boolean))];
+  const detail = unique.join("; ");
+  const what = hits.length === 1 ? "started with a warning" : `${hits.length} machines started with warnings`;
+  return `${job.from}: ${what}${detail && detail.length <= REASON_MAX && !detail.includes("\n") ? `: ${detail}` : ""}`;
+}
 
 /** What failed so far, with the reason where all failed copies give the same one. */
 export function failureText(job: Job): string {
@@ -40,6 +50,8 @@ type Page = {
   /** More machines have started than at the last look. */
   started: () => void;
   failed: (text: string, job: string) => void;
+  /** A copy started with sortie warnings (for example a Grok hold warning). */
+  warned?: (text: string, job: string) => void;
   /** Takes the place of the line about the submitted batch. `seen`: the open queue shows the same. */
   ended: (text: string, bad: boolean, seen: boolean) => void;
   storeGet: (key: string) => string | null;
@@ -54,6 +66,7 @@ export class QueueWatch {
   private readonly badge = el("span", { className: "badge", "aria-hidden": "true", hidden: true });
   /** Failures this page has said, by job. Those from before it was opened count as said: they are only on the button. */
   private readonly told = new Map<string, number>();
+  private readonly toldWarnings = new Map<string, number>();
   private running: number | null = null;
   /** The batch the page's line is about. */
   private batch: string | null = null;
@@ -99,14 +112,25 @@ export class QueueWatch {
 
   /** `seen`: the queue is open and shows these jobs. */
   take(jobs: Job[], seen: boolean): void {
-    if (this.running === null) for (const job of jobs) if (job.id !== this.batch) this.told.set(job.id, lost(job).length);
+    if (this.running === null) {
+      for (const job of jobs) {
+        if (job.id === this.batch) continue;
+        this.told.set(job.id, lost(job).length);
+        this.toldWarnings.set(job.id, warnedCopies(job).length);
+      }
+    }
     const was = this.seen();
     const now: Record<string, number> = {};
     let [unseen, waiting, running] = [0, 0, 0];
     for (const job of jobs) {
       const bad = lost(job).length;
+      const warned = warnedCopies(job).length;
       waiting += pending(job);
       running += job.copies.filter((c) => c.state === "started").length;
+      if (warned > (this.toldWarnings.get(job.id) ?? 0)) {
+        if (!seen) this.page.warned?.(warningText(job), job.id);
+        this.toldWarnings.set(job.id, warned);
+      }
       if (!bad) continue;
       const known = seen ? bad : Math.min(bad, was[job.id] ?? 0);
       if (known) now[job.id] = known;

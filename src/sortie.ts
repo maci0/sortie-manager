@@ -166,6 +166,14 @@ export type Schema = {
   sessionName?: boolean;
   labels?: boolean;
   rendezvous?: string[];
+  noHold?: boolean;
+  hold?: boolean;
+  pause?: boolean;
+  resume?: boolean;
+  usage?: boolean;
+  rename?: boolean;
+  recover?: boolean;
+  doctorAll?: boolean;
   /** `prune` lists `--yes` (0.32.0 and later): without it, it only previews. Older builds refuse the flag. */
   pruneYes?: boolean;
   profiles: string[];
@@ -293,17 +301,35 @@ export function parseSchema(doc: unknown): Schema {
   if (!run) throw new Error("sortie schema: no run command");
   const pruneArgs = commands.find((c) => c?.name === "prune")?.args;
   const pruneYes = Array.isArray(pruneArgs) && pruneArgs.some((a) => a?.name === "--yes");
+  const doctorArgs = commands.find((c) => c?.name === "doctor")?.args;
+  const doctorAll = Array.isArray(doctorArgs) && doctorArgs.some((a) => a?.name === "--all");
   const runArgs = Array.isArray(run.args) ? run.args : [];
   const workloadTTL = runArgs.some((a) => a?.name === "--ttl");
   const sessionName = runArgs.some((a) => a?.name === "--name");
   const labels = runArgs.some((a) => a?.name === "--label");
+  const noHold = runArgs.some((a) => a?.name === "--no-hold");
+  const hold = runArgs.some((a) => a?.name === "--hold");
   const rendezvous = runArgs.some((a) => a?.name === "--rendezvous") ? enumOf(d, "run", "--rendezvous") : undefined;
+  const hasCmd = (name: string) => commands.some((c) => c?.name === name);
+  const pause = hasCmd("pause");
+  const resume = hasCmd("resume");
+  const usage = hasCmd("usage");
+  const rename = hasCmd("rename");
+  const recover = hasCmd("recover");
   return {
     version: d.version,
     ...(workloadTTL ? { workloadTTL } : {}),
     ...(sessionName ? { sessionName } : {}),
     ...(labels ? { labels } : {}),
     ...(rendezvous ? { rendezvous } : {}),
+    ...(noHold ? { noHold } : {}),
+    ...(hold ? { hold } : {}),
+    ...(pause ? { pause } : {}),
+    ...(resume ? { resume } : {}),
+    ...(usage ? { usage } : {}),
+    ...(rename ? { rename } : {}),
+    ...(recover ? { recover } : {}),
+    ...(doctorAll ? { doctorAll } : {}),
     ...(pruneYes ? { pruneYes } : {}),
     profiles: enumOf(d, "doctor", "--profile"),
     backends: enumOf(d, "run", "--backend"),

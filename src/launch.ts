@@ -22,7 +22,7 @@ const MAX_LABEL_VALUE_BYTES = 256;
 export const PROVIDER_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
 /** sortie's session name & label key rule (`session.ValidName` / `session.ValidLabel`). */
-const SESSION_NAME = /^[a-zA-Z][a-zA-Z0-9_.-]{0,62}$/;
+export const SESSION_NAME: RegExp = /^[a-zA-Z][a-zA-Z0-9_.-]{0,62}$/;
 
 /** Validates an SSH host field (`--host`) for both launch and doctor. */
 export function validateHost(host: string): string {
@@ -225,6 +225,18 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
     if (backend === "ssh" || backend === "provider") throw new LaunchError(`Rendezvous applies to cloud backends only, not ${backend}`);
     if ((rendezvous === "tailnet" || rendezvous === "boot") && backend === "agy") throw new LaunchError(`Rendezvous ${rendezvous} needs the grok backend`);
     argv.push(`--rendezvous=${rendezvous}`);
+  }
+  const holdMode = text("Agent hold", r.holdMode);
+  if (holdMode !== undefined) {
+    if (holdMode !== "no-hold" && holdMode !== "hold") throw new LaunchError("Agent hold must be no-hold or hold");
+    if (backend !== undefined && backend !== "grok") throw new LaunchError("Agent hold applies to the grok backend only");
+    if (holdMode === "no-hold") {
+      if (!schema.noHold) throw new LaunchError("No hold needs a sortie that has run --no-hold");
+      argv.push("--no-hold");
+    } else {
+      if (!schema.hold) throw new LaunchError("Keep holding needs a sortie that has run --hold");
+      argv.push("--hold");
+    }
   }
   if (flag("keep", r.keep)) argv.push("--keep");
   if (ttlSeconds !== undefined) argv.push(`--ttl=${ttlSeconds}s`);

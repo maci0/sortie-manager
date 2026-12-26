@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { failureText, QueueWatch, resultText, type Copy, type Job } from "../web/queue.ts";
+import { failureText, QueueWatch, resultText, warningText, type Copy, type Job } from "../web/queue.ts";
 import { installDom, settle } from "./fixtures/fake-dom.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
@@ -37,6 +37,7 @@ function page(store = new Map<string, string>(), room = true) {
     read: async () => { reads++; return { jobs }; },
     started: () => { said.push("fleet"); },
     failed: (text, id) => { said.push(`toast ${id} ${text}`); },
+    warned: (text, id) => { said.push(`warn ${id} ${text}`); },
     ended: (text, bad, seen) => { said.push(`line ${bad ? "bad" : "good"}${seen ? " seen" : ""} ${text}`); },
     storeGet: (k) => store.get(k) ?? null, storeSet: (k, v) => { if (room) store.set(k, v); return room; },
   });
@@ -166,4 +167,25 @@ test("a reason is told only when all failures share it and it is short", () => {
   expect(failureText(job("a", "f", "two\nlines"))).toBe("ledger: the machine did not start");
   expect(failureText(job("a", "sc", "Provisioning queue wait limit reached."))).toBe("ledger: 1 of 2 machines did not start: Provisioning queue wait limit reached");
   expect([resultText(job("a", "sr")), resultText(job("a", "s"))]).toEqual([null, "The machine from ledger started."]);
+});
+
+test("started copies with sortie warnings notify once when unseen and format warningText", () => {
+  const p = page();
+  const withWarn: Job = {
+    id: "w1",
+    from: "ledger",
+    copies: [{ state: "started", session: "20261224-010101", warnings: ["Grok hold ended early."] }],
+  };
+  expect(warningText(withWarn)).toBe("ledger: started with a warning: Grok hold ended early");
+  p.watch.take([withWarn], false);
+  p.watch.take([withWarn], false); // repeat poll does not toast twice
+  expect(p.said()).toEqual([]); // pre-existing warning on initial load does not toast
+  const nextWarn: Job = {
+    id: "w2",
+    from: "ledger",
+    copies: [{ state: "started", session: "20261224-010102", warnings: ["Grok hold ended early."] }],
+  };
+  p.watch.take([withWarn, nextWarn], false);
+  p.watch.take([withWarn, nextWarn], false);
+  expect(p.said()).toEqual(["warn w2 ledger: started with a warning: Grok hold ended early", "fleet"]);
 });

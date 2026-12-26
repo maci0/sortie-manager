@@ -49,18 +49,21 @@ export function mountPanes(): void {
     const least = side ? 300 : 170;
     let min = least;
     let max = least;
+    let usualSize = least;
     const clamp = (n: number) => Math.min(max, Math.max(min, n));
     /**
      * A resize leaves this panel `least` and the other 490 or 260 px. Where the default size leaves one of them less, as
      * the map's does with a terminal open, that is the limit. Not for `pointermove`: no drag changes it, and each call reflows.
      */
     function measure() {
+      if (target.hidden) return;
       const set = deck.style.getPropertyValue(template);
-      deck.style.removeProperty(template);
+      if (set) deck.style.removeProperty(template);
       const usual = target.getBoundingClientRect()[axis];
+      usualSize = usual;
       min = Math.round(Math.min(least, usual));
       max = Math.round(Math.max(least, deck.getBoundingClientRect()[axis] - (side ? 490 : 260 + dockHeight()), usual));
-      deck.style.setProperty(template, set);
+      if (set) deck.style.setProperty(template, set);
     }
     function layout() {
       const hidden = target.hidden;
@@ -77,9 +80,10 @@ export function mountPanes(): void {
       const set = size > 0 ? `${clamp(size)}px` : "";
       deck.style.setProperty(template, hidden ? `${side ? "" : "0 "}minmax(0, 1fr)` : set && `${set} minmax(0, 1fr)`);
       if (side) defined(actions.parentElement).style.setProperty("--side", hidden ? "auto" : set); // the brand keeps to the list's column
+      if (hidden) return;
       grip.setAttribute("aria-valuemin", String(min));
       grip.setAttribute("aria-valuemax", String(max));
-      const now = String(clamp(Math.round(target.getBoundingClientRect()[axis])));
+      const now = String(clamp(Math.round(size > 0 ? size : usualSize)));
       grip.setAttribute("aria-valuenow", now);
       grip.setAttribute("aria-valuetext", `${name} panel ${now} pixels ${side ? "wide" : "tall"}`);
     }
@@ -91,7 +95,11 @@ export function mountPanes(): void {
     }
     function reset() { size = 0; layout(); save(); }
     function relayout() { measure(); layout(); }
-    toggle.onclick = () => { target.hidden = !target.hidden; layout(); relayout(); };
+    toggle.onclick = () => {
+      target.hidden = !target.hidden;
+      if (target.hidden) layout();
+      else { target.style.display = ""; relayout(); }
+    };
     grip.ondblclick = reset;
     grip.onkeydown = e => {
       if (e.key === "Home") { e.preventDefault(); reset(); return; }
@@ -117,10 +125,15 @@ export function mountPanes(): void {
       layout();
     };
     grip.onlostpointercapture = save;
-    const sizes = new ResizeObserver(() => { share(); relayout(); });
+    const sizes = new ResizeObserver(() => {
+      if (!side) share();
+      relayout();
+    });
     sizes.observe(deck);
-    sizes.observe(dock);
-    if (toasts) sizes.observe(toasts);
+    if (!side) {
+      sizes.observe(dock);
+      if (toasts) sizes.observe(toasts);
+    }
     // The map's default height differs where nothing climbs (`#lanes.low`).
     if (!side) new MutationObserver(relayout).observe(defined(document.getElementById("lanes")), { attributeFilter: ["class"] });
     compact.addEventListener("change", relayout);

@@ -8,7 +8,7 @@ import { compareInstants, LAMP_NAME, LAMP_ORDER, nameAndId, shortName } from "./
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
-import type { Info, MachinePage, Status } from "./machine.ts";
+import type { GrokUsage, Info, MachinePage, Status } from "./machine.ts";
 import type { Metrics, TelemetryHistory, TelemetryView } from "./telemetry.ts";
 import { lampOf, type Graph, type Lamp, type ScopeView } from "./viz/model.ts";
 import type { TopologyView } from "./viz/flow.ts";
@@ -43,6 +43,14 @@ type Meta = {
   sessionName?: boolean;
   labels?: boolean;
   rendezvous?: string[];
+  noHold?: boolean;
+  hold?: boolean;
+  pause?: boolean;
+  resume?: boolean;
+  usage?: boolean;
+  rename?: boolean;
+  recover?: boolean;
+  doctorAll?: boolean;
   launchLimits?: { maxMachines?: number; maxTtlSeconds?: number };
   metricHistory?: boolean;
   nomadJobs?: string[];
@@ -181,9 +189,11 @@ const nowMs = () => serverClock.now(browserClocks.wall(), browserClocks.mono());
 const localTime = (iso: string, seconds = false): string => when(parseInstantMs(iso) ?? Number.NaN, nowMs(), seconds);
 
 /** The yes/no question. What has the focus now gets it back, as the dialog may still have to load. */
-async function ask(title: string, text: string, okLabel: string, danger = false): Promise<boolean> {
+const dialogModule = lazyModule(() => import("./dialog.ts"));
+function ask(title: string, text: string, okLabel: string, danger = false): Promise<boolean> {
   const opener = document.activeElement as HTMLElement | null;
-  return (await import("./dialog.ts")).ask(title, text, okLabel, danger, opener);
+  if (dialogModule.value) return dialogModule.value.ask(title, text, okLabel, danger, opener);
+  return dialogModule().then((m) => m.ask(title, text, okLabel, danger, opener));
 }
 
 function icon(d: string): SVGElement {
@@ -239,7 +249,13 @@ let streamDown = "";
 function loadPage(): Promise<void> {
   pageLoad ??= Promise.all([import("./telemetry.ts"), import("./machine.ts")]).then(([{ TelemetryHistory, mountTelemetry }, { mountMachine }]) => {
     telemetryView = mountTelemetry($("scope"), endButton);
-    page = mountMachine($, { showCommit: (sha) => void term("show", { mode: sha }), since, localTime, shortTime: (iso) => whenShort(parseInstantMs(iso) ?? Number.NaN, nowMs()) });
+    page = mountMachine($, {
+      showCommit: (sha) => void term("show", { mode: sha }),
+      since,
+      localTime,
+      shortTime: (iso) => whenShort(parseInstantMs(iso) ?? Number.NaN, nowMs()),
+      readUsage: (id) => api<GrokUsage>(`sessions/${encodeURIComponent(id)}/usage`),
+    });
     telemetry = new TelemetryHistory();
   }).catch((e: unknown) => {
     pageLoad = null; // the next pick loads again
@@ -274,31 +290,34 @@ function syncThemeButton() {
   $("theme-toggle").setAttribute("aria-pressed", String(theme === "win2k"));
 }
 
-async function applyTheme(next: Theme, persist = true): Promise<void> {
+function applyWin2kSync(mod: typeof import("./win2k.ts")) {
+  mod.loadWin2kTheme();
+  document.documentElement.dataset.theme = "win2k";
+  document.documentElement.classList.add("win2k-accessible");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#d4d0c8");
+}
+
+function applyTheme(next: Theme, persist = true): Promise<void> | void {
   const gen = ++themeGen;
   theme = next;
   if (persist) storeSet(THEME_KEY, next);
   syncThemeButton();
   if (next === "win2k") {
-    try {
-      const { loadWin2kTheme } = await win2kTheme();
-      if (gen !== themeGen) return;
-      loadWin2kTheme();
-      document.documentElement.dataset.theme = "win2k";
-      document.documentElement.classList.add("win2k-accessible");
-      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#d4d0c8");
-    } catch (e) {
+    if (win2kTheme.value) { applyWin2kSync(win2kTheme.value); return; }
+    return win2kTheme().then((mod) => {
+      if (gen === themeGen) applyWin2kSync(mod);
+    }).catch((e: unknown) => {
       if (gen !== themeGen) return;
       theme = "dark";
       syncThemeButton();
       console.warn("sortie-manager: Windows 2000 theme failed to load", e);
       report(`Windows 2000 theme failed to load: ${errMessage(e)}`);
-    }
-  } else {
-    delete document.documentElement.dataset.theme;
-    document.documentElement.classList.remove("win2k-accessible");
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#0b0e16");
+    });
   }
+  win2kTheme.value?.unloadWin2kTheme();
+  delete document.documentElement.dataset.theme;
+  document.documentElement.classList.remove("win2k-accessible");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#0b0e16");
 }
 
 /** Counts the mountGraphics calls: a mount that a later one overtook while it waited for a module must not publish. */
@@ -323,16 +342,26 @@ function publishViews(topoHost: HTMLElement, scopeHost: HTMLElement) {
   drawScope();
 }
 
-/** Imports a chunk once; a failed load clears the cached promise so the next call retries. */
-function lazyModule<T>(load: () => Promise<T>, onLoad?: (mod: T) => void): () => Promise<T> {
+/** Imports a chunk once; a failed load clears the cached promise so the next call retries. `.value` gives synchronous access once loaded and `.warm()` preloads on hover/focus without reporting errors. */
+type Lazy<T> = (() => Promise<T>) & { value?: T; warm: () => void };
+function lazyModule<T>(load: () => Promise<T>, onLoad?: (mod: T) => void): Lazy<T> {
   let pending: Promise<T> | null = null;
-  return () => (pending ??= load().then((mod) => {
+  const get = (() => (pending ??= load().then((mod) => {
+    get.value = mod;
     onLoad?.(mod);
     return mod;
   }).catch((e: unknown) => {
     pending = null;
     throw e;
-  }));
+  }))) as Lazy<T>;
+  get.warm = () => { if (!get.value) void get().catch(() => {}); };
+  return get;
+}
+
+function warmOnIntent(target: EventTarget | null, warm: () => void): void {
+  if (!target) return;
+  target.addEventListener("pointerenter", warm, { once: true, passive: true });
+  target.addEventListener("focus", warm, { once: true });
 }
 
 /** The Canvas 2D renderer (`web/viz/potato.ts`) in its own chunk, out of the entry. In auto mode it draws until the GPU renderer has loaded, and after that has failed. `src/server.ts` preloads the chunk at low priority, so the map does not wait for another round trip. */
@@ -379,13 +408,15 @@ async function mountGraphics(picked = false) {
   if (mode === "auto") await mountPotato(topoHost, scopeHost, gen);
   if (mode === "auto") {
     try {
-      // At 185 KB brotli this is the largest lazy chunk, so it loads when the page is idle,
-      // after 2 s at the latest. Without requestIdleCallback it loads at once.
-      await new Promise<void>((done) => {
-        const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
-        if (ric) ric.call(window, done, { timeout: 2000 });
-        else browserTimers.setTimeout(done, 0);
-      });
+      // At 185 KB brotli this is the largest lazy chunk, so on boot it loads when the page is idle,
+      // after 2 s at the latest. An explicit click on Full (`picked`) starts immediately.
+      if (!picked) {
+        await new Promise<void>((done) => {
+          const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+          if (ric) ric.call(window, done, { timeout: 2000 });
+          else browserTimers.setTimeout(done, 0);
+        });
+      }
       if (gen !== graphicsGen) return;
       // To save data, or on a slow connection, the map stays in Canvas 2D, unless Full was just picked in the Graphics radios (`picked`).
       const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
@@ -456,50 +487,80 @@ function syncModeRadios() {
 
 let lastGraph: Graph | null = null;
 /** Places the machines on the map and holds their buttons. */
+let lanesFn: typeof import("./lanes.ts")["lanes"] | null = null;
 let lanesPromise: Promise<typeof import("./lanes.ts")["lanes"]> | null = null;
+let topoRaf = 0;
 
+/** Coalesces topology layout and canvas renders into the next animation frame before paint so clicks never force mid-handler layout or GPU stalls. */
 function drawTopology() {
-  const g: Graph = {
-    machines: visibleItems().map((i) => {
-      const rate = tokRate(i.id);
-      return {
-        id: i.id,
-        rate,
-        label: shortName(i),
-        detail: rate === null ? i.profile : `${tok(rate)} tok/s`,
-        lamp: lampOf(i.machine),
-        backend: hubOf(i), // one hub per SSH host
-        age: since(i.created),
-        flight: inFlight(i.id),
-      };
-    }),
-    selected,
-    activity: selected ? (telemetry?.networkActivity() ?? null) : null,
+  const run = () => {
+    topoRaf = 0;
+    const g: Graph = {
+      machines: visibleItems().map((i) => {
+        const rate = tokRate(i.id);
+        return {
+          id: i.id,
+          rate,
+          label: shortName(i),
+          detail: rate === null ? i.profile : `${tok(rate)} tok/s`,
+          lamp: lampOf(i.machine),
+          backend: hubOf(i), // one hub per SSH host
+          age: since(i.created),
+          flight: inFlight(i.id),
+        };
+      }),
+      selected,
+      activity: selected ? (telemetry?.networkActivity() ?? null) : null,
+    };
+    lastGraph = g;
+    const runLanes = (lanes: typeof import("./lanes.ts")["lanes"]) => {
+      if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology, items.length ? "" : fleetLoaded ? "Machines you launch appear here." : emptyFleetText(), () => topo);
+      settled("The map could not be drawn");
+    };
+    if (lanesFn) {
+      try { runLanes(lanesFn); } catch (e) {
+        console.error("sortie-manager: the map could not be drawn", e);
+        if (!$("action-status").textContent) setStatus("action-status", `The map could not be drawn: ${errMessage(e)}. The next refresh tries again.`, "bad");
+      }
+      return;
+    }
+    // Imported once: this runs on every poll, pick and sample. After a failed load the next draw tries again.
+    lanesPromise ??= import("./lanes.ts").then(
+      ({ lanes }) => (lanesFn = lanes),
+      (e: unknown) => {
+        lanesPromise = null;
+        // Without their sheet the panel's controls look bare, but they work.
+        for (const part of $("topology").parentElement?.children ?? []) (part as HTMLElement).style.visibility = "visible";
+        throw e;
+      },
+    );
+    void lanesPromise.then(runLanes).catch((e: unknown) => {
+      console.error("sortie-manager: the map could not be drawn", e);
+      if (!$("action-status").textContent) setStatus("action-status", `The map could not be drawn: ${errMessage(e)}. The next refresh tries again.`, "bad");
+    });
   };
-  lastGraph = g;
-  // Imported once: this runs on every poll, pick and sample. After a failed load the next draw tries again.
-  lanesPromise ??= import("./lanes.ts").then(
-    ({ lanes }) => lanes,
-    (e: unknown) => {
-      lanesPromise = null;
-      // Without their sheet the panel's controls look bare, but they work.
-      for (const part of $("topology").parentElement?.children ?? []) (part as HTMLElement).style.visibility = "visible";
-      throw e;
-    },
-  );
-  void lanesPromise.then((lanes) => {
-    if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology, items.length ? "" : fleetLoaded ? "Machines you launch appear here." : emptyFleetText(), () => topo);
-    settled("The map could not be drawn");
-  }).catch((e: unknown) => {
-    console.error("sortie-manager: the map could not be drawn", e);
-    if (!$("action-status").textContent) setStatus("action-status", `The map could not be drawn: ${errMessage(e)}. The next refresh tries again.`, "bad");
-  });
+  if (typeof requestAnimationFrame === "function") {
+    if (!topoRaf) topoRaf = requestAnimationFrame(run);
+  } else {
+    run();
+  }
 }
 
-function drawScope() {
+let scopeRaf = 0;
+function drawScopeNow() {
+  scopeRaf = 0;
   if (!telemetry) return;
   const charts = telemetry.charts();
   scope?.render(charts, charts.map((c: { key: string }) => defined(document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`))), meta?.intervalS ?? 2);
+}
+/** Schedules scope canvas rendering before the next paint so clicks never force synchronous layout or GPU shader compilation mid-handler. */
+function drawScope() {
+  if (!telemetry || !scope) return;
+  if (typeof requestAnimationFrame === "function") {
+    if (!scopeRaf) scopeRaf = requestAnimationFrame(drawScopeNow);
+  } else {
+    drawScopeNow();
+  }
 }
 
 const GROUPINGS = ["none", "repo", "backend", "profile", "state"] as const;
@@ -526,6 +587,7 @@ function changeView(profile: string) {
   $("machine").scrollTop = 0;
   if ($("dashboard").contains(document.activeElement)) $("machine-title").focus(); // names the view this press opened
   $("dashboard").replaceChildren();
+  lastDashSnap = null;
   setFilter("");
 }
 
@@ -822,17 +884,35 @@ function fleetRow(i: Item, sinceText: string, group: string): HTMLLIElement {
   box.dataset.focusKey = `check:${i.id}`;
   // Shift-click ticks or unticks every row from the last clicked one to this one.
   box.addEventListener("click", (e) => {
-    const shown = Array.from($("fleet").querySelectorAll<HTMLElement>(".pick"), (x) => defined(x.dataset.id));
-    const from = shown.indexOf(lastTicked ?? "");
-    const to = shown.indexOf(i.id);
-    const range = e.shiftKey && from >= 0 ? shown.slice(Math.min(from, to), Math.max(from, to) + 1) : [i.id];
-    for (const id of range) {
-      if (box.checked) checked.add(id);
-      else checked.delete(id);
-    }
+    const on = box.checked;
+    if (e.shiftKey && lastTicked) {
+      const picks = $("fleet").querySelectorAll<HTMLElement>(".pick");
+      let from = -1;
+      let to = -1;
+      for (let k = 0; k < picks.length; k++) {
+        const pid = picks[k]?.dataset.id;
+        if (pid === lastTicked) from = k;
+        if (pid === i.id) to = k;
+      }
+      if (from >= 0 && to >= 0) {
+        const lo = Math.min(from, to);
+        const hi = Math.max(from, to);
+        for (let k = lo; k <= hi; k++) {
+          const pick = picks[k];
+          const pid = pick?.dataset.id;
+          if (!pid) continue;
+          if (on) checked.add(pid);
+          else checked.delete(pid);
+          const rowBox = pick.previousElementSibling as HTMLInputElement | null;
+          if (rowBox) rowBox.checked = on;
+        }
+      } else if (on) checked.add(i.id);
+      else checked.delete(i.id);
+    } else if (on) checked.add(i.id);
+    else checked.delete(i.id);
     lastTicked = i.id;
-    if (range.length > 1) renderFleet();
-    else { lastFleetSnap = ""; syncBulk(); }
+    lastFleetSnap = "";
+    syncBulk();
   });
   const b = el("button", { type: "button", className: "pick" });
   b.setAttribute("aria-label", `${i.name || i.repo || i.id}, ${i.id}, ${i.machine}, ${rate !== null && lamp === "running" ? `${tok(rate)} tok/s, ` : ""}${i.profile}, ${memo.hub}, started ${sinceText === na ? na : `${sinceText} ago`}${i.branch ? `, branch ${i.branch}` : ""}${i.labels?.length ? `, labels ${i.labels.join(", ")}` : ""}`);
@@ -865,7 +945,7 @@ function emptyFleetText() {
   return fleetFailed ? "Could not read the fleet. Retrying automatically…" : "Reading the fleet…";
 }
 
-function renderFleet() {
+function renderFleet(opts?: { topology?: boolean; dashboard?: boolean }) {
   const all = queried();
   // One pass for all chips: this runs on each keystroke and poll.
   const lampCounts = new Map<string, number>();
@@ -927,7 +1007,7 @@ function renderFleet() {
         head.setAttribute("aria-expanded", String(!collapsed.has(name)));
         head.addEventListener("click", () => {
           if (!collapsed.delete(name)) collapsed.add(name);
-          renderFleet();
+          renderFleet({ topology: false, dashboard: false });
         });
         rows.push(el("li", { className: "group" }, head));
         if (!collapsed.has(name)) rows.push(...ms.map((i) => fleetRow(i, sinceMap.get(i) ?? na, name)));
@@ -946,8 +1026,8 @@ function renderFleet() {
     const live = $("fleet-live");
     if (live.textContent !== countText) live.textContent = countText;
   }
-  drawTopology();
-  renderDashboard();
+  if (opts?.topology !== false) drawTopology();
+  if (opts?.dashboard !== false) renderDashboard();
 }
 
 let filterRaf = 0;
@@ -986,16 +1066,30 @@ let stopWorkload = () => {};
 
 /** Imported once, as each fleet poll draws the dashboard; a failed load clears the cache, so the next poll tries again. */
 const insightsModule = lazyModule(() => import("./insights.ts"));
+let lastDashSnap: { items: Item[]; runs: typeof runs; fleet: typeof fleetTotals; runsAt: number; view: string; q: string; state: Lamp | null; sort: string; scoped: boolean } | null = null;
 
 function renderDashboard() {
   const box = $("dashboard");
-  const scoped = (view.value && view.value !== "gauntlet") || fleetQuery.trim() || stateFilter;
-  $("totals-note").hidden = Boolean(scoped) || selected !== null;
+  const scoped = Boolean((view.value && view.value !== "gauntlet") || fleetQuery.trim() || stateFilter);
+  $("totals-note").hidden = scoped || selected !== null;
   if (!selected) $("machine-title").textContent = view.value ? `${view.value} overview` : noPickTitle();
   box.hidden = selected !== null || !fleetLoaded;
   if (box.hidden || !view.value) stopWorkload();
   if (box.hidden) return hideWall();
-  return guard(insightsModule().then((m) => paintDashboard(m, scoped && fleetTotals ? null : fleetTotals)), "action-status", true);
+  const fleetArg = scoped && fleetTotals ? null : fleetTotals;
+  const sortKey = view.value ? sortBy : "";
+  if (lastDashSnap && box.childElementCount > 0 && lastDashSnap.items === items && lastDashSnap.runs === runs && lastDashSnap.fleet === fleetArg && lastDashSnap.runsAt === runsAt && lastDashSnap.view === view.value && lastDashSnap.q === fleetQuery && lastDashSnap.state === stateFilter && lastDashSnap.sort === sortKey && lastDashSnap.scoped === scoped) {
+    return;
+  }
+  const nextSnap = { items, runs, fleet: fleetArg, runsAt, view: view.value, q: fleetQuery, state: stateFilter, sort: sortKey, scoped };
+  if (insightsModule.value) {
+    lastDashSnap = nextSnap;
+    return guard(paintDashboard(insightsModule.value, fleetArg), "action-status", true);
+  }
+  return guard(insightsModule().then((m) => {
+    lastDashSnap = nextSnap;
+    return paintDashboard(m, fleetArg);
+  }), "action-status", true);
 }
 
 function emptyDashboard(): HTMLElement {
@@ -1069,7 +1163,7 @@ let acting = "";
 function setActing(text: string) {
   acting = text;
   if (text) setStatus("action-status", text);
-  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]')) setBusy(b, text !== "");
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"], [data-act="pause"], [data-act="resume"], [data-act="recover"], [data-act="rename"]')) setBusy(b, text !== "");
 }
 /** Status of another action: the one in progress stays named, since it is why Pull and Release are disabled. */
 const tell = (text: string, tone: "" | "good" | "bad" = "") => setStatus("action-status", acting ? `${dropPeriod(text)}. ${acting}` : text, tone);
@@ -1347,10 +1441,10 @@ async function refreshGauntlet() {
   if (selected) renderRunCard();
 }
 
-function renderRunCard() {
+function renderRunCard(withHead = true) {
   const i = current();
   page?.run(i?.profile === "gauntlet" && i.machine === "running", i && runs[i.id], i && agentTraces[i.id]);
-  renderHead();
+  if (withHead) renderHead();
 }
 
 function current(): Item | undefined {
@@ -1375,6 +1469,10 @@ const MACHINE_ACTIONS = {
   artifacts: { verb: "Open artifacts for", live: true },
   desktop: { verb: "Open the desktop of", live: true },
   pull: { verb: "Pull work from", live: false },
+  pause: { verb: "Pause the Grok agent on", live: false },
+  resume: { verb: "Resume the cloud agent on", live: false },
+  recover: { verb: "Recover session", live: false },
+  rename: { verb: "Rename", live: false },
   check: { verb: "Check updates of gauntlet and microagent on", live: true },
   update: { verb: "Update gauntlet and microagent on", live: true },
   clone: { verb: "Clone the launch settings of", live: false },
@@ -1384,14 +1482,28 @@ const MACHINE_ACTIONS = {
 type MachineAction = keyof typeof MACHINE_ACTIONS;
 const LIVE_ACTIONS: ReadonlySet<string> = new Set(Object.entries(MACHINE_ACTIONS).filter(([, a]) => a.live).map(([k]) => k));
 const ACTION_VERB: Record<MachineAction, string> = Object.fromEntries(Object.entries(MACHINE_ACTIONS).map(([k, a]) => [k, a.verb])) as Record<MachineAction, string>;
+const actButtons = new Map<MachineAction, HTMLButtonElement>();
+let profileButtons: HTMLButtonElement[] = [];
+const actButton = (name: MachineAction): HTMLButtonElement | null => actButtons.get(name) ?? document.querySelector<HTMLButtonElement>(`[data-act="${name}"]`);
 
 function syncGauntletActions(i: Item) {
   // Every poll, not only the pick: the heading's lamp must not stay green over a machine that failed since.
   $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "visually-hidden" }, `${i.machine}: `), shortName(i));
   const live = i.profile === "gauntlet" && !isGone(i.machine);
-  for (const a of ["check", "update"]) {
-    const b = document.querySelector<HTMLButtonElement>(`[data-act="${a}"]`);
+  for (const a of ["check", "update"] as const) {
+    const b = actButton(a);
     if (b) b.hidden = !live;
+  }
+  const cloud = i.backend === "grok" || i.backend === "agy";
+  const showByAct: [MachineAction, boolean][] = [
+    ["pause", Boolean(meta?.pause && i.backend === "grok" && !isGone(i.machine))],
+    ["resume", Boolean(meta?.resume && cloud && !isGone(i.machine))],
+    ["recover", Boolean(meta?.recover && cloud && i.machine !== "running")],
+    ["rename", Boolean(meta?.rename)],
+  ];
+  for (const [a, show] of showByAct) {
+    const b = actButton(a);
+    if (b) b.hidden = !show;
   }
   const hintText = [i.repo, i.repo && i.branch, hubOf(i), i.id].filter(Boolean).join(" · ");
   if ($("machine-hint").textContent !== hintText) $("machine-hint").textContent = hintText;
@@ -1400,7 +1512,7 @@ function syncGauntletActions(i: Item) {
   // touch and keyboard do not reach (WCAG 3.3.1). A press still answers.
   const needsLive = isGone(i.machine) ? stoppedReason(i) : null;
   for (const actName of Object.keys(MACHINE_ACTIONS) as MachineAction[]) {
-    const b = document.querySelector<HTMLButtonElement>(`[data-act="${actName}"]`);
+    const b = actButton(actName);
     if (!b) continue;
     const verb = ACTION_VERB[actName];
     const subject = actName === "release" ? `${shortName(i)} (${i.id})` : shortName(i);
@@ -1412,15 +1524,16 @@ function syncGauntletActions(i: Item) {
   $("jump-telemetry").ariaDisabled = needsLive ? "true" : null;
 }
 
-function renderFacts(status?: Status) {
+function renderFacts(status?: Status, withHead = true, withActions = true) {
   const i = current();
   if (!i) return;
-  syncGauntletActions(i);
+  if (withActions) syncGauntletActions(i);
   $("paseo-controls").hidden = i.profile !== "paseo";
   const connect = document.querySelector<HTMLButtonElement>("#paseo-connect");
   if (connect && i.profile === "paseo" && isGone(i.machine)) connect.disabled = true;
   page?.facts(i, status);
-  renderHead();
+  page?.usage(i.id, Boolean(meta?.usage && i.backend === "grok"));
+  if (withHead) renderHead();
 }
 
 /** Bumped per status read: a slow earlier one must not overwrite a newer answer. */
@@ -1462,6 +1575,13 @@ function open(id: string, focusDetail: boolean) {
   const i = items.find((x) => x.id === id);
   if (!i) return;
   openerKey = document.activeElement?.getAttribute("data-focus-key") ?? undefined;
+  // Reset scroll and align the fleet row BEFORE mutating `#machine-body` so layout stays clean.
+  $("machine").scrollTop = 0;
+  const fleetList = $("fleet");
+  const nextPick = fleetList.querySelector<HTMLButtonElement>(`.pick[data-id="${CSS.escape(id)}"]`);
+  if (nextPick) showRow(nextPick);
+  fleetList.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  nextPick?.setAttribute("aria-current", "true");
   selected = id;
   const timeline = $<HTMLDetailsElement>("job-timeline");
   timeline.open = false;
@@ -1469,9 +1589,6 @@ function open(id: string, focusDetail: boolean) {
   const timelineStatus = document.getElementById("job-timeline-status");
   if (timelineStatus) timelineStatus.textContent = "";
   syncGauntletActions(i); // names the heading before it takes focus
-  // A pick by keyboard, or from the dashboard or a launch, moves the focus to the detail; a click
-  // on a fleet row leaves it on the row (WCAG 2.4.3).
-  if (focusDetail) $("machine-title").focus();
   $("machine-body").hidden = !page;
   $("machine-actions").hidden = false;
   // Stacked, the detail sits below the fleet and the map, and a tap would seem to do nothing. Side
@@ -1479,36 +1596,36 @@ function open(id: string, focusDetail: boolean) {
   if (compactQuery?.matches) $("machine").scrollIntoView({ behavior: reducedMotionQuery?.matches ? "instant" : "smooth", block: "start" });
   $<HTMLButtonElement>("back-to-summary").hidden = false;
   void renderDashboard();
-  $("machine").scrollTop = 0;
   history.replaceState(null, "", `#${id}`);
-  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
+  for (const b of profileButtons.length ? profileButtons : document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
   $("profile-title").replaceChildren("Run", el("span", { className: "hint" }, `${i.profile} profile`));
   $("profile-cards").replaceChildren(); // the last machine's cards must not stand under this one's name while its probe runs
-  for (const b of $("fleet").querySelectorAll<HTMLButtonElement>(".pick")) {
-    if (b.dataset.id === id) b.setAttribute("aria-current", "true");
-    else b.removeAttribute("aria-current");
-  }
-  showRow();
-  drawTopology();
   lastStatus = undefined;
-  renderFacts();
+  renderFacts(undefined, false, false);
   timeline.open = isGone(i.machine); // what is left to read about a machine that is gone
   if (!acting) setStatus("action-status", ""); // Pull and Release stay disabled until the running one ends, and its line says why
   if (!page) report("This machine's page did not load. Its actions work; close the machine and open it again to load the page.");
   readStatus(id);
-  renderRunCard();
+  renderRunCard(false);
   watchStats(id);
+  if (!page || !telemetry) {
+    renderHead();
+    drawTopology();
+  }
   paseo?.connection();
   pollOk(probePoll);
   void probe(id, i.profile);
   stopProbePoll?.();
   stopProbePoll = everyMs(browserTimers, () => { if (selected === id && !document.hidden && pollDue(probePoll)) void probe(id, i.profile); }, PROBE_POLL_MS);
+  // A pick by keyboard, or from the dashboard or a launch, moves the focus to the detail; a click
+  // on a fleet row leaves it on the row (WCAG 2.4.3). Placed after all DOM writes so focus() never forces a mid-open layout.
+  if (focusDetail) $("machine-title").focus();
 }
 
 /** Scrolls the list, not the page, to the row of the open machine. */
-function showRow() {
+function showRow(pick?: HTMLElement | null) {
   const list = $("fleet");
-  const row = list.querySelector('[aria-current="true"]')?.closest("li")?.getBoundingClientRect();
+  const row = (pick ?? list.querySelector('[aria-current="true"]'))?.closest("li")?.getBoundingClientRect();
   if (!row) return; // filtered out, or in a folded group
   const edge = list.getBoundingClientRect().top + list.clientTop;
   const top = edge + (list.querySelector<HTMLElement>(".group")?.offsetHeight ?? 0); // the group headings stay at the top
@@ -1526,12 +1643,13 @@ function deselect() {
   statsWS = null;
   stopProbePoll?.();
   selected = null;
-  $("fleet").querySelector("[aria-current]")?.removeAttribute("aria-current");
   $("machine").scrollTop = 0;
+  $("fleet").querySelector("[aria-current]")?.removeAttribute("aria-current");
   $("machine-title").textContent = noPickTitle();
   $("machine-hint").textContent = PICK_HINT;
   $("machine-body").hidden = true;
   $("machine-actions").hidden = true;
+  page?.usage(null, false);
   $<HTMLButtonElement>("back-to-summary").hidden = true;
   history.replaceState(null, "", location.pathname);
   if (!acting) setStatus("action-status", "");
@@ -1732,6 +1850,7 @@ async function probe(id: string, profile: string) {
 
 // Terminals and desktops load on first use: xterm and noVNC are heavy, and most visits only watch the fleet.
 let dockPromise: Promise<Dock> | null = null;
+let dockInst: Dock | null = null;
 /* Loads the terminal chunk (480 KB raw, 126 KB gzip) when a terminal action is hovered or focused, so that the click does not wait for it. Once per page; a failed load may be tried again. The GPU chunk is too large for that and waits until the page is idle. */
 let dockWarmed = false;
 function warmDock(): void {
@@ -1754,14 +1873,15 @@ function warmDock(): void {
 function warmDockOnIntent(): void {
   const targets = document.querySelectorAll<HTMLButtonElement>('[data-act="attach"], [data-act="logs"], [data-act="shell"], [data-act="session-shell"], [data-act="dmesg"], [data-act="desktop"], #dock-toggle');
   for (const b of targets) {
-    b.addEventListener("pointerenter", warmDock, { once: true });
+    b.addEventListener("pointerenter", warmDock, { once: true, passive: true });
     b.addEventListener("focus", warmDock, { once: true });
   }
 }
 function dock(): Promise<Dock> {
+  if (dockInst) return Promise.resolve(dockInst);
   // After a failed load the next open tries again; the callers say that it did not load.
   dockPromise ??= import("./term.ts")
-    .then(({ Dock }) => new Dock(defined(document.querySelector(".dock")), $("tabs"), $("panes"), $<HTMLButtonElement>("dock-toggle"), gpuAllowed))
+    .then(({ Dock }) => (dockInst = new Dock(defined(document.querySelector(".dock")), $("tabs"), $("panes"), $<HTMLButtonElement>("dock-toggle"), gpuAllowed)))
     .catch((e: unknown) => {
       dockPromise = null;
       throw e;
@@ -1769,6 +1889,13 @@ function dock(): Promise<Dock> {
   return dockPromise;
 }
 function openDesktop(title: string, id: string) {
+  if (dockInst) {
+    try { dockInst.desktop(title, id); } catch (e) {
+      console.warn("sortie-manager: desktop open failed", e);
+      setStatus("action-status", "The desktop view failed to open. Reload the page to try again.", "bad");
+    }
+    return;
+  }
   void dock().then(
     (d) => d.desktop(title, id),
     (e: unknown) => {
@@ -1797,11 +1924,21 @@ function term(kind: string, extra: Record<string, string> = {}, i = current()) {
   const name = shortName(i);
   // No prototype, so that `constructor` or `toString` is not found as a title.
   const titles: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { attach: "attach", logs: "logs", shell: "shell", "session-shell": "session shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" });
-  return dock().then((d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra })).catch(() => {
+  const title = `${titles[kind] ?? kind} ${name}`;
+  const params = { kind, id: i.id, ...extra };
+  if (dockInst) {
+    try { return dockInst.open(title, "/ws/term", params); } catch {
+      setStatus("action-status", "Could not open the terminal, so nothing ran. Reload the page, then press the terminal button again.", "bad");
+      return Promise.resolve(null);
+    }
+  }
+  return dock().then((d) => d.open(title, "/ws/term", params)).catch(() => {
     setStatus("action-status", "Could not open the terminal, so nothing ran. Reload the page, then press the terminal button again.", "bad");
     return null;
   });
 }
+
+const artifactsModule = lazyModule(() => import("./artifacts.ts"));
 
 async function act(what: MachineAction, opener?: HTMLElement | null) {
   const i = current();
@@ -1821,8 +1958,12 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       void term(what);
       return;
     case "artifacts":
+      if (artifactsModule.value) {
+        artifactsModule.value.openArtifacts(i.id, opener, browserTimers, `${shortName(i)} · ${i.id}`);
+        return;
+      }
       try {
-        const { openArtifacts } = await import("./artifacts.ts");
+        const { openArtifacts } = await artifactsModule();
         if (current()?.id === i.id) openArtifacts(i.id, opener, browserTimers, `${shortName(i)} · ${i.id}`);
       } catch (e) {
         if (current()?.id === i.id) setStatus("action-status", `Could not open artifacts: ${errMessage(e)}. Press Artifacts to try again.`, "bad");
@@ -1832,7 +1973,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       openDesktop(`desktop ${shortName(i)}`, i.id);
       return;
     case "clone":
-      return (await launchForm()).clone(i, opener);
+      return (launchInst ?? await launchForm()).clone(i, opener);
     case "check":
       void term("components", { mode: "check" });
       return;
@@ -1841,6 +1982,91 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       // The key stays the same for a retry: after a lost socket (`null`) the server may still be running or replaying it; any exit code releases the claim.
       void term("components", { mode: "update", idem: submitKey(updateSubmits, i.id, JSON.stringify({ mode: "update" })) }, i).then((code) => { if (code !== null) clearSubmitKey(updateSubmits, i.id); refreshFleet(); });
       return;
+    case "pause": {
+      if (!(await ask(`Pause Grok agent on ${shortName(i)}?`, "Ends the active Grok agent turn without stopping the VM and marks the session no-hold.", "Pause"))) {
+        if (selected === i.id) tell(`Pause cancelled. ${shortName(i)} is unchanged.`);
+        return;
+      }
+      setActing(`Pausing ${shortName(i)}…`);
+      try {
+        const key = submitKey(pullSubmits, `pause:${i.id}`, "{}");
+        await api(`sessions/${encodeURIComponent(i.id)}/pause`, { method: "POST", headers: { "idempotency-key": key }, body: "{}" });
+        clearSubmitKey(pullSubmits, `pause:${i.id}`);
+        setStatus("action-status", `Paused Grok agent on ${shortName(i)}`, "good");
+        void refreshFleet();
+      } catch (e) {
+        releaseSubmitKey(pullSubmits, `pause:${i.id}`, e);
+        setStatus("action-status", `Could not pause ${shortName(i)}: ${errMessage(e)}. Press Pause to try again.`, "bad");
+      } finally {
+        setActing("");
+      }
+      return;
+    }
+    case "resume": {
+      setActing(`Resuming ${shortName(i)}…`);
+      try {
+        const key = submitKey(pullSubmits, `resume:${i.id}`, "{}");
+        await api(`sessions/${encodeURIComponent(i.id)}/resume`, { method: "POST", headers: { "idempotency-key": key }, body: "{}" });
+        clearSubmitKey(pullSubmits, `resume:${i.id}`);
+        setStatus("action-status", `Resumed cloud agent on ${shortName(i)}`, "good");
+        void refreshFleet();
+      } catch (e) {
+        releaseSubmitKey(pullSubmits, `resume:${i.id}`, e);
+        setStatus("action-status", `Could not resume ${shortName(i)}: ${errMessage(e)}. Press Resume to try again.`, "bad");
+      } finally {
+        setActing("");
+      }
+      return;
+    }
+    case "recover": {
+      setActing(`Recovering ${shortName(i)}…`);
+      try {
+        const key = submitKey(pullSubmits, `recover:${i.id}`, "{}");
+        const r = await api<{ saved?: string | null; connected?: string | null }>(`sessions/${encodeURIComponent(i.id)}/recover`, { method: "POST", headers: { "idempotency-key": key }, body: "{}" });
+        clearSubmitKey(pullSubmits, `recover:${i.id}`);
+        const detail = r.connected ? `connected ${r.connected}` : r.saved ? `saved ${r.saved}` : "checked";
+        setStatus("action-status", `Recovered ${shortName(i)} (${detail})`, "good");
+        void refreshFleet();
+      } catch (e) {
+        releaseSubmitKey(pullSubmits, `recover:${i.id}`, e);
+        setStatus("action-status", `Could not recover ${shortName(i)}: ${errMessage(e)}. Press Recover to try again.`, "bad");
+      } finally {
+        setActing("");
+      }
+      return;
+    }
+    case "rename": {
+      const { promptText } = dialogModule.value ?? await dialogModule();
+      const next = await promptText({
+        title: `Rename ${shortName(i)}`,
+        label: "Session name",
+        initial: i.name ?? "",
+        placeholder: "worker-1",
+        hint: "Starts with a letter; up to 63 letters, digits, dots, underscores or hyphens. Must not start with bc-.",
+        okLabel: "Rename",
+        validate: (v) => (/^[a-zA-Z][a-zA-Z0-9_.-]{0,62}$/.test(v) && !v.startsWith("bc-") ? null : "Name must start with a letter, use up to 63 letters, digits, dots, underscores or hyphens, and not start with bc-."),
+        opener,
+      });
+      if (!next || next === i.name) {
+        if (selected === i.id && next === null) tell(`Rename cancelled. ${shortName(i)} keeps its name.`);
+        return;
+      }
+      setActing(`Renaming ${shortName(i)}…`);
+      try {
+        const payload = JSON.stringify({ name: next });
+        const key = submitKey(pullSubmits, `rename:${i.id}`, payload);
+        await api(`sessions/${encodeURIComponent(i.id)}/rename`, { method: "POST", headers: { "idempotency-key": key }, body: payload });
+        clearSubmitKey(pullSubmits, `rename:${i.id}`);
+        setStatus("action-status", `Renamed ${i.id} to ${next}`, "good");
+        void refreshFleet();
+      } catch (e) {
+        releaseSubmitKey(pullSubmits, `rename:${i.id}`, e);
+        setStatus("action-status", `Could not rename ${shortName(i)}: ${errMessage(e)}. Press Rename to try again.`, "bad");
+      } finally {
+        setActing("");
+      }
+      return;
+    }
     case "pull": {
       setActing(`Pulling work from ${shortName(i)}…`);
       try {
@@ -1915,14 +2141,22 @@ async function needMeta(otherwise: string): Promise<Meta | null> {
   return null;
 }
 
-/** Binds a button to a dialog module mounted once; failed loads clear the cache for retry. */
+/** Binds a button to a dialog module mounted once; failed loads clear the cache for retry. Warms on hover/focus and invokes synchronously once loaded. */
 function lazyDialog(
   button: HTMLButtonElement,
   load: () => Promise<(opener: HTMLButtonElement) => void | Promise<void>>,
   onError: (e: unknown) => void,
 ): void {
   const once = lazyModule(load);
+  warmOnIntent(button, once.warm);
   button.addEventListener("click", () => {
+    if (once.value) {
+      try {
+        const r = once.value(button);
+        if (r) void r.catch(onError);
+      } catch (e) { onError(e); }
+      return;
+    }
     button.disabled = true;
     void once()
       .then((open) => open(button))
@@ -1986,10 +2220,12 @@ function releaseSubmitKey(map: Map<string, { key: string; payload: string }> | {
 }
 const answerLost = (error: unknown): boolean => error instanceof ApiError && ["network", "protocol"].includes(error.kind);
 
+let launchInst: ReturnType<(typeof import("./launch.ts"))["mountLaunch"]> | undefined;
 let launchPromise: Promise<ReturnType<(typeof import("./launch.ts"))["mountLaunch"]>> | undefined;
 function launchForm() {
-  return launchPromise ??= import("./launch.ts").then(({ mountLaunch }) => mountLaunch({
-    api, ask, guard, setStatus, setBusy, storeGet, storeSet, submitKey, clearSubmitKey, releaseSubmitKey, answerLost, needMeta, readCustoms, sshHostOf, refreshFleet, dock, openProvisioning, browserTimers,
+  if (launchInst) return Promise.resolve(launchInst);
+  return launchPromise ??= import("./launch.ts").then(({ mountLaunch }) => (launchInst = mountLaunch({
+    api, ask, guard, setStatus, setBusy, storeGet, storeSet, submitKey, clearSubmitKey, releaseSubmitKey, answerLost, needMeta, peekMeta: () => meta, readCustoms, sshHostOf, refreshFleet, dock, openProvisioning, browserTimers,
     submitted: (job, text) => {
       setStatus("fleet-action-status", submittedLine = text);
       void queueWatch().then((q) => { q.submitted(job); });
@@ -1999,9 +2235,9 @@ function launchForm() {
     selected: () => selected,
     select: (id) => { select(id, true); },
     attach: (i) => void term("attach", {}, i),
-  })).catch((e: unknown) => { launchPromise = undefined; throw e; });
+  }))).catch((e: unknown) => { launchPromise = undefined; throw e; });
 }
-const openLaunch = async (opener?: HTMLElement | null) => (await launchForm()).open(opener);
+const openLaunch = (opener?: HTMLElement | null): Promise<boolean> => launchInst ? launchInst.open(opener) : launchForm().then((f) => f.open(opener));
 
 /** What the page says of the batch just submitted, until its result takes the place. */
 let submittedLine = "";
@@ -2013,6 +2249,9 @@ function queueWatch() {
     failed: (text, job) => {
       activity.toast(text, "failed", { key: `queue ${job}`, label: "Open queue", run: () => void guard(openProvisioning($("open-provisioning")), "fleet-action-status") });
       activity.notification(text);
+    },
+    warned: (text, job) => {
+      activity.toast(text, "caution", { key: `queue-warn ${job}`, label: "Open queue", run: () => void guard(openProvisioning($("open-provisioning")), "fleet-action-status") });
     },
     ended: (text, bad, seen) => {
       const line = $("fleet-action-status");
@@ -2026,8 +2265,10 @@ function queueWatch() {
 }
 
 let showProvisioning: ((opener?: HTMLElement | null) => void) | undefined;
+const provisioningModule = lazyModule(() => import("./provisioning.ts"));
 async function openProvisioning(opener?: HTMLElement | null) {
-  const [{ provisioningPanel }, watch] = await Promise.all([import("./provisioning.ts"), queueWatch()]);
+  if (showProvisioning) { showProvisioning(opener); return; }
+  const [{ provisioningPanel }, watch] = await Promise.all([provisioningModule(), queueWatch()]);
   showProvisioning ??= provisioningPanel(api, (jobs) => { watch.take(jobs, true); }, browserTimers);
   showProvisioning(opener);
 }
@@ -2036,7 +2277,9 @@ async function boot() {
   keepFocus();
   syncThemeButton();
   if (theme === "win2k") void applyTheme("win2k", false);
-  $("theme-toggle").onclick = () => { void applyTheme(theme === "win2k" ? "dark" : "win2k"); };
+  const themeBtn = $("theme-toggle");
+  warmOnIntent(themeBtn, win2kTheme.warm);
+  themeBtn.onclick = () => { void applyTheme(theme === "win2k" ? "dark" : "win2k"); };
   const pulse = "M2 12h5l3-9 4 18 3-9h5";
   const layers = "M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5";
   const shield = "M12 3 4 6v5q0 6 8 10 8-4 8-10V6z M8.5 11.5l2.5 2.5 5-5";
@@ -2077,11 +2320,18 @@ async function boot() {
   };
   const logDetails = $<HTMLDetailsElement>("log-search");
   const timelineDetails = $<HTMLDetailsElement>("job-timeline");
+  const operationsModule = lazyModule(() => import("./operations.ts"));
+  warmOnIntent(logDetails, operationsModule.warm);
+  warmOnIntent(timelineDetails, operationsModule.warm);
   function loadOperations() {
     if (!logDetails.open && !timelineDetails.open) return;
     logDetails.removeEventListener("toggle", loadOperations);
     timelineDetails.removeEventListener("toggle", loadOperations);
-    void import("./operations.ts").then(({ mountOperations }) => mountOperations(api, () => selected, (iso) => localTime(iso, true))).catch((e: unknown) => {
+    if (operationsModule.value) {
+      operationsModule.value.mountOperations(api, () => selected, (iso) => localTime(iso, true));
+      return;
+    }
+    void operationsModule().then(({ mountOperations }) => mountOperations(api, () => selected, (iso) => localTime(iso, true))).catch((e: unknown) => {
       setStatus("action-status", `Could not open manager logs or job timeline: ${errMessage(e)}. Close and reopen the panel to try again.`, "bad");
       logDetails.addEventListener("toggle", loadOperations);
       timelineDetails.addEventListener("toggle", loadOperations);
@@ -2097,6 +2347,7 @@ async function boot() {
     try {
       meta = await api<Meta>("meta");
       showFleetCount();
+      if (selected) renderFacts(lastStatus);
       if (meta.metricHistory) {
         const button = el("button", { type: "button", id: "open-history" }, icon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2"), "History");
         lazyDialog(button, async () => (await import("./history.ts")).mountHistory(api, (id) => { const i = items.find((x) => x.id === id); return i ? shortName(i) : id; }), (e) => activity.toast(`Could not open History: ${errMessage(e)}. Press History to try again.`, "failed"));
@@ -2131,7 +2382,16 @@ async function boot() {
   void graphics;
   warmDockOnIntent();
   // `data-act` is any text to the compiler: the page markup may name only what act() knows.
-  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void guard(act(b.dataset.act as MachineAction, b), "action-status"));
+  profileButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-profile]")];
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) {
+    const what = b.dataset.act as MachineAction;
+    actButtons.set(what, b);
+    b.addEventListener("click", () => void guard(act(what, b), "action-status"));
+    if (what === "artifacts") warmOnIntent(b, artifactsModule.warm);
+    else if (what === "clone") warmOnIntent(b, () => { void launchForm().catch(() => {}); });
+    else if (what === "release" || what === "update" || what === "pause" || what === "rename") warmOnIntent(b, dialogModule.warm);
+  }
+  for (const id of ["prune", "bulk-release", "bulk-update"]) warmOnIntent($(id), dialogModule.warm);
   const filter = $<HTMLInputElement>("fleet-filter");
   $("clear-filters").addEventListener("click", clearFilters);
   filter.addEventListener("input", () => {
@@ -2170,12 +2430,12 @@ async function boot() {
     groupBy = group.value as GroupBy;
     storeSet(GROUP_KEY, groupBy);
     collapsed.clear();
-    renderFleet();
+    renderFleet({ topology: false, dashboard: false });
   });
   sort.addEventListener("change", () => {
     sortBy = sort.value as SortBy;
     storeSet(SORT_KEY, sortBy);
-    renderFleet();
+    renderFleet({ dashboard: Boolean(view.value) });
   });
   $<HTMLInputElement>("check-all").addEventListener("change", (e) => {
     const on = (e.target as HTMLInputElement).checked;
@@ -2183,7 +2443,9 @@ async function boot() {
       if (on) checked.add(i.id);
       else checked.delete(i.id);
     }
-    renderFleet();
+    for (const box of $("fleet").querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) box.checked = on;
+    lastFleetSnap = "";
+    syncBulk();
   });
   for (const [verb, id] of Object.entries(BULK_BTN) as [BulkVerb, string][]) $(id).addEventListener("click", () => void bulk(verb));
   $("bulk-cancel").addEventListener("click", () => {
@@ -2221,29 +2483,46 @@ async function boot() {
       next.focus();
     }
   });
-  $("open-provisioning").addEventListener("click", (e) => void guard(openProvisioning(e.currentTarget as HTMLElement), "fleet-action-status"));
+  const provBtn = $("open-provisioning");
+  warmOnIntent(provBtn, () => { provisioningModule.warm(); void queueWatch().catch(() => {}); });
+  provBtn.addEventListener("click", (e) => {
+    if (showProvisioning) { showProvisioning(e.currentTarget as HTMLElement); return; }
+    void guard(openProvisioning(e.currentTarget as HTMLElement), "fleet-action-status");
+  });
   lazyDialog($<HTMLButtonElement>("open-resources"), async () => (await import("./resources.ts")).resourceOverview(
     () => visibleItems().map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })),
     () => items.length,
     () => meta?.intervalS ?? 2,
     browserTimers,
   ), dialogStatus("fleet-action-status"));
-  $("open-launch").addEventListener("click", (e) => void guard(openLaunch(e.currentTarget as HTMLElement), "action-status"));
+  const launchBtn = $("open-launch");
+  warmOnIntent(launchBtn, () => { void launchForm().catch(() => {}); });
+  launchBtn.addEventListener("click", (e) => void guard(openLaunch(e.currentTarget as HTMLElement), "action-status"));
   let profiles: Promise<(opener: HTMLElement) => Promise<void>> | undefined;
-  $("open-profiles").addEventListener("click", (e) => {
+  let openProfilesSync: ((opener: HTMLElement) => Promise<void>) | undefined;
+  const profilesBtn = $("open-profiles");
+  warmOnIntent(profilesBtn, () => {
+    profiles ??= import("./profiles.ts").then(({ mountProfiles }) => (openProfilesSync = mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubmitKey, releaseSubmitKey, readCustoms })));
+    void profiles.catch(() => { profiles = undefined; });
+  });
+  profilesBtn.addEventListener("click", (e) => {
     const opener = e.currentTarget as HTMLElement;
+    if (openProfilesSync) { void guard(openProfilesSync(opener), "action-status"); return; }
     // One mount for any number of presses: a second would double every listener.
-    profiles ??= import("./profiles.ts").then(({ mountProfiles }) => mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubmitKey, releaseSubmitKey, readCustoms }));
+    profiles ??= import("./profiles.ts").then(({ mountProfiles }) => (openProfilesSync = mountProfiles({ api, ask, guard, setStatus, submitKey, clearSubmitKey, releaseSubmitKey, readCustoms })));
     void guard(profiles.then((open) => open(opener), (err: unknown) => { profiles = undefined; throw err; }), "action-status");
   });
-  lazyDialog($<HTMLButtonElement>("open-doctor"), async () => (await import("./doctor.ts")).mountDoctor({ api, needMeta, current, sshHostOf }), dialogStatus("action-status"));
-  $("back-to-summary").onclick = async () => {
+  lazyDialog($<HTMLButtonElement>("open-doctor"), async () => (await import("./doctor.ts")).mountDoctor({ api, needMeta, peekMeta: () => meta, current, sshHostOf }), dialogStatus("action-status"));
+  $("back-to-summary").onclick = () => {
     const pending = deselect();
     const before = document.activeElement;
-    await pending;
-    if (selected || before !== document.activeElement) return;
-    $("machine-title").focus();
-    if (openerKey) document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(openerKey)}"]`)?.focus();
+    const done = () => {
+      if (selected || before !== document.activeElement) return;
+      $("machine-title").focus();
+      if (openerKey) document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(openerKey)}"]`)?.focus();
+    };
+    if (pending) void pending.then(done);
+    else done();
   };
   $("prune").addEventListener("click", async (e) => {
     const pruneBtn = e.currentTarget as HTMLButtonElement;

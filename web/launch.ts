@@ -51,7 +51,7 @@ const markup = `<dialog id="launch" aria-labelledby="launch-title">
         <label for="launch-dir">Checkout <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span></label>
         <p class="hint">What it works on</p>
         <div class="fields">
-          <input name="dir" id="launch-dir" required aria-describedby="launch-dir-hint" placeholder="/home/you/src/project" autocomplete="off" spellcheck="false">
+          <input name="dir" id="launch-dir" required aria-describedby="launch-dir-hint" placeholder="/home/you/src/project" autocomplete="off" spellcheck="false" data-autofocus>
           <p class="hint" id="launch-dir-hint">Absolute path on this computer, shared with the new machine.</p>
         </div>
       </div>
@@ -68,6 +68,7 @@ const markup = `<dialog id="launch" aria-labelledby="launch-title">
         <div class="fields" id="launch-session">
           <label data-feature="sessionName" hidden>Session name <input name="name" id="launch-name" pattern="[a-zA-Z][a-zA-Z0-9_.\\-]{0,62}" placeholder="worker-1" autocomplete="off"> <span class="hint">For a launch of one machine.</span></label>
           <label data-feature="rendezvous" hidden>Rendezvous <select name="rendezvous" id="launch-rendezvous"></select></label>
+          <label data-feature="holdMode" hidden>Agent hold <select name="holdMode" id="launch-hold-mode"></select> <span class="hint">Grok only. No hold ends the agent turn once SSH is up.</span></label>
           <label data-feature="labels" hidden>Labels <textarea name="labels" rows="2" placeholder="role=worker&#10;project=demo"></textarea> <span class="hint">One KEY=VALUE per line.</span></label>
         </div>
       </details>
@@ -94,7 +95,7 @@ const markup = `<dialog id="launch" aria-labelledby="launch-title">
   </form>
 </dialog>`;
 
-type Meta = Parameters<typeof launchPresets.setupLaunchBudget>[1] & { sessionName?: boolean; labels?: boolean; rendezvous?: string[]; profiles: string[]; backends: string[] };
+type Meta = Parameters<typeof launchPresets.setupLaunchBudget>[1] & { sessionName?: boolean; labels?: boolean; rendezvous?: string[]; noHold?: boolean; hold?: boolean; profiles: string[]; backends: string[] };
 type Submit = { key: string; payload: string };
 type App = {
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -110,6 +111,7 @@ type App = {
   answerLost: (error: unknown) => boolean;
   /** The manager settings, or null after the page has said why there are none. */
   needMeta: (otherwise: string) => Promise<Meta | null>;
+  peekMeta?: () => Meta | undefined;
   readCustoms: () => Promise<ProfileList | null>;
   sshHostOf: (i: Item) => string;
   fleet: () => Item[];
@@ -126,7 +128,7 @@ type App = {
   browserTimers: BrowserTimers;
 };
 
-export type Plan = { count: number; backend: string; host: string; provider: string; profile: string; dir: string; attach: boolean; keep: boolean; ttlSeconds: number };
+export type Plan = { count: number; backend: string; host: string; provider: string; profile: string; dir: string; attach: boolean; keep: boolean; ttlSeconds: number; holdMode?: string };
 
 /** The last part of a local path; either separator, so a Windows path is named correctly. */
 const folder = (path: string): string => path.split(/[/\\]/).filter(Boolean).pop() ?? path;
@@ -149,6 +151,7 @@ export function launchPlan(p: Plan): string[] {
   return [before, place, `${after}${queued ? " to run " : ", runs "}`, p.profile, " in the checkout ", folder(p.dir.trim()), [
     queued ? "." : ", then attaches a terminal.",
     p.keep ? " The VM stays after the profile exits." : "",
+    p.backend === "grok" && p.holdMode === "no-hold" ? " Agent turn ends once SSH is up." : "",
     p.ttlSeconds > 0 ? ` sortie asks for its removal when it ends, after ${span(p.ttlSeconds)} at the latest.` : "",
   ].join("")];
 }
@@ -157,7 +160,7 @@ export function launchPlan(p: Plan): string[] {
 export function refusedField(message: string): string {
   const fields: [RegExp, string][] = [
     [/^Checkout\b/, "dir"], [/^SSH host\b/, "host"], [/^Provider(?! option)\b/, "provider"], [/^Backend\b/, "backend"], [/^Machines\b/, "count"],
-    [/^Env file\b/, "envFile"], [/^Container image\b/, "image"], [/^Instructions\b/, "message"], [/^Rendezvous\b/, "rendezvous"], [/^Labels?\b/, "labels"],
+    [/^Env file\b/, "envFile"], [/^Container image\b/, "image"], [/^Instructions\b/, "message"], [/^Rendezvous\b/, "rendezvous"], [/^(Agent hold|No hold|Keep holding)\b/, "holdMode"], [/^Labels?\b/, "labels"],
     [/^(A session|Session) name\b/, "name"], [/^A workload lifetime and keeping\b/, "keep"], [/^(A w|W)orkload lifetime\b/, "ttlSeconds"],
     [/^(Profile argument|The \S+ profile takes no arguments)/, "args"], [/^(Profile|Choose a profile|The shell profile)\b/, "profile"],
   ];
@@ -208,7 +211,7 @@ export function heldText(fields: { name: string; value: string; lines: boolean }
 }
 
 /** Adds the form to the page. `open` shows it with the last choices, `clone` with those of a machine; both tell whether it opened. */
-export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, storeSet, submitKey, clearSubmitKey, releaseSubmitKey, answerLost, needMeta, readCustoms, sshHostOf, fleet, selected, select, attach: attachTo, refreshFleet, dock, openProvisioning, submitted, readQueue, browserTimers }: App): { open: (opener?: HTMLElement | null) => Promise<boolean>; clone: (i: Item, opener?: HTMLElement | null) => Promise<void> } {
+export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, storeSet, submitKey, clearSubmitKey, releaseSubmitKey, answerLost, needMeta, peekMeta, readCustoms, sshHostOf, fleet, selected, select, attach: attachTo, refreshFleet, dock, openProvisioning, submitted, readQueue, browserTimers }: App): { open: (opener?: HTMLElement | null) => Promise<boolean>; clone: (i: Item, opener?: HTMLElement | null) => Promise<void> } {
   const $ = byId;
   const dialog = mountDialog("launch", markup);
   const form = $<HTMLFormElement>("launch-form");
@@ -239,19 +242,38 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     return backend !== "ssh" && backend !== "provider";
   }
 
-  function syncLaunchFields() {
+  const backendForEls = [...dialog.querySelectorAll<HTMLElement>("[data-for-backend]")];
+  const envFileEls = [...dialog.querySelectorAll<HTMLElement>("[data-env-file]")];
+  const imageEls = [...dialog.querySelectorAll<HTMLElement>("[data-image]")];
+  const argsEls = [...dialog.querySelectorAll<HTMLElement>("[data-args]")];
+  const cloudOnlyEls = [...dialog.querySelectorAll<HTMLElement>("[data-cloud-only]")];
+  const nameLabel = dialog.querySelector<HTMLElement>('[data-feature="sessionName"]');
+  const labelsLabel = dialog.querySelector<HTMLElement>('[data-feature="labels"]');
+  const rdvLabel = dialog.querySelector<HTMLElement>('[data-feature="rendezvous"]');
+  const holdLabel = dialog.querySelector<HTMLElement>('[data-feature="holdMode"]');
+  const folds = [...dialog.querySelectorAll("details")];
+  type FoldEntry = { held: HTMLElement; entries: { label: HTMLLabelElement; name: string; field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement }[] };
+  const readFoldMeta = (): FoldEntry[] => folds.map((fold) => ({
+    held: defined(fold.querySelector<HTMLElement>(".held")),
+    entries: [...fold.querySelectorAll("label")].map((label) => ({
+      label,
+      name: (label.firstChild?.textContent ?? "").trim(),
+      field: defined(label.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")),
+    })),
+  }));
+  let foldMeta = readFoldMeta();
+  let hadTtl = Boolean(form.elements.namedItem("ttlSeconds"));
+
+  function syncLaunchFields(updatePlan = true) {
     const backend = $<HTMLSelectElement>("launch-backend").value;
     const profile = $<HTMLSelectElement>("launch-profile").value;
-    for (const l of document.querySelectorAll<HTMLElement>("[data-for-backend]")) l.hidden = l.dataset.forBackend !== backend;
-    for (const l of document.querySelectorAll<HTMLElement>("[data-env-file]")) l.hidden = !supportsEnvFile(profile);
-    for (const l of document.querySelectorAll<HTMLElement>("[data-image]")) l.hidden = !supportsImage(profile);
-    for (const l of document.querySelectorAll<HTMLElement>("[data-args]")) l.hidden = !supportsArgs(profile);
-    for (const l of document.querySelectorAll<HTMLElement>("[data-cloud-only]")) l.hidden = !cloudBackend(backend);
-    const nameLabel = document.querySelector<HTMLElement>('[data-feature="sessionName"]');
+    for (const l of backendForEls) l.hidden = l.dataset.forBackend !== backend;
+    for (const l of envFileEls) l.hidden = !supportsEnvFile(profile);
+    for (const l of imageEls) l.hidden = !supportsImage(profile);
+    for (const l of argsEls) l.hidden = !supportsArgs(profile);
+    for (const l of cloudOnlyEls) l.hidden = !cloudBackend(backend);
     if (nameLabel) nameLabel.hidden = !meta?.sessionName;
-    const labelsLabel = document.querySelector<HTMLElement>('[data-feature="labels"]');
     if (labelsLabel) labelsLabel.hidden = !meta?.labels;
-    const rdvLabel = document.querySelector<HTMLElement>('[data-feature="rendezvous"]');
     if (rdvLabel) {
       const showRdv = Boolean(meta?.rendezvous?.length && cloudBackend(backend));
       rdvLabel.hidden = !showRdv;
@@ -263,27 +285,34 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
         if (backend === "agy" && (sel.value === "tailnet" || sel.value === "boot")) sel.value = "";
       }
     }
-    showPlan();
+    if (holdLabel) holdLabel.hidden = !(backend === "grok" && (meta?.noHold || meta?.hold));
+    if (updatePlan) showPlan();
   }
 
-  /** The words beside Launch, and what each fold holds. */
+  /** The words beside Launch, and what each fold holds. Reads form elements directly to avoid FormData DOM-walk cost. */
   function showPlan() {
-    const d = new FormData(form);
-    const s = (k: string) => String(d.get(k) ?? "");
+    const val = (k: string): string => {
+      const e = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
+      return !e || e.disabled ? "" : e.value;
+    };
+    const checkedOf = (k: string): boolean => {
+      const e = form.elements.namedItem(k) as HTMLInputElement | null;
+      return Boolean(e && !e.disabled && e.checked);
+    };
     const parts = launchPlan({
-      count: Number(d.get("count")), backend: s("backend"), host: s("host"), provider: s("provider"), dir: s("dir"),
-      profile: s("profile").replace(/^custom:/, ""), attach: d.has("attach"), keep: d.has("keep"),
-      ttlSeconds: Number(s("ttlSeconds")) || meta?.launchLimits?.maxTtlSeconds || 0,
+      count: Number(val("count")), backend: val("backend"), host: val("host"), provider: val("provider"), dir: val("dir"),
+      profile: val("profile").replace(/^custom:/, ""), attach: checkedOf("attach"), keep: checkedOf("keep"),
+      ttlSeconds: Number(val("ttlSeconds")) || meta?.launchLimits?.maxTtlSeconds || 0,
+      holdMode: val("holdMode"),
     });
     $("launch-plan").replaceChildren(...parts.map((part, n) => (n % 2 ? el("strong", {}, part) : part)));
-    for (const fold of dialog.querySelectorAll("details")) {
-      const labels = [...fold.querySelectorAll("label")].filter((l) => !l.hidden);
-      const { text, set } = heldText(labels.map((l) => {
-        const field = defined(l.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea"));
-        return { name: (l.firstChild?.textContent ?? "").trim(), value: field.disabled ? "" : field.value, lines: field.tagName === "TEXTAREA" };
-      }));
-      const held = defined(fold.querySelector(".held"));
-      held.textContent = text;
+    for (const { held, entries } of foldMeta) {
+      const { text, set } = heldText(entries.filter((e) => !e.label.hidden).map((e) => ({
+        name: e.name,
+        value: e.field.disabled ? "" : e.field.value,
+        lines: e.field.tagName === "TEXTAREA",
+      })));
+      if (held.textContent !== text) held.textContent = text;
       held.classList.toggle("set", set);
     }
   }
@@ -300,7 +329,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
   const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile", "image"] as const;
   const LAUNCH_DRAFT_KEY = "sortie-manager.launch-draft";
   /** Text fields kept across a closed launch dialog (a failed validation or an accidental close must not wipe a half-typed spec). */
-  const LAUNCH_DRAFT_FIELDS = ["dir", "host", "provider", "name", "labels", "rendezvous", "envFile", "image", "message", "args", "count", "ttlSeconds"] as const;
+  const LAUNCH_DRAFT_FIELDS = ["dir", "host", "provider", "name", "labels", "rendezvous", "holdMode", "envFile", "image", "message", "args", "count", "ttlSeconds"] as const;
 
   function launchDraft(): string {
     const f = form;
@@ -332,19 +361,11 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
 
   const LAUNCH_RUNNING = "The last launch is still being submitted or runs in the terminal. The next one can start when it has ended.";
   let launchOpens = 0;
+  let cachedCustoms: Custom[] | null = null;
   async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
     const open = ++launchOpens;
-    customs = [];
     unread = "";
-    try {
-      const list = await readCustoms();
-      if (!list) return false; // Profiles, or this form again, was opened meanwhile
-      customs = list.custom;
-    } catch (e) {
-      if (open !== launchOpens) return false;
-      console.warn("sortie-manager: custom profiles unavailable", e);
-      unread = `Could not read your profiles: ${errMessage(e)}. Close this form, then press Launch again to use one.`;
-    }
+    const customsPending = readCustoms();
     // The last launch's choices come back, so launching the next machine of a batch is one click.
     let last: Record<string, string> = {};
     try {
@@ -360,19 +381,34 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     } catch (e) {
       console.warn("sortie-manager: invalid launch draft", e);
     }
-    meta = await needMeta("Launch options did not load. Press Launch again.") ?? undefined;
+    meta = peekMeta?.() ?? (await needMeta("Launch options did not load. Press Launch again.")) ?? undefined;
     if (!meta || open !== launchOpens) return false; // pressed again meanwhile: the newer press fills and shows the form
     const backend = draft.backend || last.backend;
     unmark();
     fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, backend, "grok"));
     const profile = draft.profile || last.profile;
-    const offers = launchProfiles();
-    // A failed read does not say the script is gone. Keep the choice, which the server refuses without its file, or closing the form would forget it.
-    if (unread && profile?.startsWith("custom:")) offers.push([profile, profile.slice(7)]);
-    fillSelect($("launch-profile"), offers, pickOption(offers.map(([v]) => v), profile, "gauntlet"));
+    customs = cachedCustoms ?? [];
+    const applyProfiles = (showGone: boolean) => {
+      const offers = launchProfiles();
+      // A failed read does not say the script is gone. Keep the choice, which the server refuses without its file, or closing the form would forget it.
+      if (unread && profile?.startsWith("custom:")) offers.push([profile, profile.slice(7)]);
+      else if (!showGone && profile?.startsWith("custom:") && !offers.some(([v]) => v.normalize("NFC") === profile.normalize("NFC"))) offers.push([profile, profile.slice(7)]);
+      fillSelect($("launch-profile"), offers, pickOption(offers.map(([v]) => v), profile, "gauntlet"));
+    };
+    applyProfiles(cachedCustoms !== null);
     if (meta.rendezvous?.length) fillSelect($("launch-rendezvous"), [["", "Default"], ...meta.rendezvous.map((v) => [v, v] as [string, string])], "");
+    if (meta.noHold || meta.hold) {
+      const holdOptions: [string, string][] = [["", "Default"]];
+      if (meta.noHold) holdOptions.push(["no-hold", "No hold (zero hold tokens)"]);
+      if (meta.hold) holdOptions.push(["hold", "Keep holding"]);
+      fillSelect($("launch-hold-mode"), holdOptions, "");
+    }
     // This adds the lifetime field, so it comes before the loop that fills it from the draft.
     launchPresets.setupLaunchBudget(form, meta, syncLaunchCount);
+    if (!hadTtl && form.elements.namedItem("ttlSeconds")) {
+      hadTtl = true;
+      foldMeta = readFoldMeta();
+    }
     for (const k of LAUNCH_DRAFT_FIELDS) {
       const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
       if (!input) continue;
@@ -382,18 +418,35 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
     }
     (form.elements.namedItem("keep") as HTMLInputElement).checked = draft.keep === "on";
     if (draft.attach) $<HTMLInputElement>("launch-attach").checked = draft.attach === "on";
-    syncLaunchFields();
+    syncLaunchFields(false);
     presetRow.fillPresets("");
     syncLaunchCount();
+    if ($("launch-go").getAttribute("aria-busy") === "true") setStatus("launch-status", LAUNCH_RUNNING);
+    else setStatus("launch-status", "");
+    if (!presetRow.refuseCorruptPresets()) setStatus("preset-status", "");
+    for (const fold of folds) fold.open = false;
+    showDialogRestoringFocus(dialog, opener);
+    const initialProfile = $<HTMLSelectElement>("launch-profile").value;
+    try {
+      const list = await customsPending;
+      if (!list || open !== launchOpens) return false; // Profiles, or this form again, was opened meanwhile
+      customs = cachedCustoms = list.custom;
+    } catch (e) {
+      if (open !== launchOpens) return false;
+      console.warn("sortie-manager: custom profiles unavailable", e);
+      unread = `Could not read your profiles: ${errMessage(e)}. Close this form, then press Launch again to use one.`;
+      customs = [];
+    }
+    if ($<HTMLSelectElement>("launch-profile").value === initialProfile) {
+      applyProfiles(true);
+      syncLaunchFields();
+      syncLaunchCount();
+    }
     const gone = notOffered({ backend, profile });
     if (unread) setStatus("launch-status", unread, "bad");
     else if (gone) setStatus("launch-status", `No longer offered: ${gone}. Check what is selected instead before you launch.`, "bad");
     else if ($("launch-go").getAttribute("aria-busy") === "true") setStatus("launch-status", LAUNCH_RUNNING);
     else setStatus("launch-status", "");
-    if (!presetRow.refuseCorruptPresets()) setStatus("preset-status", "");
-    for (const fold of dialog.querySelectorAll("details")) fold.open = false;
-    showDialogRestoringFocus(dialog, opener);
-    (form.elements.namedItem("dir") as HTMLInputElement).focus();
     return true;
   }
 
@@ -418,6 +471,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
       name: meta?.sessionName && count === 1 ? s("name") : "",
       labels: meta?.labels && s("labels") ? s("labels").split("\n").map((x) => x.trim()).filter(Boolean) : [],
       rendezvous: meta?.rendezvous?.length && cloudBackend(backend) ? s("rendezvous") : "",
+      holdMode: backend === "grok" && (meta?.noHold || meta?.hold) ? s("holdMode") : "",
       keep: d.get("keep") === "on",
       ttlSeconds: s("ttlSeconds") ? Number(s("ttlSeconds")) : undefined,
       args: supportsArgs(profile) && s("args") ? s("args").split("\n").map((x) => x.trim()).filter(Boolean) : [],
@@ -672,6 +726,7 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
       // Not the labels by which Compose knows its own: `compose down` would remove the clone as well.
       labels: (i.labels ?? []).filter((l) => !/^compose(-slot|-replaces)?=/.test(l)).join("\n"),
       rendezvous: "",
+      holdMode: "",
       envFile: "",
       image: "",
       message: "",
@@ -692,14 +747,14 @@ export function mountLaunch({ api, ask, guard, setStatus, setBusy, storeGet, sto
   const presetRow = launchPresets.mountPresets({ ask, guard, setStatus, describeByStatus, storeGet, storeSet, fillSelect, notOffered, syncLaunchCount, syncLaunchFields, unread: () => unread, browserTimers });
   $("launch-count").addEventListener("input", syncLaunchCount);
   // `launchSpec` drops a field that the backend or profile hides: say so before the launch.
-  const STALE_FIELDS = ["host", "provider", "rendezvous", "envFile", "image", "message", "args"] as const;
+  const STALE_FIELDS = ["host", "provider", "rendezvous", "holdMode", "envFile", "image", "message", "args"] as const;
   const syncLaunchStale = () => {
     syncLaunchFields();
     const stale = STALE_FIELDS.filter((k) => {
       const elx = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
       return elx?.closest("label")?.hidden && (elx as HTMLInputElement).value.trim();
     });
-    const shown = { host: "SSH host", provider: "Provider", rendezvous: "Rendezvous", envFile: "Env file", image: "Container image", message: "Instructions", args: "Profile arguments" } as const;
+    const shown = { host: "SSH host", provider: "Provider", rendezvous: "Rendezvous", holdMode: "Agent hold", envFile: "Env file", image: "Container image", message: "Instructions", args: "Profile arguments" } as const;
     if (stale.length) setStatus("launch-status", `Not sent on launch, hidden for this choice: ${stale.map((k) => shown[k]).join(", ")}. Switch back to send them.`, "bad");
     else if ($("launch-status").textContent?.startsWith("Not sent on launch")) setStatus("launch-status", "");
   };

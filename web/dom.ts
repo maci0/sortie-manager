@@ -42,13 +42,18 @@ export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 
 type ElProps<K extends keyof HTMLElementTagNameMap> = Partial<HTMLElementTagNameMap[K]> & Record<`aria-${string}`, string>;
 
-export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: ElProps<K> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props?: ElProps<K>, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e: HTMLElementTagNameMap[K] = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (k.startsWith("aria-")) e.setAttribute(k, String(v));
-    else Object.assign(e, { [k]: v });
+  if (props) {
+    for (const k in props) {
+      if (!Object.hasOwn(props, k)) continue;
+      const v = props[k as keyof ElProps<K>];
+      if (v === undefined) continue;
+      if (k.startsWith("aria-")) e.setAttribute(k, String(v));
+      else (e as unknown as Record<string, unknown>)[k] = v;
+    }
   }
-  e.append(...kids);
+  if (kids.length) e.append(...kids);
   return e;
 }
 
@@ -147,13 +152,19 @@ export function showDialogRestoringFocus(dialog: HTMLDialogElement, openerArg?: 
  * enabled and visible. Returns what got the focus, or null.
  */
 export function focusDialogFirstControl(dialog: HTMLDialogElement): HTMLElement | null {
-  const usable = [...dialog.querySelectorAll<HTMLElement>("input, select, textarea, button, [tabindex]")].filter((e) => {
+  const isUsable = (e: HTMLElement): boolean => {
     if (e.tabIndex < 0 || e.closest("[hidden]")) return false;
     const c = e as HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
     if ("disabled" in c && c.disabled) return false;
     if (e instanceof HTMLInputElement && e.type === "hidden") return false;
     return true;
-  });
+  };
+  const preferred = dialog.querySelector<HTMLElement>("[data-autofocus]");
+  if (preferred && isUsable(preferred)) {
+    preferred.focus({ preventScroll: true });
+    return preferred;
+  }
+  const usable = [...dialog.querySelectorAll<HTMLElement>("input, select, textarea, button, [tabindex]")].filter(isUsable);
   const target =
     usable.find((e) => e.hasAttribute("data-autofocus")) ??
     usable.find((e) => e.matches("input, select, textarea")) ??
@@ -194,12 +205,17 @@ export function beginBusy(btn: HTMLButtonElement, busyLabel: string, idleLabel: 
   };
 }
 
-/** Install a lazy view's styles once when its module loads. */
+/** Install one or more lazy view stylesheets once in a single adoptedStyleSheets update. */
 const adopted = new Set<string>();
-export function adoptStyles(css: string): void {
-  if (typeof document === "undefined" || !("adoptedStyleSheets" in document) || adopted.has(css)) return;
-  adopted.add(css);
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(css);
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+export function adoptStyles(...sheets: string[]): void {
+  if (typeof document === "undefined" || !("adoptedStyleSheets" in document)) return;
+  const fresh: CSSStyleSheet[] = [];
+  for (const css of sheets) {
+    if (adopted.has(css)) continue;
+    adopted.add(css);
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    fresh.push(sheet);
+  }
+  if (fresh.length) document.adoptedStyleSheets = [...document.adoptedStyleSheets, ...fresh];
 }

@@ -2,7 +2,7 @@
  * Labels for request metrics and the access log, for `src/server.ts` only: the list of API
  * routes stays out of the log sink (`src/log.ts`) and `src/registry.ts`.
  */
-const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill|paseo|artifacts|timeline))?$/;
+const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill|paseo|artifacts|timeline|pause|resume|rename|usage|recover))?$/;
 // One provisioning job; the list and create path is in FIXED_ROUTES.
 const PROVISIONING_ROUTE = /^\/api\/provisioning\/[a-f0-9-]{36}$/;
 // No length limit here: an over-long name gets the route's own 400, and the label `other`
@@ -10,7 +10,7 @@ const PROVISIONING_ROUTE = /^\/api\/provisioning\/[a-f0-9-]{36}$/;
 // stays bounded.
 const PROFILE_ROUTE = /^\/api\/profiles\/[a-z0-9][a-z0-9-]*$/;
 // Paths that are their own label: one `Set` lookup before any pattern runs.
-const FIXED_ROUTES = new Set(["/api/history", "/api/logs", "/api/nomad", "/api/meta", "/api/perf", "/api/sessions", "/api/prune", "/api/gauntlet", "/api/otlp/v1/traces", "/api/doctor", "/api/launch", "/api/provisioning", "/api/profiles"]);
+const FIXED_ROUTES = new Set(["/api/history", "/api/logs", "/api/nomad", "/api/meta", "/api/perf", "/api/sessions", "/api/prune", "/api/gauntlet", "/api/otlp/v1/traces", "/api/doctor", "/api/recover", "/api/launch", "/api/provisioning", "/api/profiles"]);
 
 /** Label for `pathname`: session ids become `:id`, profile names `:name`, anything unknown `other`, so cardinality stays bounded however malformed the path is. */
 export function routeOf(pathname: string): string {

@@ -358,7 +358,7 @@ test("a queued launch that sortie warned about says so in the queue and the log"
     const launched = await fetch(`${origin}/api/launch`, { method: "POST", headers, body: JSON.stringify({ spec: { dir, profile: "shell" }, count: 1 }) });
     expect(await launched.json()).toEqual({ results: [{ ok: true, data: { id: "20261224-010101" }, warnings: [warning] }] });
     const { jobs } = await (await fetch(`${origin}/api/provisioning`, { headers })).json() as { jobs: { copies: unknown[] }[] };
-    expect(jobs[0]?.copies).toEqual([{ state: "started", session: "20261224-010101", message: `20261224-010101: ${warning}` }]);
+    expect(jobs[0]?.copies).toEqual([{ state: "started", session: "20261224-010101", message: `20261224-010101: ${warning}`, warnings: [warning] }]);
     expect(seen.map((l) => JSON.parse(l) as Record<string, unknown>).find((o) => o.msg === "sortie launch warning")).toMatchObject({ level: "warn", copy: 0, warning });
   } finally {
     restore();

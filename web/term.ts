@@ -36,10 +36,20 @@ function loadXtermCss(): void {
  */
 function adoptXtermStyles(screen: Element): () => void {
   const sheet = new CSSStyleSheet();
+  const observed = new WeakSet<Element>();
+  let lastCss = "";
   const copy = () => {
     const blocks = [...screen.querySelectorAll("style")];
-    for (const b of blocks) watch.observe(b, { childList: true });
-    sheet.replaceSync(blocks.map((b) => b.textContent).join("\n"));
+    for (const b of blocks) {
+      if (!observed.has(b)) {
+        observed.add(b);
+        watch.observe(b, { childList: true });
+      }
+    }
+    const nextCss = blocks.map((b) => b.textContent).join("\n");
+    if (nextCss === lastCss) return;
+    lastCss = nextCss;
+    sheet.replaceSync(nextCss);
   };
   const watch = new MutationObserver(copy);
   watch.observe(screen, { childList: true }); // a lost WebGL context brings a new renderer with its own blocks
@@ -147,18 +157,23 @@ const DOM_THEME = { ...THEME, selectionForeground: COLORS.text };
  * The size in px at which the browser draws text of `size`. Its minimum font size applies to the letters of the DOM
  * renderer, but not to the canvas where xterm measures a cell, and larger letters would stand in cells for the smaller size.
  */
+const drawnFontCache = new Map<number, number>();
 function drawnSize(size: number): number {
+  const hit = drawnFontCache.get(size);
+  if (hit !== undefined) return hit;
   const line = el("div", {}, "0");
   line.style.fontSize = `${size}px`;
   line.style.lineHeight = "1";
   document.body.append(line);
   const drawn = Math.round(line.getBoundingClientRect().height);
   line.remove();
-  return Math.max(size, drawn);
+  const out = Math.max(size, drawn);
+  drawnFontCache.set(size, out);
+  return out;
 }
 
 /** `shown` runs when the tab comes to the front; `dispose` ends its connection. */
-type Tab = { tab: HTMLElement; pane: HTMLElement; shown: (focus?: boolean) => void; dispose: () => void };
+type Tab = { tab: HTMLElement; select: HTMLButtonElement; lamp: Element | null; pane: HTMLElement; shown: (focus?: boolean) => void; dispose: () => void };
 
 export class Dock {
   private readonly tabs = new Map<number, Tab>();
@@ -185,6 +200,7 @@ export class Dock {
     this.panes = panes;
     this.toggle = toggle;
     this.gpu = gpu;
+    drawnFontCache.clear();
     loadXtermCss();
     toggle.addEventListener("click", () => this.fold(!root.classList.contains("folded")));
     // APG tabs: arrows, Home and End move the focus; Enter and Space, a button's own keys, open the
@@ -194,7 +210,7 @@ export class Dock {
       // From the focused tab: the arrows do not move the selected one, so from that one they would go
       // back and forth between two tabs (WCAG 2.1.1).
       const focused = (e.target as HTMLElement).closest<HTMLElement>("[id^='tab-']")?.id;
-      const cur = focused ? keys.findIndex((k) => `tab-${k}` === focused) : keys.findIndex((k) => this.tabs.get(k)?.tab.querySelector(".tab-select")?.getAttribute("aria-selected") === "true");
+      const cur = focused ? keys.findIndex((k) => `tab-${k}` === focused) : keys.findIndex((k) => this.tabs.get(k)?.select.getAttribute("aria-selected") === "true");
       if (cur < 0 || !keys.length) return;
       let next: number | undefined;
       if (e.key === "ArrowRight" || e.key === "ArrowDown") next = keys[(cur + 1) % keys.length];
@@ -203,10 +219,10 @@ export class Dock {
       else if (e.key === "End") next = keys[keys.length - 1];
       if (next === undefined) return;
       e.preventDefault();
-      const sel = this.tabs.get(next)?.tab.querySelector<HTMLButtonElement>(".tab-select");
+      const sel = this.tabs.get(next)?.select;
       if (sel) {
         // Roving tabindex follows focus; activation stays on Enter/Space/click.
-        for (const [k, t] of this.tabs) t.tab.querySelector<HTMLElement>(".tab-select")?.setAttribute("tabindex", k === next ? "0" : "-1");
+        for (const [k, t] of this.tabs) t.select.setAttribute("tabindex", k === next ? "0" : "-1");
         sel.focus();
       }
     });
@@ -222,11 +238,10 @@ export class Dock {
 
   /** Shows on tab `n` how its session stands: a lamp class, and the words behind it. */
   private mark(n: number, state: string, words: string) {
-    const select = this.tabs.get(n)?.tab.querySelector<HTMLElement>(".tab-select");
-    const mark = select?.querySelector(".lamp");
-    if (!select || !mark) return;
-    mark.className = `lamp ${state}`;
-    select.title = words;
+    const entry = this.tabs.get(n);
+    if (!entry?.lamp) return;
+    entry.lamp.className = `lamp ${state}`;
+    entry.select.title = words;
   }
 
   /** The pane of the tab opened last. */
@@ -241,14 +256,15 @@ export class Dock {
     if (!this.tabs.size) this.opener = document.activeElement;
     const pane = el("div", { className: "pane", id: `pane-${n}`, role: "tabpanel", hidden: behind, tabIndex: -1, "aria-labelledby": `tab-${n}` });
     // No aria-labelledby on the tab: some screen readers find no name in one that points at itself (WCAG 4.1.2). Its text is its name.
-    const select = el("button", { type: "button", className: "tab-select", role: "tab", tabIndex: -1, id: `tab-${n}`, "aria-selected": "false", "aria-controls": pane.id }, lamp("busy"), title);
+    const mark = lamp("busy");
+    const select = el("button", { type: "button", className: "tab-select", role: "tab", tabIndex: -1, id: `tab-${n}`, "aria-selected": "false", "aria-controls": pane.id }, mark, title);
     const closeLabel = `Close ${title}`;
     const close = el("button", { type: "button", className: "close shut", "aria-label": closeLabel }, "Close");
     const tab = el("div", { className: "tab" }, select, close);
     this.tablist.append(tab);
     this.panes.append(pane);
     this.root.classList.add("open");
-    const entry: Tab = { tab, pane, shown: () => {}, dispose };
+    const entry: Tab = { tab, select, lamp: mark, pane, shown: () => {}, dispose };
     this.tabs.set(n, entry);
     this.fold(behind && this.root.classList.contains("folded"));
     select.addEventListener("click", () => { this.fold(false); this.activate(n); }); // the strip stays in view when folded
@@ -341,7 +357,7 @@ export class Dock {
     let inView = true;
     const view = new IntersectionObserver((e) => {
       inView = e.at(-1)?.isIntersecting ?? true;
-      if (inView) requestAnimationFrame(resize); // xterm's own observer has run by then
+      if (inView) requestAnimationFrame(() => resize()); // xterm's own observer has run by then
     });
     view.observe(screen);
     entry.shown = (focus = true) => { if (focus) term.focus(); };
@@ -352,15 +368,22 @@ export class Dock {
     const q = new URLSearchParams({ ...params, cols: String(term.cols), rows: String(term.rows) });
     const ws = live ?? new WebSocket(`${location.origin.replace(/^http/, "ws")}${path}?${q}`);
     ws.binaryType = "arraybuffer";
-    const resize = () => {
+    let lastPaneW = 0;
+    let lastPaneH = 0;
+    const resize = (force = false) => {
       if (pane.hidden || !inView) return;
+      const pw = pane.clientWidth;
+      const ph = pane.clientHeight;
+      if (!force && pw > 0 && ph > 0 && pw === lastPaneW && ph === lastPaneH) return;
+      lastPaneW = pw;
+      lastPaneH = ph;
       fit.fit();
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "r", c: term.cols, r: term.rows }));
     };
-    const ro = new ResizeObserver(resize);
+    const ro = new ResizeObserver(() => resize());
     let opened = false;
     // The URL carries the size from before the socket opened.
-    const connected = () => { opened = true; this.mark(n, "running", "Connected"); resize(); };
+    const connected = () => { opened = true; this.mark(n, "running", "Connected"); resize(true); };
     if (live) connected();
     else ws.addEventListener("open", connected);
     ro.observe(pane);
@@ -454,16 +477,18 @@ export class Dock {
   }
 
   private activate(n: number, focusTerm = true, show = true) {
+    // Read tab geometry BEFORE unhiding the pane so scrolling the tab strip never forces layout of the new pane.
+    if (this.tabs.size > 1) {
+      const box = this.tabs.get(n)?.tab.getBoundingClientRect();
+      const strip = this.tablist.getBoundingClientRect();
+      // Tabs that do not fit scroll in their strip. `scrollIntoView` would move the page too when the dock is out of view.
+      if (box) this.tablist.scrollLeft += Math.min(box.left - strip.left, Math.max(0, box.right - strip.right));
+    }
     for (const [k, t] of this.tabs) {
       t.pane.hidden = k !== n;
-      const sel = t.tab.querySelector<HTMLElement>(".tab-select");
-      sel?.setAttribute("aria-selected", String(k === n));
-      sel?.setAttribute("tabindex", k === n ? "0" : "-1");
+      t.select.setAttribute("aria-selected", String(k === n));
+      t.select.setAttribute("tabindex", k === n ? "0" : "-1");
     }
-    const box = this.tabs.get(n)?.tab.getBoundingClientRect();
-    const strip = this.tablist.getBoundingClientRect();
-    // Tabs that do not fit scroll in their strip. `scrollIntoView` would move the page too when the dock is out of view.
-    if (box) this.tablist.scrollLeft += Math.min(box.left - strip.left, Math.max(0, box.right - strip.right));
     requestAnimationFrame(() => {
       if (!this.tabs.has(n)) return;
       if (show) this.root.scrollIntoView({ block: "nearest" }); // on a small screen the dock is below the page
@@ -494,7 +519,7 @@ export class Dock {
       }
     } else {
       if (shown === undefined) this.activate(next, !hadFocus);
-      if (hadFocus) this.tabs.get(next)?.tab.querySelector<HTMLButtonElement>(".tab-select")?.focus();
+      if (hadFocus) this.tabs.get(next)?.select.focus();
     }
   }
 }

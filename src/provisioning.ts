@@ -35,7 +35,7 @@ type Job = {
   done: Promise<SortieResult[]>;
   resolve: (results: SortieResult[]) => void;
 };
-type ProvisionView = { id: string; from: string; copies: { state: Copy["state"]; message?: string; session?: string }[] };
+type ProvisionView = { id: string; from: string; copies: { state: Copy["state"]; message?: string; session?: string; warnings?: string[] }[] };
 
 function failure(kind: string, message: string): SortieResult {
   return { ok: false, kind, message, exitCode: -1 };
@@ -119,9 +119,10 @@ export class Provisioning {
         if (!result.ok) return { state, message: result.message };
         const id = (result.data as { id?: unknown } | null)?.id;
         const session = typeof id === "string" && SESSION_ID.test(id) ? id : undefined;
+        const warnings = result.warnings?.length ? result.warnings : undefined;
         // The page shows a copy's message in place of its session.
-        const message = result.warnings && [...(session ? [session] : []), result.warnings.join("; ")].join(": ");
-        return { state, ...(session ? { session } : {}), ...(message ? { message } : {}) };
+        const message = warnings && [...(session ? [session] : []), warnings.join("; ")].join(": ");
+        return { state, ...(session ? { session } : {}), ...(message ? { message } : {}), ...(warnings ? { warnings } : {}) };
       }),
     }));
   }

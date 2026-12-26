@@ -7,6 +7,7 @@ import { loopbackHosts, startServer } from "../src/server.ts";
 import { packageVersion } from "../src/cli.ts";
 import { REDACT_MARGIN } from "../src/redact.ts";
 import { Registry } from "../src/registry.ts";
+import { routeOf } from "../src/route.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { until } from "./fixtures/until.ts";
@@ -2929,5 +2930,54 @@ test("font route serves pinned font with cache headers and rejects unknown /font
   expect(reval.status).toBe(304);
   const miss = await fetch(`${base}/fonts/nope-missing.woff2`, { headers: authed });
   expect(miss.status).toBe(404);
+});
+
+test("sortie 0.39 routes (doctor --all, recover, usage, pause, resume, rename) validate inputs and respect route labels", async () => {
+  const writeHeaders = { ...authed, origin: base, "content-type": "application/json" };
+  // Route labels stay bounded.
+  expect(routeOf("/api/recover")).toBe("/api/recover");
+  for (const verb of ["pause", "resume", "rename", "usage", "recover"]) {
+    expect(routeOf(`/api/sessions/20261211-122115/${verb}`)).toBe(`/api/sessions/:id/${verb}`);
+  }
+  // doctor --all forwards --all and rejects invalid boolean strings.
+  const docAll = await fetch(`${base}/api/doctor?all=1`, { headers: authed });
+  expect(docAll.status).toBe(200);
+  expect((await docAll.json() as { checks: { name: string }[] }).checks.map((c) => c.name)).toContain("mux");
+  const docBadAll = await fetch(`${base}/api/doctor?all=maybe`, { headers: authed });
+  expect(docBadAll.status).toBe(400);
+  await docBadAll.arrayBuffer();
+
+  // recover --scan and session recover.
+  const scan = await fetch(`${base}/api/recover`, { headers: authed });
+  expect(scan.status).toBe(200);
+  expect(await scan.json()).toEqual({ agents: ["bc-untracked-1"], saved: null, connected: null });
+  const rec = await fetch(`${base}/api/sessions/20261211-122115/recover`, { method: "POST", headers: writeHeaders, body: "{}" });
+  expect(rec.status).toBe(200);
+  expect(await rec.json()).toEqual({ agents: [], saved: null, connected: "20261211-122115" });
+
+  // usage, pause, resume.
+  const usage = await fetch(`${base}/api/sessions/20261211-122115/usage`, { headers: authed });
+  expect(usage.status).toBe(200);
+  expect(await usage.json()).toMatchObject({ id: "20261211-122115", total_tokens: 65000, source: "api" });
+  const paused = await fetch(`${base}/api/sessions/20261211-122115/pause`, { method: "POST", headers: writeHeaders, body: "{}" });
+  expect(paused.status).toBe(200);
+  expect(await paused.json()).toEqual({ id: "20261211-122115", action: "pause" });
+  const resumed = await fetch(`${base}/api/sessions/20261211-122115/resume`, { method: "POST", headers: writeHeaders, body: "{}" });
+  expect(resumed.status).toBe(200);
+  expect(await resumed.json()).toEqual({ id: "20261211-122115", action: "resume" });
+
+  // rename validates SESSION_NAME and rejects bc-* and bad names.
+  for (const badName of ["", "123", "-flag", "bc-reserved", "a b", "a".repeat(64)]) {
+    const badRes = await fetch(`${base}/api/sessions/20261211-122115/rename`, { method: "POST", headers: writeHeaders, body: JSON.stringify({ name: badName }) });
+    expect(badRes.status, badName).toBe(400);
+    await badRes.arrayBuffer();
+  }
+  const renamed = await fetch(`${base}/api/sessions/20261211-122115/rename`, { method: "POST", headers: writeHeaders, body: JSON.stringify({ name: "worker-alpha" }) });
+  expect(renamed.status).toBe(200);
+  expect(await renamed.json()).toEqual({ id: "20261211-122115", name: "worker-alpha" });
+
+  // Write routes still refuse missing Origin and unauthenticated callers.
+  expect((await fetch(`${base}/api/sessions/20261211-122115/pause`, { method: "POST", headers: authed })).status).toBe(403);
+  expect((await fetch(`${base}/api/recover`)).status).toBe(401);
 });
 

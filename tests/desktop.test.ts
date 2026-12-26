@@ -399,7 +399,11 @@ test("desktop script finds the VNC port on a command line or among the listeners
     ["0200A8C0:170D", "0A"], // another address does not answer on 127.0.0.1
     ["0100007F:1713", "0A"],
     ["0100007F:171E", "0A"]);
-  table("net-tcp6", ["00000000000000000000000001000000:170E", "0A"], ["00000000000000000000000000000000:1710", "0A"]);
+  table("net-tcp6",
+    ["000080FE000000000000000001000000:170D", "0A"], // non-loopback IPv6 (fe80::1) is ignored
+    ["00000000000000000000000001000000:170E", "0A"], // [::1]:5902
+    ["00000000000000000000000000000000:1710", "0A"]); // [::]:5904
+  table("net-tcp6-mapped", ["0000000000000000FFFF00000100007F:170F", "0A"]); // [::ffff:127.0.0.1]:5903
   table("none");
   const found = async (shell: string, cmdlines: string, tcp: string, tcp6: string) => {
     const p = Bun.spawn([shell, "-c", `${scan.replace("/proc/[0-9]*/cmdline", cmdlines).replace("/proc/net/tcp ", `${tcp} `).replace("/proc/net/tcp6", tcp6)} echo "$port"`], { stdout: "pipe", stderr: "pipe" });
@@ -408,11 +412,12 @@ test("desktop script finds the VNC port on a command line or among the listeners
   try {
     for (const shell of ["sh", "bash", "zsh"]) {
       if (!Bun.which(shell)) { console.error(`SKIP desktop port scan under ${shell}: not on PATH`); continue; }
-      const [tcp, tcp6, none] = [join(root, "net-tcp"), join(root, "net-tcp6"), join(root, "none")];
+      const [tcp, tcp6, tcp6Mapped, none] = [join(root, "net-tcp"), join(root, "net-tcp6"), join(root, "net-tcp6-mapped"), join(root, "none")];
       expect(await found(shell, `${root}/[0-9]*`, tcp, tcp6), shell).toEqual(["5902\n", ""]);
-      // `Xvnc :19` names no port: the listener does.
+      // `Xvnc :19` names no port: the listener does, including IPv6 loopback ([::1] and ::ffff:127.0.0.1).
       expect(await found(shell, `${root}/1`, tcp, none), shell).toEqual(["5907\n", ""]);
-      expect(await found(shell, `${root}/1`, tcp, tcp6), shell).toEqual(["5904\n", ""]);
+      expect(await found(shell, `${root}/1`, tcp, tcp6), shell).toEqual(["5902\n", ""]);
+      expect(await found(shell, `${root}/1`, tcp, tcp6Mapped), shell).toEqual(["5903\n", ""]);
       expect(await found(shell, `${root}/1`, none, none), shell).toEqual(["5901\n", ""]);
       expect(await found(shell, `${root}/1`, `${root}/absent`, `${root}/absent`), shell).toEqual(["5901\n", ""]);
     }

@@ -81,12 +81,12 @@ demo_usage() {
     'Usage: demo-sortie [-o json] <command> [args]' \
     '       demo-sortie --help | --version' \
     '' \
-    'Commands: schema info ls status <id> pull <id> history <id> attach <id> logs <id> run rm <id> prune doctor ssh <id> <script>' \
+    'Commands: schema info ls status <id> pull <id> history <id> pause <id> resume <id> rename <id> <name> recover [--scan|<id>] usage <id> attach <id> logs <id> run rm <id> prune doctor ssh <id> <script>' \
     "Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed)" \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
-demo_version() { cli_out 'demo-sortie 0.36.0 (demo fleet; sortie schema version 0.36.0)'; }
+demo_version() { cli_out 'demo-sortie 0.39.0 (demo fleet; sortie schema version 0.39.0)'; }
 # Help and version take no other arguments, and `-o` takes only `json` as a separate argument. Anything
 # else is a usage error that names the flag.
 if [[ ${1:-} == -o ]]; then
@@ -382,11 +382,11 @@ show_commit() { # $1 commit id from the machine's own list
 case ${1:-} in
   schema)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: schema takes no arguments (try --help)"}}'; exit 2; }
-    printf '%s\n' '{"version":"0.36.0","commands":[{"name":"prune","args":[{"name":"--dry-run"},{"name":"--yes"}]},{"name":"run","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--ttl"},{"name":"--name"},{"name":"--label"},{"name":"--rendezvous","enum":["tailcat","ntfy","gitref","tailnet","boot"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
+    printf '%s\n' '{"version":"0.39.0","commands":[{"name":"prune","args":[{"name":"--dry-run"},{"name":"--yes"}]},{"name":"run","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--ttl"},{"name":"--name"},{"name":"--label"},{"name":"--no-hold"},{"name":"--hold"},{"name":"--rendezvous","enum":["tailcat","ntfy","gitref","tailnet","boot"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]},{"name":"--all"}]},{"name":"pause","args":[{"name":"ID"}]},{"name":"resume","args":[{"name":"ID"}]},{"name":"rename","args":[{"name":"ID"},{"name":"NAME"}]},{"name":"recover","args":[{"name":"--scan"},{"name":"ID"}]},{"name":"usage","args":[{"name":"ID"}]}]}'
     ;;
   info)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: info takes no arguments (try --help)"}}'; exit 2; }
-    printf '{"backends":["agy","grok","provider","ssh"],"profiles":["bench","blender","gauntlet","geekbench","k0s","nomad","shell"],"sessions":%s,"version":"0.36.0"}\n' "$size"
+    printf '{"backends":["agy","grok","provider","ssh"],"profiles":["bench","blender","gauntlet","geekbench","k0s","nomad","shell"],"sessions":%s,"version":"0.39.0"}\n' "$size"
     ;;
   ls)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ls takes no arguments (try --help)"}}'; exit 2; }
@@ -396,7 +396,7 @@ case ${1:-} in
       host=null
       [[ -n ${hosts[i]} ]] && host="\"${hosts[i]}\""
       ((i)) && out+=,
-      out+=$(printf '{"name":null,"labels":[],"id":"%s","backend":"%s","host":%s,"machine":"%s","repo":"%s","branch":"main","profile":"%s","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.36.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
+      out+=$(printf '{"name":null,"labels":[],"id":"%s","backend":"%s","host":%s,"machine":"%s","repo":"%s","branch":"main","profile":"%s","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.39.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
         "${ids[i]}" "${backends[i]}" "$host" "${states[i]}" "${repos[i]}" "${profiles[i]}" "${repos[i]#acme/}" "$(iso_or_die $((now - age)))")
     done
     printf '%s]}\n' "$out"
@@ -424,6 +424,32 @@ case ${1:-} in
     [[ -n ${2:-} && $# == 2 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: pull requires exactly one session id (try --help)"}}'; exit 2; }
     n=$(index_of "${2:-}")
     printf '{"id":"%s","refs":[{"ref":"sortie-%s/review-1","subject":"review: fix retry backoff"},{"ref":"sortie-%s/review-2","subject":"review: pin rounding"}]}\n' "${ids[n]}" "${ids[n]}" "${ids[n]}"
+    ;;
+  pause | resume)
+    [[ -n ${2:-} && $# == 2 ]] || { cli_err '{"error":{"kind":"usage","message":"demo-sortie: %s requires exactly one session id (try --help)"}}\n' "$1"; exit 2; }
+    n=$(index_of "${2:-}")
+    printf '{"id":"%s","action":"%s"}\n' "${ids[n]}" "$1"
+    ;;
+  rename)
+    [[ -n ${2:-} && -n ${3:-} && $# == 3 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rename expects ID NAME (try --help)"}}'; exit 2; }
+    n=$(index_of "${2:-}")
+    printf '{"id":"%s","name":"%s"}\n' "${ids[n]}" "$(json_text "$3")"
+    ;;
+  recover)
+    if [[ $# == 2 && ${2:-} == --scan ]]; then
+      printf '%s\n' '{"agents":[],"saved":null,"connected":null}'
+    else
+      [[ ${2:-} == -- ]] && shift
+      [[ -n ${2:-} && $# == 2 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: recover expects --scan or ID (try --help)"}}'; exit 2; }
+      n=$(index_of "${2:-}")
+      printf '{"agents":[],"saved":null,"connected":"%s"}\n' "${ids[n]}"
+    fi
+    ;;
+  usage)
+    [[ ${2:-} == -- ]] && shift
+    [[ -n ${2:-} && $# == 2 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: usage requires exactly one session id (try --help)"}}'; exit 2; }
+    n=$(index_of "${2:-}")
+    printf '{"id":"%s","delta":false,"source":"api","cache_read_tokens":42000,"cache_write_tokens":8000,"input_tokens":12000,"output_tokens":3000,"total_tokens":65000,"cache_hit_percent":77.8,"model_steps":4,"followups":1,"launch_tokens":50000,"followup_tokens":15000}\n' "${ids[n]}"
     ;;
   history)
     [[ ${2:-} == -- ]] && shift
@@ -455,15 +481,17 @@ case ${1:-} in
     printf '{"id":"20261101-120000","backend":"%s","profile":"%s"}\n' "$(json_text "$backend")" "$(json_text "$profile")"
     ;;
   doctor)
-    # The server passes only --backend=<v>, --profile=<v>, --host=<v> and --provider=<v>. Anything else
-    # is a usage error, not an ignored argument.
+    # The server passes only --backend=<v>, --profile=<v>, --host=<v>, --provider=<v> and --all.
+    # Anything else is a usage error, not an ignored argument.
     backend=grok
+    extra=''
     for a in "${@:2}"; do
-      [[ $a == --backend=* || $a == --profile=* || $a == --host=* || $a == --provider=* ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}'; exit 2; }
-      [[ $a != --backend= && $a != --profile= && $a != --host= && $a != --provider= ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host> or --provider=<name> (try --help)"}}'; exit 2; }
+      [[ $a == --all || $a == --backend=* || $a == --profile=* || $a == --host=* || $a == --provider=* ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host>, --provider=<name> or --all (try --help)"}}'; exit 2; }
+      [[ $a != --backend= && $a != --profile= && $a != --host= && $a != --provider= ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name>, --profile=<name>, --host=<host>, --provider=<name> or --all (try --help)"}}'; exit 2; }
       [[ $a == --backend=* ]] && backend=${a#*=}
+      [[ $a == --all ]] && extra=',{"name":"mux","status":"ok","message":"tmux available"}'
     done
-    printf '{"backend":"%s","ok":true,"checks":[{"name":"disk","status":"ok","message":"disk ok"},{"name":"network","status":"ok","message":"network ok"}]}\n' "$(json_text "$backend")"
+    printf '{"backend":"%s","ok":true,"checks":[{"name":"disk","status":"ok","message":"disk ok"},{"name":"network","status":"ok","message":"network ok"}%s]}\n' "$(json_text "$backend")" "$extra"
     ;;
   rm)
     # The server calls `rm [--force] -- <id>` (src/server.ts, release route). Anything but exactly one id
@@ -508,7 +536,7 @@ case ${1:-} in
     esac
     ;;
   *)
-    _hint=$(near_miss "${1:-}" schema info ls status pull history attach logs run rm prune doctor ssh --help --version -h -V)
+    _hint=$(near_miss "${1:-}" schema info ls status pull history pause resume rename recover usage attach logs run rm prune doctor ssh --help --version -h -V)
     if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
     cli_err '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_text "${1:-}")" "$_hint"
     exit 2

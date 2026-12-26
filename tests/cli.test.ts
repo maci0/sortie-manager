@@ -701,7 +701,7 @@ test("demo-sortie answers the session count, every terminal and the artifacts it
   const env = { DEMO_NOW: "1796996400", DEMO_FLEET_SIZE: "10" }; // the smallest fleet with a shell-profile machine
   const [id, shell] = ["20261101-090000", "20261101-094509"];
   const info = await run([demo, "-o", "json", "info"], env);
-  expect(JSON.parse(info.out)).toMatchObject({ sessions: 10, version: "0.36.0" });
+  expect(JSON.parse(info.out)).toMatchObject({ sessions: 10, version: "0.39.0" });
   expect(JSON.parse((await run([demo, "-o", "json", "status", shell], env)).out)).toMatchObject({ profile: "shell", machine: "running", run: "disabled" });
   const terminal = (kind: string, on = id, mode: string | null = null): Promise<Run> => run([demo, ...defined(termArgv(kind, on, mode))], env);
   for (const [kind, mode, text] of [["attach", null, "reviews finished"], ["logs", null, "reviews finished"], ["dmesg", null, "Linux version"], ["show", "91aa03d", "test: pin rounding of negative ledger entries"], ["components", "check", "running v1.60.0"]] as const) {
@@ -901,7 +901,7 @@ test("tests/browser/sortie finds the demo fleet however it is called, never rela
   try {
     const byPath = await run([fixture, "-o", "json", "schema"]);
     expect(byPath.code).toBe(0);
-    expect((JSON.parse(byPath.out) as { version?: string }).version).toBe("0.36.0");
+    expect((JSON.parse(byPath.out) as { version?: string }).version).toBe("0.39.0");
     const bare = await run(["sortie", "-o", "json", "ls"], { PATH: `${join(root, "tests", "browser")}:${process.env.PATH ?? ""}` });
     expect(bare.code).toBe(0);
     // These six ids are what the browser tests read; a count above zero would pass
@@ -927,7 +927,7 @@ test("demo-sortie and fake-sortie keep -o json success on stdout exit 0", async 
   const d = await run([demo, "-o", "json", "schema"]);
   expect(d.code).toBe(0);
   expect(d.err).toBe("");
-  expect((JSON.parse(d.out) as { version?: string }).version).toBe("0.36.0");
+  expect((JSON.parse(d.out) as { version?: string }).version).toBe("0.39.0");
   const f = await run([fake, "-o", "json", "schema"]);
   expect(f.code).toBe(0);
   expect(f.err).toBe("");

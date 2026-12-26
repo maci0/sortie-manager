@@ -412,6 +412,9 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
   let projW = 0;
   let projH = 0;
   let projEyeX = Number.NaN;
+  let lastW = 0;
+  let lastH = 0;
+  let lastRatio = 0;
   const settle = () => {
     grown.value = ease(sinceData / GROW_MS);
     lit.value = ease(sincePick / PICK_MS);
@@ -433,9 +436,14 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     const g = graph;
     size = now;
     const ratio = canvasScale(Math.max(now.w, now.h), most);
-    r.setPixelRatio(ratio);
-    linkScale.value = ratio;
-    r.setSize(now.w, now.h, false);
+    if (now.w !== lastW || now.h !== lastH || ratio !== lastRatio) {
+      lastW = now.w;
+      lastH = now.h;
+      lastRatio = ratio;
+      r.setPixelRatio(ratio);
+      linkScale.value = ratio;
+      r.setSize(now.w, now.h, false);
+    }
     const old = [...scene.children];
     scene.clear();
     const { under, climbs, tops, traffic, routes, over } = picture(L, g, traced);
@@ -564,7 +572,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     renderer: name,
     render(g, placed) {
       graph = g; // the loop reads activity from it
-      if (L === placed) return wake(); // a telemetry tick changes only activity: nothing to rebuild
+      if (L === placed && picked === g.selected) return wake(); // a telemetry tick changes only activity: nothing to rebuild
       L = placed;
       rebuildSafe();
     },

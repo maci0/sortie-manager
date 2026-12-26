@@ -176,7 +176,7 @@ Browser cockpit for sortie. A Bun server (`src/`, entry `src/server.ts`) calls s
 - `css.d.ts`, `novnc.d.ts`: types of what ships none.
 - `style.css`: the first load, with `index.html`.
 - `shell.css`, `branches.css`, `insights.css`, `machine.css`, `history.css`, `panels.css` (dialogs and terminals), `desktop.css`, `win2k.css` (scoped to `[data-theme="win2k"]`): attached by their modules through `adoptStyles`. A sheet stays on the page, so every rule names its area (`tests/ux.test.ts`).
-- `win2k/`: vendored `win2kcss` 0.5.1 stylesheets (`win2k.min.css`, `native.min.css`, MIT `LICENSE`), bundled only into the lazy `win2k.ts` chunk.
+- `win2k/`: vendored `win2kcss` 0.10.1 stylesheets (`win2k.min.css`, `native.min.css`, MIT `LICENSE`), bundled only into the lazy `win2k.ts` chunk.
 - `xterm.css`, `fonts/`: copies of the pinned packages, compared byte for byte in `tests/release.test.ts`.
 
 ## Invariants

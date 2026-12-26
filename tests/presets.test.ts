@@ -304,3 +304,10 @@ test("a refused import names the cap apart from a bad file, and only a restore t
   expect(text).not.toMatch(/\bsave\b/i);
   expect(mergePresets([], JSON.stringify([trash[1]]))).toEqual([preset("gone")]);
 });
+
+test("presets keep valid holdMode values and reject unknown ones", () => {
+  const saved = savePreset([], "grok-no-hold", { ...form, holdMode: "no-hold" });
+  expect(parsePresets(serializePresets(saved))[0]?.form.holdMode).toBe("no-hold");
+  const bad = JSON.stringify([{ name: "bad", form: { ...form, holdMode: "invalid" } }]);
+  expect(parsePresets(bad)).toEqual([]);
+});
