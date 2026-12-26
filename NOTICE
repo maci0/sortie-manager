@@ -64,7 +64,7 @@ Production dependencies (bundled or served as-is):
   this note records the origin anyway. The `simple-icons` package is
   no longer a dependency: only these 14 of its 3,477 icons were used.
 
-- win2kcss 0.4.0 - MIT License (https://github.com/maci0/win2kcss).
+- win2kcss 0.4.2 - MIT License (https://github.com/maci0/win2kcss).
   Vendored in `web/win2k/` (`win2k.min.css`, `native.min.css`, `LICENSE`)
   and loaded on demand through `web/win2k.ts` when the Windows 2000 theme
   is active.

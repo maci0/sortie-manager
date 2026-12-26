@@ -486,7 +486,7 @@ td.missing, dd.missing { color: var(--dim); }
 }
 /* A phone with large text: the buttons go under the name, and a machine's rate under its name. */
 @media (max-width: 19rem) {
-  .bar { grid-template: "mark" "count" "launch" "tools" "alarm" "nav" / minmax(0, 1fr); }
+  .bar { grid-template: "mark" "count" "launch" "tools" "alarm" "nav" / minmax(0, 1fr); row-gap: 0.25rem; }
   .fleet-count { overflow-wrap: break-word; }
   #open-launch, .bar [aria-label="Layout"] { justify-self: start; }
   .bar [aria-label="Layout"] { flex-wrap: wrap; }

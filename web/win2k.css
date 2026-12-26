@@ -1,4 +1,4 @@
-/* Windows 2000 theme built on vendored win2kcss 0.4.0. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
+/* Windows 2000 theme built on vendored win2kcss 0.4.2. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
 
 :root[data-theme="win2k"] {
   /* Keep browser root font size intact so rem-based layout breakpoints and 200% zoom work as designed. */
@@ -42,6 +42,10 @@
 [data-theme="win2k"] :is(h1, h2, h3) { letter-spacing: 0; }
 [data-theme="win2k"] ::selection { background: var(--sys-sel); color: var(--sys-sel-text); }
 [data-theme="win2k"] :focus-visible { outline: 1px dotted var(--sys-text); outline-offset: -3px; }
+[data-theme="win2k"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea):focus-visible {
+  outline: 1px solid var(--sys-sel);
+  outline-offset: -2px;
+}
 
 /* Push buttons: classic 3D bevel, pressed shift, no dark-theme brightness filter. */
 [data-theme="win2k"] button {
@@ -141,6 +145,20 @@
   background: var(--win2k-sunken), var(--sys-window);
   color: var(--sys-window-text);
 }
+[data-theme="win2k"] select:is([multiple], [size]) option {
+  padding: 1px 3px;
+  background-color: var(--sys-window);
+  color: var(--sys-window-text);
+}
+[data-theme="win2k"] select:is([multiple], [size]) option:checked,
+[data-theme="win2k"] #artifact-file[size] option:checked {
+  background: var(--sys-sel) linear-gradient(var(--sys-sel) 0 0);
+  color: var(--sys-sel-text);
+  -webkit-text-fill-color: var(--sys-sel-text);
+}
+[data-theme="win2k"] #artifact-file[size] option {
+  border-radius: 0;
+}
 [data-theme="win2k"] .deck select {
   padding-block: 0.25rem;
   background-color: var(--sys-window);
@@ -165,7 +183,8 @@
   border-radius: 0;
   background: var(--win2k-sunken), var(--sys-window);
 }
-[data-theme="win2k"] input[type="checkbox"]:is(:checked, :indeterminate)::before {
+[data-theme="win2k"] input[type="checkbox"]:is(:checked, :indeterminate, :hover:not(:disabled))::before {
+  border-color: transparent;
   background: var(--win2k-sunken), var(--sys-window);
 }
 [data-theme="win2k"] input[type="checkbox"]:is(:checked, :indeterminate)::after {
@@ -240,9 +259,12 @@
 [data-theme="win2k"] .bar [aria-label="Layout"] button:hover {
   background: var(--win2k-raised-thin), var(--sys-face);
 }
-[data-theme="win2k"] .bar [aria-label="Layout"] button:is([aria-expanded="false"], [aria-pressed="true"]) {
+[data-theme="win2k"] .bar [aria-label="Layout"] button:is([aria-expanded="false"], [aria-pressed="true"]),
+[data-theme="win2k"] #theme-toggle[aria-pressed="true"] {
+  border: var(--win2k-px) solid transparent;
   background: var(--win2k-pressed), var(--win2k-dither);
   color: var(--sys-text);
+  font-weight: 700;
 }
 
 /* Sidebar and machine list: Explorer pane with sunken white list box and navy selection. */
@@ -288,6 +310,7 @@
   color: inherit;
 }
 [data-theme="win2k"] .group-head {
+  justify-content: flex-start;
   border: var(--win2k-px) solid transparent;
   background: var(--win2k-raised-thin), var(--sys-face);
   color: var(--sys-text);
@@ -297,6 +320,24 @@
 [data-theme="win2k"] .bulk {
   border-top: var(--win2k-edge) solid transparent;
   background: var(--win2k-raised), var(--sys-face);
+}
+[data-theme="win2k"] .bulk button {
+  border: var(--win2k-edge) solid transparent;
+  background: var(--win2k-raised), var(--sys-face);
+  color: var(--sys-text);
+}
+[data-theme="win2k"] .bulk button:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--win2k-pressed), var(--sys-face);
+}
+[data-theme="win2k"] .bulk button.danger {
+  border-color: transparent;
+  color: var(--sys-error);
+  font-weight: 700;
+}
+[data-theme="win2k"] .bulk button[aria-disabled="true"] {
+  border-color: transparent;
+  color: var(--sys-gray-text);
+  text-shadow: 1px 1px var(--sys-hilight);
 }
 [data-theme="win2k"] .activity-list {
   border: var(--win2k-edge) solid transparent;
@@ -324,6 +365,20 @@
   color: var(--sys-text);
 }
 [data-theme="win2k"] .machine-head { background: var(--sys-face); }
+[data-theme="win2k"] .machine-name button.mini { color: var(--sys-text); }
+[data-theme="win2k"] :is(#log-search-results, #job-timeline-results):not(:empty) {
+  border: var(--win2k-edge) solid transparent;
+  background: var(--win2k-sunken), var(--sys-window);
+  color: var(--sys-window-text);
+  padding: 0.25rem 0.5rem;
+  margin-top: 0.5rem;
+}
+[data-theme="win2k"] #artifact-preview {
+  border: var(--win2k-edge) solid transparent;
+  border-radius: 0;
+  background: var(--win2k-sunken), var(--sys-window);
+  color: var(--sys-window-text);
+}
 [data-theme="win2k"] .actions > div > button { border-radius: 0; margin-left: 2px; }
 [data-theme="win2k"] .actions > div > button:first-child { margin-left: 0; }
 [data-theme="win2k"] .grid,
@@ -385,7 +440,7 @@
 [data-theme="win2k"] .bar-meter.failed > span { background: var(--sys-error); border-right-color: var(--sys-error); }
 
 /* Sunken dark oscilloscope wells (Task Manager style) so canvas colors and overlays stay crisp. */
-[data-theme="win2k"] :is(.topology, .scope-row, .dashboard .rate-chart, .history-canvas) {
+[data-theme="win2k"] :is(.topology, .dashboard .rate-chart, .history-canvas) {
   --night: #0b0e16;
   --panel: #121621;
   --panel-raised: #1d2331;
@@ -402,6 +457,55 @@
   border-radius: 0;
   background: var(--win2k-sunken), #0b0e16;
   color: #f2f5ff;
+}
+/* Live telemetry charts paint onto one shared canvas behind .scope; keep .scope-row transparent so traces show through. */
+[data-theme="win2k"] #machine-body .scope {
+  border: var(--win2k-edge) solid transparent;
+  background: var(--win2k-sunken), #0b0e16;
+  padding: 0.5rem;
+}
+[data-theme="win2k"] #machine-body .instrument {
+  border: var(--win2k-px) solid #282e3e;
+  border-radius: 0;
+}
+[data-theme="win2k"] #machine-body .scope-row {
+  --night: #0b0e16;
+  --panel: #121621;
+  --panel-raised: #1d2331;
+  --text: #f2f5ff;
+  --dim: #a6b0c6;
+  --cyan: #70ccff;
+  --route: #9eabff;
+  --amber: #f8c46a;
+  --red: #ff8896;
+  --green: #48dfac;
+  --idle: #9ca8c2;
+  --seam: #282e3e;
+  background: transparent;
+  color: #f2f5ff;
+}
+[data-theme="win2k"] #machine-body .under {
+  background: var(--sys-face);
+  color: var(--sys-text);
+  border-top: var(--win2k-edge) solid transparent;
+}
+[data-theme="win2k"] #machine-body .instrument .grid {
+  border: var(--win2k-px) solid transparent;
+  background: var(--win2k-sunken-thin), var(--sys-window);
+}
+[data-theme="win2k"] #machine-body .instrument .grid th {
+  padding: 0.2rem 0.375rem;
+}
+[data-theme="win2k"] #refresh-fleet {
+  border: var(--win2k-px) solid transparent;
+  background: transparent;
+  color: var(--sys-text);
+}
+[data-theme="win2k"] #refresh-fleet:hover {
+  background: var(--win2k-raised-thin), var(--sys-face);
+}
+[data-theme="win2k"] #refresh-fleet:active {
+  background: var(--win2k-pressed), var(--sys-face);
 }
 [data-theme="win2k"] .topology #lanes button {
   border: 0;
@@ -493,6 +597,19 @@
   background: var(--sys-sel);
   color: var(--sys-sel-text);
 }
+[data-theme="win2k"] #confirm .dialog-body { padding: 0; }
+[data-theme="win2k"] #confirm h2 {
+  margin: 0;
+  padding: 0.375rem 0.625rem;
+  font-size: var(--step-0);
+  background: linear-gradient(90deg, var(--sys-title), var(--sys-title-mid) 65%, var(--sys-title-grad));
+  color: var(--sys-title-text);
+}
+[data-theme="win2k"] #confirm p {
+  margin: 0;
+  padding: 1rem var(--edge);
+  color: var(--sys-text);
+}
 
 /* Terminal dock: Win2K tabs over a sunken black command prompt. */
 [data-theme="win2k"] .dock {
@@ -525,6 +642,17 @@
   border: 0;
   background: transparent;
 }
+[data-theme="win2k"] #dock-toggle {
+  border: var(--win2k-px) solid transparent;
+  background: transparent;
+  color: var(--sys-text);
+}
+[data-theme="win2k"] #dock-toggle:hover {
+  background: var(--win2k-raised-thin), var(--sys-face);
+}
+[data-theme="win2k"] #dock-toggle:active {
+  background: var(--win2k-pressed), var(--sys-face);
+}
 [data-theme="win2k"] .panes {
   background: var(--sys-face);
 }
@@ -536,6 +664,7 @@
 /* Small screens where .brand uses display: contents: text sits on --sys-face, not the title gradient. */
 @media (max-width: 60rem), (max-height: 42rem) {
   [data-theme="win2k"] .brand { background: none; border: 0; margin: 0; }
+  [data-theme="win2k"] .fleet { border: var(--win2k-edge) solid transparent; border-radius: 0; background: var(--win2k-raised), var(--sys-face); }
   [data-theme="win2k"] .mark,
   [data-theme="win2k"] .mark svg,
   [data-theme="win2k"] .mark-name span,
