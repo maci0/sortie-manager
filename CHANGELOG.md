@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-26
+
 - [Changed] Updated vendored `win2kcss` from `0.10.1` to `0.12.1` using the smaller core + displays split (`win2k-core.min.css`, `displays.min.css`, `native.min.css`), and adopted the new Windows 2000 component styles in `web/win2k.css`: whole-device-pixel `--win2k-graph-grid` on the Start-page throughput chart and Telemetry History lanes, dithered unlit Task Manager CPU core LED segments, setup-style checklist markers (`--win2k-tick` / `--win2k-arrow-right`) in the Launch dialog, MMC sunken pane headers (`.fleet-heading`, `.map-head`), sunken status bar panes (`#renderer`, `#sync-time`), raised/pressed-dithered segmented `.render-mode` toggle, compact Win2K badges (`.label-chip`, `#open-provisioning .badge`, `.activity-unseen`), crisp `--win2k-px` legend swatches, and Explorer thumbnail framing on Start-page desktop preview cards.
 - [Added] Experimental Flight deck (`flight/`, served at `/flight` when built via `bun scripts/flight.ts`): Rust + `egui` + `fastframe-ui` + `wgpu` (WebGPU with WebGL2 fallback) WebAssembly cockpit with a <50 ns interaction core, 3D airspace / bar / line / top-down views, live `/ws/stats` telemetry, `vt100` `/ws/term` dock, command palette, and in-browser budget benchmark.
 
