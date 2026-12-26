@@ -27,10 +27,6 @@ fn cross(a: V3, b: V3) -> V3 {
 fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn unit(a: V3) -> V3 {
-    let l = dot(a, a).sqrt().max(1e-9);
-    [a[0] / l, a[1] / l, a[2] / l]
-}
 
 /// A piece of a trail: the instants and rates of its two ends, and whose it is.
 #[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
@@ -139,6 +135,7 @@ pub fn scale(peak: f64) -> (f32, f32) {
     if !(peak.is_finite() && peak > 0.0) {
         return (100.0, 50.0);
     }
+    let peak = peak.clamp(1e-6, 1e30);
     let unit = 10f64.powf(peak.log10().floor());
     let (top, ticks) = [(1.0, 2.0), (1.5, 3.0), (2.0, 2.0), (3.0, 3.0), (4.0, 2.0), (5.0, 2.0), (6.0, 3.0), (8.0, 2.0), (10.0, 2.0)]
         .into_iter()
@@ -158,40 +155,51 @@ pub struct Trail {
 impl Trail {
     pub fn of(m: &Machine) -> Self {
         let Some(run) = &m.run else { return Self::default() };
-        let clean = |v: Option<f64>| v.filter(|v| v.is_finite()).map(|v| v.max(0.0) as f32);
+        let clean = |v: Option<f64>| v.map(|v| v.max(0.0) as f32).filter(|v| v.is_finite());
         let mut values: Vec<Option<f32>> = run.trend.iter().map(|v| clean(*v)).collect();
         if values.len() != SPANS {
-            return Self::default();
+            let Some(rate) = clean(run.rate()) else { return Self::default() };
+            values = vec![None; SPANS];
+            values[SPANS - 1] = Some(rate);
+            return Self { values, slopes: vec![0.0; SPANS] };
         }
         // The aircraft stands at the rate the list shows.
         values[SPANS - 1] = clean(run.rate()).or(values[SPANS - 1]);
         let mut slopes = vec![0.0; SPANS];
         for i in 1..SPANS - 1 {
             if let (Some(a), Some(b), Some(c)) = (values[i - 1], values[i], values[i + 1]) {
-                let (left, right) = (b - a, c - b);
-                if left * right > 0.0 {
-                    slopes[i] = 2.0 * left * right / (left + right);
+                let (left, right) = (f64::from(b) - f64::from(a), f64::from(c) - f64::from(b));
+                if (left > 0.0 && right > 0.0) || (left < 0.0 && right < 0.0) {
+                    let s = 2.0 / (1.0 / left + 1.0 / right);
+                    if s.is_finite() {
+                        slopes[i] = s as f32;
+                    }
                 }
             }
         }
         Self { values, slopes }
     }
-    /// The rate at `t` (0 is six hours ago, 1 is now) and its change per span.
-    pub fn at(&self, t: f32) -> Option<(f32, f32)> {
-        let x = t.clamp(0.0, 1.0) * (SPANS - 1) as f32;
-        let i = (x as usize).min(SPANS - 2);
-        let f = x - i as f32;
-        let (a, b) = (*self.values.get(i)?, *self.values.get(i + 1)?);
+    fn eval_span(&self, span: usize, f: f32) -> Option<(f32, f32)> {
+        let (a, b) = (*self.values.get(span)?, *self.values.get(span + 1)?);
         let (a, b) = match (a, b) {
             (Some(a), Some(b)) => (a, b),
             (Some(a), None) if f == 0.0 => return Some((a, 0.0)),
             (None, Some(b)) if f == 1.0 => return Some((b, 0.0)),
             _ => return None,
         };
-        let (m, n) = (self.slopes[i], self.slopes[i + 1]);
+        let (m, n) = (self.slopes[span], self.slopes[span + 1]);
         let (f2, f3) = (f * f, f * f * f);
         let value = (2.0 * f3 - 3.0 * f2 + 1.0) * a + (f3 - 2.0 * f2 + f) * m + (3.0 * f2 - 2.0 * f3) * b + (f3 - f2) * n;
         Some((value.max(0.0), b - a))
+    }
+    /// The rate at `t` (0 is six hours ago, 1 is now) and its change per span.
+    pub fn at(&self, t: f32) -> Option<(f32, f32)> {
+        if !t.is_finite() {
+            return None;
+        }
+        let x = t.clamp(0.0, 1.0) * (SPANS - 1) as f32;
+        let i = (x as usize).min(SPANS - 2);
+        self.eval_span(i, x - i as f32)
     }
     pub fn peak(&self) -> f32 {
         self.values.iter().flatten().fold(0.0, |a, b| a.max(*b))
@@ -202,8 +210,10 @@ impl Trail {
             let (t0, t1) = (i as f32 / pieces as f32, (i + 1) as f32 / pieces as f32);
             // Within one gap-free span only, or a line would bridge missing readings.
             let span = i / CURVE;
+            let f0 = (i % CURVE) as f32 / CURVE as f32;
+            let f1 = (i % CURVE + 1) as f32 / CURVE as f32;
             if let (Some(Some(_)), Some(Some(_))) = (self.values.get(span), self.values.get(span + 1))
-                && let (Some((a, _)), Some((b, _))) = (self.at(t0), self.at(t1))
+                && let (Some((a, _)), Some((b, _))) = (self.eval_span(span, f0), self.eval_span(span, f1))
             {
                 out.push(Segment { z: [(t0 - 1.0) * DEPTH, (t1 - 1.0) * DEPTH], v: [a, b], slot: f32::from(slot) });
             }
@@ -230,21 +240,22 @@ fn basis(cam: &Cam) -> (V3, V3, V3) {
     let (sy, cy) = cam.yaw.sin_cos();
     let (sp, cp) = cam.pitch.sin_cos();
     let back = [sy * cp, sp, cy * cp];
-    let right = unit(cross([0.0, 1.0, 0.0], back));
+    let right = [cy, 0.0, -sy];
     (right, cross(back, right), back)
 }
 
 impl Lens {
     pub fn new(cam: &Cam, size: [f32; 2], free: Free) -> Self {
         let (right, up, back) = basis(cam);
-        let eye = [0, 1, 2].map(|i| cam.target[i] + back[i] * cam.dist);
-        let [w, h] = size;
-        let tan = (cam.fov / 2.0).tan();
-        let aspect = w / h.max(1.0);
+        let dist = cam.dist.max(0.1);
+        let eye = [0, 1, 2].map(|i| cam.target[i] + back[i] * dist);
+        let [w, h] = [size[0].max(1.0), size[1].max(1.0)];
+        let tan = (cam.fov / 2.0).tan().max(1e-4);
+        let aspect = w / h;
         // The target stands in the middle of the free area, not of the window.
         let shift = [(free[0] + free[2]) / w - 1.0, 1.0 - (free[1] + free[3]) / h];
-        let reach = cam.dist + 90.0;
-        let near = (cam.dist - 90.0).max(0.08);
+        let reach = dist + 90.0;
+        let near = (dist - 90.0).max(0.08);
         let (sx, sy) = (1.0 / (tan * aspect), 1.0 / tan);
         let depth = reach / (near - reach);
         let mut view = [[0.0; 4]; 4];
@@ -253,20 +264,25 @@ impl Lens {
         }
         let (r, u, b) = (dot(right, eye), dot(up, eye), dot(back, eye));
         view[3] = [-sx * r + shift[0] * b, -sy * u + shift[1] * b, -depth * b + near * depth, b];
-        Self { view, eye, right, up, pixel: 2.0 * tan / h.max(1.0), size }
+        Self { view, eye, right, up, pixel: 2.0 * tan / h, size: [w, h] }
     }
     /// Window position of a world point, in points; `None` behind the camera.
     pub fn project(&self, p: V3) -> Option<[f32; 2]> {
         let row = |k: usize| self.view[0][k] * p[0] + self.view[1][k] * p[1] + self.view[2][k] * p[2] + self.view[3][k];
         let w = row(3);
-        (w > 0.05).then(|| [(row(0) / w + 1.0) / 2.0 * self.size[0], (1.0 - row(1) / w) / 2.0 * self.size[1]])
+        if !(w > 0.05 && row(2) >= 0.0) {
+            return None;
+        }
+        let xy = [(row(0) / w + 1.0) / 2.0 * self.size[0], (1.0 - row(1) / w) / 2.0 * self.size[1]];
+        (xy[0].is_finite() && xy[1].is_finite()).then_some(xy)
     }
 }
 
 /// The camera of each view that holds the whole fleet in the free area.
 pub fn presets(layout: &Layout, size: [f32; 2], free: Free) -> ([Cam; 4], f32) {
     let half = layout.width / 2.0 + layout.spacing.max(0.6);
-    let wide = [(free[2] - free[0]).max(80.0) / size[0].max(1.0), (free[3] - free[1]).max(80.0) / size[1].max(1.0)];
+    let [sw, sh] = [size[0].max(1.0), size[1].max(1.0)];
+    let wide = [(free[2] - free[0]).max(80.0) / sw, (free[3] - free[1]).max(80.0) / sh];
     let make = |view: View| {
         // The flat views stand far back with a narrow lens, which leaves next to no perspective.
         let (yaw, pitch, fov, margin) = match view {
@@ -278,7 +294,7 @@ pub fn presets(layout: &Layout, size: [f32; 2], free: Free) -> ([Cam; 4], f32) {
         let mut cam = Cam { yaw, pitch, dist: 1.0, fov, target: [0.0, HEIGHT * 0.42, -DEPTH * 0.5] };
         let (right, up, back) = basis(&cam);
         let tan = (fov / 2.0).tan();
-        let reach = [tan * size[0] / size[1].max(1.0) * wide[0] * margin, tan * wide[1] * margin];
+        let reach = [tan * sw / sh * wide[0] * margin, tan * wide[1] * margin];
         for corner in 0..8 {
             let pick = |bit: usize, a: f32, b: f32| if corner >> bit & 1 == 0 { a } else { b };
             let p = sub([pick(0, -half, half), pick(1, 0.0, HEIGHT), pick(2, -DEPTH, 0.6)], cam.target);
@@ -336,6 +352,13 @@ impl Default for Scene {
 }
 
 fn ease(from: &mut f32, to: f32, k: f32) -> bool {
+    if !to.is_finite() {
+        return false;
+    }
+    if !from.is_finite() {
+        *from = to;
+        return true;
+    }
     let gap = to - *from;
     // Close enough to stop: a frame that moves nothing is not drawn again.
     if gap.abs() <= 1e-3 * (1.0 + to.abs()) {
@@ -350,6 +373,7 @@ fn ease(from: &mut f32, to: f32, k: f32) -> bool {
 impl Scene {
     /// Takes a new fleet: lanes, trails, scale and aircraft.
     pub fn ingest(&mut self, fleet: &[Machine]) {
+        let fleet = &fleet[..fleet.len().min(MAX)];
         self.layout = Layout::of(fleet);
         self.trails = fleet.iter().map(Trail::of).collect();
         self.lamps = fleet.iter().map(Machine::lamp).collect();
@@ -389,6 +413,7 @@ impl Scene {
 
     /// Moves everything `dt` seconds on. Says whether anything still moves.
     pub fn step(&mut self, core: &Core, free: Free, dt: f32, motion: bool) -> bool {
+        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         // Without motion every change lands at once.
         let k = |rate: f32| if motion { 1.0 - (-dt * rate).exp() } else { 1.0 };
         if motion {
@@ -402,14 +427,15 @@ impl Scene {
             moves |= ease(&mut self.cam.target[i], goal.target[i], k(7.0));
         }
         // Distance and lens move together in proportion, so a change of view reads as one dolly zoom.
-        let (mut dist, mut fov) = (self.cam.dist.ln(), self.cam.fov.ln());
-        moves |= ease(&mut dist, goal.dist.ln(), k(7.0));
-        moves |= ease(&mut fov, goal.fov.ln(), k(7.0));
+        let (mut dist, mut fov) = (self.cam.dist.max(0.1).ln(), self.cam.fov.max(1e-4).ln());
+        moves |= ease(&mut dist, goal.dist.max(0.1).ln(), k(7.0));
+        moves |= ease(&mut fov, goal.fov.max(1e-4).ln(), k(7.0));
         (self.cam.dist, self.cam.fov) = (dist.exp(), fov.exp());
         for (at, to) in self.free.iter_mut().zip(free) {
             moves |= ease(at, to, k(9.0));
         }
         moves |= ease(&mut self.shown_top, self.top.0, k(5.0));
+        let shown_top = self.shown_top.max(1e-6);
         moves |= ease(&mut self.focus, if core.selected == NONE { 0.0 } else { 1.0 }, k(8.0));
         for (i, trail) in self.trails.iter().enumerate() {
             let slot = i as Slot;
@@ -418,7 +444,7 @@ impl Scene {
             let reading = trail.at(core.time);
             let (rate, slope) = reading.unwrap_or((0.0, 0.0));
             // While time runs, the altitude is the reading itself: eased, it would lag the trail.
-            let altitude = rate / self.shown_top * HEIGHT;
+            let altitude = rate / shown_top * HEIGHT;
             if core.playing || core.time < 1.0 {
                 pose.altitude = altitude;
             } else {
@@ -428,9 +454,9 @@ impl Scene {
             moves |= ease(&mut pose.shown, if core.visible.get(slot) { 1.0 } else { 0.0 }, k(12.0));
             let accent = if slot == core.selected { 1.0 } else if slot == core.hover { 0.6 } else { 0.0 };
             moves |= ease(&mut pose.accent, accent, k(16.0));
-            let climb = (slope / self.shown_top * HEIGHT / (DEPTH / (SPANS - 1) as f32)).atan().clamp(-0.6, 0.6);
+            let climb = (slope / shown_top * HEIGHT / (DEPTH / (SPANS - 1) as f32)).atan().clamp(-0.6, 0.6);
             moves |= ease(&mut pose.climb, climb, k(6.0));
-            pose.flow = if reading.is_some() && self.lamps[i] == Lamp::Running { 0.35 + 1.4 * (rate / self.shown_top) } else { 0.0 };
+            pose.flow = if reading.is_some() && self.lamps[i] == Lamp::Running { 0.35 + 1.4 * (rate / shown_top) } else { 0.0 };
         }
         moves
     }
@@ -448,7 +474,9 @@ impl Scene {
     /// Values of the scale to label, in tokens per second, with their altitude.
     pub fn ticks(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
         let (top, tick) = self.top;
-        (1..=(top / tick).round() as usize).map(move |i| (tick * i as f32, tick * i as f32 / self.shown_top * HEIGHT))
+        let shown_top = self.shown_top.max(1e-6);
+        let count = if tick > 0.0 { ((top / tick).round() as usize).min(10) } else { 0 };
+        (1..=count).map(move |i| (tick * i as f32, tick * i as f32 / shown_top * HEIGHT))
     }
     pub fn head(&self, slot: Slot, time: f32) -> V3 {
         let p = &self.poses[slot as usize % MAX];
@@ -488,9 +516,15 @@ impl Scene {
     /// is a lookup. The nearest to a cell's middle wins it.
     pub fn index(&self, core: &mut Core, lens: &Lens, labels: &[(Slot, [f32; 4])]) {
         core.pick.fill(NONE);
+        if !(self.size[0] > 0.0 && self.size[1] > 0.0) {
+            return;
+        }
         let cell = [self.size[0] / PICK_W as f32, self.size[1] / PICK_H as f32];
         let mut best = vec![f32::INFINITY; PICK_W * PICK_H];
         let mut claim = |core: &mut Core, slot: Slot, x: f32, y: f32, rx: f32, ry: f32| {
+            if !(x.is_finite() && y.is_finite() && rx.is_finite() && ry.is_finite() && rx >= 0.0 && ry >= 0.0) {
+                return;
+            }
             let span = |at: f32, r: f32, cell: f32, n: usize| {
                 let low = ((at - r) / cell).floor().max(0.0) as usize;
                 low..(((at + r) / cell).ceil().max(0.0) as usize).min(n)
@@ -507,13 +541,20 @@ impl Scene {
                 }
             }
         };
-        for slot in core.visible {
-            if let Some([x, y]) = lens.project(self.head(slot, core.time)) {
+        let visible = core.visible;
+        for slot in visible.iter() {
+            if (slot as usize) < self.trails.len()
+                && let Some([x, y]) = lens.project(self.head(slot, core.time))
+            {
                 claim(core, slot, x, y, 26.0, 26.0);
             }
         }
         for &(slot, [x0, y0, x1, y1]) in labels {
-            claim(core, slot, (x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0, (y1 - y0) / 2.0);
+            if (slot as usize) < self.trails.len() {
+                let (lx, rx) = (x0.min(x1), x0.max(x1));
+                let (ty, by) = (y0.min(y1), y0.max(y1));
+                claim(core, slot, (lx + rx) / 2.0, (ty + by) / 2.0, (rx - lx) / 2.0, (by - ty) / 2.0);
+            }
         }
     }
 }

@@ -59,7 +59,7 @@ Binds `127.0.0.1:<port>` (default 7777; `BIND_HOST` in `src/config.ts`, `Bun.ser
 | Route | Auth | Behavior |
 |---|---|---|
 | `GET`, `HEAD` `/`, `/chunk-*`, `/fonts/*`, `/xterm.css` | Cookie | App assets; refused `/` gets prose 401/403 (`refusedVisit`) |
-| `GET`, `HEAD` `/flight`, `/flight/*` | Cookie | Experimental egui/WASM cockpit allowlist (`flight/dist/`); document CSP adds `'wasm-unsafe-eval'` and `style-src 'unsafe-inline'` only on `/flight` |
+| `GET`, `HEAD` `/flight`, `/flight/*` | Cookie | Experimental egui/WASM cockpit allowlist (`flight/dist/`); document CSP adds `'wasm-unsafe-eval'` and `style-src-attr 'unsafe-inline'` only on `/flight` and `/flight/` (refused document visits get `refusedVisit`) |
 | `GET`, `HEAD` `/novnc/*` | Cookie | Pinned noVNC modules matching `NOVNC_MODULE` allowlist (`src/desktop.ts`) |
 | `GET /login` | Host | Sign-in page (`src/loginpage.ts`); `?t=` returns 401 |
 | `POST /login` | Host, Origin | Validates token, sets session cookie |
@@ -154,11 +154,11 @@ Loopback HTTP/WS (no TLS); OS user isolation separates local programs.
 Refused logins log `login refused` with `rid` and reason (`throttled`, `malformed body`, `bad token`, `query token`, `expired session`), never the value; counted in `sortie_manager_logins_total`.
 
 **Response headers:** `securityHeaders(port)` on pages, assets, API, errors, `POST /login`:
-- CSP: `default-src 'none'`; self-only script/style/font; images `+ blob: data:`; workers `+ blob:`; `connect-src` self + bound `ws://127.0.0.1:<port>` & `ws://localhost:<port>`; no frames/objects/base; self-only `form-action`.
+- CSP: `default-src 'none'`; self-only script/style/font; images `+ blob: data:`; workers `+ blob:`; `connect-src` self + bound `ws://127.0.0.1:<port>` & `ws://localhost:<port>`; no frames/objects/base; self-only `form-action` (`/flight` and `/flight/` documents override via `flightCspFor`, adding `'wasm-unsafe-eval'` and `style-src-attr 'unsafe-inline'`).
 - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`.
 - `Permissions-Policy` denies camera, mic, geolocation, payment, USB, serial, sensors, clipboard, fullscreen, wake-lock (`/` allows `fullscreen` and `clipboard-read` for desktop tab).
 
-`GET /login` and refused `/` use `loginHeaders(port)` (`'unsafe-inline'` script/style, `data:` images, self connect, no framing); both are static constants with zero request interpolation (`src/loginpage.ts`). `/metrics` and `/healthz` carry `nosniff`, `DENY`, `no-referrer`, and denying `Permissions-Policy` (no CSP).
+`GET /login` and refused `/`, `/flight`, `/flight/` use `loginHeaders(port)` (`'unsafe-inline'` script/style, `data:` images, self connect, no framing); both are static constants with zero request interpolation (`src/loginpage.ts`). `/metrics` and `/healthz` carry `nosniff`, `DENY`, `no-referrer`, and denying `Permissions-Policy` (no CSP).
 
 `/api/*` responses use `no-store`, except polled reads (`private, no-cache` + ETag).
 

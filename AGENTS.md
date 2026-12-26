@@ -101,7 +101,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 - `requestctx.ts`: request context (`runInRequest`, `enterRequest`, `currentRequestId`, `currentRegistry`, `ridField`) and background context (`bindProcessContext`, `clearProcessContext`). Sole `AsyncLocalStorage` owner; callers use `snapshotRequestContext`. Leaf referencing registry as `SortieCounter`.
 - `requestid.ts`: `requestId`, `withRequestId` (`x-request-id`). Leaf.
 - `route.ts`: `routeOf` closed route label set for metrics and logs.
-- `server.ts`: entry point (auth, `/login`, `/api/*`, `/ws/stats`, `/ws/term`, `/ws/launch`, `/ws/desktop`, `/metrics`, `/healthz`, `/novnc/`). Preloads first-page chunks at low priority by unique marker strings (e.g. `Needs attention`); update markers in both places (`tests/server.test.ts`).
+- `server.ts`: entry point (auth, `/login`, `/flight`, `/api/*`, `/ws/stats`, `/ws/term`, `/ws/launch`, `/ws/desktop`, `/metrics`, `/healthz`, `/novnc/`). Preloads first-page chunks at low priority by unique marker strings (e.g. `Needs attention`); update markers in both places (`tests/server.test.ts`).
 - `session.ts`: `SESSION_ID`, `requireSessionId`. Leaf.
 - `sortie.ts`: `sortieJSON`, `SortieResult`, `parseSortieError`, `parseSchema`, `cleanDoctorReport`, `cleanLaunchResult`.
 - `spawn.ts`: `GROUP_SPAWN`, `collectOutput`, `killGroup`, `drainStderr`, `releaseReader`, `cancelReader`, `endStdin`, `STDERR_KEEP`.

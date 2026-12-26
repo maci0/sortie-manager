@@ -16,8 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 egui = { version = "=0.38.1", default-features = false }
-# Not on crates.io: pinned to the release tag, and to its commit by Cargo.lock.
-fastframe-ui = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+# Not on crates.io: pinned to an immutable commit matching v0.20.0.
+fastframe-ui = { git = "https://github.com/crmne/fastframe", rev = "f142683166d072838277c8502e83786d492c00b2" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The terminal's screen model (cursor, scrollback, SGR, alternate screen).
@@ -28,15 +28,14 @@ bytemuck = { version = "1", features = ["derive"] }
 # WebGPU first, WebGL2 when the browser has none: both backends are in the one binary.
 eframe = { version = "=0.38.1", default-features = false, features = ["wgpu_no_default_features"] }
 wgpu = { version = "30", default-features = false, features = ["webgpu", "webgl", "wgsl"] }
-log = "0.4"
 js-sys = "0.3"
 # Must equal the installed wasm-bindgen CLI, which refuses a module of another version.
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = [
-  "AbortSignal", "BinaryType", "CloseEvent", "Crypto", "Document", "DomRectReadOnly", "Element", "Headers",
-  "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "Location", "MediaQueryList", "MessageEvent", "Performance",
-  "PointerEvent", "Request", "RequestInit", "Response", "UrlSearchParams", "WebSocket", "WheelEvent", "Window",
+  "AbortController", "AbortSignal", "BinaryType", "CloseEvent", "Document", "Element", "Headers",
+  "HtmlCanvasElement", "Location", "MediaQueryList", "MessageEvent", "Performance",
+  "Request", "RequestCredentials", "RequestInit", "Response", "UrlSearchParams", "WebSocket", "Window",
 ] }
 
 [lints.rust]

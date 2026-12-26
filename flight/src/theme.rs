@@ -50,7 +50,7 @@ pub fn mono(size: f32) -> FontId {
 }
 
 fn fonts() -> FontDefinitions {
-    let mut out = FontDefinitions::empty();
+    let mut out = FontDefinitions::default();
     for (name, bytes) in [
         ("B612", include_bytes!("../fonts/B612-Regular.ttf").as_slice()),
         ("B612 Bold", include_bytes!("../fonts/B612-Bold.ttf").as_slice()),
@@ -58,11 +58,14 @@ fn fonts() -> FontDefinitions {
     ] {
         out.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
     }
-    out.families.insert(FontFamily::Proportional, vec!["B612".into()]);
-    out.families.insert(FontFamily::Monospace, vec!["B612 Mono".into()]);
+    out.families.entry(FontFamily::Proportional).or_default().insert(0, "B612".into());
+    out.families.entry(FontFamily::Monospace).or_default().insert(0, "B612 Mono".into());
+    let fallback: Vec<String> = out.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     for weight in [Weight::Medium, Weight::SemiBold, Weight::Bold] {
         let face = if weight == Weight::Medium { "B612" } else { "B612 Bold" };
-        out.families.insert(FontFamily::Name(weight.name().into()), vec![face.into()]);
+        let mut chain = vec![face.into()];
+        chain.extend(fallback.iter().filter(|f| f.as_str() != face).cloned());
+        out.families.insert(FontFamily::Name(weight.name().into()), chain);
     }
     out
 }
@@ -93,7 +96,7 @@ pub fn install(ctx: &egui::Context, motion: bool) {
         if !motion {
             style.animation_time = 0.0;
         }
-        style.interaction.selectable_labels = false;
+        style.interaction.selectable_labels = true;
     });
 }
 

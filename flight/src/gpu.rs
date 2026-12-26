@@ -64,6 +64,7 @@ fn dart() -> Vec<Vertex> {
 /// Textures of one window size.
 struct Targets {
     size: [u32; 2],
+    textures: Vec<wgpu::Texture>,
     color: wgpu::TextureView,
     resolved: Option<wgpu::TextureView>,
     depth: wgpu::TextureView,
@@ -71,6 +72,14 @@ struct Targets {
     shrink: Vec<wgpu::BindGroup>,
     grow: Vec<wgpu::BindGroup>,
     present: wgpu::BindGroup,
+}
+
+impl Drop for Targets {
+    fn drop(&mut self) {
+        for t in &self.textures {
+            t.destroy();
+        }
+    }
 }
 
 struct Pipelines {
@@ -132,8 +141,13 @@ impl Renderer {
             let f = state.adapter.get_texture_format_features(format);
             (f.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT) && f.flags.contains(wgpu::TextureFormatFeatureFlags::FILTERABLE | wgpu::TextureFormatFeatureFlags::BLENDABLE)).then_some(f.flags)
         };
-        let (format, flags) = usable(hdr).map_or((wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4 | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE), |f| (hdr, f));
-        let samples = if flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4 | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE) { 4 } else { 1 };
+        let msaa = wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4 | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE;
+        let (format, flags) = usable(hdr).map_or_else(
+            || (wgpu::TextureFormat::Rgba8Unorm, state.adapter.get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm).flags),
+            |f| (hdr, f),
+        );
+        let depth_msaa = state.adapter.get_texture_format_features(DEPTH).flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4);
+        let samples = if flags.contains(msaa) && depth_msaa { 4 } else { 1 };
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("airspace"), source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()) });
         let uniform = |binding, size| wgpu::BindGroupLayoutEntry {
@@ -189,14 +203,26 @@ impl Renderer {
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return;
         }
-        let make = |label, [width, height]: [u32; 2], format, samples, usage| {
-            device
-                .create_texture(&wgpu::TextureDescriptor { label: Some(label), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[] })
-                .create_view(&Default::default())
+        let mut textures = Vec::new();
+        let mut make = |label, [width, height]: [u32; 2], format, samples, usage| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&Default::default());
+            textures.push(tex);
+            view
         };
         let (draw, read) = (wgpu::TextureUsages::RENDER_ATTACHMENT, wgpu::TextureUsages::TEXTURE_BINDING);
         let color = make("scene", size, self.format, self.samples, if self.samples > 1 { draw } else { draw | read });
         let resolved = (self.samples > 1).then(|| make("scene resolved", size, self.format, 1, draw | read));
+        let depth = make("scene depth", size, DEPTH, self.samples, draw);
         let levels: Vec<_> = (1..=LEVELS).map(|i| make("bloom", size.map(|s| (s >> i).max(1)), self.format, 1, draw | read)).collect();
         let bind = |image: &wgpu::TextureView, bloom: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -214,7 +240,7 @@ impl Renderer {
         let shrink = (0..LEVELS).map(|i| { let from = if i == 0 { image } else { &levels[i - 1] }; bind(from, from) }).collect();
         let grow = (0..LEVELS - 1).map(|i| bind(&levels[i + 1], &levels[i + 1])).collect();
         let present = bind(image, &levels[0]);
-        self.targets = Some(Targets { size, depth: make("scene depth", size, DEPTH, self.samples, draw), color, resolved, levels, shrink, grow, present });
+        self.targets = Some(Targets { size, textures, color, resolved, depth, levels, shrink, grow, present });
     }
 
     fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &mut Frame) {
@@ -364,9 +390,11 @@ pub struct Paint(pub Arc<Mutex<Frame>>);
 impl CallbackTrait for Paint {
     fn prepare(&self, device: &wgpu::Device, queue: &wgpu::Queue, screen: &ScreenDescriptor, encoder: &mut wgpu::CommandEncoder, resources: &mut CallbackResources) -> Vec<wgpu::CommandBuffer> {
         if let (Some(renderer), Ok(mut frame)) = (resources.get_mut::<Renderer>(), self.0.lock()) {
+            let max_u32 = device.limits().max_texture_dimension_2d.max(1);
+            let max_dim = max_u32 as f32;
             let [w, h] = screen.size_in_pixels.map(|s| s.max(1) as f32);
-            let shrink = (PIXELS / (w * h)).sqrt().min(1.0);
-            let size = [w * shrink, h * shrink].map(|s| (s as u32).max(1));
+            let shrink = (PIXELS / (w * h)).sqrt().min(max_dim / w).min(max_dim / h).min(1.0);
+            let size = [w * shrink, h * shrink].map(|s| (s as u32).clamp(1, max_u32));
             frame.globals.size = [size[0] as f32, size[1] as f32, 0.0, 0.0];
             renderer.resize(device, size);
             renderer.upload(device, queue, &mut frame);

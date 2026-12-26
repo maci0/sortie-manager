@@ -28,7 +28,7 @@ const STREAM_OUTCOME = /^(ok|ended|spawn|error|refused)$/;
 /** Stream kinds, checked at compile time like `SshKind`. `term` is no stream kind (it is the `TermData` discriminant in `server.ts`): terminal streams count as `terminal`. */
 export type StreamKind = "telemetry" | "desktop" | "terminal" | "stats";
 const STREAM_KINDS: ReadonlySet<StreamKind> = new Set<StreamKind>(["telemetry", "desktop", "terminal", "stats"]);
-const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file", "login_refused", "websocket_upgrade"]);
+const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file", "login_refused", "websocket_upgrade", "flight_asset"]);
 
 function folded(set: ReadonlySet<string>, v: string): string {
   return set.has(v) ? v : "other";

@@ -81,15 +81,30 @@ pub struct Run {
 impl Run {
     /// The live rate when gauntlet gives one, else the last ten minutes', as `tokRate` in `web/app.ts`.
     pub fn rate(&self) -> Option<f64> {
-        self.live.or(self.tok_per_s).filter(|r| r.is_finite())
+        self.live.filter(|r| r.is_finite()).or_else(|| self.tok_per_s.filter(|r| r.is_finite()))
     }
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Answer {
-    Fault { error: String },
+    Fault { error: serde_json::Value },
     Run(Box<Run>),
+}
+
+impl Answer {
+    pub fn fault_message(&self) -> Option<String> {
+        match self {
+            Self::Fault { error } => Some(
+                error
+                    .as_str()
+                    .map(ToOwned::to_owned)
+                    .or_else(|| error.get("message").and_then(serde_json::Value::as_str).map(ToOwned::to_owned))
+                    .unwrap_or_else(|| "probe failed".to_owned()),
+            ),
+            Self::Run(_) => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -234,7 +249,17 @@ impl Machine {
 /// its lane while its rate and state change. Also returns how many the deck leaves out.
 pub fn machines(sessions: Sessions) -> (Vec<Machine>, usize) {
     let mut out: Vec<Machine> = sessions.items.into_iter().map(Machine::new).collect();
-    out.sort_by(|a, b| natural(&a.hub, &b.hub).then_with(|| natural(&a.item.id, &b.item.id)));
+    let oldest = |a: Option<f64>, b: Option<f64>| match (a.filter(|v| v.is_finite()), b.filter(|v| v.is_finite())) {
+        (Some(a), Some(b)) => a.total_cmp(&b),
+        (a, b) => b.is_some().cmp(&a.is_some()),
+    };
+    out.sort_by(|a, b| {
+        natural(&a.hub, &b.hub)
+            .then_with(|| a.hub.cmp(&b.hub))
+            .then_with(|| oldest(a.created, b.created))
+            .then_with(|| natural(&a.item.id, &b.item.id))
+            .then_with(|| a.item.id.cmp(&b.item.id))
+    });
     let over = out.len().saturating_sub(MAX);
     out.truncate(MAX);
     (out, over)
@@ -258,20 +283,38 @@ pub fn instant_ms(s: &str) -> Option<f64> {
         return None;
     }
     let mut at = 19;
-    let mut ms = 0.0;
-    if sep(at, b".,") {
+    let mut frac_ms: i64 = 0;
+    if sep(at, b".") {
         at += 1;
-        let mut unit = 100.0;
+        let mut places = 0usize;
+        let mut scale = 100i64;
         while let Some(digit) = b.get(at).filter(|c| c.is_ascii_digit()) {
-            ms += f64::from(digit - b'0') * unit;
-            unit /= 10.0;
+            if places < 3 {
+                frac_ms += i64::from(digit - b'0') * scale;
+                scale /= 10;
+            }
+            places += 1;
             at += 1;
+        }
+        if places == 0 {
+            return None;
         }
     }
     let offset = match b.get(at)? {
         b'Z' | b'z' if b.len() == at + 1 => 0,
-        sign @ (b'+' | b'-') if sep(at + 3, b":") && b.len() == at + 6 => {
-            let minutes = num(at + 1, 2)? * 60 + num(at + 4, 2)?;
+        sign @ (b'+' | b'-') => {
+            let rem = b.len() - at;
+            let (oh, om) = if rem == 5 {
+                (num(at + 1, 2)?, num(at + 3, 2)?)
+            } else if rem == 6 && sep(at + 3, b":") {
+                (num(at + 1, 2)?, num(at + 4, 2)?)
+            } else {
+                return None;
+            };
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            let minutes = oh * 60 + om;
             if *sign == b'-' { -minutes } else { minutes }
         }
         _ => return None,
@@ -282,7 +325,7 @@ pub fn instant_ms(s: &str) -> Option<f64> {
     let yoe = y - era * 400;
     let doy = (153 * ((mo + 9) % 12) + 2) / 5 + d - 1;
     let day = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    Some(((day * 86_400 + h * 3600 + mi * 60 + sec - offset * 60) * 1000) as f64 + ms.floor())
+    Some(((day * 86_400 + h * 3600 + mi * 60 + sec - offset * 60) * 1000 + frac_ms) as f64)
 }
 
 /// `duration` in `duration.ts`: the two largest units.
@@ -317,16 +360,28 @@ pub fn count(n: Option<f64>) -> String {
 pub fn bytes(v: Option<f64>, from: usize) -> String {
     let Some(mut v) = v.filter(|v| v.is_finite()) else { return NA.to_owned() };
     const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-    let mut i = if v == 0.0 { 0 } else { from };
+    let mut i = if v == 0.0 { 0 } else { from.min(UNITS.len() - 1) };
     while i + 1 < UNITS.len() && (v.abs() >= 1023.5 || i == 0 && v.abs() >= 999.5) {
         v /= 1024.0;
         i += 1;
     }
-    format!("{v:.*} {}", usize::from(i > 0 && v.abs() < 10.0), UNITS[i])
+    let shown = format!("{v:.*}", usize::from(i > 0 && v.abs() < 10.0));
+    let clean = match shown.as_str() {
+        "-0" => "0",
+        "-0.0" => "0.0",
+        s => s,
+    };
+    format!("{clean} {}", UNITS[i])
 }
 
 pub fn percent(v: Option<f64>) -> String {
-    v.filter(|v| v.is_finite()).map_or_else(|| NA.to_owned(), |v| format!("{v:.0}%"))
+    v.filter(|v| v.is_finite()).map_or_else(
+        || NA.to_owned(),
+        |v| {
+            let shown = format!("{v:.0}");
+            format!("{}%", if shown == "-0" { "0" } else { &shown })
+        },
+    )
 }
 
 /// Whole number with thousands separators, for figures read in full.
@@ -334,7 +389,7 @@ pub fn grouped(v: Option<f64>) -> String {
     let Some(v) = v.filter(|v| v.is_finite()) else { return NA.to_owned() };
     let digits = format!("{:.0}", v.abs());
     let mut out = String::new();
-    if v <= -0.5 {
+    if v < 0.0 && digits != "0" {
         out.push('-');
     }
     for (i, d) in digits.chars().enumerate() {
@@ -360,7 +415,7 @@ mod tests {
         }
     }
 
-    /// Values from `tests/web-*` and the comments of `web/bytes.ts`.
+    /// Values from `tests/resources.test.ts` and the comments of `web/bytes.ts`.
     #[test]
     fn numbers_read_as_on_the_page() {
         let c = |n: f64| count(Some(n));
@@ -385,7 +440,7 @@ mod tests {
     #[test]
     fn a_fault_is_not_read_as_an_empty_run() {
         let g: Gauntlet = serde_json::from_str(r#"{"machines":{"a":{"error":"down"},"b":{"reviews":3,"tokPerS":1.5}},"traces":{},"fleet":{"machines":1}}"#).expect("parses");
-        assert!(matches!(&g.machines["a"], Answer::Fault { error } if error == "down"));
+        assert_eq!(g.machines["a"].fault_message().as_deref(), Some("down"));
         assert!(matches!(&g.machines["b"], Answer::Run(r) if r.reviews == 3.0 && r.rate() == Some(1.5)));
     }
 

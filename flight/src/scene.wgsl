@@ -42,6 +42,10 @@ fn corner(i: u32) -> vec2<f32> {
   return vec2<f32>(select(0.0, 1.0, i == 1u || i == 2u || i == 4u), select(0.0, 1.0, i == 2u || i == 4u || i == 5u));
 }
 // The others step back while one machine is selected.
+fn pose_at(slot: f32) -> u32 {
+  return min(u32(max(slot, 0.0)), 511u);
+}
+
 fn weight(p: Pose) -> f32 {
   return p.a.z * mix(1.0, mix(0.34, 1.0, max(p.b.x, 0.0)), g.look.w);
 }
@@ -109,15 +113,17 @@ struct Trail {
 
 @vertex fn vs_curtain(@builtin(vertex_index) i: u32, @location(0) z: vec2<f32>, @location(1) v: vec2<f32>, @location(2) slot: f32) -> Trail {
   let c = corner(i);
-  let p = poses[u32(slot)];
-  let top = mix(v.x, v.y, c.x) / g.look.x * g.area.z;
+  let s = pose_at(slot);
+  let p = poses[s];
+  let top = mix(v.x, v.y, c.x) / max(g.look.x, 1e-6) * g.area.z;
   let w = vec3<f32>(p.a.x, top * c.y, mix(z.x, z.y, c.x));
-  return Trail(g.view * vec4<f32>(w, 1.0), w, vec2<f32>(c.y, top), u32(slot));
+  return Trail(g.view * vec4<f32>(w, 1.0), w, vec2<f32>(c.y, top), s);
 }
 
 @fragment fn fs_curtain(in: Trail) -> @location(0) vec4<f32> {
-  let p = poses[in.slot];
-  let tick = rule(in.world.y / (g.look.y / g.look.x * g.area.z), 1.0);
+  let p = poses[min(in.slot, 511u)];
+  let tick_h = max(g.look.y / max(g.look.x, 1e-6) * g.area.z, 1e-6);
+  let tick = rule(in.world.y / tick_h, 1.0);
   let past = smoothstep(-g.area.y, -g.area.y * 0.72, in.world.z);
   if (in.world.z > g.up.w) { discard; }
   let h = in.across.x;
@@ -132,31 +138,44 @@ struct Trail {
 
 // A strip `width` pixels wide between two world points, whatever their distance.
 fn strip(a: vec3<f32>, b: vec3<f32>, c: vec2<f32>, width: f32) -> vec4<f32> {
-  let pa = g.view * vec4<f32>(a, 1.0);
-  let pb = g.view * vec4<f32>(b, 1.0);
-  let sa = pa.xy / max(pa.w, 0.01) * g.size.xy;
-  let sb = pb.xy / max(pb.w, 0.01) * g.size.xy;
+  var pa = g.view * vec4<f32>(a, 1.0);
+  var pb = g.view * vec4<f32>(b, 1.0);
+  let near_w = 0.01;
+  if (pa.w <= near_w && pb.w <= near_w) {
+    return vec4<f32>(0.0, 0.0, 2.0, 1.0);
+  }
+  if (pa.w < near_w) {
+    let t = (near_w - pa.w) / max(pb.w - pa.w, 1e-6);
+    pa = mix(pa, pb, t);
+  } else if (pb.w < near_w) {
+    let t = (near_w - pb.w) / max(pa.w - pb.w, 1e-6);
+    pb = mix(pb, pa, t);
+  }
+  let sz = max(g.size.xy, vec2<f32>(1.0, 1.0));
+  let sa = pa.xy / pa.w * sz;
+  let sb = pb.xy / pb.w * sz;
   var along = sb - sa;
   along = along / max(length(along), 1e-4);
   let side = vec2<f32>(-along.y, along.x) * (c.y * 2.0 - 1.0) * width;
   // Reaching past the ends closes the bends.
   let cap = along * (c.x * 2.0 - 1.0) * width * 0.35;
   let p = mix(pa, pb, c.x);
-  return vec4<f32>(p.xy + (side + cap) / g.size.xy * p.w, p.z, p.w);
+  return vec4<f32>(p.xy + (side + cap) / sz * p.w, p.z, p.w);
 }
 
 @vertex fn vs_line(@builtin(vertex_index) i: u32, @location(0) z: vec2<f32>, @location(1) v: vec2<f32>, @location(2) slot: f32) -> Trail {
   let c = corner(i);
-  let p = poses[u32(slot)];
-  let y = v / g.look.x * g.area.z;
+  let s = pose_at(slot);
+  let p = poses[s];
+  let y = v / max(g.look.x, 1e-6) * g.area.z;
   let a = vec3<f32>(p.a.x, y.x, z.x);
   let b = vec3<f32>(p.a.x, y.y, z.y);
   let width = 3.0 + 1.6 * p.b.x;
-  return Trail(strip(a, b, c, width), mix(a, b, c.x), vec2<f32>(width, c.y * 2.0 - 1.0), u32(slot));
+  return Trail(strip(a, b, c, width), mix(a, b, c.x), vec2<f32>(width, c.y * 2.0 - 1.0), s);
 }
 
 @fragment fn fs_line(in: Trail) -> @location(0) vec4<f32> {
-  let p = poses[in.slot];
+  let p = poses[min(in.slot, 511u)];
   if (in.world.z > g.up.w) { discard; }
   let past = smoothstep(-g.area.y, -g.area.y * 0.72, in.world.z);
   let edge = clamp((1.0 - abs(in.across.y)) * in.across.x, 0.0, 1.0);
@@ -192,7 +211,7 @@ struct Mark {
 @vertex fn vs_mark(@builtin(vertex_index) i: u32, @location(0) who: vec2<f32>) -> Mark {
   let c = corner(i % 6u);
   let kind = i / 6u;
-  let slot = u32(who.x);
+  let slot = pose_at(who.x);
   let p = poses[slot];
   let foot = vec3<f32>(p.a.x, 0.0, g.up.w);
   let s = clamp(g.area.w, 0.2, 1.5);
@@ -208,12 +227,12 @@ struct Mark {
     w = vec3<f32>(p.a.x, p.a.y, g.up.w - s * 0.30) + (g.right.xyz * (c.x - 0.5) + g.up.xyz * (c.y - 0.5)) * r;
   }
   // Escorts share the instance buffer and have no marks of their own.
-  let drawn = select(0.0, 1.0, who.y < 0.5);
-  return Mark(g.view * vec4<f32>(w, 1.0) * drawn, c, slot, kind);
+  let pos = select(vec4<f32>(0.0, 0.0, 2.0, 1.0), g.view * vec4<f32>(w, 1.0), who.y < 0.5);
+  return Mark(pos, c, slot, kind);
 }
 
 @fragment fn fs_mark(in: Mark) -> @location(0) vec4<f32> {
-  let p = poses[in.slot];
+  let p = poses[min(in.slot, 511u)];
   let w = weight(p);
   let d = length(in.uv * 2.0 - 1.0);
   let aa = max(fwidth(d), 1e-4);
@@ -249,7 +268,8 @@ struct Craft {
 }
 
 @vertex fn vs_craft(@location(0) at: vec4<f32>, @location(1) normal: vec4<f32>, @location(2) who: vec2<f32>) -> Craft {
-  let p = poses[u32(who.x)];
+  let slot = pose_at(who.x);
+  let p = poses[slot];
   let s = clamp(g.area.w * 0.46, 0.13, 0.66);
   let t = g.eye.w;
   let row = ceil(who.y * 0.5);
@@ -272,14 +292,16 @@ struct Craft {
   let n0 = vec3<f32>(normal.x * cr - normal.y * sr, normal.x * sr + normal.y * cr, normal.z);
   let n = vec3<f32>(n0.x, n0.y * cc + n0.z * sc, n0.z * cc - n0.y * sc);
   // A machine the search hides has no aircraft at all.
-  return Craft(g.view * vec4<f32>(w, 1.0) * step(0.02, p.a.z), w, n, at.w * airborne, u32(who.x));
+  let pos = select(vec4<f32>(0.0, 0.0, 2.0, 1.0), g.view * vec4<f32>(w, 1.0), p.a.z >= 0.02);
+  return Craft(pos, w, n, at.w * airborne, slot);
 }
 
 @fragment fn fs_craft(in: Craft) -> @location(0) vec4<f32> {
-  let p = poses[in.slot];
-  let eye = normalize(g.eye.xyz - in.world);
-  var n = normalize(in.normal);
-  n = n * sign(dot(n, eye) + 1e-5);
+  let p = poses[min(in.slot, 511u)];
+  let d_eye = g.eye.xyz - in.world;
+  let eye = d_eye / max(length(d_eye), 1e-6);
+  var n = in.normal / max(length(in.normal), 1e-6);
+  n = select(-n, n, dot(n, eye) >= 0.0);
   let key = max(dot(n, normalize(vec3<f32>(-0.45, 0.85, 0.42))), 0.0);
   let rim = pow(1.0 - max(dot(n, eye), 0.0), 3.0);
   let tint = lamp(p.a.w);

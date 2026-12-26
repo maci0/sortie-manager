@@ -69,6 +69,9 @@ pub fn full_fleet() -> Core {
     for (i, cell) in core.pick.iter_mut().enumerate() {
         *cell = (i % MAX) as Slot;
     }
+    let lanes: Vec<f32> = (0..MAX).map(|i| (i as f32 - MAX as f32 * 0.5) * 0.2).collect();
+    let presets = [crate::core::Cam { yaw: -0.66, pitch: 0.4, dist: 24.0, fov: 0.56, target: [0.0, 2.0, -7.5] }; 4];
+    core.place(&lanes, presets, 14.0);
     core.apply(Op::Tick(3));
     core.apply(Op::Select(5));
     core
@@ -77,6 +80,9 @@ pub fn full_fleet() -> Core {
 /// Nanoseconds per operation of `case`: the fastest of `batches` batches of `size` operations.
 /// `now` returns milliseconds.
 pub fn time(case: &Case, core: &mut Core, now: impl Fn() -> f64, batches: usize, size: usize) -> f64 {
+    if size == 0 || batches == 0 {
+        return 0.0;
+    }
     let mut best = f64::INFINITY;
     for _ in 0..batches {
         let start = now();

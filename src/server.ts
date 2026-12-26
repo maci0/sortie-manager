@@ -115,11 +115,21 @@ function cspFor(port: number): string {
   const wsHosts = `ws://127.0.0.1:${port} ws://localhost:${port}`;
   return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 }
-/** CSP for the experimental `/flight` WebAssembly cockpit: adds `'wasm-unsafe-eval'` for WASM instantiation and `'unsafe-inline'` styles for eframe's IME text agent. */
+/** CSP for the experimental `/flight` WebAssembly cockpit: adds `'wasm-unsafe-eval'` for WASM instantiation and `style-src-attr 'unsafe-inline'` for eframe's dynamic style attributes while keeping `<style>` elements blocked. */
 function flightCspFor(port: number): string {
   const wsHosts = `ws://127.0.0.1:${port} ws://localhost:${port}`;
-  return `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
+  return `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 }
+
+/** Closed allowlist for `/flight` static assets (`flight/dist/`). */
+const FLIGHT_FILES: ReadonlyMap<string, { file: string; type: string }> = new Map([
+  ["/flight", { file: "index.html", type: "text/html; charset=utf-8" }],
+  ["/flight/", { file: "index.html", type: "text/html; charset=utf-8" }],
+  ["/flight/flight.css", { file: "flight.css", type: "text/css; charset=utf-8" }],
+  ["/flight/boot.js", { file: "boot.js", type: "text/javascript; charset=utf-8" }],
+  ["/flight/flight.js", { file: "flight.js", type: "text/javascript; charset=utf-8" }],
+  ["/flight/flight_bg.wasm", { file: "flight_bg.wasm", type: "application/wasm" }],
+]);
 /** Shared per-server security headers (scoped to bound port). */
 function securityHeaders(port: number): Readonly<Record<string, string>> {
   return {
@@ -886,6 +896,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // noVNC module bytes by captured module path: the allowlist regex bounds the key set to the
   // package's own modules, and serving from memory avoids an exists()+read() pair per request.
   const novncBytes = new Map<string, Uint8Array>();
+  const flightBytes = new Map<string, { mtimeMs: number; size: number; bytes: Uint8Array }>();
 
   let pageHtmlCache: string | null = null;
   let pageHtmlBytes: Uint8Array | null = null;
@@ -1726,31 +1737,34 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const isDoc = url.pathname === "/flight" || url.pathname === "/flight/";
         const no = denied(req, false);
         if (no) return finish(isDoc ? refusedVisit(req, no) : no);
-        const FLIGHT_FILES: Readonly<Record<string, { file: string; type: string }>> = {
-          "/flight": { file: "index.html", type: "text/html; charset=utf-8" },
-          "/flight/": { file: "index.html", type: "text/html; charset=utf-8" },
-          "/flight/flight.css": { file: "flight.css", type: "text/css; charset=utf-8" },
-          "/flight/boot.js": { file: "boot.js", type: "text/javascript; charset=utf-8" },
-          "/flight/flight.js": { file: "flight.js", type: "text/javascript; charset=utf-8" },
-          "/flight/flight_bg.wasm": { file: "flight_bg.wasm", type: "application/wasm" },
-        };
-        const entry = FLIGHT_FILES[url.pathname];
-        if (!entry) return finish(bad("not found", 404));
-        const diskFile = Bun.file(join(import.meta.dir, "..", "flight", "dist", entry.file));
-        if (!(await diskFile.exists())) {
-          return finish(bad("Flight deck is not built yet. Run `bun scripts/flight.ts`.", 404));
+        if (IS_EMBEDDED) {
+          return finish(bad("Flight deck is not included in the standalone binary.", 404));
         }
-        const bytes = await diskFile.bytes();
-        const res = new Response(req.method === "HEAD" ? null : bytes, {
-          status: 200,
-          headers: {
-            ...secHeaders,
-            ...(isDoc ? { "content-security-policy": flightCspFor(serverPort) } : {}),
-            "content-type": entry.type,
-            "cache-control": "no-cache",
-          },
-        });
-        return finish(res);
+        const entry = FLIGHT_FILES.get(url.pathname);
+        if (!entry) return finish(bad("not found", 404));
+        const diskPath = join(import.meta.dir, "..", "flight", "dist", entry.file);
+        const diskFile = Bun.file(diskPath);
+        let bytes: Uint8Array;
+        try {
+          const st = await diskFile.stat();
+          const cached = flightBytes.get(entry.file);
+          if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+            bytes = cached.bytes;
+          } else {
+            bytes = await diskFile.bytes();
+            flightBytes.set(entry.file, { mtimeMs: st.mtimeMs, size: st.size, bytes });
+          }
+        } catch (e) {
+          if (errnoCode(e) === "ENOENT") {
+            return finish(bad("Flight deck is not built yet. Run `bun scripts/flight.ts`.", 404));
+          }
+          return fail500("flight asset unavailable", e, "flight_asset");
+        }
+        return finish(await guarded("page asset failed", async () => {
+          const res = await assetResponse(assetCache, req, bytes, entry.type, isDoc ? "no-cache" : REVALIDATE_CC, 9, `flight:${entry.file}`, ts);
+          if (isDoc) res.headers.set("content-security-policy", flightCspFor(serverPort));
+          return res;
+        }, "flight_asset"));
       }
       if (isRead && url.pathname === "/xterm.css") {
         return serveAsset(async () => {

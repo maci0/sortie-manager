@@ -14,7 +14,7 @@ use crate::lab::{BUDGET_NS, CASES, full_fleet, time};
 use crate::net::{Event, Net, initial_session_id, now_ms, prefers_reduced_motion};
 use crate::scene::{DEPTH, Free, Lens, Scene};
 use crate::term::{Term, TermKind, TermStatus};
-use crate::theme::{self, AMBER, BODY, CYAN, DIM, FIGURE, GREEN, IDLE, PANEL, RAISED, RED, ROUTE, SEAM, SELECT, SMALL, TEXT, TITLE, beacon, bold, choice, clipped, icon_button, lamp, mono, plain, text};
+use crate::theme::{self, AMBER, BODY, CYAN, DIM, FIGURE, GREEN, IDLE, PANEL, RAISED, RED, ROUTE, SEAM, SELECT, SMALL, TEXT, TITLE, beacon, bold, choice, clipped, focus_ring, icon_button, lamp, mono, plain, text};
 
 const SESSIONS_POLL_S: f64 = 10.0;
 const GAUNTLET_POLL_S: f64 = 15.0;
@@ -46,6 +46,7 @@ pub struct FlightApp {
     fleet_run: Run,
     warnings: Vec<String>,
     load_error: Option<String>,
+    unauthorized: Option<String>,
     pending_select_id: Option<String>,
 
     /// Last probe cards per machine id.
@@ -66,8 +67,8 @@ pub struct FlightApp {
     last_dt_ms: f32,
 
     /// Polling clocks (in egui `input.time` seconds).
-    next_sessions: f64,
-    next_gauntlet: f64,
+    next_sessions: Option<f64>,
+    next_gauntlet: Option<f64>,
     last_uploaded_version: u32,
     last_free: Free,
     toasts: Vec<Toast>,
@@ -88,7 +89,7 @@ impl FlightApp {
             core.apply(Op::Scrub(1.0));
         }
 
-        let net = Net::new(cc.egui_ctx.clone());
+        let mut net = Net::new(cc.egui_ctx.clone());
         net.fetch_meta();
         net.fetch_sessions();
 
@@ -103,6 +104,7 @@ impl FlightApp {
             fleet_run: Run::default(),
             warnings: Vec::new(),
             load_error: None,
+            unauthorized: None,
             pending_select_id: initial_session_id(),
             cards: BTreeMap::new(),
             stats: LiveStats::default(),
@@ -112,8 +114,8 @@ impl FlightApp {
             term_target: None,
             bench: Vec::new(),
             last_dt_ms: 16.0,
-            next_sessions: SESSIONS_POLL_S,
-            next_gauntlet: GAUNTLET_POLL_S,
+            next_sessions: None,
+            next_gauntlet: None,
             last_uploaded_version: 0,
             last_free: [300.0, 48.0, 1280.0, 800.0],
             toasts: Vec::new(),
@@ -124,37 +126,49 @@ impl FlightApp {
         (self.core.selected != NONE).then(|| self.fleet.get(self.core.selected as usize)).flatten()
     }
 
-    fn fetch_gauntlet(&self) {
+    fn fetch_sessions_now(&mut self, now_s: f64) {
+        self.next_sessions = Some(now_s + SESSIONS_POLL_S);
+        self.net.fetch_sessions();
+    }
+
+    fn fetch_gauntlet_now(&mut self, now_s: f64) {
+        self.next_gauntlet = Some(now_s + GAUNTLET_POLL_S);
         let ids: Vec<String> = self
             .fleet
             .iter()
             .filter(|m| m.is_gauntlet() && m.item.machine == "running")
             .map(|m| m.item.id.clone())
             .collect();
+        if ids.is_empty() {
+            self.fleet_run = Run::default();
+        }
         self.net.fetch_gauntlet(&ids);
     }
 
-    fn sync_fleet(&mut self) {
+    fn sync_fleet(&mut self, consume_pending: bool) {
         let entries = self.fleet.iter().map(Machine::entry).collect();
         self.core.ingest(entries);
         self.scene.ingest(&self.fleet);
-        if let Some(id) = self.pending_select_id.take() {
-            if let Some(slot) = self.core.slot_of(&id) {
-                self.core.apply(Op::Select(slot));
-                self.core.dirty.reveal = true;
-            } else {
-                self.pending_select_id = Some(id);
-            }
+        if consume_pending
+            && let Some(id) = self.pending_select_id.take()
+            && let Some(slot) = self.core.slot_of(&id)
+        {
+            self.core.apply(Op::Select(slot));
+            self.core.dirty.reveal = true;
         }
     }
 
     fn handle_events(&mut self, now_s: f64) {
         for ev in self.net.drain() {
             match ev {
+                Event::Unauthorized(msg) => {
+                    self.unauthorized = Some(msg);
+                }
                 Event::Meta(Ok(meta)) => self.meta = meta,
                 Event::Meta(Err(e)) => self.push_toast(format!("Meta failed: {e}"), false, now_s),
                 Event::Sessions(Ok(sessions)) => {
                     self.load_error = None;
+                    self.unauthorized = None;
                     self.warnings = sessions.warnings.clone().unwrap_or_default();
                     let prev_runs: BTreeMap<String, (Option<Run>, Option<String>)> = self
                         .fleet
@@ -169,11 +183,17 @@ impl FlightApp {
                         }
                     }
                     let first = self.fleet.is_empty();
+                    let has_new_gauntlet = next
+                        .iter()
+                        .any(|m| m.is_gauntlet() && m.item.machine == "running" && m.run.is_none() && m.fault.is_none());
+                    let any_running_gauntlet = next.iter().any(|m| m.is_gauntlet() && m.item.machine == "running");
                     self.fleet = next;
                     self.over_cap = over;
-                    self.sync_fleet();
-                    if first {
-                        self.fetch_gauntlet();
+                    self.sync_fleet(true);
+                    if !any_running_gauntlet {
+                        self.fleet_run = Run::default();
+                    } else if first || has_new_gauntlet {
+                        self.fetch_gauntlet_now(now_s);
                     }
                 }
                 Event::Sessions(Err(e)) => {
@@ -187,31 +207,31 @@ impl FlightApp {
                                 m.run = Some((**r).clone());
                                 m.fault = None;
                             }
-                            Some(data::Answer::Fault { error }) => {
+                            Some(ans @ data::Answer::Fault { .. }) => {
                                 m.run = None;
-                                m.fault = Some(error.clone());
+                                m.fault = ans.fault_message();
                             }
                             None => {}
                         }
                     }
-                    self.sync_fleet();
+                    self.sync_fleet(false);
                 }
-                Event::Gauntlet(Err(_)) => {}
+                Event::Gauntlet(Err(e)) => {
+                    self.push_toast(format!("Gauntlet poll failed: {e}"), false, now_s);
+                }
                 Event::Probe { id, res } => {
                     self.cards.insert(id, res);
                 }
-                Event::ActionDone { action, id: _, name, res } => {
-                    match res {
-                        Ok(_) => {
-                            self.push_toast(format!("{} on {name}: done", action.name()), true, now_s);
-                            self.net.fetch_sessions();
-                            self.fetch_gauntlet();
-                        }
-                        Err(err) => self.push_toast(format!("{} on {name}: {err}", action.name()), false, now_s),
+                Event::ActionDone { action, id: _, name, res } => match res {
+                    Ok(_) => {
+                        self.push_toast(format!("{} on {name}: done", action.name()), true, now_s);
+                        self.fetch_sessions_now(now_s);
+                        self.fetch_gauntlet_now(now_s);
                     }
-                }
-                Event::Stat { id, frame } => {
-                    if self.selected_machine().is_some_and(|m| m.item.id == id) {
+                    Err(err) => self.push_toast(format!("{} on {name}: {err}", action.name()), false, now_s),
+                },
+                Event::Stat { seq, id, frame } => {
+                    if seq == self.net.current_stats_seq() && self.selected_machine().is_some_and(|m| m.item.id == id) {
                         match frame {
                             Stat::Info { info } => {
                                 self.stats.info = Some(info);
@@ -227,8 +247,8 @@ impl FlightApp {
                         }
                     }
                 }
-                Event::StatClosed { id } => {
-                    if self.selected_machine().is_some_and(|m| m.item.id == id) && self.stats.down.is_none() {
+                Event::StatClosed { seq, id } => {
+                    if seq == self.net.current_stats_seq() && self.selected_machine().is_some_and(|m| m.item.id == id) && self.stats.down.is_none() {
                         self.stats.down = Some("telemetry stream closed".into());
                     }
                 }
@@ -263,11 +283,16 @@ impl FlightApp {
         if self.core.refused > 0 {
             let n = self.core.refused;
             self.core.refused = 0;
-            self.push_toast(format!("{n} queued request(s) refused (queue full)"), false, now_s);
+            self.push_toast(format!("{n} queued action(s) refused (outbox full)"), false, now_s);
+        }
+        if self.core.keys_refused > 0 {
+            let n = self.core.keys_refused;
+            self.core.keys_refused = 0;
+            self.push_toast(format!("{n} terminal key chunk(s) dropped (buffer full)"), false, now_s);
         }
 
         for req in self.core.take_requests() {
-            for slot in req.on {
+            for slot in req.on.iter() {
                 if let Some(m) = self.fleet.get(slot as usize) {
                     self.net.send_action(req.action, m.item.id.clone(), m.name.clone());
                 }
@@ -284,10 +309,13 @@ impl FlightApp {
             self.stats = LiveStats::default();
             if let Some(m) = self.selected_machine() {
                 let id = m.item.id.clone();
+                let profile = m.item.profile.clone();
                 let up = m.is_up();
                 if up {
                     self.net.watch_stats(Some(&id));
-                    self.net.fetch_probe(id);
+                    if profile != "shell" {
+                        self.net.fetch_probe(id, &profile);
+                    }
                 } else {
                     self.net.watch_stats(None);
                 }
@@ -327,21 +355,19 @@ impl FlightApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        // Cmd/Ctrl+K always toggles the command palette.
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::K))) {
+        // Don't hijack Ctrl+K from the focused terminal (readline kill-to-EOL on Linux/Windows).
+        if !self.term.focused
+            && ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::K)))
+        {
             self.core.apply(Op::Toggle(Panel::Palette));
             return;
         }
-        if ctx.egui_wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() || self.core.asking.is_some() || self.core.is_open(Panel::Palette) {
             return;
         }
         ctx.input(|i| {
             if i.key_pressed(Key::Escape) {
-                if self.core.asking.is_some() {
-                    self.core.apply(Op::Dismiss);
-                } else if self.core.is_open(Panel::Palette) {
-                    self.core.apply(Op::Toggle(Panel::Palette));
-                } else if self.core.selected != NONE {
+                if self.core.selected != NONE {
                     self.core.apply(Op::Deselect);
                 }
             } else if i.key_pressed(Key::Num1) {
@@ -362,7 +388,7 @@ impl FlightApp {
         });
     }
 
-    fn draw_top_bar(&mut self, ui: &mut Ui) {
+    fn draw_top_bar(&mut self, ui: &mut Ui, now_s: f64) {
         egui::Panel::top("flight_top")
             .exact_size(48.0)
             .frame(Frame::new().fill(PANEL.gamma_multiply(0.94)).inner_margin(Margin::symmetric(12, 8)).stroke(Stroke::new(1.0, SEAM)))
@@ -383,9 +409,11 @@ impl FlightApp {
                     for state in Lamp::ALL {
                         let count = self.core.lamp_count(state);
                         let active = self.core.state == Some(state);
-                        let (rect, resp) = ui.allocate_exact_size(vec2(46.0, 28.0), Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(vec2(54.0, 28.0), Sense::click());
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, format!("{} {}", count, state.name())));
                         let fill = if active { SELECT } else if resp.hovered() { RAISED } else { Color32::TRANSPARENT };
                         ui.painter().rect_filled(rect, 6.0, fill);
+                        focus_ring(ui, &resp, rect);
                         beacon(ui.painter(), pos2(rect.left() + 12.0, rect.center().y), state);
                         text(ui.painter(), pos2(rect.left() + 24.0, rect.center().y), Align2::LEFT_CENTER, count, mono(BODY), if count > 0 { TEXT } else { DIM });
                         if resp.on_hover_text(format!("Filter: {}", state.name())).clicked() {
@@ -407,8 +435,8 @@ impl FlightApp {
                             let _ = w.location().set_href("/");
                         }
                         if icon_button(ui, Icon::RefreshCw, "Refresh fleet", false).clicked() {
-                            self.net.fetch_sessions();
-                            self.fetch_gauntlet();
+                            self.fetch_sessions_now(now_s);
+                            self.fetch_gauntlet_now(now_s);
                         }
                         if icon_button(ui, Icon::Search, "Command palette (Ctrl+K)", self.core.is_open(Panel::Palette)).clicked() {
                             self.core.apply(Op::Toggle(Panel::Palette));
@@ -427,10 +455,11 @@ impl FlightApp {
             });
     }
 
-    fn draw_fleet_panel(&mut self, ui: &mut Ui) -> f32 {
+    fn draw_fleet_panel(&mut self, ui: &mut Ui) -> (f32, bool) {
         if !self.core.is_open(Panel::Fleet) {
-            return 0.0;
+            return (0.0, false);
         }
+        let mut row_hovered = false;
         let resp = egui::Panel::left("flight_fleet")
             .resizable(true)
             .default_size(300.0)
@@ -438,6 +467,16 @@ impl FlightApp {
             .max_size(440.0)
             .frame(Frame::new().fill(PANEL.gamma_multiply(0.93)).inner_margin(Margin::same(10)).stroke(Stroke::new(1.0, SEAM)))
             .show(ui, |ui| {
+                if let Some(msg) = &self.unauthorized {
+                    ui.label(RichText::new(format!("Session expired: {msg}")).font(bold(SMALL)).color(RED));
+                    if ui.link(RichText::new("Sign in again").font(plain(SMALL)).color(ROUTE)).clicked()
+                        && let Some(w) = web_sys::window()
+                    {
+                        let _ = w.location().set_href("/login");
+                    }
+                    ui.separator();
+                }
+
                 // Search field
                 let input = Input::new(&mut self.search).placeholder("Filter fleet…").size(Size::Small).show(ui);
                 if input.response.changed() {
@@ -493,6 +532,9 @@ impl FlightApp {
                 if self.over_cap > 0 {
                     ui.label(RichText::new(format!("{} machines past cap omitted", self.over_cap)).font(plain(SMALL)).color(AMBER));
                 }
+                for warn in &self.warnings {
+                    ui.label(RichText::new(warn).font(plain(SMALL)).color(AMBER));
+                }
                 ui.separator();
 
                 // Machine rows (virtualized via show_rows)
@@ -513,11 +555,13 @@ impl FlightApp {
                         let ticked = self.core.ticked.get(slot);
 
                         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h - 2.0), Sense::click());
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, ui.is_enabled(), selected, &m.name));
                         let fill = if selected { SELECT } else if hovered || resp.hovered() { RAISED } else { Color32::TRANSPARENT };
                         ui.painter().rect_filled(rect, 6.0, fill);
                         if selected {
                             ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.0, ROUTE), egui::StrokeKind::Inside);
                         }
+                        focus_ring(ui, &resp, rect);
 
                         // Tick checkbox on left
                         let check_rect = Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0));
@@ -526,19 +570,22 @@ impl FlightApp {
                             ui.painter().rect_filled(check_rect.shrink(3.0), 1.5, ROUTE);
                         }
                         let check_resp = ui.interact(check_rect.expand(4.0), ui.scope_id().with(("tick", slot)), Sense::click());
+                        check_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), ticked, format!("Select {}", m.name)));
+                        focus_ring(ui, &check_resp, check_rect.expand(2.0));
                         if check_resp.clicked() {
                             self.core.apply(Op::Tick(slot));
                         } else if resp.clicked() {
                             self.core.apply(Op::Select(slot));
                         }
-                        if resp.hovered() {
+                        if resp.hovered() || check_resp.hovered() {
+                            row_hovered = true;
                             self.core.apply(Op::Hover(slot));
                         }
 
                         beacon(ui.painter(), pos2(rect.left() + 34.0, rect.center().y), m.lamp());
 
                         let rate_str = match m.rate() {
-                            Some(r) => format!("{}", data::count(Some(r))),
+                            Some(r) => data::count(Some(r)),
                             None => NA.to_owned(),
                         };
                         let rate_rect = text(ui.painter(), pos2(rect.right() - 8.0, rect.top() + 13.0), Align2::RIGHT_CENTER, rate_str, mono(SMALL), if m.rate().is_some() { CYAN } else { DIM });
@@ -549,7 +596,7 @@ impl FlightApp {
                     }
                 });
             });
-        resp.response.rect.width()
+        (resp.response.rect.width(), row_hovered)
     }
 
     fn draw_detail_panel(&mut self, ui: &mut Ui) -> f32 {
@@ -564,15 +611,17 @@ impl FlightApp {
             .max_size(480.0)
             .frame(Frame::new().fill(PANEL.gamma_multiply(0.93)).inner_margin(Margin::same(12)).stroke(Stroke::new(1.0, SEAM)))
             .show(ui, |ui| {
-                // Header
+                // Header (close button placed first on right so long names never push it off-screen)
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
                     beacon(ui.painter(), r.center(), m.lamp());
-                    ui.label(RichText::new(&m.name).font(bold(TITLE)).color(TEXT));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if icon_button(ui, Icon::X, "Deselect (Esc)", false).clicked() {
                             self.core.apply(Op::Deselect);
                         }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(&m.name).font(bold(TITLE)).color(TEXT)).truncate());
+                        });
                     });
                 });
                 ui.label(RichText::new(format!("{} · {} · {}", m.item.id, m.hub, m.item.machine)).font(mono(SMALL)).color(DIM));
@@ -583,7 +632,7 @@ impl FlightApp {
                 }
                 ui.add_space(6.0);
 
-                // Actions
+                // Actions always apply to this selected machine, never to unrelated ticked rows.
                 ui.horizontal_wrapped(|ui| {
                     let mut actions = vec![Action::Pull, Action::Check, Action::Update];
                     if self.meta.pause {
@@ -603,7 +652,7 @@ impl FlightApp {
                             Button::new(action.name()).size(Size::XSmall)
                         };
                         if ui.add(btn).clicked() {
-                            self.core.apply(Op::Ask(action));
+                            self.core.apply(Op::AskSelected(action));
                         }
                     }
                     if ui.add(Button::primary("Terminal").size(Size::XSmall)).clicked() && !self.core.is_open(Panel::Dock) {
@@ -724,8 +773,10 @@ impl FlightApp {
 
     fn draw_dock(&mut self, ui: &mut Ui) -> f32 {
         if !self.core.is_open(Panel::Dock) {
+            self.term.focused = false;
             return 0.0;
         }
+        let mut kind_changed = false;
         let resp = egui::Panel::bottom("flight_dock")
             .resizable(true)
             .default_size(260.0)
@@ -740,8 +791,9 @@ impl FlightApp {
                     ui.separator();
 
                     for kind in TermKind::ALL {
-                        if choice(ui, kind.label(), self.term_kind == kind, "").clicked() {
+                        if choice(ui, kind.label(), self.term_kind == kind, "").clicked() && self.term_kind != kind {
                             self.term_kind = kind;
+                            kind_changed = true;
                         }
                     }
 
@@ -768,22 +820,23 @@ impl FlightApp {
                 ui.add_space(4.0);
 
                 let interactive = matches!(self.term.status, TermStatus::Open);
-                if let Some((cols, rows)) = self.term.paint(ui, &mut self.core, interactive) {
+                let (resized, paste_out) = self.term.paint(ui, &mut self.core, interactive);
+                if let Some((cols, rows)) = resized {
                     self.net.send_term_resize(cols, rows);
                 }
+                if !paste_out.is_empty() {
+                    self.net.send_term_keys(&paste_out);
+                }
             });
+        if kind_changed {
+            self.sync_terminal();
+        }
         resp.response.rect.height()
     }
 
-    fn paint_background(&mut self, ctx: &egui::Context, free: Free) -> Lens {
+    fn paint_background(&mut self, ctx: &egui::Context, size: [f32; 2], pixels: [f32; 2]) -> Lens {
         let full = ctx.content_rect();
-        let size = [full.width().max(1.0), full.height().max(1.0)];
-        let pixels = [size[0] * ctx.pixels_per_point(), size[1] * ctx.pixels_per_point()];
-
-        self.scene.fit(&mut self.core, size, free);
         let lens = self.scene.lens();
-
-        // Upload geometry once per fleet version
         let geometry = (self.scene.version != self.last_uploaded_version).then(|| {
             self.last_uploaded_version = self.scene.version;
             (self.scene.version, self.scene.segments.clone(), self.scene.flyers.clone())
@@ -793,25 +846,32 @@ impl FlightApp {
             poses: self.scene.poses.clone(),
             wires: self.scene.wires(&lens),
             geometry,
-            reversed: lens.right[0] < 0.0,
+            // When camera is on -x side (sin(yaw) < 0, lens.right[2] > 0), lane 0 is nearest.
+            reversed: lens.right[2] > 0.0,
         };
+        let _ = size;
         ctx.layer_painter(egui::LayerId::background()).add(
             eframe::egui_wgpu::Callback::new_paint_callback(full, gpu::Paint(Arc::new(Mutex::new(frame)))),
         );
         lens
     }
 
-    fn draw_airspace(&mut self, ui: &mut Ui, free: Free, lens: &Lens) {
+    fn draw_airspace(&mut self, ui: &mut Ui, free: Free, lens: &Lens) -> bool {
         let full = ui.ctx().content_rect();
         let size = [full.width().max(1.0), full.height().max(1.0)];
+        let mut airspace_hovered = false;
 
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ui, |ui| {
-                let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+                // Floating time scrubber interacts BEFORE the airspace click/drag surface so clicks don't pass through.
+                let scrubber_hovered = self.draw_scrubber(ui, free);
+
+                let (_rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
 
                 // Pointer interactions on the 3D airspace
-                if let Some(pos) = response.hover_pos() {
+                if !scrubber_hovered && let Some(pos) = response.hover_pos() {
+                    airspace_hovered = true;
                     let cx = ((pos.x / size[0]) * PICK_W as f32).clamp(0.0, (PICK_W - 1) as f32) as u16;
                     let cy = ((pos.y / size[1]) * PICK_H as f32).clamp(0.0, (PICK_H - 1) as f32) as u16;
                     self.core.apply(Op::Point(cx, cy));
@@ -839,7 +899,7 @@ impl FlightApp {
                         self.core.apply(Op::Orbit(-delta.x * 0.007, delta.y * 0.006));
                     }
                 }
-                if response.hovered() {
+                if response.hovered() && !scrubber_hovered {
                     let scroll = ui.input(|i| i.smooth_scroll_delta.y);
                     if scroll.abs() > 0.5 {
                         self.core.apply(Op::Zoom(scroll * 0.002));
@@ -849,10 +909,8 @@ impl FlightApp {
                 // 2D projected labels & hover-grid index
                 let labels = self.draw_scene_overlays(ui, lens, free);
                 self.scene.index(&mut self.core, lens, &labels);
-
-                // Floating time scrubber bar at the bottom of the free airspace
-                self.draw_scrubber(ui, free, rect);
             });
+        airspace_hovered
     }
 
     fn draw_scene_overlays(&self, ui: &Ui, lens: &Lens, free: Free) -> Vec<(Slot, [f32; 4])> {
@@ -919,10 +977,14 @@ impl FlightApp {
         label_boxes
     }
 
-    fn draw_scrubber(&mut self, ui: &mut Ui, free: Free, _rect: Rect) {
-        let width = (free[2] - free[0] - 40.0).clamp(200.0, 420.0);
+    fn draw_scrubber(&mut self, ui: &mut Ui, free: Free) -> bool {
+        let width = (free[2] - free[0] - 16.0).clamp(0.0, 420.0);
+        if width < 140.0 {
+            return false;
+        }
         let center_x = (free[0] + free[2]) * 0.5;
         let bar_rect = Rect::from_center_size(pos2(center_x, free[3] - 28.0), vec2(width, 34.0));
+        let bg_resp = ui.interact(bar_rect, ui.scope_id().with("scrubber_bg"), Sense::click_and_drag());
         ui.painter().rect_filled(bar_rect, 8.0, PANEL.gamma_multiply(0.88));
         ui.painter().rect_stroke(bar_rect, 8.0, Stroke::new(1.0, SEAM), egui::StrokeKind::Inside);
 
@@ -947,6 +1009,7 @@ impl FlightApp {
                 ui.label(RichText::new(label).font(mono(SMALL)).color(if self.core.time >= 0.995 { GREEN } else { AMBER }));
             });
         });
+        bg_resp.hovered() || ui.rect_contains_pointer(bar_rect)
     }
 
     fn draw_speed_window(&mut self, ctx: &egui::Context) {
@@ -954,10 +1017,13 @@ impl FlightApp {
             return;
         }
         let mut open = true;
+        let bounds = Rect::from_min_max(pos2(0.0, 48.0), ctx.content_rect().max);
         egui::Window::new("Speed & Budget Lab")
             .open(&mut open)
             .resizable(true)
+            .default_pos(pos2(320.0, 64.0))
             .default_width(360.0)
+            .constrain_to(bounds)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("Renderer: {}", self.backend)).font(mono(SMALL)).color(CYAN));
@@ -993,9 +1059,11 @@ impl FlightApp {
         }
     }
 
-    fn draw_palette(&mut self, ctx: &egui::Context) {
+    fn draw_palette(&mut self, ctx: &egui::Context, now_s: f64) {
         let mut open = self.core.is_open(Panel::Palette);
         if !open {
+            // Always invoke CommandDialog::show when closed so fastframe resets its open memory & restores focus.
+            let _ = CommandDialog::new(&mut open).show(ctx, Command::new("flight_cmd"));
             return;
         }
         let mut views: Vec<View> = Vec::new();
@@ -1042,8 +1110,8 @@ impl FlightApp {
                 1 => match panels.get(idx.item).copied().flatten() {
                     Some(p) => self.core.apply(Op::Toggle(p)),
                     None => {
-                        self.net.fetch_sessions();
-                        self.fetch_gauntlet();
+                        self.fetch_sessions_now(now_s);
+                        self.fetch_gauntlet_now(now_s);
                     }
                 },
                 2 => {
@@ -1073,6 +1141,7 @@ impl FlightApp {
         let resp = AlertDialog::new("confirm_action")
             .title(format!("Confirm {}", req.action.name()))
             .description(desc)
+            .confirm()
             .destructive()
             .ok_text(req.action.name())
             .cancel_text("Cancel")
@@ -1090,11 +1159,12 @@ impl FlightApp {
             return;
         }
         let screen = ctx.content_rect();
+        let wrap_w = (screen.width() - 56.0).clamp(160.0, 396.0);
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("toasts")));
         let mut y = screen.bottom() - 18.0;
         for toast in self.toasts.iter().rev() {
-            let galley = painter.layout_no_wrap(toast.message.clone(), plain(SMALL), TEXT);
-            let w = (galley.size().x + 24.0).min(420.0);
+            let galley = painter.layout(toast.message.clone(), plain(SMALL), TEXT, wrap_w);
+            let w = (galley.size().x + 24.0).min(wrap_w + 24.0);
             let h = galley.size().y + 14.0;
             let rect = Rect::from_min_size(pos2(screen.right() - w - 16.0, y - h), vec2(w, h));
             painter.rect_filled(rect, 6.0, PANEL);
@@ -1114,14 +1184,16 @@ impl eframe::App for FlightApp {
         self.handle_events(now_s);
         self.handle_shortcuts(&ctx);
 
-        // Periodic polling
-        if now_s >= self.next_sessions {
-            self.next_sessions = now_s + SESSIONS_POLL_S;
-            self.net.fetch_sessions();
-        }
-        if now_s >= self.next_gauntlet {
-            self.next_gauntlet = now_s + GAUNTLET_POLL_S;
-            self.fetch_gauntlet();
+        // Seed and tick periodic polls (paused when unauthorized).
+        if self.unauthorized.is_none() {
+            let next_s = *self.next_sessions.get_or_insert(now_s + SESSIONS_POLL_S);
+            if now_s >= next_s {
+                self.fetch_sessions_now(now_s);
+            }
+            let next_g = *self.next_gauntlet.get_or_insert(now_s + GAUNTLET_POLL_S);
+            if now_s >= next_g {
+                self.fetch_gauntlet_now(now_s);
+            }
         }
 
         // Advance replay clock
@@ -1135,32 +1207,45 @@ impl eframe::App for FlightApp {
 
         self.flush_core(now_s);
 
-        // Paint the 3D airspace FIRST on the background layer so every panel renders on top of it.
-        let motion = self.core.is_open(Panel::Motion);
-        let moving = self.scene.step(&self.core, self.last_free, dt, motion);
-        let lens = self.paint_background(&ctx, self.last_free);
+        let full = ctx.content_rect();
+        let size = [full.width().max(1.0), full.height().max(1.0)];
+        let pixels = [size[0] * ctx.pixels_per_point(), size[1] * ctx.pixels_per_point()];
 
-        // Layout panels and record the free airspace rectangle for the next frame
-        self.draw_top_bar(ui);
-        let left_w = self.draw_fleet_panel(ui);
+        // Fit camera -> step scene -> paint 3D scene FIRST on LayerId::background() so panels always render on top.
+        self.scene.fit(&mut self.core, size, self.last_free);
+        let motion = self.core.is_open(Panel::Motion);
+        let mut moving = self.scene.step(&self.core, self.last_free, dt, motion);
+        let lens = self.paint_background(&ctx, size, pixels);
+
+        // Layout panels and record the exact free airspace rectangle; repaint immediately if it changed.
+        self.draw_top_bar(ui, now_s);
+        let (left_w, row_hovered) = self.draw_fleet_panel(ui);
         let right_w = self.draw_detail_panel(ui);
         let bottom_h = self.draw_dock(ui);
 
-        let full = ctx.content_rect();
         let free: Free = [left_w, 48.0, (full.width() - right_w).max(left_w + 80.0), (full.height() - bottom_h).max(120.0)];
-        self.last_free = free;
+        if free != self.last_free {
+            self.last_free = free;
+            moving = true;
+        }
 
-        self.draw_airspace(ui, free, &lens);
+        let airspace_hovered = self.draw_airspace(ui, free, &lens);
+        if !row_hovered && !airspace_hovered && self.core.hover != NONE {
+            self.core.apply(Op::Hover(NONE));
+        }
+
         self.draw_speed_window(&ctx);
-        self.draw_palette(&ctx);
+        self.draw_palette(&ctx, now_s);
         self.draw_confirm_dialog(&ctx);
         self.draw_toasts(&ctx);
 
         // Repaint continuously while animating or replaying; otherwise wake for next poll.
         if moving || self.core.playing || !self.toasts.is_empty() {
             ctx.request_repaint();
-        } else {
-            let wait = (self.next_sessions - now_s).min(self.next_gauntlet - now_s).max(0.25);
+        } else if self.unauthorized.is_none() {
+            let next_s = self.next_sessions.unwrap_or(now_s + SESSIONS_POLL_S);
+            let next_g = self.next_gauntlet.unwrap_or(now_s + GAUNTLET_POLL_S);
+            let wait = (next_s - now_s).min(next_g - now_s).max(0.25);
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
     }
@@ -1175,7 +1260,7 @@ fn kv_row(ui: &mut Ui, key: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(key).font(plain(SMALL)).color(DIM));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(value).font(mono(SMALL)).color(TEXT));
+            ui.add(egui::Label::new(RichText::new(value).font(mono(SMALL)).color(TEXT)).truncate());
         });
     });
 }

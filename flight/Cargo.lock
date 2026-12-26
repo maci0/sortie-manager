@@ -548,7 +548,7 @@ dependencies = [
 [[package]]
 name = "fastframe-fonts"
 version = "0.20.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
+source = "git+https://github.com/crmne/fastframe?rev=f142683166d072838277c8502e83786d492c00b2#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "directories",
  "egui",
@@ -561,7 +561,7 @@ dependencies = [
 [[package]]
 name = "fastframe-ui"
 version = "0.20.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
+source = "git+https://github.com/crmne/fastframe?rev=f142683166d072838277c8502e83786d492c00b2#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "egui",
  "egui_table",
@@ -1915,7 +1915,6 @@ dependencies = [
  "egui",
  "fastframe-ui",
  "js-sys",
- "log",
  "serde",
  "serde_json",
  "vt100",

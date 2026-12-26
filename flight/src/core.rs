@@ -96,7 +96,7 @@ impl Bits {
     }
 }
 
-/// The lamps of `web/viz/model.ts`, worst first, as its `LAMP_ORDER`.
+/// The lamps of `web/viz/model.ts`, worst first, as `LAMP_ORDER` in `web/dashboard.ts`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum Lamp {
@@ -151,7 +151,7 @@ impl Sort {
     }
 }
 
-/// How the camera reads the airspace: the same machines as a scene, a bar chart or a line chart.
+/// How the camera reads the airspace: the same machines as a 3D scene, bar chart, line chart, or top-down map.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum View {
@@ -253,15 +253,34 @@ impl Query {
         let mut out = Self::default();
         let text = text.trim_ascii();
         if text.is_ascii() {
-            let n = text.len().min(QUERY_MAX);
-            out.bytes[..n].copy_from_slice(&text.as_bytes()[..n]);
-            for b in &mut out.bytes {
-                *b |= (b.is_ascii_uppercase() as u8) << 5;
+            let b = text.as_bytes();
+            let n = b.len().min(QUERY_MAX);
+            out.bytes[..n].copy_from_slice(&b[..n]);
+            for ch in &mut out.bytes {
+                *ch |= (ch.is_ascii_uppercase() as u8) << 5;
             }
-            out.len = n as u8;
+            if out.bytes[..n].contains(&0) {
+                let mut w = 0usize;
+                for &ch in b {
+                    if ch != 0 {
+                        out.bytes[w] = ch | ((ch.is_ascii_uppercase() as u8) << 5);
+                        w += 1;
+                        if w == QUERY_MAX {
+                            break;
+                        }
+                    }
+                }
+                out.len = w as u8;
+            } else {
+                out.len = n as u8;
+            }
             return out;
         }
-        for c in text.chars().flat_map(char::to_lowercase) {
+        let lower = text.trim().to_lowercase();
+        for c in lower.chars() {
+            if c == '\0' {
+                continue;
+            }
             let end = out.len as usize + c.len_utf8();
             if end > QUERY_MAX {
                 break;
@@ -307,6 +326,8 @@ pub enum Op {
     Toggle(Panel),
     /// Asks for an action on the ticked machines, or on the selected one when none is ticked.
     Ask(Action),
+    /// Asks for an action on the selected machine only, ignoring any ticked machines.
+    AskSelected(Action),
     Confirm,
     Dismiss,
     /// Up to 8 bytes typed into the terminal.
@@ -386,6 +407,8 @@ pub struct Core {
     outbox_n: usize,
     /// Requests refused since they were last read, because the outbox was full.
     pub refused: u32,
+    /// Key chunks refused since they were last read, because the key buffer was full.
+    pub keys_refused: u32,
     keys: Box<[u8; 1024]>,
     keys_n: usize,
     pub dirty: Dirty,
@@ -426,6 +449,7 @@ impl Default for Core {
             outbox: [Request { action: Action::Pull, on: Bits::EMPTY }; OUTBOX],
             outbox_n: 0,
             refused: 0,
+            keys_refused: 0,
             keys: Box::new([0; 1024]),
             keys_n: 0,
             dirty: Dirty::default(),
@@ -442,6 +466,9 @@ fn gram(a: u8, b: u8) -> usize {
 /// The next step of a clamped angle or distance; a value that is not a number changes nothing.
 #[inline(always)]
 fn moved(from: f32, by: f32, low: f32, high: f32) -> f32 {
+    if !(low.is_finite() && high.is_finite() && low <= high) {
+        return from;
+    }
     let to = from + by;
     if to.is_finite() { to.clamp(low, high) } else { from }
 }
@@ -455,7 +482,7 @@ impl Core {
                 let cell = y as usize * PICK_W + x as usize;
                 self.hover = if (x as usize) < PICK_W { self.pick.get(cell).copied().unwrap_or(NONE) } else { NONE };
             }
-            Op::Hover(slot) => self.hover = slot,
+            Op::Hover(slot) => self.hover = if (slot as usize) < self.n { slot } else { NONE },
             Op::Select(slot) => self.select(slot),
             Op::Deselect => {
                 self.dirty.selected |= self.selected != NONE;
@@ -509,11 +536,15 @@ impl Core {
             }
             Op::Zoom(by) => {
                 let full = self.presets[self.view as usize].dist;
-                self.cam.dist = moved(self.cam.dist, -self.cam.dist * by, full * 0.08, full * 2.5);
+                if full.is_finite() && full > 0.0 {
+                    self.cam.dist = moved(self.cam.dist, -self.cam.dist * by, full * 0.08, full * 2.5);
+                }
             }
             Op::Scrub(to) => {
-                self.time = moved(0.0, to, 0.0, 1.0);
-                self.playing = false;
+                if to.is_finite() {
+                    self.time = to.clamp(0.0, 1.0);
+                    self.playing = false;
+                }
             }
             Op::Play => {
                 self.playing = !self.playing;
@@ -535,6 +566,14 @@ impl Core {
                     if action.confirms() { self.asking = Some(request) } else { self.send(request) }
                 }
             }
+            Op::AskSelected(action) => {
+                let mut one = Bits::EMPTY;
+                one.set(self.selected);
+                if !one.is_empty() {
+                    let request = Request { action, on: one };
+                    if action.confirms() { self.asking = Some(request) } else { self.send(request) }
+                }
+            }
             Op::Confirm => {
                 if let Some(request) = self.asking.take() {
                     self.send(request);
@@ -547,7 +586,7 @@ impl Core {
                     room.copy_from_slice(&bytes[..len]);
                     self.keys_n += len;
                 } else {
-                    self.refused += 1;
+                    self.keys_refused = self.keys_refused.saturating_add(1);
                 }
             }
         }
@@ -573,7 +612,7 @@ impl Core {
             *place = request;
             self.outbox_n += 1;
         } else {
-            self.refused += 1;
+            self.refused = self.refused.saturating_add(1);
         }
     }
 
@@ -593,12 +632,16 @@ impl Core {
         }
     }
 
-    /// Takes a new fleet: builds every sort order and the letter index, and carries the selection,
-    /// the ticks and the hover over by id.
+    /// Takes a new fleet: builds every sort order and the letter index, carries the selection,
+    /// ticks and queued outbox targets over by id, and clears hover.
     pub fn ingest(&mut self, entries: Vec<Entry<'_>>) {
         let keep = |ids: &[String], slot: Slot| ids.get(slot as usize).cloned();
         let selected = keep(&self.ids, self.selected);
         let ticked: Vec<String> = self.ticked.iter().filter_map(|s| keep(&self.ids, s)).collect();
+        let queued: Vec<(Action, Vec<String>)> = self.outbox[..self.outbox_n]
+            .iter()
+            .map(|r| (r.action, r.on.iter().filter_map(|s| keep(&self.ids, s)).collect()))
+            .collect();
         let had = selected.is_some();
 
         self.n = entries.len().min(MAX);
@@ -625,7 +668,7 @@ impl Core {
                     Sort::State => of(a).lamp.cmp(&of(b).lamp).then_with(|| newest(a, b)),
                     Sort::Newest => newest(a, b),
                     Sort::Oldest => dated(of(a).created, of(b).created, false),
-                    Sort::Rate => of(b).rate.unwrap_or(-1.0).total_cmp(&of(a).rate.unwrap_or(-1.0)).then_with(|| newest(a, b)),
+                    Sort::Rate => dated(of(a).rate, of(b).rate, true).then_with(|| newest(a, b)),
                     Sort::Name => natural(of(a).name, of(b).name),
                 }
                 .then_with(|| natural(of(a).id, of(b).id))
@@ -643,6 +686,19 @@ impl Core {
                 self.ticked.set(slot);
             }
         }
+        self.outbox_n = 0;
+        for (action, target_ids) in queued {
+            let mut on = Bits::EMPTY;
+            for id in target_ids {
+                if let Some(slot) = self.slot_of(&id) {
+                    on.set(slot);
+                }
+            }
+            if !on.is_empty() && self.outbox_n < OUTBOX {
+                self.outbox[self.outbox_n] = Request { action, on };
+                self.outbox_n += 1;
+            }
+        }
         self.hover = NONE;
         self.pick.fill(NONE);
         // A question names machines by slot, and the slots just moved.
@@ -650,7 +706,6 @@ impl Core {
         self.candidates = self.narrowed(&self.query);
         self.dirty.shown = true;
         self.settle();
-        self.dirty.shown = true;
     }
 
     /// Where the machines and the cameras stand, from the scene's layout.
@@ -679,7 +734,8 @@ impl Core {
         };
         if !self.query.is_empty() {
             let query = self.query;
-            for slot in visible {
+            let cand = visible;
+            for slot in cand.iter() {
                 if !self.hay[slot as usize].contains(query.as_str()) {
                     visible.flip(slot);
                 }
@@ -740,7 +796,7 @@ impl IntoIterator for Bits {
 }
 
 fn dated(a: Option<f64>, b: Option<f64>, newest: bool) -> std::cmp::Ordering {
-    match (a, b) {
+    match (a.filter(|v| v.is_finite()), b.filter(|v| v.is_finite())) {
         (Some(a), Some(b)) if newest => b.total_cmp(&a),
         (Some(a), Some(b)) => a.total_cmp(&b),
         (a, b) => b.is_some().cmp(&a.is_some()),

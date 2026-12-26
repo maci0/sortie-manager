@@ -5,8 +5,9 @@
 
 use std::num::NonZeroU16;
 
-use egui::{Color32, Event, Key, Modifiers, Rect, Sense, Stroke, Ui, pos2, vec2};
-use vt100::{Color, Parser};
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Color32, Event, EventFilter, Key, Modifiers, Rect, Sense, Stroke, Ui, pos2, vec2};
+use vt100::{Color, CursorStyle, Parser};
 
 use crate::core::{Core, Op};
 use crate::theme::{AMBER, CYAN, DIM, GREEN, NIGHT, PANEL, RED, ROUTE, SEAM, TEXT, mono};
@@ -79,6 +80,8 @@ pub struct Term {
     pub rows: u16,
     pub status: TermStatus,
     pub seq: u32,
+    scroll_accum: f32,
+    pub focused: bool,
 }
 
 impl Default for Term {
@@ -95,7 +98,7 @@ impl Term {
     pub fn new(cols: u16, rows: u16) -> Self {
         let cols = cols.clamp(MIN_COLS, MAX_COLS);
         let rows = rows.clamp(MIN_ROWS, MAX_ROWS);
-        Self { parser: Parser::new(nz(rows), nz(cols), SCROLLBACK), cols, rows, status: TermStatus::Idle, seq: 0 }
+        Self { parser: Parser::new(nz(rows), nz(cols), SCROLLBACK), cols, rows, status: TermStatus::Idle, seq: 0, scroll_accum: 0.0, focused: false }
     }
 
     pub fn reset(&mut self, cols: u16, rows: u16) {
@@ -103,6 +106,7 @@ impl Term {
         self.rows = rows.clamp(MIN_ROWS, MAX_ROWS);
         self.parser = Parser::new(nz(self.rows), nz(self.cols), SCROLLBACK);
         self.status = TermStatus::Idle;
+        self.scroll_accum = 0.0;
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
@@ -129,9 +133,10 @@ impl Term {
         self.parser.screen_mut().set_scrollback(next.min(max));
     }
 
-    /// Draws the terminal grid and collects keyboard input into `core` (`Op::Key`).
-    /// Returns `Some((cols, rows))` if the available size changed.
-    pub fn paint(&mut self, ui: &mut Ui, core: &mut Core, interactive: bool) -> Option<(u16, u16)> {
+    /// Draws the terminal grid, collects keyboard input into `core` (`Op::Key`) and returns
+    /// `(resized, extra_paste_bytes)` where `extra_paste_bytes` carries large pastes past the
+    /// 1 KB `Core::keys` buffer.
+    pub fn paint(&mut self, ui: &mut Ui, core: &mut Core, interactive: bool) -> (Option<(u16, u16)>, Vec<u8>) {
         let font = mono(FONT_SIZE);
         let cell_w = ui.fonts_mut(|f| f.glyph_width(&font, 'M')).max(6.0);
         let cell_h = ui.fonts_mut(|f| f.row_height(&font)).max(14.0);
@@ -148,31 +153,69 @@ impl Term {
             response.request_focus();
         }
         let focused = response.has_focus();
+        self.focused = focused;
 
-        // Scrollback wheel when hovering the terminal.
+        // Lock Escape, Tab, and Arrow keys so egui focus navigation never steals terminal keys.
+        if focused {
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    response.id,
+                    EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true },
+                );
+            });
+        }
+
+        // Smooth scrollback wheel when hovering the terminal.
         if response.hovered() {
             let dy = ui.input(|i| i.smooth_scroll_delta.y);
-            if dy.abs() > 1.0 {
-                self.scroll_by((dy / cell_h).round() as i32);
+            if dy != 0.0 {
+                self.scroll_accum += dy;
+                let lines = (self.scroll_accum / cell_h).trunc() as i32;
+                if lines != 0 {
+                    self.scroll_accum -= lines as f32 * cell_h;
+                    self.scroll_by(lines);
+                }
             }
         }
 
+        let mut paste_out = Vec::new();
         // Capture keyboard input when focused and connected.
         if focused && interactive {
             let app_cursor = self.parser.screen().application_cursor();
+            let bracketed_paste = self.parser.screen().bracketed_paste();
+            let alt_screen = self.parser.screen().alternate_screen();
+            let page_lines = i32::from(self.rows.saturating_sub(1).max(1));
             let mut keys: Vec<([u8; 8], u8)> = Vec::new();
+            let mut local_scroll: i32 = 0;
+
             ui.input(|input| {
                 for ev in &input.events {
                     match ev {
                         Event::Text(text) => {
-                            if !input.modifiers.ctrl && !input.modifiers.command {
-                                push_utf8(&mut keys, text.as_bytes());
+                            if !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.mac_cmd {
+                                push_utf8(&mut keys, text);
                             }
                         }
                         Event::Paste(text) => {
-                            push_utf8(&mut keys, text.as_bytes());
+                            let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+                            if bracketed_paste {
+                                paste_out.extend_from_slice(b"\x1b[200~");
+                                paste_out.extend_from_slice(normalized.replace("\x1b[201~", "").as_bytes());
+                                paste_out.extend_from_slice(b"\x1b[201~");
+                            } else {
+                                paste_out.extend_from_slice(normalized.as_bytes());
+                            }
                         }
                         Event::Key { key, pressed: true, modifiers, .. } => {
+                            if !alt_screen && modifiers.shift && !modifiers.ctrl && !modifiers.alt && !modifiers.mac_cmd {
+                                if *key == Key::PageUp {
+                                    local_scroll += page_lines;
+                                    continue;
+                                } else if *key == Key::PageDown {
+                                    local_scroll -= page_lines;
+                                    continue;
+                                }
+                            }
                             if let Some(seq) = encode_key(*key, *modifiers, app_cursor) {
                                 keys.push(seq);
                             }
@@ -181,10 +224,14 @@ impl Term {
                     }
                 }
             });
-            if !keys.is_empty() {
+            if local_scroll != 0 {
+                self.scroll_by(local_scroll);
+            }
+            if !keys.is_empty() || !paste_out.is_empty() {
                 // Typing snaps back to the live bottom of scrollback.
                 if self.parser.screen().scrollback() > 0 {
                     self.parser.screen_mut().set_scrollback(0);
+                    self.scroll_accum = 0.0;
                 }
                 for (buf, len) in keys {
                     core.apply(Op::Key(buf, len));
@@ -192,23 +239,70 @@ impl Term {
             }
         }
 
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, NIGHT);
-        painter.rect_stroke(rect, 4.0, Stroke::new(1.0, if focused { ROUTE } else { SEAM }), egui::StrokeKind::Inside);
+        let outer = ui.painter_at(rect);
+        outer.rect_filled(rect, 4.0, NIGHT);
+        outer.rect_stroke(rect, 4.0, Stroke::new(1.0, if focused { ROUTE } else { SEAM }), egui::StrokeKind::Inside);
 
+        let painter = ui.painter_at(inner);
         let screen = self.parser.screen();
         let (cur_row, cur_col) = screen.cursor_position();
         let show_cursor = !screen.hide_cursor() && screen.scrollback() == 0;
+        let cursor_style = screen.cursor_style();
+        let block_cursor = show_cursor && focused && matches!(cursor_style, CursorStyle::Default | CursorStyle::BlinkBlock | CursorStyle::SteadyBlock);
 
         for row in 0..self.rows {
             let y = inner.top() + f32::from(row) * cell_h;
-            if y > inner.bottom() {
+            if y + cell_h > inner.bottom() + 0.5 {
                 break;
             }
-            // Batch runs of identical foreground style per row to keep draw calls small.
+            // Pass 1: batched background runs and underline runs per row.
+            let mut bg_run: Option<(u16, u16, Color32)> = None;
+            let mut ul_run: Option<(u16, u16, Color32)> = None;
+            let flush_bg = |run: &mut Option<(u16, u16, Color32)>| {
+                if let Some((start, end, color)) = run.take() {
+                    let x0 = inner.left() + f32::from(start) * cell_w;
+                    painter.rect_filled(Rect::from_min_size(pos2(x0, y), vec2(f32::from(end - start) * cell_w, cell_h)), 0.0, color);
+                }
+            };
+            let flush_ul = |run: &mut Option<(u16, u16, Color32)>| {
+                if let Some((start, end, color)) = run.take() {
+                    let x0 = inner.left() + f32::from(start) * cell_w;
+                    let x1 = inner.left() + f32::from(end) * cell_w;
+                    let uy = y + cell_h - 1.5;
+                    painter.line_segment([pos2(x0, uy), pos2(x1, uy)], Stroke::new(1.0, color));
+                }
+            };
+
+            // Pass 2: batched single-cell ASCII text runs using LayoutJob; wide/non-ASCII placed individually.
+            let mut job = LayoutJob::default();
+            let mut run_start_col: Option<u16> = None;
+            let mut run_buf = String::new();
+            let mut run_style: Option<(Color32, bool)> = None;
+            let flush_text_run = |job: &mut LayoutJob, buf: &mut String, style: &mut Option<(Color32, bool)>| {
+                if !buf.is_empty()
+                    && let Some((fg, italic)) = *style
+                {
+                    job.append(buf, 0.0, TextFormat { font_id: font.clone(), color: fg, italics: italic, ..Default::default() });
+                    buf.clear();
+                }
+            };
+            let flush_job = |job: &mut LayoutJob, start: &mut Option<u16>, buf: &mut String, style: &mut Option<(Color32, bool)>| {
+                flush_text_run(job, buf, style);
+                if let Some(sc) = start.take()
+                    && !job.is_empty()
+                {
+                    let galley = painter.layout_job(std::mem::take(job));
+                    painter.galley(pos2(inner.left() + f32::from(sc) * cell_w, y), galley, TEXT);
+                }
+                *style = None;
+            };
+
             let mut col = 0u16;
             while col < self.cols {
                 let Some(cell) = screen.cell(row, col) else {
+                    flush_bg(&mut bg_run);
+                    flush_ul(&mut ul_run);
+                    flush_job(&mut job, &mut run_start_col, &mut run_buf, &mut run_style);
                     col += 1;
                     continue;
                 };
@@ -216,62 +310,123 @@ impl Term {
                     col += 1;
                     continue;
                 }
-                let (mut fg, mut bg) = (resolve_color(cell.fgcolor(), true), resolve_color(cell.bgcolor(), false));
-                if cell.inverse() {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
+                let span = if cell.is_wide() { 2 } else { 1 };
+                let (mut fg, mut bg) = (resolve_color(cell.fgcolor(), true, cell.bold()), resolve_color(cell.bgcolor(), false, false));
                 if cell.dim() {
                     fg = fg.gamma_multiply(0.65);
                 }
-                let x = inner.left() + f32::from(col) * cell_w;
-                let span = if cell.is_wide() { 2 } else { 1 };
-                if bg != NIGHT {
-                    painter.rect_filled(Rect::from_min_size(pos2(x, y), vec2(cell_w * f32::from(span), cell_h)), 0.0, bg);
+                if cell.inverse() {
+                    std::mem::swap(&mut fg, &mut bg);
                 }
-                if cell.has_contents() {
-                    let text = cell.contents();
-                    if text != " " {
+                if block_cursor && row == cur_row && col == cur_col {
+                    bg = ROUTE;
+                    fg = NIGHT;
+                }
+
+                if bg != NIGHT {
+                    match &mut bg_run {
+                        Some((_, end, c)) if *end == col && *c == bg => *end = col + span,
+                        _ => {
+                            flush_bg(&mut bg_run);
+                            bg_run = Some((col, col + span, bg));
+                        }
+                    }
+                } else {
+                    flush_bg(&mut bg_run);
+                }
+
+                if cell.underline() {
+                    match &mut ul_run {
+                        Some((_, end, c)) if *end == col && *c == fg => *end = col + span,
+                        _ => {
+                            flush_ul(&mut ul_run);
+                            ul_run = Some((col, col + span, fg));
+                        }
+                    }
+                } else {
+                    flush_ul(&mut ul_run);
+                }
+
+                let text = if cell.has_contents() { cell.contents() } else { " " };
+                let is_simple_ascii = span == 1 && text.len() == 1 && text.as_bytes()[0].is_ascii();
+                if is_simple_ascii {
+                    if run_start_col.is_none() {
+                        run_start_col = Some(col);
+                    }
+                    let st = (fg, cell.italic());
+                    if run_style != Some(st) {
+                        flush_text_run(&mut job, &mut run_buf, &mut run_style);
+                        run_style = Some(st);
+                    }
+                    run_buf.push_str(text);
+                } else {
+                    flush_job(&mut job, &mut run_start_col, &mut run_buf, &mut run_style);
+                    if cell.has_contents() && text != " " {
+                        let x = inner.left() + f32::from(col) * cell_w;
                         painter.text(pos2(x, y), egui::Align2::LEFT_TOP, text, font.clone(), fg);
                     }
                 }
-                if cell.underline() {
-                    let uy = y + cell_h - 1.5;
-                    painter.line_segment([pos2(x, uy), pos2(x + cell_w * f32::from(span), uy)], Stroke::new(1.0, fg));
-                }
+
                 col += span;
             }
+            flush_bg(&mut bg_run);
+            flush_ul(&mut ul_run);
+            flush_job(&mut job, &mut run_start_col, &mut run_buf, &mut run_style);
         }
 
-        if show_cursor && cur_row < self.rows && cur_col < self.cols {
+        // Draw non-block or unfocused cursor overlay.
+        if show_cursor && cur_row < self.rows && cur_col < self.cols && !block_cursor {
+            let is_wide = screen.cell(cur_row, cur_col).is_some_and(vt100::Cell::is_wide);
+            let cw = cell_w * if is_wide { 2.0 } else { 1.0 };
             let cx = inner.left() + f32::from(cur_col) * cell_w;
             let cy = inner.top() + f32::from(cur_row) * cell_h;
-            let crect = Rect::from_min_size(pos2(cx, cy), vec2(cell_w, cell_h));
-            if focused {
-                painter.rect_filled(crect, 1.0, ROUTE.gamma_multiply(0.75));
-            } else {
+            let crect = Rect::from_min_size(pos2(cx, cy), vec2(cw, cell_h));
+            if !focused {
                 painter.rect_stroke(crect, 1.0, Stroke::new(1.0, DIM), egui::StrokeKind::Inside);
+            } else {
+                match cursor_style {
+                    CursorStyle::BlinkUnderline | CursorStyle::SteadyUnderline => {
+                        painter.rect_filled(Rect::from_min_size(pos2(cx, cy + cell_h - 2.0), vec2(cw, 2.0)), 0.0, ROUTE);
+                    }
+                    CursorStyle::BlinkVerticalBar | CursorStyle::SteadyVerticalBar => {
+                        painter.rect_filled(Rect::from_min_size(pos2(cx, cy), vec2(2.0, cell_h)), 0.0, ROUTE);
+                    }
+                    _ => {}
+                }
             }
         }
 
         if screen.scrollback() > 0 {
             let badge = format!("↑ {} lines", screen.scrollback());
             let pos = pos2(rect.right() - 8.0, rect.top() + 8.0);
-            let galley = painter.layout_no_wrap(badge, mono(11.0), TEXT);
+            let galley = outer.layout_no_wrap(badge, mono(11.0), TEXT);
             let brect = Rect::from_min_size(pos2(pos.x - galley.size().x - 10.0, pos.y), galley.size() + vec2(10.0, 4.0));
-            painter.rect_filled(brect, 4.0, PANEL);
-            painter.rect_stroke(brect, 4.0, Stroke::new(1.0, SEAM), egui::StrokeKind::Inside);
-            painter.galley(brect.min + vec2(5.0, 2.0), galley, TEXT);
+            outer.rect_filled(brect, 4.0, PANEL);
+            outer.rect_stroke(brect, 4.0, Stroke::new(1.0, SEAM), egui::StrokeKind::Inside);
+            outer.galley(brect.min + vec2(5.0, 2.0), galley, TEXT);
         }
 
-        resized
+        (resized, paste_out)
     }
 }
 
-fn push_utf8(out: &mut Vec<([u8; 8], u8)>, bytes: &[u8]) {
-    for chunk in bytes.chunks(8) {
-        let mut buf = [0u8; 8];
-        buf[..chunk.len()].copy_from_slice(chunk);
-        out.push((buf, chunk.len() as u8));
+/// Splits UTF-8 text into ≤8-byte chunks on `char` boundaries so no `Op::Key` splits a codepoint.
+pub fn push_utf8(out: &mut Vec<([u8; 8], u8)>, text: &str) {
+    let mut buf = [0u8; 8];
+    let mut len = 0usize;
+    let mut tmp = [0u8; 4];
+    for ch in text.chars() {
+        let s = ch.encode_utf8(&mut tmp).as_bytes();
+        if len + s.len() > 8 {
+            out.push((buf, len as u8));
+            buf = [0u8; 8];
+            len = 0;
+        }
+        buf[len..len + s.len()].copy_from_slice(s);
+        len += s.len();
+    }
+    if len > 0 {
+        out.push((buf, len as u8));
     }
 }
 
@@ -282,70 +437,142 @@ fn seq(bytes: &[u8]) -> ([u8; 8], u8) {
     (buf, n as u8)
 }
 
+fn csi_mod(code: u8, mods: Modifiers, app_cursor: bool) -> ([u8; 8], u8) {
+    let m = 1 + u8::from(mods.shift) + 2 * u8::from(mods.alt) + 4 * u8::from(mods.ctrl);
+    if m == 1 {
+        if app_cursor { seq(&[0x1b, b'O', code]) } else { seq(&[0x1b, b'[', code]) }
+    } else {
+        seq(&[0x1b, b'[', b'1', b';', b'0' + m, code])
+    }
+}
+
+fn csi_tilde(num: &[u8], mods: Modifiers) -> ([u8; 8], u8) {
+    let m = 1 + u8::from(mods.shift) + 2 * u8::from(mods.alt) + 4 * u8::from(mods.ctrl);
+    let mut out = [0u8; 8];
+    let mut i = 0;
+    out[i] = 0x1b;
+    i += 1;
+    out[i] = b'[';
+    i += 1;
+    for &b in num {
+        out[i] = b;
+        i += 1;
+    }
+    if m > 1 {
+        out[i] = b';';
+        i += 1;
+        out[i] = b'0' + m;
+        i += 1;
+    }
+    out[i] = b'~';
+    i += 1;
+    (out, i as u8)
+}
+
+fn letter_ascii(key: Key) -> Option<u8> {
+    Some(match key {
+        Key::A => b'a',
+        Key::B => b'b',
+        Key::C => b'c',
+        Key::D => b'd',
+        Key::E => b'e',
+        Key::F => b'f',
+        Key::G => b'g',
+        Key::H => b'h',
+        Key::I => b'i',
+        Key::J => b'j',
+        Key::K => b'k',
+        Key::L => b'l',
+        Key::M => b'm',
+        Key::N => b'n',
+        Key::O => b'o',
+        Key::P => b'p',
+        Key::Q => b'q',
+        Key::R => b'r',
+        Key::S => b's',
+        Key::T => b't',
+        Key::U => b'u',
+        Key::V => b'v',
+        Key::W => b'w',
+        Key::X => b'x',
+        Key::Y => b'y',
+        Key::Z => b'z',
+        _ => return None,
+    })
+}
+
 /// Translates an egui key press into VT100/xterm bytes.
 pub fn encode_key(key: Key, mods: Modifiers, app_cursor: bool) -> Option<([u8; 8], u8)> {
-    if mods.ctrl && !mods.alt && !mods.command {
+    // On Linux/Windows egui sets `mods.command == mods.ctrl`, so check `!mods.mac_cmd` instead.
+    if mods.ctrl && !mods.alt && !mods.mac_cmd && !mods.shift {
         let ctrl_byte = match key {
-            Key::A => Some(0x01),
-            Key::B => Some(0x02),
-            Key::C => Some(0x03),
-            Key::D => Some(0x04),
-            Key::E => Some(0x05),
-            Key::F => Some(0x06),
-            Key::G => Some(0x07),
-            Key::H => Some(0x08),
-            Key::I => Some(0x09),
-            Key::J => Some(0x0a),
-            Key::K => Some(0x0b),
-            Key::L => Some(0x0c),
-            Key::M => Some(0x0d),
-            Key::N => Some(0x0e),
-            Key::O => Some(0x0f),
-            Key::P => Some(0x10),
-            Key::Q => Some(0x11),
-            Key::R => Some(0x12),
-            Key::S => Some(0x13),
-            Key::T => Some(0x14),
-            Key::U => Some(0x15),
-            Key::V => Some(0x16),
-            Key::W => Some(0x17),
-            Key::X => Some(0x18),
-            Key::Y => Some(0x19),
-            Key::Z => Some(0x1a),
+            Key::Space | Key::Num2 => Some(0x00),
             Key::OpenBracket => Some(0x1b),
             Key::Backslash => Some(0x1c),
             Key::CloseBracket => Some(0x1d),
-            _ => None,
+            Key::Num6 => Some(0x1e),
+            Key::Minus => Some(0x1f),
+            Key::Backspace => Some(0x08),
+            other => letter_ascii(other).map(|c| c - b'a' + 1),
         };
         if let Some(b) = ctrl_byte {
             return Some(seq(&[b]));
         }
     }
-    let arrow = |ch: u8| if app_cursor { seq(&[0x1b, b'O', ch]) } else { seq(&[0x1b, b'[', ch]) };
+    if mods.alt && !mods.ctrl && !mods.mac_cmd {
+        if key == Key::Backspace {
+            return Some(seq(&[0x1b, 0x7f]));
+        }
+        if key == Key::Enter {
+            return Some(seq(&[0x1b, b'\r']));
+        }
+        if key == Key::Period {
+            return Some(seq(&[0x1b, b'.']));
+        }
+        if let Some(c) = letter_ascii(key) {
+            let b = if mods.shift { c.to_ascii_uppercase() } else { c };
+            return Some(seq(&[0x1b, b]));
+        }
+    }
     match key {
         Key::Enter => Some(seq(b"\r")),
         Key::Backspace => Some(seq(&[0x7f])),
         Key::Tab => Some(if mods.shift { seq(b"\x1b[Z") } else { seq(b"\t") }),
         Key::Escape => Some(seq(&[0x1b])),
-        Key::ArrowUp => Some(arrow(b'A')),
-        Key::ArrowDown => Some(arrow(b'B')),
-        Key::ArrowRight => Some(arrow(b'C')),
-        Key::ArrowLeft => Some(arrow(b'D')),
-        Key::Home => Some(seq(b"\x1b[H")),
-        Key::End => Some(seq(b"\x1b[F")),
-        Key::Insert => Some(seq(b"\x1b[2~")),
-        Key::Delete => Some(seq(b"\x1b[3~")),
-        Key::PageUp => Some(seq(b"\x1b[5~")),
-        Key::PageDown => Some(seq(b"\x1b[6~")),
+        Key::ArrowUp => Some(csi_mod(b'A', mods, app_cursor)),
+        Key::ArrowDown => Some(csi_mod(b'B', mods, app_cursor)),
+        Key::ArrowRight => Some(csi_mod(b'C', mods, app_cursor)),
+        Key::ArrowLeft => Some(csi_mod(b'D', mods, app_cursor)),
+        Key::Home => Some(csi_mod(b'H', mods, app_cursor)),
+        Key::End => Some(csi_mod(b'F', mods, app_cursor)),
+        Key::Insert => Some(csi_tilde(b"2", mods)),
+        Key::Delete => Some(csi_tilde(b"3", mods)),
+        Key::PageUp => Some(csi_tilde(b"5", mods)),
+        Key::PageDown => Some(csi_tilde(b"6", mods)),
+        Key::F1 => Some(csi_mod(b'P', mods, true)),
+        Key::F2 => Some(csi_mod(b'Q', mods, true)),
+        Key::F3 => Some(csi_mod(b'R', mods, true)),
+        Key::F4 => Some(csi_mod(b'S', mods, true)),
+        Key::F5 => Some(csi_tilde(b"15", mods)),
+        Key::F6 => Some(csi_tilde(b"17", mods)),
+        Key::F7 => Some(csi_tilde(b"18", mods)),
+        Key::F8 => Some(csi_tilde(b"19", mods)),
+        Key::F9 => Some(csi_tilde(b"20", mods)),
+        Key::F10 => Some(csi_tilde(b"21", mods)),
+        Key::F11 => Some(csi_tilde(b"23", mods)),
+        Key::F12 => Some(csi_tilde(b"24", mods)),
         _ => None,
     }
 }
 
-fn resolve_color(color: Color, is_fg: bool) -> Color32 {
+fn resolve_color(color: Color, is_fg: bool, bold: bool) -> Color32 {
     match color {
         Color::Default => if is_fg { TEXT } else { NIGHT },
         Color::Rgb(r, g, b) => Color32::from_rgb(r, g, b),
-        Color::Idx(i) => ansi_color(i),
+        Color::Idx(i) => {
+            let idx = if is_fg && bold && i < 8 { i + 8 } else { i };
+            ansi_color(idx)
+        }
     }
 }
 
@@ -397,12 +624,28 @@ mod tests {
     }
 
     #[test]
-    fn encodes_control_and_navigation_keys() {
-        let ctrl = Modifiers { ctrl: true, ..Modifiers::NONE };
-        assert_eq!(encode_key(Key::C, ctrl, false), Some(seq(&[0x03])));
+    fn encodes_control_alt_function_and_navigation_keys() {
+        // Linux/Windows egui sets `command: true` alongside `ctrl: true`.
+        let ctrl_linux = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+        assert_eq!(encode_key(Key::C, ctrl_linux, false), Some(seq(&[0x03])));
+        let ctrl_shift = Modifiers { ctrl: true, command: true, shift: true, ..Modifiers::NONE };
+        assert_eq!(encode_key(Key::C, ctrl_shift, false), None);
+        let alt = Modifiers { alt: true, ..Modifiers::NONE };
+        assert_eq!(encode_key(Key::B, alt, false), Some(seq(b"\x1bb")));
         assert_eq!(encode_key(Key::ArrowUp, Modifiers::NONE, false), Some(seq(b"\x1b[A")));
         assert_eq!(encode_key(Key::ArrowUp, Modifiers::NONE, true), Some(seq(b"\x1bOA")));
+        assert_eq!(encode_key(Key::ArrowLeft, ctrl_linux, false), Some(seq(b"\x1b[1;5D")));
+        assert_eq!(encode_key(Key::F5, Modifiers::NONE, false), Some(seq(b"\x1b[15~")));
         assert_eq!(encode_key(Key::Enter, Modifiers::NONE, false), Some(seq(b"\r")));
+    }
+
+    #[test]
+    fn push_utf8_never_splits_multibyte_codepoints() {
+        let mut chunks = Vec::new();
+        push_utf8(&mut chunks, "aaaaééé😀");
+        for (buf, len) in chunks {
+            assert!(std::str::from_utf8(&buf[..len as usize]).is_ok());
+        }
     }
 
     #[test]
