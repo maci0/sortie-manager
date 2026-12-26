@@ -2,7 +2,7 @@
 
 Single-operator local web UI binding `127.0.0.1`. The session token grants shell access on every fleet machine, billed machine launches, and profile script edits—so the token must stay in the operator's browser, and all remote machine output is untrusted.
 
-Checked against the code at release 0.20.0. Every control cites its implementing file for re-verification. Any route or control change must update this file in the same change. No owner or review cadence is set in this repository—assign both before relying on this model. [SECURITY.md](../SECURITY.md) is the external summary and claims nothing beyond this file.
+Checked against the code at release 0.21.0. Every control cites its implementing file for re-verification. Any route or control change must update this file in the same change. No owner or review cadence is set in this repository—assign both before relying on this model. [SECURITY.md](../SECURITY.md) is the external summary and claims nothing beyond this file.
 
 | Section | Covers |
 |---|---|

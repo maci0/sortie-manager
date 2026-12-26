@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-26
+
 - [Changed] Windows 2000 theme graphs and UI polish: live telemetry charts (both Full WebGPU/WebGL2 and Plain Canvas 2D), Telemetry History lanes, Start-page throughput chart, and inline sparklines render in Windows 2000/XP Task Manager style (sunken 3D beveled `#000000` CRT wells, emerald square grid `#006800`, phosphor `#00ff00` primary and `#ffff00` secondary traces, with immediate redraw on theme toggle); CPU core meters use sunken black dual-column segmented green LED bars and the Memory bar uses segmented green/yellow LEDs.
 - [Fixed] Windows 2000 theme visual issues: removed dark navy gaps between telemetry cards, fixed toolbar/toggle `:focus` black borders and 1px/2px pressed-bevel mismatch, restored 3D button bevel on **Prune old sessions**, replaced floating dark splitter bars with etched Win2K grips, sized checkboxes to crisp 13×13 sunken wells, switched compact `.bar-meter`/`.gauge` wells to `--sys-face` with 4px segmented fills so small readings stay visible, fixed narrow `#ifaces` header clipping and double border, framed `#processes`/workload/Resources tables in sunken ListViews with flush headers, squared diagonal stacked bars with VGA 16-color agent palettes, added padding to empty `.profile-list` and compact History session groupboxes, centered dialog close `×` buttons, and removed the bottom seam under the active terminal dock tab.
 - [Changed] Condensed repository Markdown documentation and code comments for higher information density while preserving constraints and invariants, and added documentation/comment review rules to `AGENTS.md`.
