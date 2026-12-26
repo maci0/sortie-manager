@@ -51,6 +51,10 @@ run(
   crateDir,
 );
 
+// Mark wasm-bindgen's generated JS glue so `bun lint` skips it without weakening repo rules.
+const flightJsPath = join(distDir, "flight.js");
+await Bun.write(flightJsPath, `/* eslint-disable */\n${await Bun.file(flightJsPath).text()}`);
+
 if (!quick) {
   const wasmOpt = Bun.which("wasm-opt");
   if (!wasmOpt) {
