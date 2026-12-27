@@ -95,6 +95,7 @@ pub struct FlightApp {
     last_free: Free,
     last_pixels: [f32; 2],
     scene_rendered_once: bool,
+    pick_stale: bool,
     /// Deferred selection I/O (`Some(Some((id, profile, up)))` or `Some(None)` on deselect)
     /// flushed after the click frame paints so WebSocket/fetch/history never stall click-to-pixel.
     pending_select_io: Option<Option<(String, String, bool)>>,
@@ -170,6 +171,7 @@ impl FlightApp {
             last_free: [300.0, 48.0, 1280.0, 800.0],
             last_pixels: [0.0, 0.0],
             scene_rendered_once: false,
+            pick_stale: true,
             pending_select_io: None,
             toasts: Vec::new(),
             shown_scratch: Vec::with_capacity(64),
@@ -1380,10 +1382,14 @@ impl FlightApp {
                     }
                 }
 
-                // 2D projected labels & hover-grid index (reuses scratch buffers; skips re-index when scene static)
+                // 2D projected labels & hover-grid index (skip 5,760-cell re-index during replay/drag)
                 self.draw_scene_overlays(ui, lens, free);
                 if scene_dirty {
+                    self.pick_stale = true;
+                }
+                if self.pick_stale && !self.core.playing && !response.dragged() {
                     self.scene.index(&mut self.core, lens, &self.overlay_boxes);
+                    self.pick_stale = false;
                 }
             });
         airspace_hovered

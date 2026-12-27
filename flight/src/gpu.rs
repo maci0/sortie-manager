@@ -109,6 +109,7 @@ pub struct Renderer {
     format: wgpu::TextureFormat,
     samples: u32,
     bloom_levels: usize,
+    scale_3d: f32,
     pipes: Pipelines,
     globals: wgpu::Buffer,
     poses: wgpu::Buffer,
@@ -165,6 +166,8 @@ impl Renderer {
         // Keep 4x MSAA + 3-level bloom on WebGPU; single-sample + 1-level bloom on WebGL2 for <1ms frames.
         let samples = if !is_webgl && flags.contains(msaa) && depth_msaa { 4 } else { 1 };
         let bloom_levels = if is_webgl { 1 } else { LEVELS };
+        // Scale 3D background slightly on WebGL2 (UI stays 100% native pixels) to cut fragment fill cost.
+        let scale_3d = if is_webgl { 0.75 } else { 1.0 };
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("airspace"), source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()) });
         let uniform = |binding, size| wgpu::BindGroupLayoutEntry {
@@ -198,6 +201,7 @@ impl Renderer {
             format,
             samples,
             bloom_levels,
+            scale_3d,
             pipes: Pipelines::new(device, &shader, &world_layout, &image_layout, format, samples, state.target_format),
             globals,
             poses,
@@ -425,7 +429,7 @@ impl CallbackTrait for Paint {
             let max_u32 = device.limits().max_texture_dimension_2d.max(1);
             let max_dim = max_u32 as f32;
             let [w, h] = screen.size_in_pixels.map(|s| s.max(1) as f32);
-            let shrink = (PIXELS / (w * h)).sqrt().min(max_dim / w).min(max_dim / h).min(1.0);
+            let shrink = (PIXELS / (w * h)).sqrt().min(max_dim / w).min(max_dim / h).min(renderer.scale_3d);
             let size = [w * shrink, h * shrink].map(|s| (s as u32).clamp(1, max_u32));
             renderer.resize(device, size);
             if let Some(draw) = &mut frame.draw {

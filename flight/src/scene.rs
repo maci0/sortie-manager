@@ -307,6 +307,18 @@ pub fn presets(layout: &Layout, size: [f32; 2], free: Free) -> ([Cam; 4], f32) {
     (all, (all[0].dist * 0.72).max(9.0))
 }
 
+#[derive(PartialEq)]
+struct RestKey {
+    version: u32,
+    time_bits: u32,
+    selected: Slot,
+    hover: Slot,
+    visible: crate::core::Bits,
+    goal: Cam,
+    free: Free,
+    playing: bool,
+}
+
 /// The scene between two frames: poses that ease, and the geometry of the last data.
 pub struct Scene {
     pub layout: Layout,
@@ -328,6 +340,11 @@ pub struct Scene {
     fitted: Option<([f32; 2], Free, u32)>,
     /// Reusable distance buffer for [`Scene::index`] (eliminates 23 KiB per-frame allocation).
     pick_best: Box<[f32; PICK_W * PICK_H]>,
+    /// Cached per-machine `(altitude, climb, flow)` keyed by `(version, time_bits, shown_top_bits)`.
+    target_cache_key: (u32, u32, u32),
+    target_cache: Vec<(f32, f32, f32)>,
+    /// Snapshot of inputs when `step` last returned `false` (resting fast-path: O(1) return).
+    resting_key: Option<RestKey>,
 }
 
 impl Default for Scene {
@@ -350,6 +367,9 @@ impl Default for Scene {
             flyers: Vec::new(),
             fitted: None,
             pick_best: Box::new([f32::INFINITY; PICK_W * PICK_H]),
+            target_cache_key: (u32::MAX, 0, 0),
+            target_cache: Vec::new(),
+            resting_key: None,
         }
     }
 }
@@ -397,6 +417,7 @@ impl Scene {
             *pose = Pose::default();
         }
         self.version += 1;
+        self.resting_key = None;
     }
 
     /// Fits the cameras when the window, the panels or the fleet changed.
@@ -417,50 +438,80 @@ impl Scene {
     /// Moves everything `dt` seconds on. Says whether anything still moves.
     pub fn step(&mut self, core: &Core, free: Free, dt: f32, motion: bool) -> bool {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
-        // Without motion every change lands at once.
-        let k = |rate: f32| if motion { 1.0 - (-dt * rate).exp() } else { 1.0 };
         if motion {
             self.seconds = (self.seconds + dt) % 3600.0;
         }
-        let mut moves = false;
         let goal = core.cam;
-        moves |= ease(&mut self.cam.yaw, goal.yaw, k(7.0));
-        moves |= ease(&mut self.cam.pitch, goal.pitch, k(7.0));
+        let rest_key = RestKey { version: self.version, time_bits: core.time.to_bits(), selected: core.selected, hover: core.hover, visible: core.visible, goal, free, playing: core.playing };
+        if self.resting_key.as_ref() == Some(&rest_key) {
+            return false;
+        }
+        // Precompute all easing factors once per frame (7 exp() calls instead of ~2,056).
+        let (k5, k6, k7, k8, k9, k12, k16) = if motion {
+            (
+                1.0 - (-dt * 5.0).exp(),
+                1.0 - (-dt * 6.0).exp(),
+                1.0 - (-dt * 7.0).exp(),
+                1.0 - (-dt * 8.0).exp(),
+                1.0 - (-dt * 9.0).exp(),
+                1.0 - (-dt * 12.0).exp(),
+                1.0 - (-dt * 16.0).exp(),
+            )
+        } else {
+            (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+        };
+        let mut moves = false;
+        moves |= ease(&mut self.cam.yaw, goal.yaw, k7);
+        moves |= ease(&mut self.cam.pitch, goal.pitch, k7);
         for i in 0..3 {
-            moves |= ease(&mut self.cam.target[i], goal.target[i], k(7.0));
+            moves |= ease(&mut self.cam.target[i], goal.target[i], k7);
         }
         // Distance and lens move together in proportion, so a change of view reads as one dolly zoom.
         let (mut dist, mut fov) = (self.cam.dist.max(0.1).ln(), self.cam.fov.max(1e-4).ln());
-        moves |= ease(&mut dist, goal.dist.max(0.1).ln(), k(7.0));
-        moves |= ease(&mut fov, goal.fov.max(1e-4).ln(), k(7.0));
+        moves |= ease(&mut dist, goal.dist.max(0.1).ln(), k7);
+        moves |= ease(&mut fov, goal.fov.max(1e-4).ln(), k7);
         (self.cam.dist, self.cam.fov) = (dist.exp(), fov.exp());
         for (at, to) in self.free.iter_mut().zip(free) {
-            moves |= ease(at, to, k(9.0));
+            moves |= ease(at, to, k9);
         }
-        moves |= ease(&mut self.shown_top, self.top.0, k(5.0));
+        moves |= ease(&mut self.shown_top, self.top.0, k5);
         let shown_top = self.shown_top.max(1e-6);
-        moves |= ease(&mut self.focus, if core.selected == NONE { 0.0 } else { 1.0 }, k(8.0));
-        for (i, trail) in self.trails.iter().enumerate() {
+        moves |= ease(&mut self.focus, if core.selected == NONE { 0.0 } else { 1.0 }, k8);
+
+        // Cache trail readings (altitude, climb, flow) across camera-only frames (orbit/select).
+        let tkey = (self.version, core.time.to_bits(), shown_top.to_bits());
+        if self.target_cache_key != tkey {
+            self.target_cache_key = tkey;
+            self.target_cache.clear();
+            let inv_top = 1.0 / shown_top;
+            let slope_mul = HEIGHT / (DEPTH / (SPANS - 1) as f32) * inv_top;
+            for (i, trail) in self.trails.iter().enumerate() {
+                let reading = trail.at(core.time);
+                let (rate, slope) = reading.unwrap_or((0.0, 0.0));
+                let altitude = rate * inv_top * HEIGHT;
+                let climb = (slope * slope_mul).atan().clamp(-0.6, 0.6);
+                let flow = if reading.is_some() && self.lamps[i] == Lamp::Running { 0.35 + 1.4 * (rate * inv_top) } else { 0.0 };
+                self.target_cache.push((altitude, climb, flow));
+            }
+        }
+        let immediate = core.playing || core.time < 1.0;
+        for (i, &(altitude, climb, flow)) in self.target_cache.iter().enumerate() {
             let slot = i as Slot;
             let pose = &mut self.poses[i];
             pose.lamp = f32::from(self.lamps[i] as u8);
-            let reading = trail.at(core.time);
-            let (rate, slope) = reading.unwrap_or((0.0, 0.0));
-            // While time runs, the altitude is the reading itself: eased, it would lag the trail.
-            let altitude = rate / shown_top * HEIGHT;
-            if core.playing || core.time < 1.0 {
+            if immediate {
                 pose.altitude = altitude;
             } else {
-                moves |= ease(&mut pose.altitude, altitude, k(6.0));
+                moves |= ease(&mut pose.altitude, altitude, k6);
             }
             // A machine without a rate stays in view on the ground; only the search hides one.
-            moves |= ease(&mut pose.shown, if core.visible.get(slot) { 1.0 } else { 0.0 }, k(12.0));
+            moves |= ease(&mut pose.shown, if core.visible.get(slot) { 1.0 } else { 0.0 }, k12);
             let accent = if slot == core.selected { 1.0 } else if slot == core.hover { 0.6 } else { 0.0 };
-            moves |= ease(&mut pose.accent, accent, k(16.0));
-            let climb = (slope / shown_top * HEIGHT / (DEPTH / (SPANS - 1) as f32)).atan().clamp(-0.6, 0.6);
-            moves |= ease(&mut pose.climb, climb, k(6.0));
-            pose.flow = if reading.is_some() && self.lamps[i] == Lamp::Running { 0.35 + 1.4 * (rate / shown_top) } else { 0.0 };
+            moves |= ease(&mut pose.accent, accent, k16);
+            moves |= ease(&mut pose.climb, climb, k6);
+            pose.flow = flow;
         }
+        self.resting_key = (!moves).then_some(rest_key);
         moves
     }
 

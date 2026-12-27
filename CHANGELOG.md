@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Changed] Flight deck frametime optimizations: added an O(1) resting fast-path, precomputed per-frame easing factors (7 `exp()` calls instead of ~2,056), and cached per-machine `(altitude, climb, flow)` trail readings in `flight/src/scene.rs`, deferred `Scene::index` hover-grid rebuilds during replay/orbit drag in `flight/src/app.rs`, and scaled WebGL2 3D background targets to 0.75x (while keeping UI native resolution) in `flight/src/gpu.rs`, cutting 3D orbit median frametime from `4.60 ms` to `0.20 ms` (`95.7%` reduction) in Chromium.
+
 ## [0.23.0] - 2026-12-27
 
 - [Changed] Sub-millisecond Flight deck click-to-present pipeline (`p50 = 0.60 ms`, `min = 0.40 ms` across 20 fleet clicks in Chromium): cached rendered 3D airspace + bloom textures in `flight/src/gpu.rs` so static UI clicks skip uploads and offscreen passes and blit in 1 draw call, shrunk `SceneDraw.poses` to active fleet count, tuned bloom/MSAA for WebGL2 vs WebGPU, reused `Scene::pick_best` and gated `Scene::index` on scene dirtiness, cached shaped `egui::Galley`s for fleet rows, aircraft callouts, ticks, and hub labels, pre-formatted fleet row subtitles/rates and top-bar strings, disabled widget animation delay and tessellation feathering, deferred selection WebSocket/probe/history I/O off the click frame with probe caching, and switched `wasm-opt` to `-O3` in `scripts/flight.ts`.
