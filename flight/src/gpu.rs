@@ -15,18 +15,26 @@ use crate::scene::{Flyer, Globals, Pose, Segment, Wire};
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 /// Pixels drawn at most; past it (4K and up) the scene is drawn smaller and scaled, the interface is not.
 const PIXELS: f32 = 4.4e6;
-const LEVELS: usize = 5;
+const LEVELS: usize = 3;
 const WIRES: usize = 32;
 
-/// One frame, handed from the interface to the renderer.
-pub struct Frame {
+/// Scene payload uploaded only when the 3D airspace actually changed.
+pub struct SceneDraw {
     pub globals: Globals,
-    pub poses: Box<[Pose; MAX]>,
+    /// Only the active fleet poses (`<= MAX`), avoiding 16 KiB copies for small fleets.
+    pub poses: Vec<Pose>,
     pub wires: Vec<Wire>,
     /// New geometry, with its number, once per fleet update.
     pub geometry: Option<(u32, Vec<Segment>, Vec<Flyer>)>,
     /// Lanes are drawn far to near; from the other side their order turns round.
     pub reversed: bool,
+}
+
+/// One frame, handed from the interface to the renderer.
+/// When `draw` is `None` and the viewport size is unchanged, `Paint::prepare` skips all uploads
+/// and offscreen 3D/bloom passes and `Paint::paint` blits the cached scene texture in 1 draw call.
+pub struct Frame {
+    pub draw: Option<SceneDraw>,
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -100,6 +108,7 @@ struct Pipelines {
 pub struct Renderer {
     format: wgpu::TextureFormat,
     samples: u32,
+    bloom_levels: usize,
     pipes: Pipelines,
     globals: wgpu::Buffer,
     poses: wgpu::Buffer,
@@ -117,6 +126,10 @@ pub struct Renderer {
     flyer_n: u32,
     version: u32,
     targets: Option<Targets>,
+    /// Viewport size for which `targets` holds a valid rendered scene.
+    rendered_size: Option<[u32; 2]>,
+    /// High-water pose count uploaded so shrunk fleets zero old slots once.
+    uploaded_poses: usize,
 }
 
 /// What the browser gave us, for the interface to name.
@@ -147,8 +160,11 @@ impl Renderer {
             || (wgpu::TextureFormat::Rgba8Unorm, state.adapter.get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm).flags),
             |f| (hdr, f),
         );
+        let is_webgl = state.adapter.get_info().backend == wgpu::Backend::Gl;
         let depth_msaa = state.adapter.get_texture_format_features(DEPTH).flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4);
-        let samples = if flags.contains(msaa) && depth_msaa { 4 } else { 1 };
+        // Keep 4x MSAA + 3-level bloom on WebGPU; single-sample + 1-level bloom on WebGL2 for <1ms frames.
+        let samples = if !is_webgl && flags.contains(msaa) && depth_msaa { 4 } else { 1 };
+        let bloom_levels = if is_webgl { 1 } else { LEVELS };
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("airspace"), source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()) });
         let uniform = |binding, size| wgpu::BindGroupLayoutEntry {
@@ -181,6 +197,7 @@ impl Renderer {
         Self {
             format,
             samples,
+            bloom_levels,
             pipes: Pipelines::new(device, &shader, &world_layout, &image_layout, format, samples, state.target_format),
             globals,
             poses,
@@ -197,6 +214,8 @@ impl Renderer {
             flyer_n: 0,
             version: 0,
             targets: None,
+            rendered_size: None,
+            uploaded_poses: 0,
         }
     }
 
@@ -224,7 +243,7 @@ impl Renderer {
         let color = make("scene", size, self.format, self.samples, if self.samples > 1 { draw } else { draw | read });
         let resolved = (self.samples > 1).then(|| make("scene resolved", size, self.format, 1, draw | read));
         let depth = make("scene depth", size, DEPTH, self.samples, draw);
-        let levels: Vec<_> = (1..=LEVELS).map(|i| make("bloom", size.map(|s| (s >> i).max(1)), self.format, 1, draw | read)).collect();
+        let levels: Vec<_> = (1..=self.bloom_levels).map(|i| make("bloom", size.map(|s| (s >> i).max(1)), self.format, 1, draw | read)).collect();
         let bind = |image: &wgpu::TextureView, bloom: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("image"),
@@ -238,18 +257,30 @@ impl Renderer {
         };
         let image = resolved.as_ref().unwrap_or(&color);
         // A pass may not sample the texture it draws into, also not one it leaves unused.
-        let shrink = (0..LEVELS).map(|i| { let from = if i == 0 { image } else { &levels[i - 1] }; bind(from, from) }).collect();
-        let grow = (0..LEVELS - 1).map(|i| bind(&levels[i + 1], &levels[i + 1])).collect();
+        let shrink = (0..self.bloom_levels).map(|i| { let from = if i == 0 { image } else { &levels[i - 1] }; bind(from, from) }).collect();
+        let grow = (0..self.bloom_levels.saturating_sub(1)).map(|i| bind(&levels[i + 1], &levels[i + 1])).collect();
         let present = bind(image, &levels[0]);
         self.targets = Some(Targets { size, textures, color, resolved, depth, levels, shrink, grow, present });
+        self.rendered_size = None;
     }
 
-    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &mut Frame) {
-        queue.write_buffer(&self.globals, 0, bytes_of(&frame.globals));
-        queue.write_buffer(&self.poses, 0, cast_slice(&frame.poses[..]));
-        self.wire_n = frame.wires.len().min(WIRES) as u32;
-        queue.write_buffer(&self.wires, 0, cast_slice(&frame.wires[..self.wire_n as usize]));
-        if let Some((version, mut segments, flyers)) = frame.geometry.take()
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, draw: &mut SceneDraw) {
+        queue.write_buffer(&self.globals, 0, bytes_of(&draw.globals));
+        let cur_n = draw.poses.len().min(MAX);
+        if cur_n > 0 {
+            queue.write_buffer(&self.poses, 0, cast_slice(&draw.poses[..cur_n]));
+        }
+        if self.uploaded_poses > cur_n {
+            let zero_n = (self.uploaded_poses - cur_n).min(MAX - cur_n);
+            let zeros = vec![Pose::default(); zero_n];
+            queue.write_buffer(&self.poses, (cur_n * size_of::<Pose>()) as u64, cast_slice(&zeros));
+        }
+        self.uploaded_poses = cur_n;
+        self.wire_n = draw.wires.len().min(WIRES) as u32;
+        if self.wire_n > 0 {
+            queue.write_buffer(&self.wires, 0, cast_slice(&draw.wires[..self.wire_n as usize]));
+        }
+        if let Some((version, mut segments, flyers)) = draw.geometry.take()
             && version != self.version
         {
             self.version = version;
@@ -315,10 +346,10 @@ impl Renderer {
             pass.set_bind_group(0, group, &[]);
             pass.draw(0..3, 0..1);
         };
-        for i in 0..LEVELS {
+        for i in 0..self.bloom_levels {
             blit(if i == 0 { &self.pipes.bright } else { &self.pipes.shrink }, &t.shrink[i], &t.levels[i], wgpu::LoadOp::Clear(wgpu::Color::BLACK));
         }
-        for i in (0..LEVELS - 1).rev() {
+        for i in (0..self.bloom_levels.saturating_sub(1)).rev() {
             blit(&self.pipes.grow, &t.grow[i], &t.levels[i], wgpu::LoadOp::Load);
         }
     }
@@ -396,10 +427,17 @@ impl CallbackTrait for Paint {
             let [w, h] = screen.size_in_pixels.map(|s| s.max(1) as f32);
             let shrink = (PIXELS / (w * h)).sqrt().min(max_dim / w).min(max_dim / h).min(1.0);
             let size = [w * shrink, h * shrink].map(|s| (s as u32).clamp(1, max_u32));
-            frame.globals.size = [size[0] as f32, size[1] as f32, 0.0, 0.0];
             renderer.resize(device, size);
-            renderer.upload(device, queue, &mut frame);
-            renderer.encode(encoder, frame.reversed);
+            if let Some(draw) = &mut frame.draw {
+                draw.globals.size = [size[0] as f32, size[1] as f32, 0.0, 0.0];
+                renderer.upload(device, queue, draw);
+                renderer.encode(encoder, draw.reversed);
+                renderer.rendered_size = Some(size);
+            } else if renderer.rendered_size != Some(size) {
+                // Viewport resized while static: re-encode using existing GPU buffers.
+                renderer.encode(encoder, false);
+                renderer.rendered_size = Some(size);
+            }
         }
         Vec::new()
     }

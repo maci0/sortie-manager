@@ -326,6 +326,8 @@ pub struct Scene {
     pub segments: Vec<Segment>,
     pub flyers: Vec<Flyer>,
     fitted: Option<([f32; 2], Free, u32)>,
+    /// Reusable distance buffer for [`Scene::index`] (eliminates 23 KiB per-frame allocation).
+    pick_best: Box<[f32; PICK_W * PICK_H]>,
 }
 
 impl Default for Scene {
@@ -347,6 +349,7 @@ impl Default for Scene {
             segments: Vec::new(),
             flyers: Vec::new(),
             fitted: None,
+            pick_best: Box::new([f32::INFINITY; PICK_W * PICK_H]),
         }
     }
 }
@@ -514,13 +517,16 @@ impl Scene {
 
     /// Fills the hover grid from the projected aircraft and their labels, so that pointing at one
     /// is a lookup. The nearest to a cell's middle wins it.
-    pub fn index(&self, core: &mut Core, lens: &Lens, labels: &[(Slot, [f32; 4])]) {
+    pub fn index(&mut self, core: &mut Core, lens: &Lens, labels: &[(Slot, [f32; 4])]) {
         core.pick.fill(NONE);
         if !(self.size[0] > 0.0 && self.size[1] > 0.0) {
             return;
         }
         let cell = [self.size[0] / PICK_W as f32, self.size[1] / PICK_H as f32];
-        let mut best = vec![f32::INFINITY; PICK_W * PICK_H];
+        let trails_len = self.trails.len();
+        let poses = &self.poses;
+        self.pick_best.fill(f32::INFINITY);
+        let best = &mut *self.pick_best;
         let mut claim = |core: &mut Core, slot: Slot, x: f32, y: f32, rx: f32, ry: f32| {
             if !(x.is_finite() && y.is_finite() && rx.is_finite() && ry.is_finite() && rx >= 0.0 && ry >= 0.0) {
                 return;
@@ -542,15 +548,18 @@ impl Scene {
             }
         };
         let visible = core.visible;
+        let z_now = (core.time - 1.0) * DEPTH;
         for slot in visible.iter() {
-            if (slot as usize) < self.trails.len()
-                && let Some([x, y]) = lens.project(self.head(slot, core.time))
-            {
-                claim(core, slot, x, y, 26.0, 26.0);
+            let idx = slot as usize;
+            if idx < trails_len {
+                let p = &poses[idx % MAX];
+                if let Some([x, y]) = lens.project([p.lane, p.altitude, z_now]) {
+                    claim(core, slot, x, y, 26.0, 26.0);
+                }
             }
         }
         for &(slot, [x0, y0, x1, y1]) in labels {
-            if (slot as usize) < self.trails.len() {
+            if (slot as usize) < trails_len {
                 let (lx, rx) = (x0.min(x1), x0.max(x1));
                 let (ty, by) = (y0.min(y1), y0.max(y1));
                 claim(core, slot, (lx + rx) / 2.0, (ty + by) / 2.0, (rx - lx) / 2.0, (by - ty) / 2.0);
@@ -565,7 +574,7 @@ mod tests {
     use crate::data::{Item, Run};
 
     fn machine(id: &str, trend: Vec<Option<f64>>, rate: Option<f64>) -> Machine {
-        Machine { item: Item { id: id.into(), machine: "running".into(), ..Item::default() }, name: id.into(), hub: "grok".into(), created: None, fault: None, run: Some(Run { trend, tok_per_s: rate, in_flight: 3.0, ..Run::default() }) }
+        Machine { item: Item { id: id.into(), machine: "running".into(), ..Item::default() }, name: id.into(), hub: "grok".into(), run: Some(Run { trend, tok_per_s: rate, in_flight: 3.0, ..Run::default() }), ..Machine::default() }
     }
     fn ramp() -> Vec<Option<f64>> {
         (0..SPANS).map(|i| (i >= 10).then_some((i * 10) as f64)).collect()

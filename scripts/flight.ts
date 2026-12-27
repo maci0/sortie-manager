@@ -63,7 +63,7 @@ if (!quick) {
     const wasmOut = join(distDir, "flight_bg.wasm");
     const wasmTmp = `${wasmOut}.opt.tmp`;
     const opt = Bun.spawnSync(
-      [wasmOpt, "-Oz", "--enable-bulk-memory", "--enable-simd", "--enable-sign-ext", "--enable-nontrapping-float-to-int", wasmOut, "-o", wasmTmp],
+      [wasmOpt, "-O3", "--enable-bulk-memory", "--enable-simd", "--enable-sign-ext", "--enable-nontrapping-float-to-int", wasmOut, "-o", wasmTmp],
       { cwd: crateDir, stdout: "inherit", stderr: "inherit" },
     );
     if (opt.exitCode === 0) {

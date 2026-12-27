@@ -364,6 +364,10 @@ pub struct Machine {
     pub name: String,
     /// The backend, with the host a person chose for it.
     pub hub: String,
+    /// Pre-formatted `"{hub} · {profile}"` subtitle for zero-allocation fleet row rendering.
+    pub sub: String,
+    /// Pre-formatted token rate string (or `NA`) for zero-allocation fleet row rendering.
+    pub rate_str: String,
     pub created: Option<f64>,
     pub run: Option<Run>,
     /// Why its run could not be read.
@@ -380,7 +384,14 @@ impl Machine {
             Some(host) if item.backend == "ssh" => format!("ssh {host}"),
             _ => item.backend.clone(),
         };
-        Self { created: instant_ms(&item.created), name, hub, item, run: None, fault: None }
+        let sub = format!("{hub} · {}", item.profile);
+        Self { created: instant_ms(&item.created), name, hub, sub, rate_str: NA.to_owned(), item, run: None, fault: None }
+    }
+    pub fn refresh_rate_str(&mut self) {
+        self.rate_str = match self.rate() {
+            Some(r) => count(Some(r)),
+            None => NA.to_owned(),
+        };
     }
     pub fn lamp(&self) -> Lamp {
         Lamp::of(&self.item.machine)

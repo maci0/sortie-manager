@@ -92,11 +92,15 @@ pub fn install(ctx: &egui::Context, motion: bool) {
     };
     let colors = Colors::from_base("sortie", true, &base);
     fastframe_ui::set_look(ctx, Look::fastframe().with_theme(Theme::new("sortie", colors.clone(), colors)).egui_visuals(true));
+    let _ = motion;
     ctx.all_styles_mut(|style| {
-        if !motion {
-            style.animation_time = 0.0;
-        }
+        // Zero widget animation delay for immediate click-to-pixel response.
+        style.animation_time = 0.0;
         style.interaction.selectable_labels = true;
+    });
+    ctx.tessellation_options_mut(|opt| {
+        opt.feathering = false;
+        opt.coarse_tessellation_culling = true;
     });
 }
 

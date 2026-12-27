@@ -15,7 +15,7 @@ use crate::lab::{BUDGET_NS, CASES, full_fleet, time};
 use crate::net::{Event, Net, initial_session_id, now_ms, prefers_reduced_motion, sync_url_hash};
 use crate::scene::{DEPTH, Free, Lens, Scene};
 use crate::term::{Term, TermKind, TermStatus};
-use crate::theme::{self, AMBER, BODY, CYAN, DIM, FIGURE, GREEN, IDLE, PANEL, RAISED, RED, ROUTE, SEAM, SELECT, SMALL, TEXT, TITLE, beacon, bold, choice, clipped, focus_ring, icon_button, lamp, mono, plain, text};
+use crate::theme::{self, AMBER, BODY, CYAN, DIM, FIGURE, GREEN, IDLE, PANEL, RAISED, RED, ROUTE, SEAM, SELECT, SMALL, TEXT, TITLE, beacon, bold, choice, focus_ring, icon_button, lamp, mono, plain, text};
 
 const SESSIONS_POLL_S: f64 = 10.0;
 const GAUNTLET_POLL_S: f64 = 15.0;
@@ -27,6 +27,14 @@ struct Toast {
     message: String,
     ok: bool,
     until: f64,
+}
+
+struct RowGalleys {
+    ver: u32,
+    width_px: u32,
+    rate: Arc<egui::Galley>,
+    name: Arc<egui::Galley>,
+    sub: Arc<egui::Galley>,
 }
 
 #[derive(Default)]
@@ -41,6 +49,8 @@ pub struct FlightApp {
     scene: Scene,
     net: Net,
     backend: &'static str,
+    backend_label: String,
+    fleet_rate_str: String,
 
     meta: Meta,
     fleet: Vec<Machine>,
@@ -75,6 +85,7 @@ pub struct FlightApp {
     /// Speed panel benchmark results (`name`, `ns/op`).
     bench: Vec<(&'static str, f64)>,
     last_dt_ms: f32,
+    last_ui_ms: f32,
 
     /// Polling clocks (in egui `input.time` seconds).
     next_sessions: Option<f64>,
@@ -82,12 +93,25 @@ pub struct FlightApp {
     next_queue: Option<f64>,
     last_uploaded_version: u32,
     last_free: Free,
+    last_pixels: [f32; 2],
+    scene_rendered_once: bool,
+    /// Deferred selection I/O (`Some(Some((id, profile, up)))` or `Some(None)` on deselect)
+    /// flushed after the click frame paints so WebSocket/fetch/history never stall click-to-pixel.
+    pending_select_io: Option<Option<(String, String, bool)>>,
     toasts: Vec<Toast>,
     /// Reusable per-frame scratch buffers (zero heap allocations during steady frames).
     shown_scratch: Vec<Slot>,
     overlay_placed: Vec<Rect>,
     overlay_boxes: Vec<(Slot, [f32; 4])>,
     overlay_order: Vec<Slot>,
+    /// Cached shaped galleys for aircraft callout pills keyed by `(scene_version, rate_bits)`.
+    callout_cache: Vec<Option<(u32, u32, Arc<egui::Galley>)>>,
+    /// Cached shaped galleys for fleet list rows keyed by `(scene_version, width_px)`.
+    row_cache: Vec<Option<RowGalleys>>,
+    /// Cached shaped galleys for hub labels keyed by `scene_version`.
+    hub_cache: (u32, Vec<Arc<egui::Galley>>),
+    /// Cached shaped galleys for scale ticks keyed by `top_bits`.
+    tick_cache: (u32, Vec<Arc<egui::Galley>>),
 }
 
 impl FlightApp {
@@ -116,6 +140,8 @@ impl FlightApp {
             scene: Scene::default(),
             net,
             backend,
+            backend_label: format!("FLIGHT · {backend}"),
+            fleet_rate_str: format!("{NA} tok/s"),
             meta: Meta::default(),
             fleet: Vec::new(),
             over_cap: 0,
@@ -136,16 +162,24 @@ impl FlightApp {
             term_target: None,
             bench: Vec::new(),
             last_dt_ms: 16.0,
+            last_ui_ms: 0.0,
             next_sessions: None,
             next_gauntlet: None,
             next_queue: None,
             last_uploaded_version: 0,
             last_free: [300.0, 48.0, 1280.0, 800.0],
+            last_pixels: [0.0, 0.0],
+            scene_rendered_once: false,
+            pending_select_io: None,
             toasts: Vec::new(),
             shown_scratch: Vec::with_capacity(64),
             overlay_placed: Vec::with_capacity(32),
             overlay_boxes: Vec::with_capacity(32),
             overlay_order: Vec::with_capacity(32),
+            callout_cache: Vec::new(),
+            row_cache: Vec::new(),
+            hub_cache: (u32::MAX, Vec::new()),
+            tick_cache: (u32::MAX, Vec::new()),
         }
     }
 
@@ -168,6 +202,7 @@ impl FlightApp {
             .collect();
         if ids.is_empty() {
             self.fleet_run = Run::default();
+            self.fleet_rate_str = format!("{NA} tok/s");
         }
         self.net.fetch_gauntlet(&ids);
     }
@@ -207,6 +242,7 @@ impl FlightApp {
                         if let Some((run, fault)) = prev_runs.get(&m.item.id) {
                             m.run = run.clone();
                             m.fault = fault.clone();
+                            m.refresh_rate_str();
                         }
                     }
                     let first = self.fleet.is_empty();
@@ -243,6 +279,7 @@ impl FlightApp {
                     self.sync_fleet(true);
                     if !any_running_gauntlet {
                         self.fleet_run = Run::default();
+                        self.fleet_rate_str = format!("{NA} tok/s");
                     } else if first || has_new_gauntlet {
                         self.fetch_gauntlet_now(now_s);
                     }
@@ -252,15 +289,21 @@ impl FlightApp {
                 }
                 Event::Gauntlet(Ok(g)) => {
                     self.fleet_run = g.fleet;
+                    self.fleet_rate_str = match self.fleet_run.rate() {
+                        Some(r) => format!("{} tok/s", data::count(Some(r))),
+                        None => format!("{NA} tok/s"),
+                    };
                     for m in &mut self.fleet {
                         match g.machines.get(&m.item.id) {
                             Some(data::Answer::Run(r)) => {
                                 m.run = Some((**r).clone());
                                 m.fault = None;
+                                m.refresh_rate_str();
                             }
                             Some(ans @ data::Answer::Fault { .. }) => {
                                 m.run = None;
                                 m.fault = ans.fault_message();
+                                m.refresh_rate_str();
                             }
                             None => {}
                         }
@@ -483,28 +526,35 @@ impl FlightApp {
         if self.core.dirty.selected {
             self.core.dirty.selected = false;
             self.stats = LiveStats::default();
-            sync_url_hash(self.selected_machine().map(|m| m.item.id.as_str()));
-            if let Some(m) = self.selected_machine() {
-                let id = m.item.id.clone();
-                let profile = m.item.profile.clone();
-                let up = m.is_up();
+            // Defer WebSocket/fetch/history interop until after this click frame paints.
+            self.pending_select_io = Some(self.selected_machine().map(|m| (m.item.id.clone(), m.item.profile.clone(), m.is_up())));
+        }
+
+        self.sync_terminal();
+    }
+
+    fn flush_deferred_io(&mut self) {
+        let Some(target) = self.pending_select_io.take() else { return };
+        match target {
+            Some((id, profile, up)) => {
+                sync_url_hash(Some(&id));
                 if up {
                     self.net.watch_stats(Some(&id));
-                    if profile == "paseo" {
+                    if profile == "paseo" && !self.paseo.contains_key(&id) {
                         self.net.fetch_paseo(id.clone());
                     }
-                    if profile != "shell" {
+                    if profile != "shell" && !self.cards.contains_key(&id) {
                         self.net.fetch_probe(id, &profile);
                     }
                 } else {
                     self.net.watch_stats(None);
                 }
-            } else {
+            }
+            None => {
+                sync_url_hash(None);
                 self.net.watch_stats(None);
             }
         }
-
-        self.sync_terminal();
     }
 
     fn sync_terminal(&mut self) {
@@ -581,7 +631,7 @@ impl FlightApp {
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(RichText::new("SORTIE").font(bold(TITLE)).color(TEXT));
-                    ui.label(RichText::new(format!("FLIGHT · {}", self.backend)).font(mono(SMALL)).color(CYAN));
+                    ui.label(RichText::new(&self.backend_label).font(mono(SMALL)).color(CYAN));
                     ui.separator();
 
                     for view in View::ALL {
@@ -607,12 +657,8 @@ impl FlightApp {
                         }
                     }
 
-                    let rate_txt = match self.fleet_run.rate() {
-                        Some(r) => format!("{} tok/s", data::count(Some(r))),
-                        None => format!("{NA} tok/s"),
-                    };
                     ui.separator();
-                    ui.label(RichText::new(rate_txt).font(mono(BODY)).color(CYAN));
+                    ui.label(RichText::new(&self.fleet_rate_str).font(mono(BODY)).color(CYAN));
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.link(RichText::new("Classic UI").font(plain(SMALL)).color(DIM)).clicked()
@@ -825,9 +871,14 @@ impl FlightApp {
                 if let Some(rank) = reveal_rank {
                     scroll = scroll.vertical_scroll_offset((rank as f32 * row_h - 120.0).max(0.0));
                 }
+                if self.row_cache.len() < self.fleet.len() {
+                    self.row_cache.resize_with(self.fleet.len(), || None);
+                }
+                let ver = self.scene.version;
                 scroll.show_rows(ui, row_h, self.shown_scratch.len(), |ui, range| {
                     for &slot in &self.shown_scratch[range] {
-                        let Some(m) = self.fleet.get(slot as usize) else { continue };
+                        let idx = slot as usize;
+                        let Some(m) = self.fleet.get(idx) else { continue };
                         let selected = self.core.selected == slot;
                         let hovered = self.core.hover == slot;
                         let ticked = self.core.ticked.get(slot);
@@ -862,15 +913,28 @@ impl FlightApp {
 
                         beacon(ui.painter(), pos2(rect.left() + 34.0, rect.center().y), m.lamp());
 
-                        let rate_str = match m.rate() {
-                            Some(r) => data::count(Some(r)),
-                            None => NA.to_owned(),
+                        let width_px = rect.width().round() as u32;
+                        let rate_color = if m.rate().is_some() { CYAN } else { DIM };
+                        let (rate_g, name_g, sub_g) = match &self.row_cache[idx] {
+                            Some(rc) if rc.ver == ver && rc.width_px == width_px => (Arc::clone(&rc.rate), Arc::clone(&rc.name), Arc::clone(&rc.sub)),
+                            _ => {
+                                let p = ui.painter();
+                                let rg = p.layout_no_wrap(m.rate_str.clone(), mono(SMALL), rate_color);
+                                let name_w = (rect.width() - 56.0 - rg.size().x - 10.0).max(20.0);
+                                let mut nj = egui::text::LayoutJob::simple_singleline(m.name.clone(), bold(BODY), TEXT);
+                                nj.wrap = egui::text::TextWrapping::truncate_at_width(name_w);
+                                let ng = p.layout_job(nj);
+                                let mut sj = egui::text::LayoutJob::simple_singleline(m.sub.clone(), plain(SMALL), DIM);
+                                sj.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 56.0).max(20.0));
+                                let sg = p.layout_job(sj);
+                                self.row_cache[idx] = Some(RowGalleys { ver, width_px, rate: Arc::clone(&rg), name: Arc::clone(&ng), sub: Arc::clone(&sg) });
+                                (rg, ng, sg)
+                            }
                         };
-                        let rate_rect = text(ui.painter(), pos2(rect.right() - 8.0, rect.top() + 13.0), Align2::RIGHT_CENTER, rate_str, mono(SMALL), if m.rate().is_some() { CYAN } else { DIM });
-                        let name_w = (rate_rect.left() - (rect.left() + 48.0) - 6.0).max(20.0);
-                        clipped(ui.painter(), pos2(rect.left() + 48.0, rect.top() + 13.0), &m.name, bold(BODY), TEXT, name_w);
-                        let sub = format!("{} · {}", m.hub, m.item.profile);
-                        clipped(ui.painter(), pos2(rect.left() + 48.0, rect.top() + 29.0), &sub, plain(SMALL), DIM, (rect.width() - 56.0).max(20.0));
+                        let p = ui.painter();
+                        p.galley(pos2(rect.right() - 8.0 - rate_g.size().x, rect.top() + 13.0 - rate_g.size().y * 0.5), rate_g, rate_color);
+                        p.galley(pos2(rect.left() + 48.0, rect.top() + 13.0 - name_g.size().y * 0.5), name_g, TEXT);
+                        p.galley(pos2(rect.left() + 48.0, rect.top() + 29.0 - sub_g.size().y * 0.5), sub_g, DIM);
                     }
                 });
             });
@@ -1240,29 +1304,33 @@ impl FlightApp {
         resp.response.rect.height()
     }
 
-    fn paint_background(&mut self, ctx: &egui::Context, size: [f32; 2], pixels: [f32; 2]) -> Lens {
+    fn paint_background(&mut self, ctx: &egui::Context, pixels: [f32; 2], scene_dirty: bool) -> Lens {
         let full = ctx.content_rect();
         let lens = self.scene.lens();
-        let geometry = (self.scene.version != self.last_uploaded_version).then(|| {
-            self.last_uploaded_version = self.scene.version;
-            (self.scene.version, self.scene.segments.clone(), self.scene.flyers.clone())
+        let draw = scene_dirty.then(|| {
+            let geometry = (self.scene.version != self.last_uploaded_version).then(|| {
+                self.last_uploaded_version = self.scene.version;
+                (self.scene.version, self.scene.segments.clone(), self.scene.flyers.clone())
+            });
+            self.scene_rendered_once = true;
+            self.last_pixels = pixels;
+            let n = self.fleet.len().min(crate::core::MAX);
+            gpu::SceneDraw {
+                globals: self.scene.globals(&lens, self.core.time, pixels),
+                poses: self.scene.poses[..n].to_vec(),
+                wires: self.scene.wires(&lens),
+                geometry,
+                // When camera is on -x side (sin(yaw) < 0, lens.right[2] > 0), lane 0 is nearest.
+                reversed: lens.right[2] > 0.0,
+            }
         });
-        let frame = gpu::Frame {
-            globals: self.scene.globals(&lens, self.core.time, pixels),
-            poses: self.scene.poses.clone(),
-            wires: self.scene.wires(&lens),
-            geometry,
-            // When camera is on -x side (sin(yaw) < 0, lens.right[2] > 0), lane 0 is nearest.
-            reversed: lens.right[2] > 0.0,
-        };
-        let _ = size;
         ctx.layer_painter(egui::LayerId::background()).add(
-            eframe::egui_wgpu::Callback::new_paint_callback(full, gpu::Paint(Arc::new(Mutex::new(frame)))),
+            eframe::egui_wgpu::Callback::new_paint_callback(full, gpu::Paint(Arc::new(Mutex::new(gpu::Frame { draw })))),
         );
         lens
     }
 
-    fn draw_airspace(&mut self, ui: &mut Ui, free: Free, lens: &Lens) -> bool {
+    fn draw_airspace(&mut self, ui: &mut Ui, free: Free, lens: &Lens, scene_dirty: bool) -> bool {
         let full = ui.ctx().content_rect();
         let size = [full.width().max(1.0), full.height().max(1.0)];
         let mut airspace_hovered = false;
@@ -1312,9 +1380,11 @@ impl FlightApp {
                     }
                 }
 
-                // 2D projected labels & hover-grid index (reuses scratch buffers, zero allocations)
+                // 2D projected labels & hover-grid index (reuses scratch buffers; skips re-index when scene static)
                 self.draw_scene_overlays(ui, lens, free);
-                self.scene.index(&mut self.core, lens, &self.overlay_boxes);
+                if scene_dirty {
+                    self.scene.index(&mut self.core, lens, &self.overlay_boxes);
+                }
             });
         airspace_hovered
     }
@@ -1324,21 +1394,44 @@ impl FlightApp {
         let half = self.scene.layout.width / 2.0 + self.scene.layout.spacing.max(0.6);
         let far = if lens.right[2] >= 0.0 { half } else { -half };
 
-        // Scale ticks
-        for (val, y) in self.scene.ticks() {
+        // Scale ticks (cached galleys keyed by scene top)
+        let mut ticks_buf = [(0.0f32, 0.0f32); 10];
+        let mut tick_n = 0usize;
+        for t in self.scene.ticks() {
+            if tick_n < ticks_buf.len() {
+                ticks_buf[tick_n] = t;
+                tick_n += 1;
+            }
+        }
+        let top_key = if tick_n > 0 { ticks_buf[0].0.to_bits() ^ ((tick_n as u32) << 24) } else { 0 };
+        if self.tick_cache.0 != top_key {
+            self.tick_cache.0 = top_key;
+            self.tick_cache.1.clear();
+            for &(val, _) in &ticks_buf[..tick_n] {
+                self.tick_cache.1.push(p.layout_no_wrap(format!("{} tok/s", data::count(Some(val as f64))), mono(11.0), DIM));
+            }
+        }
+        for (&(_, y), g) in ticks_buf[..tick_n].iter().zip(&self.tick_cache.1) {
             if let Some([x, py]) = lens.project([far, y, -DEPTH])
                 && x >= free[0] && x <= free[2] && py >= free[1] && py <= free[3]
             {
-                text(p, pos2(x + 6.0, py), Align2::LEFT_CENTER, format!("{} tok/s", data::count(Some(val as f64))), mono(11.0), DIM);
+                p.galley(pos2(x + 6.0, py - g.size().y * 0.5), Arc::clone(g), DIM);
             }
         }
 
-        // Hub labels
-        for (hub, count, start, end) in &self.scene.layout.hubs {
+        // Hub labels (cached galleys keyed by scene version)
+        if self.hub_cache.0 != self.scene.version {
+            self.hub_cache.0 = self.scene.version;
+            self.hub_cache.1.clear();
+            for (hub, count, _, _) in &self.scene.layout.hubs {
+                self.hub_cache.1.push(p.layout_no_wrap(format!("{hub} ({count})"), mono(11.0), DIM));
+            }
+        }
+        for ((_, _, start, end), g) in self.scene.layout.hubs.iter().zip(&self.hub_cache.1) {
             if let Some([x, y]) = lens.project([(start + end) * 0.5, 0.0, 1.0])
                 && x >= free[0] && x <= free[2] && y >= free[1] && y <= free[3]
             {
-                text(p, pos2(x, y + 6.0), Align2::CENTER_TOP, format!("{hub} ({count})"), mono(11.0), DIM);
+                p.galley(pos2(x - g.size().x * 0.5, y + 6.0), Arc::clone(g), DIM);
             }
         }
 
@@ -1358,15 +1451,28 @@ impl FlightApp {
             }
         }
 
+        if self.callout_cache.len() < self.fleet.len() {
+            self.callout_cache.resize(self.fleet.len(), None);
+        }
+        let ver = self.scene.version;
         for &slot in &self.overlay_order {
-            let Some(m) = self.fleet.get(slot as usize) else { continue };
+            let idx = slot as usize;
+            let Some(m) = self.fleet.get(idx) else { continue };
             let Some([x, y]) = lens.project(self.scene.head(slot, self.core.time)) else { continue };
             if x < free[0] + 10.0 || x > free[2] - 10.0 || y < free[1] + 20.0 || y > free[3] - 48.0 {
                 continue;
             }
-            let rate = self.scene.rate_at(slot, self.core.time).map_or_else(|| NA.to_owned(), |r| data::count(Some(f64::from(r))));
-            let label = format!("{}  {rate}", m.name);
-            let galley = p.layout_no_wrap(label, mono(11.0), TEXT);
+            let rate_opt = self.scene.rate_at(slot, self.core.time);
+            let rate_bits = rate_opt.map_or(u32::MAX, f32::to_bits);
+            let galley = match &self.callout_cache[idx] {
+                Some((v, rb, g)) if *v == ver && *rb == rate_bits => Arc::clone(g),
+                _ => {
+                    let rate = rate_opt.map_or_else(|| NA.to_owned(), |r| data::count(Some(f64::from(r))));
+                    let g = p.layout_no_wrap(format!("{}  {rate}", m.name), mono(11.0), TEXT);
+                    self.callout_cache[idx] = Some((ver, rate_bits, Arc::clone(&g)));
+                    g
+                }
+            };
             let box_rect = Rect::from_center_size(pos2(x, y - 18.0), galley.size() + vec2(14.0, 6.0));
             let priority = slot == self.core.selected || slot == self.core.hover;
             if !priority && self.overlay_placed.iter().any(|r| r.expand(3.0).intersects(box_rect)) {
@@ -1433,7 +1539,7 @@ impl FlightApp {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("Renderer: {}", self.backend)).font(mono(SMALL)).color(CYAN));
                     ui.separator();
-                    ui.label(RichText::new(format!("Frame: {:.1} ms", self.last_dt_ms)).font(mono(SMALL)).color(DIM));
+                    ui.label(RichText::new(format!("UI: {:.2} ms · Frame: {:.1} ms", self.last_ui_ms, self.last_dt_ms)).font(mono(SMALL)).color(DIM));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(Button::primary("Run benchmark").size(Size::XSmall)).clicked() {
                             let mut core = full_fleet();
@@ -1663,10 +1769,13 @@ impl FlightApp {
 
 impl eframe::App for FlightApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ui_t0 = now_ms();
         let ctx = ui.ctx().clone();
         let (now_s, dt) = ctx.input(|i| (i.time, i.stable_dt.clamp(0.001, 0.1)));
         self.last_dt_ms = dt * 1000.0;
 
+        // Flush any deferred selection I/O from the previous click frame before handling new input.
+        self.flush_deferred_io();
         self.handle_events(now_s);
         self.handle_shortcuts(&ctx);
 
@@ -1708,7 +1817,12 @@ impl eframe::App for FlightApp {
         self.scene.fit(&mut self.core, size, self.last_free);
         let motion = self.core.is_open(Panel::Motion);
         let mut moving = self.scene.step(&self.core, self.last_free, dt, motion);
-        let lens = self.paint_background(&ctx, size, pixels);
+        let scene_dirty = moving
+            || !self.scene_rendered_once
+            || self.scene.version != self.last_uploaded_version
+            || pixels != self.last_pixels
+            || self.core.playing;
+        let lens = self.paint_background(&ctx, pixels, scene_dirty);
 
         // Layout panels and record the exact free airspace rectangle; repaint immediately if it changed.
         self.draw_top_bar(ui, now_s);
@@ -1722,7 +1836,7 @@ impl eframe::App for FlightApp {
             moving = true;
         }
 
-        let airspace_hovered = self.draw_airspace(ui, free, &lens);
+        let airspace_hovered = self.draw_airspace(ui, free, &lens, scene_dirty);
         if !row_hovered && !airspace_hovered && self.core.hover != NONE {
             self.core.apply(Op::Hover(NONE));
         }
@@ -1732,9 +1846,10 @@ impl eframe::App for FlightApp {
         self.draw_palette(&ctx, now_s);
         self.draw_confirm_dialog(&ctx);
         self.draw_toasts(&ctx);
+        self.last_ui_ms = (now_ms() - ui_t0).max(0.0) as f32;
 
-        // Repaint continuously while animating or replaying; otherwise wake for next poll.
-        if moving || self.core.playing || !self.toasts.is_empty() {
+        // Repaint continuously while animating, replaying, or flushing deferred selection I/O; otherwise wake for next poll.
+        if moving || self.core.playing || !self.toasts.is_empty() || self.pending_select_io.is_some() {
             ctx.request_repaint();
         } else if self.unauthorized.is_none() {
             let next_s = self.next_sessions.unwrap_or(now_s + SESSIONS_POLL_S);
