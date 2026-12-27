@@ -8,7 +8,7 @@ use std::hint::black_box;
 use crate::core::{Action, Core, Entry, Lamp, MAX, Op, PICK_H, PICK_W, Panel, Query, Slot, Sort, View};
 
 /// Nanoseconds one interaction may take in the core.
-pub const BUDGET_NS: f64 = 50.0;
+pub const BUDGET_NS: f64 = 20.0;
 
 /// One interaction, as a user would name it, and the operation of its `i`th repetition.
 pub struct Case {

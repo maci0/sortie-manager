@@ -1,6 +1,6 @@
 //! The interaction core: every press, key and drag is one [`Op`], and [`Core::apply`] commits it.
 //!
-//! Budget: under 50 ns per operation at the fleet cap ([`MAX`]), which `tests/budget.rs` enforces.
+//! Budget: under 20 ns per operation at the fleet cap ([`MAX`]), which `tests/budget.rs` enforces.
 //! The rule that keeps it: work that grows with the fleet happens when data arrives
 //! ([`Core::ingest`]) or once per frame ([`Core::settle`]), never in `apply`. So `apply` allocates
 //! nothing, formats nothing and loops over at most [`WORDS`] machine words.
@@ -16,7 +16,7 @@ pub const QUERY_MAX: usize = 32;
 const GRAMS: usize = 1024;
 /// Pairs of a query that narrow the candidates. Any subset gives a superset of the matches, which
 /// `settle` then checks in full.
-const PAIRS: usize = 8;
+const PAIRS: usize = 4;
 /// Cells of the hover grid, over the whole window.
 pub const PICK_W: usize = 96;
 pub const PICK_H: usize = 60;
@@ -259,35 +259,41 @@ pub struct Query {
 
 impl Query {
     /// Trims, folds and cuts at a character boundary. ASCII, which names almost always are, takes
-    /// no per-character table.
+    /// one pass with no per-character table.
     #[inline]
     pub fn new(text: &str) -> Self {
         let mut out = Self::default();
-        let text = text.trim_ascii();
-        if text.is_ascii() {
-            let b = text.as_bytes();
-            let n = b.len().min(QUERY_MAX);
-            out.bytes[..n].copy_from_slice(&b[..n]);
-            for ch in &mut out.bytes {
-                *ch |= (ch.is_ascii_uppercase() as u8) << 5;
-            }
-            if out.bytes[..n].contains(&0) {
-                let mut w = 0usize;
-                for &ch in b {
-                    if ch != 0 {
-                        out.bytes[w] = ch | ((ch.is_ascii_uppercase() as u8) << 5);
-                        w += 1;
-                        if w == QUERY_MAX {
-                            break;
-                        }
-                    }
-                }
-                out.len = w as u8;
-            } else {
-                out.len = n as u8;
-            }
+        let b = text.trim_ascii().as_bytes();
+        let n = b.len().min(QUERY_MAX);
+        let mut non_ascii = 0u8;
+        let mut has_nul = false;
+        let mut i = 0;
+        while i < n {
+            let ch = b[i];
+            non_ascii |= ch & 0x80;
+            has_nul |= ch == 0;
+            out.bytes[i] = ch | ((ch.is_ascii_uppercase() as u8) << 5);
+            i += 1;
+        }
+        if non_ascii == 0 && !has_nul {
+            out.len = n as u8;
             return out;
         }
+        if non_ascii == 0 {
+            let mut w = 0usize;
+            for &ch in b {
+                if ch != 0 {
+                    out.bytes[w] = ch | ((ch.is_ascii_uppercase() as u8) << 5);
+                    w += 1;
+                    if w == QUERY_MAX {
+                        break;
+                    }
+                }
+            }
+            out.len = w as u8;
+            return out;
+        }
+        out.len = 0;
         let lower = text.trim().to_lowercase();
         for c in lower.chars() {
             if c == '\0' {
@@ -639,8 +645,8 @@ impl Core {
             0 => self.all,
             1 => self.grams[gram(0, query.bytes[0])],
             _ => {
-                let mut out = self.all;
-                for i in 0..(len - 1).min(PAIRS) {
+                let mut out = self.grams[gram(query.bytes[0], query.bytes[1])];
+                for i in 1..(len - 1).min(PAIRS) {
                     out = out.and(&self.grams[gram(query.bytes[i], query.bytes[i + 1])]);
                 }
                 out
