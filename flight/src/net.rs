@@ -13,7 +13,9 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{AbortController, BinaryType, CloseEvent, Headers, MessageEvent, Request, RequestCredentials, RequestInit, Response, UrlSearchParams, WebSocket};
 
 use crate::core::{Action, MAX};
-use crate::data::{Card, Cards, Gauntlet, Meta, Sessions, Stat};
+use crate::data::{
+    ArtifactList, ArtifactPreview, Card, Cards, DoctorReport, Gauntlet, HistoryResult, LogsResp, Meta, PaseoStatus, ProfilesResp, ProvisioningList, Sessions, Stat, TimelineEvent, TimelineResp,
+};
 
 const READ_TIMEOUT_MS: i32 = 120_000;
 const ACTION_TIMEOUT_MS: i32 = 1_260_000;
@@ -32,6 +34,26 @@ pub enum Event {
     TermData { seq: u32, bytes: Vec<u8> },
     TermExit { seq: u32, code: Option<i32>, note: Option<String> },
     TermError { seq: u32, message: String },
+    Provisioning(Result<ProvisioningList, String>),
+    LaunchSubmitted(Result<String, String>),
+    ProvisionCancelled(Result<String, String>),
+    PruneDone(Result<String, String>),
+    RenameDone { id: String, name: String, res: Result<String, String> },
+    KillDone { id: String, pid: u32, res: Result<String, String> },
+    Timeline { id: String, res: Result<Vec<TimelineEvent>, String> },
+    ArtifactsList { id: String, res: Result<ArtifactList, String> },
+    ArtifactPreview { id: String, path: String, res: Result<ArtifactPreview, String> },
+    Usage { id: String, res: Result<serde_json::Value, String> },
+    Paseo { id: String, res: Result<PaseoStatus, String> },
+    Doctor(Result<DoctorReport, String>),
+    RecoverScan(Result<serde_json::Value, String>),
+    Profiles(Result<ProfilesResp, String>),
+    ProfileSaved { name: String, res: Result<String, String> },
+    ProfileDeleted { name: String, res: Result<String, String> },
+    Logs(Result<LogsResp, String>),
+    History(Result<HistoryResult, String>),
+    NomadStatus { job: String, res: Result<serde_json::Value, String> },
+    NomadAction { job: String, action: String, res: Result<String, String> },
 }
 
 #[derive(Deserialize)]
@@ -249,6 +271,10 @@ impl Net {
     }
 
     pub fn send_action(&self, action: Action, id: String, name: String) {
+        self.send_action_with_force(action, id, name, false);
+    }
+
+    pub fn send_action_with_force(&self, action: Action, id: String, name: String, force: bool) {
         let enc_id = encode_segment(&id);
         let (path, body) = match action {
             Action::Pull => (format!("/api/sessions/{enc_id}/pull"), "{}".to_owned()),
@@ -257,7 +283,7 @@ impl Net {
             Action::Pause => (format!("/api/sessions/{enc_id}/pause"), "{}".to_owned()),
             Action::Resume => (format!("/api/sessions/{enc_id}/resume"), "{}".to_owned()),
             Action::Recover => (format!("/api/sessions/{enc_id}/recover"), "{}".to_owned()),
-            Action::Release => (format!("/api/sessions/{enc_id}/release"), "{}".to_owned()),
+            Action::Release => (format!("/api/sessions/{enc_id}/release"), if force { r#"{"force":true}"#.to_owned() } else { "{}".to_owned() }),
         };
         let inbox = Rc::clone(&self.inbox);
         let ctx = self.ctx.clone();
@@ -270,6 +296,180 @@ impl Net {
             inbox.borrow_mut().push(ev);
             ctx.request_repaint();
         });
+    }
+
+    fn spawn_json<T: for<'de> Deserialize<'de> + 'static>(&self, method: &'static str, url: String, body: Option<String>, timeout_ms: i32, wrap: impl FnOnce(Result<T, String>) -> Event + 'static) {
+        let inbox = Rc::clone(&self.inbox);
+        let ctx = self.ctx.clone();
+        spawn_local(async move {
+            let ev = match fetch_text(method, &url, body.as_deref(), timeout_ms, None).await {
+                Ok(text) => wrap(serde_json::from_str::<T>(&text).map_err(|e| format!("bad JSON: {e}"))),
+                Err(FetchErr::Unauthorized(msg)) => Event::Unauthorized(msg),
+                Err(FetchErr::Other(e)) => wrap(Err(e)),
+            };
+            inbox.borrow_mut().push(ev);
+            ctx.request_repaint();
+        });
+    }
+
+    fn spawn_text(&self, method: &'static str, url: String, body: Option<String>, timeout_ms: i32, wrap: impl FnOnce(Result<String, String>) -> Event + 'static) {
+        let inbox = Rc::clone(&self.inbox);
+        let ctx = self.ctx.clone();
+        spawn_local(async move {
+            let ev = match fetch_text(method, &url, body.as_deref(), timeout_ms, None).await {
+                Ok(text) => wrap(Ok(text)),
+                Err(FetchErr::Unauthorized(msg)) => Event::Unauthorized(msg),
+                Err(FetchErr::Other(e)) => wrap(Err(e)),
+            };
+            inbox.borrow_mut().push(ev);
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn fetch_provisioning(&self) {
+        self.spawn_json::<ProvisioningList>("GET", "/api/provisioning".into(), None, READ_TIMEOUT_MS, Event::Provisioning);
+    }
+
+    pub fn submit_launch(&self, spec: serde_json::Value, count: u32) {
+        let body = serde_json::json!({ "spec": spec, "count": count }).to_string();
+        self.spawn_text("POST", "/api/provisioning".into(), Some(body), ACTION_TIMEOUT_MS, Event::LaunchSubmitted);
+    }
+
+    pub fn cancel_provisioning(&self, job_id: &str) {
+        let url = format!("/api/provisioning/{}", encode_segment(job_id));
+        self.spawn_text("DELETE", url, None, READ_TIMEOUT_MS, Event::ProvisionCancelled);
+    }
+
+    pub fn prune_sessions(&self) {
+        self.spawn_text("POST", "/api/prune".into(), Some("{}".into()), ACTION_TIMEOUT_MS, Event::PruneDone);
+    }
+
+    pub fn rename_session(&self, id: String, name: String) {
+        let url = format!("/api/sessions/{}/rename", encode_segment(&id));
+        let body = serde_json::json!({ "name": name }).to_string();
+        self.spawn_text("POST", url, Some(body), READ_TIMEOUT_MS, move |res| Event::RenameDone { id, name, res });
+    }
+
+    pub fn kill_process(&self, id: String, pid: u32, started: Option<u64>) {
+        let url = format!("/api/sessions/{}/kill", encode_segment(&id));
+        let body = match started {
+            Some(s) => serde_json::json!({ "pid": pid, "started": s }).to_string(),
+            None => serde_json::json!({ "pid": pid }).to_string(),
+        };
+        self.spawn_text("POST", url, Some(body), READ_TIMEOUT_MS, move |res| Event::KillDone { id, pid, res });
+    }
+
+    pub fn fetch_timeline(&self, id: String) {
+        let url = format!("/api/sessions/{}/timeline", encode_segment(&id));
+        self.spawn_json::<TimelineResp>("GET", url, None, READ_TIMEOUT_MS, move |res| Event::Timeline { id, res: res.map(|r| r.items) });
+    }
+
+    pub fn fetch_artifacts_list(&self, id: String) {
+        let url = format!("/api/sessions/{}/artifacts", encode_segment(&id));
+        self.spawn_json::<ArtifactList>("GET", url, None, READ_TIMEOUT_MS, move |res| Event::ArtifactsList { id, res });
+    }
+
+    pub fn fetch_artifact_preview(&self, id: String, path: String) {
+        let Ok(qs) = UrlSearchParams::new() else { return };
+        qs.append("path", &path);
+        let url = format!("/api/sessions/{}/artifacts?{}", encode_segment(&id), qs.to_string().as_string().unwrap_or_default());
+        self.spawn_json::<ArtifactPreview>("GET", url, None, READ_TIMEOUT_MS, move |res| Event::ArtifactPreview { id, path, res });
+    }
+
+    pub fn download_artifact(&self, id: &str, path: &str) {
+        let Ok(qs) = UrlSearchParams::new() else { return };
+        qs.append("path", path);
+        qs.append("download", "1");
+        let url = format!("/api/sessions/{}/artifacts?{}", encode_segment(id), qs.to_string().as_string().unwrap_or_default());
+        if let Some(w) = web_sys::window() {
+            let _ = w.open_with_url_and_target(&url, "_blank");
+        }
+    }
+
+    pub fn fetch_usage(&self, id: String) {
+        let url = format!("/api/sessions/{}/usage", encode_segment(&id));
+        self.spawn_json::<serde_json::Value>("GET", url, None, READ_TIMEOUT_MS, move |res| Event::Usage { id, res });
+    }
+
+    pub fn fetch_paseo(&self, id: String) {
+        let url = format!("/api/sessions/{}/paseo", encode_segment(&id));
+        self.spawn_json::<PaseoStatus>("GET", url, None, READ_TIMEOUT_MS, move |res| Event::Paseo { id, res });
+    }
+
+    pub fn start_paseo(&self, id: String) {
+        let url = format!("/api/sessions/{}/paseo", encode_segment(&id));
+        self.spawn_json::<PaseoStatus>("POST", url, Some("{}".into()), READ_TIMEOUT_MS, move |res| Event::Paseo { id, res });
+    }
+
+    pub fn stop_paseo(&self, id: String) {
+        let url = format!("/api/sessions/{}/paseo", encode_segment(&id));
+        self.spawn_json::<PaseoStatus>("DELETE", url, None, READ_TIMEOUT_MS, move |res| Event::Paseo { id, res });
+    }
+
+    pub fn fetch_doctor(&self, backend: &str, profile: &str, host: &str, provider: &str, dir: &str, all: bool) {
+        let Ok(qs) = UrlSearchParams::new() else { return };
+        if !backend.is_empty() { qs.append("backend", backend); }
+        if !profile.is_empty() { qs.append("profile", profile); }
+        if !host.is_empty() { qs.append("host", host); }
+        if !provider.is_empty() { qs.append("provider", provider); }
+        if !dir.is_empty() { qs.append("dir", dir); }
+        if all { qs.append("all", "1"); }
+        let q = qs.to_string().as_string().unwrap_or_default();
+        let url = if q.is_empty() { "/api/doctor".into() } else { format!("/api/doctor?{q}") };
+        self.spawn_json::<DoctorReport>("GET", url, None, READ_TIMEOUT_MS, Event::Doctor);
+    }
+
+    pub fn fetch_recover(&self) {
+        self.spawn_json::<serde_json::Value>("GET", "/api/recover".into(), None, READ_TIMEOUT_MS, Event::RecoverScan);
+    }
+
+    pub fn fetch_profiles(&self) {
+        self.spawn_json::<ProfilesResp>("GET", "/api/profiles".into(), None, READ_TIMEOUT_MS, Event::Profiles);
+    }
+
+    pub fn save_profile(&self, name: String, script: String) {
+        let url = format!("/api/profiles/{}", encode_segment(&name));
+        let body = serde_json::json!({ "script": script }).to_string();
+        self.spawn_text("PUT", url, Some(body), READ_TIMEOUT_MS, move |res| Event::ProfileSaved { name, res });
+    }
+
+    pub fn delete_profile(&self, name: String) {
+        let url = format!("/api/profiles/{}", encode_segment(&name));
+        self.spawn_text("DELETE", url, None, READ_TIMEOUT_MS, move |res| Event::ProfileDeleted { name, res });
+    }
+
+    pub fn fetch_logs(&self, q: &str, level: &str) {
+        let Ok(qs) = UrlSearchParams::new() else { return };
+        if !q.trim().is_empty() { qs.append("q", q.trim()); }
+        if !level.is_empty() { qs.append("level", level); }
+        let query = qs.to_string().as_string().unwrap_or_default();
+        let url = if query.is_empty() { "/api/logs".into() } else { format!("/api/logs?{query}") };
+        self.spawn_json::<LogsResp>("GET", url, None, READ_TIMEOUT_MS, Event::Logs);
+    }
+
+    pub fn fetch_history(&self, range: &str, metric: &str, ids: &[String]) {
+        let Ok(qs) = UrlSearchParams::new() else { return };
+        qs.append("range", range);
+        qs.append("metric", metric);
+        qs.append("alerts", "1");
+        if !ids.is_empty() {
+            let slice: Vec<&str> = ids.iter().take(8).map(String::as_str).collect();
+            qs.append("ids", &slice.join(","));
+        }
+        let url = format!("/api/history?{}", qs.to_string().as_string().unwrap_or_default());
+        self.spawn_json::<HistoryResult>("GET", url, None, READ_TIMEOUT_MS, Event::History);
+    }
+
+    pub fn fetch_nomad_status(&self, job: String) {
+        let Ok(qs) = UrlSearchParams::new() else { return };
+        qs.append("job", &job);
+        let url = format!("/api/nomad?{}", qs.to_string().as_string().unwrap_or_default());
+        self.spawn_json::<serde_json::Value>("GET", url, None, READ_TIMEOUT_MS, move |res| Event::NomadStatus { job, res });
+    }
+
+    pub fn nomad_action(&self, job: String, action: String) {
+        let body = serde_json::json!({ "job": job, "action": action }).to_string();
+        self.spawn_text("POST", "/api/nomad".into(), Some(body), ACTION_TIMEOUT_MS, move |res| Event::NomadAction { job, action, res });
     }
 
     /// Subscribes to `/ws/stats` for `id`, closing any previous stream.
@@ -600,4 +800,14 @@ pub fn prefers_reduced_motion() -> bool {
 /// `performance.now()` in milliseconds, for the Speed panel.
 pub fn now_ms() -> f64 {
     web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now())
+}
+
+/// Syncs the selected session ID into `location.hash` without adding history entries.
+pub fn sync_url_hash(id: Option<&str>) {
+    let Some(w) = web_sys::window() else { return };
+    let loc = w.location();
+    let target = id.map_or_else(String::new, |s| format!("#{s}"));
+    if loc.hash().ok().as_deref() != Some(target.as_str()) {
+        let _ = loc.set_hash(&target);
+    }
 }

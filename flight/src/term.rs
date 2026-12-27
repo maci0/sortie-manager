@@ -26,10 +26,11 @@ pub enum TermKind {
     Shell,
     SessionShell,
     Logs,
+    Dmesg,
 }
 
 impl TermKind {
-    pub const ALL: [Self; 4] = [Self::Attach, Self::Shell, Self::SessionShell, Self::Logs];
+    pub const ALL: [Self; 5] = [Self::Attach, Self::Shell, Self::SessionShell, Self::Logs, Self::Dmesg];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -37,6 +38,7 @@ impl TermKind {
             Self::Shell => "Shell",
             Self::SessionShell => "Session shell",
             Self::Logs => "Logs",
+            Self::Dmesg => "Kernel log",
         }
     }
 
@@ -46,6 +48,7 @@ impl TermKind {
             Self::Shell => "shell",
             Self::SessionShell => "session-shell",
             Self::Logs => "logs",
+            Self::Dmesg => "dmesg",
         }
     }
 }

@@ -39,6 +39,13 @@ pub struct Sessions {
 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default, rename_all = "camelCase")]
+pub struct LaunchLimits {
+    pub max_machines: Option<u32>,
+    pub max_ttl_seconds: Option<u64>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Meta {
     pub version: String,
     pub manager_version: String,
@@ -46,6 +53,20 @@ pub struct Meta {
     pub pause: bool,
     pub resume: bool,
     pub recover: bool,
+    pub rename: bool,
+    pub usage: bool,
+    pub doctor_all: bool,
+    pub session_name: bool,
+    pub labels: bool,
+    pub no_hold: bool,
+    pub hold: bool,
+    pub workload_ttl: bool,
+    pub rendezvous: Vec<String>,
+    pub backends: Vec<String>,
+    pub profiles: Vec<String>,
+    pub metric_history: bool,
+    pub nomad_jobs: Vec<String>,
+    pub launch_limits: Option<LaunchLimits>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -153,6 +174,153 @@ pub struct Proc {
     pub cpu: f64,
     pub mem: Option<f64>,
     pub comm: String,
+    pub started: Option<u64>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ProvisionCopy {
+    pub state: String,
+    pub message: Option<String>,
+    pub session: Option<String>,
+    pub warnings: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ProvisionJob {
+    pub id: String,
+    pub from: String,
+    pub copies: Vec<ProvisionCopy>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ProvisioningList {
+    pub jobs: Vec<ProvisionJob>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct TimelineEvent {
+    pub time: String,
+    pub action: String,
+    pub exit_code: Option<i64>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct TimelineResp {
+    pub items: Vec<TimelineEvent>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ArtifactEntry {
+    pub path: String,
+    pub size: f64,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ArtifactList {
+    pub entries: Vec<ArtifactEntry>,
+    pub truncated: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ArtifactPreview {
+    pub text: String,
+    pub truncated: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct DoctorCheck {
+    pub name: String,
+    pub status: String,
+    pub message: Option<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct DoctorReport {
+    pub ok: Option<bool>,
+    pub checks: Vec<DoctorCheck>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct CustomProfile {
+    pub name: String,
+    pub path: String,
+    pub script: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ProfilesResp {
+    pub builtin: Vec<String>,
+    pub custom: Vec<CustomProfile>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct LogRow {
+    pub ts: Option<String>,
+    pub level: String,
+    pub msg: String,
+    pub rid: Option<String>,
+    pub route: Option<String>,
+    pub status: Option<u16>,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct LogsResp {
+    pub items: Vec<LogRow>,
+    pub more: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct HistoryPoint {
+    pub id: String,
+    pub bucket: usize,
+    pub count: u32,
+    pub value: Option<f64>,
+    pub peak: Option<f64>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct HistoryEvent {
+    pub at: f64,
+    pub id: String,
+    pub kind: String,
+    pub detail: String,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct HistoryResult {
+    pub points: Vec<HistoryPoint>,
+    pub events: Vec<HistoryEvent>,
+    pub start: f64,
+    pub step: f64,
+    pub buckets: usize,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PaseoStatus {
+    pub version: Option<String>,
+    pub local_port: Option<u16>,
+    pub agents: Option<serde_json::Value>,
+    pub error: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]

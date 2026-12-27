@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Added] Completed Flight deck (`/flight` Rust + egui + wgpu WebAssembly cockpit) feature parity: Launch dialog (with Clone, custom script picker, copies, TTL, rendezvous, hold mode, labels, args, keep), Provisioning queue with live polling and cancel, Preflight & Recover (`sortie doctor --all` and `sortie recover --scan`), Custom Profile script editor, Session Artifacts (list, preview, download), Session Timeline, Server Logs search, Metric History sparkline and alerts, Nomad job catalog controls, Activity poll-diff feed, Rename modal, Process Kill confirmation, single-machine Force Release (`--force`), Prune confirmation, Paseo loopback forward controls (`paseo` sessions), Grok usage viewer, `Kernel log` (`dmesg`) terminal kind, URL hash sync, and Command Palette tool actions.
+
 ## [0.22.2] - 2026-12-26
 
 - [Changed] Ship prebuilt release Flight deck assets (`flight/dist/`, built with fat-LTO and `wasm-opt -Oz`) in the repository and embed them in the standalone AOT executable (`src/embedded.ts`, `scripts/compile.ts`, `src/server.ts`) so `/flight` works out of the box without building Rust/WASM locally.

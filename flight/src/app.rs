@@ -8,16 +8,18 @@ use egui::{Align, Align2, Color32, Frame, Key, KeyboardShortcut, Layout, Margin,
 use fastframe_ui::{AlertDialog, AlertDialogAction, Button, Command, CommandDialog, CommandGroup, CommandItem, Icon, Input, Size};
 
 use crate::core::{Action, Core, Lamp, NONE, Op, PICK_H, PICK_W, Panel, Query, Slot, Sort, View};
-use crate::data::{self, Card, Info, Machine, Meta, Metrics, NA, Run, Stat};
+use crate::data::{self, Card, Info, Machine, Meta, Metrics, NA, PaseoStatus, Run, Stat};
+use crate::dialogs::Dialogs;
 use crate::gpu::{self, Renderer};
 use crate::lab::{BUDGET_NS, CASES, full_fleet, time};
-use crate::net::{Event, Net, initial_session_id, now_ms, prefers_reduced_motion};
+use crate::net::{Event, Net, initial_session_id, now_ms, prefers_reduced_motion, sync_url_hash};
 use crate::scene::{DEPTH, Free, Lens, Scene};
 use crate::term::{Term, TermKind, TermStatus};
 use crate::theme::{self, AMBER, BODY, CYAN, DIM, FIGURE, GREEN, IDLE, PANEL, RAISED, RED, ROUTE, SEAM, SELECT, SMALL, TEXT, TITLE, beacon, bold, choice, clipped, focus_ring, icon_button, lamp, mono, plain, text};
 
 const SESSIONS_POLL_S: f64 = 10.0;
 const GAUNTLET_POLL_S: f64 = 15.0;
+const QUEUE_POLL_S: f64 = 5.0;
 const REPLAY_DURATION_S: f32 = 3.5;
 const TOAST_TTL_S: f64 = 6.0;
 
@@ -51,8 +53,16 @@ pub struct FlightApp {
 
     /// Last probe cards per machine id.
     cards: BTreeMap<String, Result<Vec<Card>, String>>,
+    /// Grok usage per session id.
+    usage: BTreeMap<String, Result<serde_json::Value, String>>,
+    /// Paseo daemon status per session id.
+    paseo: BTreeMap<String, Result<PaseoStatus, String>>,
+    /// Previous machine state per id for Activity poll diffs.
+    prev_states: BTreeMap<String, String>,
     /// Live `/ws/stats` for the currently selected machine.
     stats: LiveStats,
+    /// Modal dialogs and fleet tool windows.
+    dialogs: Dialogs,
 
     /// Search box backing text.
     search: String,
@@ -69,6 +79,7 @@ pub struct FlightApp {
     /// Polling clocks (in egui `input.time` seconds).
     next_sessions: Option<f64>,
     next_gauntlet: Option<f64>,
+    next_queue: Option<f64>,
     last_uploaded_version: u32,
     last_free: Free,
     toasts: Vec<Toast>,
@@ -92,6 +103,8 @@ impl FlightApp {
         let mut net = Net::new(cc.egui_ctx.clone());
         net.fetch_meta();
         net.fetch_sessions();
+        net.fetch_profiles();
+        net.fetch_provisioning();
 
         Self {
             core,
@@ -107,7 +120,11 @@ impl FlightApp {
             unauthorized: None,
             pending_select_id: initial_session_id(),
             cards: BTreeMap::new(),
+            usage: BTreeMap::new(),
+            paseo: BTreeMap::new(),
+            prev_states: BTreeMap::new(),
             stats: LiveStats::default(),
+            dialogs: Dialogs::default(),
             search: String::new(),
             term: Term::default(),
             term_kind: TermKind::Attach,
@@ -116,6 +133,7 @@ impl FlightApp {
             last_dt_ms: 16.0,
             next_sessions: None,
             next_gauntlet: None,
+            next_queue: None,
             last_uploaded_version: 0,
             last_free: [300.0, 48.0, 1280.0, 800.0],
             toasts: Vec::new(),
@@ -187,6 +205,29 @@ impl FlightApp {
                         .iter()
                         .any(|m| m.is_gauntlet() && m.item.machine == "running" && m.run.is_none() && m.fault.is_none());
                     let any_running_gauntlet = next.iter().any(|m| m.is_gauntlet() && m.item.machine == "running");
+                    if !self.prev_states.is_empty() {
+                        let ts = clock_hms();
+                        let next_map: BTreeMap<String, (&str, &str)> = next
+                            .iter()
+                            .map(|m| (m.item.id.clone(), (m.name.as_str(), m.item.machine.as_str())))
+                            .collect();
+                        for (id, (name, st)) in &next_map {
+                            match self.prev_states.get(id) {
+                                None => self.dialogs.activity.push(ts.clone(), format!("Joined: {name} ({st})"), 0),
+                                Some(old) if old != st => {
+                                    let sev = if *st == "failed" { 2 } else if *st != "running" { 1 } else { 0 };
+                                    self.dialogs.activity.push(ts.clone(), format!("{name}: {old} → {st}"), sev);
+                                }
+                                _ => {}
+                            }
+                        }
+                        for id in self.prev_states.keys() {
+                            if !next_map.contains_key(id) {
+                                self.dialogs.activity.push(ts.clone(), format!("Removed: {id}"), 0);
+                            }
+                        }
+                    }
+                    self.prev_states = next.iter().map(|m| (m.item.id.clone(), m.item.machine.clone())).collect();
                     self.fleet = next;
                     self.over_cap = over;
                     self.sync_fleet(true);
@@ -265,6 +306,129 @@ impl FlightApp {
                     self.term.status = TermStatus::Error(message);
                 }
                 Event::TermOpen { .. } | Event::TermData { .. } | Event::TermExit { .. } | Event::TermError { .. } => {}
+                Event::Provisioning(Ok(list)) => {
+                    self.dialogs.queue_jobs = list.jobs;
+                }
+                Event::Provisioning(Err(e)) => {
+                    if self.dialogs.queue_open {
+                        self.push_toast(format!("Queue poll failed: {e}"), false, now_s);
+                    }
+                }
+                Event::LaunchSubmitted(Ok(id)) => {
+                    let short = &id[..id.len().min(8)];
+                    self.dialogs.launch.status = Some((format!("Queued launch job {short}"), true));
+                    self.dialogs.launch.open = false;
+                    self.dialogs.queue_open = true;
+                    self.net.fetch_provisioning();
+                    self.push_toast(format!("Launch queued ({short})"), true, now_s);
+                    self.dialogs.activity.push(clock_hms(), format!("Launch queued ({short})"), 0);
+                }
+                Event::LaunchSubmitted(Err(e)) => {
+                    self.dialogs.launch.status = Some((e.clone(), false));
+                    self.push_toast(format!("Launch failed: {e}"), false, now_s);
+                }
+                Event::ProvisionCancelled(Ok(_)) => {
+                    self.push_toast("Provisioning job cancelled".into(), true, now_s);
+                    self.net.fetch_provisioning();
+                }
+                Event::ProvisionCancelled(Err(e)) => {
+                    self.push_toast(format!("Cancel failed: {e}"), false, now_s);
+                }
+                Event::PruneDone(Ok(_)) => {
+                    self.push_toast("Pruned old sessions".into(), true, now_s);
+                    self.dialogs.activity.push(clock_hms(), "Pruned old sessions".into(), 0);
+                    self.fetch_sessions_now(now_s);
+                }
+                Event::PruneDone(Err(e)) => {
+                    self.push_toast(format!("Prune failed: {e}"), false, now_s);
+                }
+                Event::RenameDone { id: _, name, res } => match res {
+                    Ok(_) => {
+                        self.push_toast(format!("Renamed to {name}"), true, now_s);
+                        self.fetch_sessions_now(now_s);
+                    }
+                    Err(e) => self.push_toast(format!("Rename failed: {e}"), false, now_s),
+                },
+                Event::KillDone { id: _, pid, res } => match res {
+                    Ok(_) => self.push_toast(format!("Sent SIGTERM to PID {pid}"), true, now_s),
+                    Err(e) => self.push_toast(format!("Kill PID {pid} failed: {e}"), false, now_s),
+                },
+                Event::Timeline { id, res } => {
+                    if self.dialogs.timeline.session_id == id {
+                        self.dialogs.timeline.items = Some(res);
+                    }
+                }
+                Event::ArtifactsList { id, res } => {
+                    if self.dialogs.artifacts.session_id == id {
+                        self.dialogs.artifacts.list = Some(res);
+                    }
+                }
+                Event::ArtifactPreview { id, path, res } => {
+                    if self.dialogs.artifacts.session_id == id
+                        && self.dialogs.artifacts.preview_path.as_deref() == Some(path.as_str())
+                    {
+                        self.dialogs.artifacts.preview = Some(res);
+                    }
+                }
+                Event::Usage { id, res } => {
+                    self.usage.insert(id, res);
+                }
+                Event::Paseo { id, res } => {
+                    self.paseo.insert(id, res);
+                }
+                Event::Doctor(res) => {
+                    self.dialogs.doctor.loading = false;
+                    self.dialogs.doctor.report = Some(res);
+                }
+                Event::RecoverScan(res) => {
+                    self.dialogs.doctor.recover_loading = false;
+                    self.dialogs.doctor.recover = Some(res);
+                }
+                Event::Profiles(Ok(resp)) => {
+                    self.dialogs.profiles.builtin = resp.builtin;
+                    self.dialogs.profiles.custom = resp.custom;
+                }
+                Event::Profiles(Err(e)) => {
+                    if self.dialogs.profiles.open {
+                        self.dialogs.profiles.status = Some((e, false));
+                    }
+                }
+                Event::ProfileSaved { name, res } => match res {
+                    Ok(_) => {
+                        self.dialogs.profiles.status = Some((format!("Saved {name}"), true));
+                        self.net.fetch_profiles();
+                    }
+                    Err(e) => self.dialogs.profiles.status = Some((e, false)),
+                },
+                Event::ProfileDeleted { name, res } => match res {
+                    Ok(_) => {
+                        self.dialogs.profiles.status = Some((format!("Deleted {name}"), true));
+                        if self.dialogs.profiles.edit_name == name {
+                            self.dialogs.profiles.edit_name.clear();
+                            self.dialogs.profiles.edit_script.clear();
+                        }
+                        self.net.fetch_profiles();
+                    }
+                    Err(e) => self.dialogs.profiles.status = Some((e, false)),
+                },
+                Event::Logs(res) => {
+                    self.dialogs.logs.resp = Some(res);
+                }
+                Event::History(res) => {
+                    self.dialogs.history.resp = Some(res);
+                }
+                Event::NomadStatus { job, res } => {
+                    if self.dialogs.nomad.selected_job == job {
+                        self.dialogs.nomad.status = Some(res);
+                    }
+                }
+                Event::NomadAction { job, action, res } => match res {
+                    Ok(_) => {
+                        self.push_toast(format!("Nomad {action} on {job}: done"), true, now_s);
+                        self.net.fetch_nomad_status(job);
+                    }
+                    Err(e) => self.push_toast(format!("Nomad {action} on {job}: {e}"), false, now_s),
+                },
             }
         }
         self.toasts.retain(|t| t.until > now_s);
@@ -292,9 +456,11 @@ impl FlightApp {
         }
 
         for req in self.core.take_requests() {
+            let force = req.action == Action::Release && req.on.count() == 1 && self.dialogs.force_release;
+            self.dialogs.force_release = false;
             for slot in req.on.iter() {
                 if let Some(m) = self.fleet.get(slot as usize) {
-                    self.net.send_action(req.action, m.item.id.clone(), m.name.clone());
+                    self.net.send_action_with_force(req.action, m.item.id.clone(), m.name.clone(), force);
                 }
             }
         }
@@ -307,12 +473,16 @@ impl FlightApp {
         if self.core.dirty.selected {
             self.core.dirty.selected = false;
             self.stats = LiveStats::default();
+            sync_url_hash(self.selected_machine().map(|m| m.item.id.as_str()));
             if let Some(m) = self.selected_machine() {
                 let id = m.item.id.clone();
                 let profile = m.item.profile.clone();
                 let up = m.is_up();
                 if up {
                     self.net.watch_stats(Some(&id));
+                    if profile == "paseo" {
+                        self.net.fetch_paseo(id.clone());
+                    }
                     if profile != "shell" {
                         self.net.fetch_probe(id, &profile);
                     }
@@ -441,14 +611,78 @@ impl FlightApp {
                         if icon_button(ui, Icon::Search, "Command palette (Ctrl+K)", self.core.is_open(Panel::Palette)).clicked() {
                             self.core.apply(Op::Toggle(Panel::Palette));
                         }
-                        if icon_button(ui, Icon::Clock, "Speed & budget lab", self.core.is_open(Panel::Speed)).clicked() {
-                            self.core.apply(Op::Toggle(Panel::Speed));
-                        }
                         if icon_button(ui, Icon::Monitor, "Terminal dock", self.core.is_open(Panel::Dock)).clicked() {
                             self.core.apply(Op::Toggle(Panel::Dock));
                         }
                         if icon_button(ui, Icon::PanelLeft, "Fleet list", self.core.is_open(Panel::Fleet)).clicked() {
                             self.core.apply(Op::Toggle(Panel::Fleet));
+                        }
+                        let selected_id = self.selected_machine().map(|m| m.item.id.clone());
+                        ui.menu_button(RichText::new("Tools").font(plain(SMALL)).color(TEXT), |ui| {
+                            if ui.button("Provisioning queue").clicked() {
+                                self.dialogs.queue_open = true;
+                                self.net.fetch_provisioning();
+                                ui.close();
+                            }
+                            if ui.button("Preflight & Recover").clicked() {
+                                self.dialogs.doctor.open = true;
+                                ui.close();
+                            }
+                            if ui.button("Profile scripts").clicked() {
+                                self.dialogs.profiles.open = true;
+                                self.net.fetch_profiles();
+                                ui.close();
+                            }
+                            if ui.button("Server logs").clicked() {
+                                self.dialogs.logs.open = true;
+                                self.net.fetch_logs(&self.dialogs.logs.query, &self.dialogs.logs.level);
+                                ui.close();
+                            }
+                            if self.meta.metric_history && ui.button("Metric history").clicked() {
+                                self.dialogs.history.open = true;
+                                let ids: Vec<String> = selected_id.into_iter().collect();
+                                self.net.fetch_history(&self.dialogs.history.range, &self.dialogs.history.metric, &ids);
+                                ui.close();
+                            }
+                            if !self.meta.nomad_jobs.is_empty() && ui.button("Nomad catalog").clicked() {
+                                self.dialogs.nomad.open = true;
+                                if let Some(first) = self.meta.nomad_jobs.first() {
+                                    if self.dialogs.nomad.selected_job.is_empty() {
+                                        self.dialogs.nomad.selected_job = first.clone();
+                                    }
+                                    self.net.fetch_nomad_status(self.dialogs.nomad.selected_job.clone());
+                                }
+                                ui.close();
+                            }
+                            if ui.button("Activity feed").clicked() {
+                                self.dialogs.activity.open = true;
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button("Prune old sessions…").clicked() {
+                                self.dialogs.confirm_prune = true;
+                                ui.close();
+                            }
+                            if ui.button("Speed & Budget lab").clicked() {
+                                self.core.apply(Op::Toggle(Panel::Speed));
+                                ui.close();
+                            }
+                        });
+                        let unseen = self.dialogs.activity.unseen;
+                        if unseen > 0
+                            && ui.add(Button::ghost(RichText::new(format!("Alerts ({unseen})")).color(AMBER)).size(Size::XSmall)).clicked()
+                        {
+                            self.dialogs.activity.open = true;
+                        }
+                        let pending = self.dialogs.pending_copies();
+                        if pending > 0
+                            && ui.add(Button::ghost(RichText::new(format!("Queue ({pending})")).color(CYAN)).size(Size::XSmall)).clicked()
+                        {
+                            self.dialogs.queue_open = true;
+                            self.net.fetch_provisioning();
+                        }
+                        if ui.add(Button::primary("+ Launch").size(Size::XSmall)).clicked() {
+                            self.dialogs.launch.open_fresh(&self.meta);
                         }
                     });
                 });
@@ -658,6 +892,28 @@ impl FlightApp {
                     if ui.add(Button::primary("Terminal").size(Size::XSmall)).clicked() && !self.core.is_open(Panel::Dock) {
                         self.core.apply(Op::Toggle(Panel::Dock));
                     }
+                    if ui.add(Button::ghost("Clone").size(Size::XSmall)).clicked() {
+                        self.dialogs.launch.clone_from(&m, &self.meta);
+                    }
+                    if self.meta.rename && ui.add(Button::ghost("Rename").size(Size::XSmall)).clicked() {
+                        self.dialogs.rename = Some((m.item.id.clone(), m.name.clone(), m.name.clone()));
+                    }
+                    if ui.add(Button::ghost("Artifacts").size(Size::XSmall)).clicked() {
+                        self.dialogs.artifacts.open = true;
+                        self.dialogs.artifacts.session_id = m.item.id.clone();
+                        self.dialogs.artifacts.session_name = m.name.clone();
+                        self.dialogs.artifacts.list = None;
+                        self.dialogs.artifacts.preview_path = None;
+                        self.dialogs.artifacts.preview = None;
+                        self.net.fetch_artifacts_list(m.item.id.clone());
+                    }
+                    if ui.add(Button::ghost("Timeline").size(Size::XSmall)).clicked() {
+                        self.dialogs.timeline.open = true;
+                        self.dialogs.timeline.session_id = m.item.id.clone();
+                        self.dialogs.timeline.session_name = m.name.clone();
+                        self.dialogs.timeline.items = None;
+                        self.net.fetch_timeline(m.item.id.clone());
+                    }
                 });
                 ui.separator();
 
@@ -725,11 +981,77 @@ impl FlightApp {
                             ui.add_space(4.0);
                             ui.label(RichText::new("Top processes").font(bold(SMALL)).color(DIM));
                             for p in met.top.iter().take(5) {
-                                kv_row(ui, &format!("{} ({:.0})", p.comm, p.pid), &format!("{:.1}% CPU", p.cpu));
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(format!("{} ({:.0})", p.comm, p.pid)).font(plain(SMALL)).color(DIM));
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if p.pid >= 2.0
+                                            && p.pid <= 4_194_304.0
+                                            && ui.add(Button::ghost(RichText::new("Kill").color(RED)).size(Size::XSmall)).clicked()
+                                        {
+                                            self.dialogs.kill_proc = Some((m.item.id.clone(), p.pid as u32, p.comm.clone(), p.started));
+                                        }
+                                        ui.label(RichText::new(format!("{:.1}%", p.cpu)).font(mono(SMALL)).color(TEXT));
+                                    });
+                                });
                             }
                         }
                     } else if self.stats.down.is_none() {
                         ui.label(RichText::new(if m.is_up() { "Waiting for sample…" } else { "Machine not running" }).font(plain(SMALL)).color(DIM));
+                    }
+
+                    // Paseo daemon forward (only for paseo profile sessions)
+                    if m.is_up() && m.item.profile == "paseo" {
+                        ui.add_space(8.0);
+                        section_heading(ui, "PASEO");
+                        match self.paseo.get(&m.item.id) {
+                            None => {
+                                if ui.add(Button::ghost("Check Paseo").size(Size::XSmall)).clicked() {
+                                    self.net.fetch_paseo(m.item.id.clone());
+                                }
+                            }
+                            Some(Err(e)) => {
+                                ui.label(RichText::new(e).font(plain(SMALL)).color(RED));
+                            }
+                            Some(Ok(st)) => {
+                                if let Some(err) = &st.error {
+                                    ui.label(RichText::new(err).font(plain(SMALL)).color(DIM));
+                                } else {
+                                    if let Some(v) = &st.version {
+                                        kv_row(ui, "Version", v);
+                                    }
+                                    if let Some(port) = st.local_port {
+                                        let url = format!("http://127.0.0.1:{port}");
+                                        ui.horizontal(|ui| {
+                                            ui.hyperlink_to(RichText::new(&url).font(mono(SMALL)).color(CYAN), &url);
+                                            if ui.add(Button::ghost(RichText::new("Stop").color(RED)).size(Size::XSmall)).clicked() {
+                                                self.net.stop_paseo(m.item.id.clone());
+                                            }
+                                        });
+                                    } else if ui.add(Button::ghost("Start forward").size(Size::XSmall)).clicked() {
+                                        self.net.start_paseo(m.item.id.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Grok usage
+                    if self.meta.usage && m.item.backend == "grok" {
+                        ui.add_space(8.0);
+                        section_heading(ui, "GROK USAGE");
+                        if ui.add(Button::ghost("Load usage").size(Size::XSmall)).clicked() {
+                            self.net.fetch_usage(m.item.id.clone());
+                        }
+                        if let Some(res) = self.usage.get(&m.item.id) {
+                            match res {
+                                Ok(v) => {
+                                    ui.label(RichText::new(serde_json::to_string_pretty(v).unwrap_or_default()).font(mono(11.0)).color(DIM));
+                                }
+                                Err(e) => {
+                                    ui.label(RichText::new(e).font(plain(SMALL)).color(RED));
+                                }
+                            }
+                        }
                     }
 
                     // Probe cards
@@ -1087,15 +1409,32 @@ impl FlightApp {
         panels.push(None);
         panel_group = panel_group.item(CommandItem::new("Refresh fleet"));
 
+        let mut tools_group = CommandGroup::new("Tools");
+        let tool_items = [
+            "Launch machine",
+            "Provisioning queue",
+            "Preflight & Recover",
+            "Profile scripts",
+            "Server logs",
+            "Metric history",
+            "Nomad catalog",
+            "Activity feed",
+            "Prune old sessions",
+        ];
+        for t in tool_items {
+            tools_group = tools_group.item(CommandItem::new(t));
+        }
+
         let mut fleet_group = CommandGroup::new("Machines");
         for m in &self.fleet {
             fleet_group = fleet_group.item(CommandItem::new(format!("{} — {}", m.name, m.hub)).keywords([m.item.id.clone(), m.item.profile.clone()]));
         }
 
         let cmd = Command::new("flight_cmd")
-            .placeholder("Jump to machine, view or panel…")
+            .placeholder("Jump to machine, view, panel or tool…")
             .group(view_group)
             .group(panel_group)
+            .group(tools_group)
             .group(fleet_group);
 
         if let Some(resp) = CommandDialog::new(&mut open).width(460.0).show(ctx, cmd)
@@ -1114,11 +1453,42 @@ impl FlightApp {
                         self.fetch_gauntlet_now(now_s);
                     }
                 },
-                2 => {
-                    if idx.item < self.fleet.len() {
-                        self.core.apply(Op::Select(idx.item as Slot));
-                        self.core.dirty.reveal = true;
+                2 => match idx.item {
+                    0 => self.dialogs.launch.open_fresh(&self.meta),
+                    1 => {
+                        self.dialogs.queue_open = true;
+                        self.net.fetch_provisioning();
                     }
+                    2 => self.dialogs.doctor.open = true,
+                    3 => {
+                        self.dialogs.profiles.open = true;
+                        self.net.fetch_profiles();
+                    }
+                    4 => {
+                        self.dialogs.logs.open = true;
+                        self.net.fetch_logs(&self.dialogs.logs.query, &self.dialogs.logs.level);
+                    }
+                    5 if self.meta.metric_history => {
+                        self.dialogs.history.open = true;
+                        let ids: Vec<String> = self.selected_machine().map(|m| m.item.id.clone()).into_iter().collect();
+                        self.net.fetch_history(&self.dialogs.history.range, &self.dialogs.history.metric, &ids);
+                    }
+                    6 if !self.meta.nomad_jobs.is_empty() => {
+                        self.dialogs.nomad.open = true;
+                        if let Some(first) = self.meta.nomad_jobs.first() {
+                            if self.dialogs.nomad.selected_job.is_empty() {
+                                self.dialogs.nomad.selected_job = first.clone();
+                            }
+                            self.net.fetch_nomad_status(self.dialogs.nomad.selected_job.clone());
+                        }
+                    }
+                    7 => self.dialogs.activity.open = true,
+                    8 => self.dialogs.confirm_prune = true,
+                    _ => {}
+                },
+                3 if idx.item < self.fleet.len() => {
+                    self.core.apply(Op::Select(idx.item as Slot));
+                    self.core.dirty.reveal = true;
                 }
                 _ => {}
             }
@@ -1137,6 +1507,37 @@ impl FlightApp {
         } else {
             format!("{} {} machines? This stops their runs and deletes their deploy keys.", req.action.name(), names.len())
         };
+        if req.action == Action::Release && req.on.count() == 1 {
+            let mut open = true;
+            let mut confirm = false;
+            let mut cancel = false;
+            egui::Window::new(format!("Confirm {}", req.action.name()))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.label(RichText::new(&desc).font(plain(BODY)).color(TEXT));
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut self.dialogs.force_release, "Force release (--force)");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(Button::ghost("Cancel").size(Size::Small)).clicked() {
+                            cancel = true;
+                        }
+                        if ui.add(Button::ghost(RichText::new("Release").color(RED)).size(Size::Small)).clicked() {
+                            confirm = true;
+                        }
+                    });
+                });
+            if confirm {
+                self.core.apply(Op::Confirm);
+            } else if cancel || !open {
+                self.dialogs.force_release = false;
+                self.core.apply(Op::Dismiss);
+            }
+            return;
+        }
         let mut open = true;
         let resp = AlertDialog::new("confirm_action")
             .title(format!("Confirm {}", req.action.name()))
@@ -1194,6 +1595,13 @@ impl eframe::App for FlightApp {
             if now_s >= next_g {
                 self.fetch_gauntlet_now(now_s);
             }
+            if self.dialogs.queue_open || self.dialogs.pending_copies() > 0 {
+                let next_q = *self.next_queue.get_or_insert(now_s + QUEUE_POLL_S);
+                if now_s >= next_q {
+                    self.next_queue = Some(now_s + QUEUE_POLL_S);
+                    self.net.fetch_provisioning();
+                }
+            }
         }
 
         // Advance replay clock
@@ -1234,6 +1642,8 @@ impl eframe::App for FlightApp {
             self.core.apply(Op::Hover(NONE));
         }
 
+        let selected_id = self.selected_machine().map(|m| m.item.id.clone());
+        self.dialogs.draw_all(&ctx, &self.meta, &self.net, selected_id.as_deref());
         self.draw_speed_window(&ctx);
         self.draw_palette(&ctx, now_s);
         self.draw_confirm_dialog(&ctx);
@@ -1263,4 +1673,9 @@ fn kv_row(ui: &mut Ui, key: &str, value: &str) {
             ui.add(egui::Label::new(RichText::new(value).font(mono(SMALL)).color(TEXT)).truncate());
         });
     });
+}
+
+fn clock_hms() -> String {
+    let secs = (now_ms().max(0.0) / 1000.0) as u64;
+    format!("{:02}:{:02}:{:02}", (secs / 3600) % 24, (secs / 60) % 60, secs % 60)
 }

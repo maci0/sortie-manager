@@ -40,7 +40,8 @@ struct Vertex {
 fn dart() -> Vec<Vertex> {
     let (nose, left, right, notch) = ([0.0, 0.0, 1.05], [-0.82, 0.04, -0.72], [0.82, 0.04, -0.72], [0.0, 0.03, -0.42]);
     let (ridge, keel, fold_l, fold_r) = ([0.0, 0.20, -0.40], [0.0, -0.26, -0.50], [-0.13, 0.03, -0.46], [0.13, 0.03, -0.46]);
-    let faces: [([f32; 3], [f32; 3], [f32; 3], [f32; 3]); 8] = [
+    type Face = ([f32; 3], [f32; 3], [f32; 3], [f32; 3]);
+    let faces: [Face; 8] = [
         (nose, ridge, left, [0.0, 0.1, 0.0]),
         (nose, right, ridge, [0.0, 0.0, 0.1]),
         (left, ridge, notch, [0.0, 0.5, 1.0]),
