@@ -177,7 +177,7 @@ Loaded via `import()` from `app.ts` or each other.
 - `css.d.ts`, `novnc.d.ts`: ambient module declarations.
 - `style.css`: first-load stylesheet (with `index.html`).
 - `shell.css`, `branches.css`, `insights.css`, `machine.css`, `history.css`, `panels.css` (dialogs/terminals), `desktop.css`, `win2k.css` (scoped `[data-theme="win2k"]`): adopted via `adoptStyles`. Sheets persist, so every rule must scope to its area (`tests/ux.test.ts`).
-- `win2k/`: vendored `win2kcss` 0.12.1 (`win2k-core.min.css`, `displays.min.css`, `native.min.css`, MIT `LICENSE`), bundled only in lazy `win2k.ts`.
+- `win2k/`: vendored `win2kcss` 0.14.0 (`win2k-core.min.css`, `displays.min.css`, `native.min.css`, MIT `LICENSE`), bundled only in lazy `win2k.ts`.
 - `xterm.css`, `fonts/`: byte-for-byte copies of pinned packages (`tests/release.test.ts`).
 
 ## Invariants

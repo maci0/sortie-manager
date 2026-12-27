@@ -1,4 +1,4 @@
-/* Windows 2000 theme built on vendored win2kcss 0.12.1. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
+/* Windows 2000 theme built on vendored win2kcss 0.14.0. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
 
 :root[data-theme="win2k"] {
   /* Keep browser root font size intact so rem-based layout breakpoints and 200% zoom work as designed. */
@@ -240,7 +240,7 @@
 [data-theme="win2k"] input[type="checkbox"]:indeterminate::after {
   background-color: var(--sys-gray-text);
 }
-[data-theme="win2k"] input[type="checkbox"]:disabled:disabled::before {
+[data-theme="win2k"] input[type="checkbox"]:disabled::before {
   background: var(--win2k-sunken), var(--sys-face);
 }
 [data-theme="win2k"] input[type="checkbox"]:disabled::after {
@@ -301,14 +301,14 @@
   color: var(--sys-text);
 }
 [data-theme="win2k"] .bar-actions button:active:not(:disabled),
-[data-theme="win2k"] .bar-actions button[aria-current] {
+[data-theme="win2k"] .bar-actions button[aria-current]:not([aria-current="false"]) {
   border: var(--win2k-px) solid transparent;
   background: var(--win2k-sunken-thin), var(--win2k-dither);
   color: var(--sys-text);
   font-weight: 700;
   padding: 0.25rem 0.75rem;
 }
-[data-theme="win2k"] .bar-actions button[aria-current]::before { display: none; }
+[data-theme="win2k"] .bar-actions button[aria-current]:not([aria-current="false"])::before { display: none; }
 [data-theme="win2k"] .bar [aria-label="Layout"] button {
   min-width: 0;
   border: var(--win2k-px) solid transparent;
@@ -509,6 +509,16 @@
   background: var(--win2k-raised), var(--sys-face);
   color: var(--sys-text);
 }
+[data-theme="win2k"] #troubles:has(> .caution) {
+  border: var(--win2k-px) solid var(--sys-frame);
+  background: var(--sys-info);
+  color: var(--sys-info-text);
+}
+[data-theme="win2k"] #troubles:has(> .failed) {
+  border: 2px solid var(--sys-error);
+  background: var(--sys-info);
+  color: var(--sys-info-text);
+}
 [data-theme="win2k"] .machine-head { background: var(--sys-face); }
 [data-theme="win2k"] .machine-name button.mini { color: var(--sys-text); }
 [data-theme="win2k"] :is(#log-search-results, #job-timeline-results):not(:empty) {
@@ -580,8 +590,18 @@
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-sunken), var(--sys-window);
 }
+[data-theme="win2k"] dialog .readings thead th button { justify-content: flex-start; }
 [data-theme="win2k"] dialog .readings thead button::after {
-  border-color: var(--sys-text);
+  width: 8px;
+  height: 7px;
+  margin-left: 0;
+  border: 0;
+  rotate: none;
+  translate: none;
+}
+[data-theme="win2k"] dialog .readings [aria-sort="descending"] button::after {
+  rotate: none;
+  translate: none;
 }
 [data-theme="win2k"] .grid tbody th,
 [data-theme="win2k"] dialog .readings tbody th {
@@ -1254,7 +1274,7 @@
 }
 
 @media (forced-colors: active) {
-  [data-theme="win2k"] .bar-actions button[aria-current],
+  [data-theme="win2k"] .bar-actions button[aria-current]:not([aria-current="false"]),
   [data-theme="win2k"] .bar [aria-label="Layout"] button:is([aria-expanded="false"], [aria-pressed="true"]),
   [data-theme="win2k"] #theme-toggle[aria-pressed="true"],
   [data-theme="win2k"] #alarm[aria-pressed="true"],
@@ -1267,7 +1287,7 @@
     text-shadow: none;
     forced-color-adjust: none;
   }
-  [data-theme="win2k"] :is(.bar-actions button[aria-current], .bar [aria-label="Layout"] button:is([aria-expanded="false"], [aria-pressed="true"]), #theme-toggle[aria-pressed="true"]) svg.icon {
+  [data-theme="win2k"] :is(.bar-actions button[aria-current]:not([aria-current="false"]), .bar [aria-label="Layout"] button:is([aria-expanded="false"], [aria-pressed="true"]), #theme-toggle[aria-pressed="true"]) svg.icon {
     stroke: HighlightText;
   }
   [data-theme="win2k"] .fleet-list .row:has([aria-current="true"]) .lamp:is(.running, .caution, .failed, .idle) {
