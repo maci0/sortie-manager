@@ -10,7 +10,7 @@ No security contact, report address, or SLA is defined here—do not infer one. 
 
 ## Supported versions
 
-Only the current release line is supported; `package.json` holds the running version (0.23.0). Older checkouts receive fixes only by upgrading; no backports are promised.
+Only the current release line is supported; `package.json` holds the running version (0.24.0). Older checkouts receive fixes only by upgrading; no backports are promised.
 
 ## What the server promises
 
