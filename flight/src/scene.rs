@@ -12,7 +12,7 @@ use crate::data::{Machine, SPANS};
 pub const DEPTH: f32 = 15.0;
 pub const HEIGHT: f32 = 5.0;
 /// Pieces a trail is drawn with between two readings.
-const CURVE: usize = 4;
+const CURVE: usize = 2;
 /// Escorts drawn per machine; the label carries the exact count.
 const ESCORTS: usize = 8;
 

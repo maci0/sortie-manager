@@ -4,7 +4,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
-- [Changed] Flight deck frametime optimizations: added an O(1) resting fast-path, precomputed per-frame easing factors (7 `exp()` calls instead of ~2,056), and cached per-machine `(altitude, climb, flow)` trail readings in `flight/src/scene.rs`, deferred `Scene::index` hover-grid rebuilds during replay/orbit drag in `flight/src/app.rs`, and scaled WebGL2 3D background targets to 0.75x (while keeping UI native resolution) in `flight/src/gpu.rs`, cutting 3D orbit median frametime from `4.60 ms` to `0.20 ms` (`95.7%` reduction) in Chromium.
+- [Changed] Flight deck frametime optimizations: added an O(1) resting fast-path (`8.6 ns` at 512 machines in `flight/tests/budget.rs`), precomputed per-frame easing factors (7 `exp()` calls instead of ~2,056), cached per-machine `(altitude, climb, flow)` trail readings, halved trail quad geometry (`CURVE = 2`) in `flight/src/scene.rs`, deferred `Scene::index` hover-grid rebuilds during replay/orbit drag, replaced 60 fps toast repaint spinning with timed `request_repaint_after` wakeups, keyed aircraft `callout_cache` by rounded integer rate, simplified `kv_row` to direct painter layout in `flight/src/app.rs`, and added a zero-bloom `0.5x` WebGL2 3D background fast path (keeping UI at 100% native pixels and WebGPU at 4x MSAA + 3-level bloom) in `flight/src/gpu.rs`, cutting Chromium 3D orbit median frametime from `4.60 ms` to `0.10 ms` (`97.8%`), replay from `5.10 ms` to `1.80 ms` (`65%`), and post-orbit clicks from `4.90 ms` to `1.20 ms` (`75.5%`).
 
 ## [0.23.0] - 2026-12-27
 

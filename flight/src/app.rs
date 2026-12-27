@@ -1469,13 +1469,14 @@ impl FlightApp {
                 continue;
             }
             let rate_opt = self.scene.rate_at(slot, self.core.time);
-            let rate_bits = rate_opt.map_or(u32::MAX, f32::to_bits);
+            // Key by rounded integer rate so smooth replay changes don't reshape identical labels every frame.
+            let rate_key = rate_opt.map_or(u32::MAX, |r| r.round().clamp(0.0, (u32::MAX - 1) as f32) as u32);
             let galley = match &self.callout_cache[idx] {
-                Some((v, rb, g)) if *v == ver && *rb == rate_bits => Arc::clone(g),
+                Some((v, rk, g)) if *v == ver && *rk == rate_key => Arc::clone(g),
                 _ => {
                     let rate = rate_opt.map_or_else(|| NA.to_owned(), |r| data::count(Some(f64::from(r))));
                     let g = p.layout_no_wrap(format!("{}  {rate}", m.name), mono(11.0), TEXT);
-                    self.callout_cache[idx] = Some((ver, rate_bits, Arc::clone(&g)));
+                    self.callout_cache[idx] = Some((ver, rate_key, Arc::clone(&g)));
                     g
                 }
             };
@@ -1854,14 +1855,23 @@ impl eframe::App for FlightApp {
         self.draw_toasts(&ctx);
         self.last_ui_ms = (now_ms() - ui_t0).max(0.0) as f32;
 
-        // Repaint continuously while animating, replaying, or flushing deferred selection I/O; otherwise wake for next poll.
-        if moving || self.core.playing || !self.toasts.is_empty() || self.pending_select_io.is_some() {
+        // Repaint continuously only while animating, replaying, or flushing deferred selection I/O.
+        // Schedule timed wakeups for toast expiry and periodic polls (never spin 60fps for static toasts).
+        if moving || self.core.playing || self.pending_select_io.is_some() {
             ctx.request_repaint();
-        } else if self.unauthorized.is_none() {
-            let next_s = self.next_sessions.unwrap_or(now_s + SESSIONS_POLL_S);
-            let next_g = self.next_gauntlet.unwrap_or(now_s + GAUNTLET_POLL_S);
-            let wait = (next_s - now_s).min(next_g - now_s).max(0.25);
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        } else {
+            let mut wait = f64::INFINITY;
+            if let Some(soonest) = self.toasts.iter().map(|t| t.until).reduce(f64::min) {
+                wait = wait.min((soonest - now_s).max(0.05));
+            }
+            if self.unauthorized.is_none() {
+                let next_s = self.next_sessions.unwrap_or(now_s + SESSIONS_POLL_S);
+                let next_g = self.next_gauntlet.unwrap_or(now_s + GAUNTLET_POLL_S);
+                wait = wait.min((next_s - now_s).min(next_g - now_s).max(0.25));
+            }
+            if wait.is_finite() {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            }
         }
     }
 }
@@ -1872,12 +1882,17 @@ fn section_heading(ui: &mut Ui, title: &str) {
 }
 
 fn kv_row(ui: &mut Ui, key: &str, value: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(key).font(plain(SMALL)).color(DIM));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(value).font(mono(SMALL)).color(TEXT)).truncate());
-        });
-    });
+    let w = ui.available_width().max(80.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
+    let p = ui.painter();
+    let kg = p.layout_no_wrap(key.to_owned(), plain(SMALL), DIM);
+    let val_max = (w - kg.size().x - 10.0).max(20.0);
+    let mut vj = egui::text::LayoutJob::simple_singleline(value.to_owned(), mono(SMALL), TEXT);
+    vj.wrap = egui::text::TextWrapping::truncate_at_width(val_max);
+    let vg = p.layout_job(vj);
+    let cy = rect.center().y;
+    p.galley(pos2(rect.left(), cy - kg.size().y * 0.5), kg, DIM);
+    p.galley(pos2(rect.right() - vg.size().x, cy - vg.size().y * 0.5), vg, TEXT);
 }
 
 fn clock_hms() -> String {

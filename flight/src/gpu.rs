@@ -163,11 +163,10 @@ impl Renderer {
         );
         let is_webgl = state.adapter.get_info().backend == wgpu::Backend::Gl;
         let depth_msaa = state.adapter.get_texture_format_features(DEPTH).flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4);
-        // Keep 4x MSAA + 3-level bloom on WebGPU; single-sample + 1-level bloom on WebGL2 for <1ms frames.
+        // Keep 4x MSAA + 3-level HDR bloom on WebGPU; on WebGL2 skip bloom passes and render 3D at 0.5x (UI stays 100% native).
         let samples = if !is_webgl && flags.contains(msaa) && depth_msaa { 4 } else { 1 };
-        let bloom_levels = if is_webgl { 1 } else { LEVELS };
-        // Scale 3D background slightly on WebGL2 (UI stays 100% native pixels) to cut fragment fill cost.
-        let scale_3d = if is_webgl { 0.75 } else { 1.0 };
+        let bloom_levels = if is_webgl { 0 } else { LEVELS };
+        let scale_3d = if is_webgl { 0.5 } else { 1.0 };
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("airspace"), source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()) });
         let uniform = |binding, size| wgpu::BindGroupLayoutEntry {
@@ -247,7 +246,11 @@ impl Renderer {
         let color = make("scene", size, self.format, self.samples, if self.samples > 1 { draw } else { draw | read });
         let resolved = (self.samples > 1).then(|| make("scene resolved", size, self.format, 1, draw | read));
         let depth = make("scene depth", size, DEPTH, self.samples, draw);
-        let levels: Vec<_> = (1..=self.bloom_levels).map(|i| make("bloom", size.map(|s| (s >> i).max(1)), self.format, 1, draw | read)).collect();
+        let mut levels: Vec<_> = (1..=self.bloom_levels).map(|i| make("bloom", size.map(|s| (s >> i).max(1)), self.format, 1, draw | read)).collect();
+        // When bloom is disabled (WebGL2 fast path), provide a 1x1 black texture for the present bind group.
+        if levels.is_empty() {
+            levels.push(make("bloom_zero", [1, 1], self.format, 1, draw | read));
+        }
         let bind = |image: &wgpu::TextureView, bloom: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("image"),
