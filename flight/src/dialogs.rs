@@ -3,18 +3,44 @@
 //! Session Artifacts, Session Timeline, Server Logs search, Metric History, Nomad catalog,
 //! Activity feed, Rename, Kill process, and Prune confirmation.
 
+use std::collections::BTreeMap;
+
 use egui::{Align, Layout, Rect, RichText, ScrollArea, Stroke, Ui, pos2, vec2};
 use fastframe_ui::{AlertDialog, AlertDialogAction, Button, Input, Size};
+use serde::{Deserialize, Serialize};
 
+use crate::core::{Core, Lamp, Op, Panel};
 use crate::data::{
-    self, ArtifactList, ArtifactPreview, CustomProfile, DoctorReport, HistoryResult, LogsResp, Machine, Meta, ProvisionJob, TimelineEvent,
+    self, ArtifactList, ArtifactPreview, CustomProfile, DoctorReport, HistoryResult, LogsResp, Machine, Meta, NA, ProvisionJob, Run, TimelineEvent,
 };
 use crate::net::Net;
-use crate::theme::{AMBER, BODY, CYAN, DIM, GREEN, IDLE, NIGHT, RED, SEAM, SMALL, TEXT, bold, mono, plain};
+use crate::theme::{AMBER, BODY, CYAN, DIM, FIGURE, GREEN, IDLE, NIGHT, RED, SEAM, SMALL, TEXT, bold, mono, plain};
+
+const PRESETS_KEY: &str = "sortie-manager.launch-presets";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LaunchPreset {
+    pub name: String,
+    pub spec: serde_json::Value,
+}
+
+fn load_presets() -> Vec<LaunchPreset> {
+    let Some(w) = web_sys::window() else { return Vec::new() };
+    let Ok(Some(st)) = w.local_storage() else { return Vec::new() };
+    let Ok(Some(raw)) = st.get_item(PRESETS_KEY) else { return Vec::new() };
+    serde_json::from_str::<Vec<LaunchPreset>>(&raw).unwrap_or_default()
+}
+
+fn save_presets(presets: &[LaunchPreset]) {
+    let Some(w) = web_sys::window() else { return };
+    let Ok(Some(st)) = w.local_storage() else { return };
+    if let Ok(json) = serde_json::to_string(presets) {
+        let _ = st.set_item(PRESETS_KEY, &json);
+    }
+}
 
 #[derive(Default)]
 pub struct LaunchState {
-    pub open: bool,
     pub backend: String,
     pub profile: String,
     pub profile_file: String,
@@ -32,10 +58,21 @@ pub struct LaunchState {
     pub copies: u32,
     pub keep: bool,
     pub status: Option<(String, bool)>,
+    pub presets: Vec<LaunchPreset>,
+    pub presets_loaded: bool,
+    pub preset_name: String,
 }
 
 impl LaunchState {
-    pub fn open_fresh(&mut self, meta: &Meta) {
+    fn ensure_presets(&mut self) {
+        if !self.presets_loaded {
+            self.presets = load_presets();
+            self.presets_loaded = true;
+        }
+    }
+
+    pub fn open_fresh(&mut self, meta: &Meta, core: &mut Core) {
+        self.ensure_presets();
         if self.backend.is_empty()
             && let Some(b) = meta.backends.first()
         {
@@ -48,11 +85,11 @@ impl LaunchState {
             self.copies = 1;
         }
         self.status = None;
-        self.open = true;
+        core.apply(Op::Open(Panel::Launch));
     }
 
-    pub fn clone_from(&mut self, m: &Machine, meta: &Meta) {
-        self.open_fresh(meta);
+    pub fn clone_from(&mut self, m: &Machine, meta: &Meta, core: &mut Core) {
+        self.open_fresh(meta, core);
         self.backend = m.item.backend.clone();
         if meta.profiles.iter().any(|p| p == &m.item.profile) {
             self.profile = m.item.profile.clone();
@@ -75,13 +112,89 @@ impl LaunchState {
             .collect::<Vec<_>>()
             .join("\n");
         self.status = None;
-        self.open = true;
+    }
+
+    pub fn build_spec(&self) -> serde_json::Value {
+        let mut spec = serde_json::Map::new();
+        if !self.backend.is_empty() {
+            spec.insert("backend".into(), self.backend.clone().into());
+        }
+        if !self.profile_file.is_empty() {
+            spec.insert("profileFile".into(), self.profile_file.clone().into());
+        } else if !self.profile.is_empty() {
+            spec.insert("profile".into(), self.profile.clone().into());
+        }
+        if !self.dir.trim().is_empty() {
+            spec.insert("dir".into(), self.dir.trim().into());
+        }
+        if !self.host.trim().is_empty() {
+            spec.insert("host".into(), self.host.trim().into());
+        }
+        if !self.provider.trim().is_empty() {
+            spec.insert("provider".into(), self.provider.trim().into());
+        }
+        if !self.name.trim().is_empty() {
+            spec.insert("name".into(), self.name.trim().into());
+        }
+        if !self.rendezvous.is_empty() {
+            spec.insert("rendezvous".into(), self.rendezvous.clone().into());
+        }
+        if !self.hold_mode.is_empty() {
+            spec.insert("holdMode".into(), self.hold_mode.clone().into());
+        }
+        if !self.ttl.trim().is_empty() {
+            spec.insert("ttl".into(), self.ttl.trim().into());
+        }
+        if !self.image.trim().is_empty() {
+            spec.insert("image".into(), self.image.trim().into());
+        }
+        if !self.message.trim().is_empty() {
+            spec.insert("message".into(), self.message.clone().into());
+        }
+        let labels: Vec<String> = self.labels.lines().map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned).collect();
+        if !labels.is_empty() {
+            spec.insert("labels".into(), labels.into());
+        }
+        let args: Vec<String> = self.args.lines().map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned).collect();
+        if !args.is_empty() {
+            spec.insert("args".into(), args.into());
+        }
+        if self.keep {
+            spec.insert("keep".into(), true.into());
+        }
+        serde_json::Value::Object(spec)
+    }
+
+    pub fn apply_spec(&mut self, spec: &serde_json::Value) {
+        let s = |k: &str| spec.get(k).and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        self.backend = s("backend");
+        self.profile = s("profile");
+        self.profile_file = s("profileFile");
+        self.dir = s("dir");
+        self.host = s("host");
+        self.provider = s("provider");
+        self.name = s("name");
+        self.rendezvous = s("rendezvous");
+        self.hold_mode = s("holdMode");
+        self.ttl = s("ttl");
+        self.image = s("image");
+        self.message = s("message");
+        self.keep = spec.get("keep").and_then(|v| v.as_bool()).unwrap_or(false);
+        self.labels = spec
+            .get("labels")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default();
+        self.args = spec
+            .get("args")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("\n"))
+            .unwrap_or_default();
     }
 }
 
 #[derive(Default)]
 pub struct DoctorState {
-    pub open: bool,
     pub backend: String,
     pub profile: String,
     pub host: String,
@@ -96,7 +209,6 @@ pub struct DoctorState {
 
 #[derive(Default)]
 pub struct ProfilesState {
-    pub open: bool,
     pub builtin: Vec<String>,
     pub custom: Vec<CustomProfile>,
     pub edit_name: String,
@@ -106,7 +218,6 @@ pub struct ProfilesState {
 
 #[derive(Default)]
 pub struct ArtifactsState {
-    pub open: bool,
     pub session_id: String,
     pub session_name: String,
     pub list: Option<Result<ArtifactList, String>>,
@@ -116,7 +227,6 @@ pub struct ArtifactsState {
 
 #[derive(Default)]
 pub struct TimelineState {
-    pub open: bool,
     pub session_id: String,
     pub session_name: String,
     pub items: Option<Result<Vec<TimelineEvent>, String>>,
@@ -124,14 +234,12 @@ pub struct TimelineState {
 
 #[derive(Default)]
 pub struct LogsState {
-    pub open: bool,
     pub query: String,
     pub level: String,
     pub resp: Option<Result<LogsResp, String>>,
 }
 
 pub struct HistoryState {
-    pub open: bool,
     pub range: String,
     pub metric: String,
     pub resp: Option<Result<HistoryResult, String>>,
@@ -139,13 +247,12 @@ pub struct HistoryState {
 
 impl Default for HistoryState {
     fn default() -> Self {
-        Self { open: false, range: "6h".into(), metric: "cpu".into(), resp: None }
+        Self { range: "6h".into(), metric: "cpu".into(), resp: None }
     }
 }
 
 #[derive(Default)]
 pub struct NomadState {
-    pub open: bool,
     pub selected_job: String,
     pub status: Option<Result<serde_json::Value, String>>,
 }
@@ -158,18 +265,17 @@ pub struct ActivityEntry {
 
 #[derive(Default)]
 pub struct ActivityState {
-    pub open: bool,
     pub unseen: usize,
     pub entries: Vec<ActivityEntry>,
 }
 
 impl ActivityState {
-    pub fn push(&mut self, when: String, message: String, severity: u8) {
+    pub fn push(&mut self, when: String, message: String, severity: u8, open: bool) {
         self.entries.insert(0, ActivityEntry { when, message, severity });
         if self.entries.len() > 200 {
             self.entries.truncate(200);
         }
-        if !self.open {
+        if !open {
             self.unseen = self.unseen.saturating_add(1);
         }
     }
@@ -178,7 +284,6 @@ impl ActivityState {
 #[derive(Default)]
 pub struct Dialogs {
     pub launch: LaunchState,
-    pub queue_open: bool,
     pub queue_jobs: Vec<ProvisionJob>,
     pub doctor: DoctorState,
     pub profiles: ProfilesState,
@@ -192,8 +297,6 @@ pub struct Dialogs {
     pub rename: Option<(String, String, String)>,
     /// Pending process kill confirmation: `(session_id, pid, comm, started)`.
     pub kill_proc: Option<(String, u32, String, Option<u64>)>,
-    /// Pending prune confirmation.
-    pub confirm_prune: bool,
     /// Force flag inside Release confirmation.
     pub force_release: bool,
 }
@@ -207,39 +310,93 @@ impl Dialogs {
             .count()
     }
 
-    pub fn draw_all(&mut self, ctx: &egui::Context, meta: &Meta, net: &Net, selected_id: Option<&str>) {
+    pub fn draw_all(
+        &mut self,
+        ctx: &egui::Context,
+        core: &mut Core,
+        meta: &Meta,
+        net: &Net,
+        fleet: &[Machine],
+        fleet_run: &Run,
+    ) {
+        let selected_id = fleet.get(core.selected as usize).map(|m| m.item.id.as_str());
         let bounds = Rect::from_min_max(pos2(0.0, 48.0), ctx.content_rect().max);
-        self.draw_launch(ctx, bounds, meta, net);
-        self.draw_queue(ctx, bounds, net);
-        self.draw_doctor(ctx, bounds, meta, net);
-        self.draw_profiles(ctx, bounds, net);
-        self.draw_artifacts(ctx, bounds, net);
-        self.draw_timeline(ctx, bounds, net);
-        self.draw_logs(ctx, bounds, net);
+        self.draw_launch(ctx, bounds, core, meta, net);
+        self.draw_queue(ctx, bounds, core, net);
+        self.draw_doctor(ctx, bounds, core, meta, net);
+        self.draw_profiles(ctx, bounds, core, net);
+        self.draw_artifacts(ctx, bounds, core, net);
+        self.draw_timeline(ctx, bounds, core, net);
+        self.draw_logs(ctx, bounds, core, net);
         if meta.metric_history {
-            self.draw_history(ctx, bounds, net, selected_id);
+            self.draw_history(ctx, bounds, core, net, selected_id);
         }
         if !meta.nomad_jobs.is_empty() {
-            self.draw_nomad(ctx, bounds, meta, net);
+            self.draw_nomad(ctx, bounds, core, meta, net);
         }
-        self.draw_activity(ctx, bounds);
+        self.draw_activity(ctx, bounds, core);
+        self.draw_resources(ctx, bounds, core, fleet, fleet_run);
         self.draw_rename(ctx, net);
         self.draw_kill_confirm(ctx, net);
-        self.draw_prune_confirm(ctx, net);
+        self.draw_prune_confirm(ctx, core, net);
     }
 
-    fn draw_launch(&mut self, ctx: &egui::Context, bounds: Rect, meta: &Meta, net: &Net) {
-        if !self.launch.open {
+    fn draw_launch(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core, meta: &Meta, net: &Net) {
+        if !core.is_open(Panel::Launch) {
             return;
         }
-        let mut open = self.launch.open;
+        self.launch.ensure_presets();
+        let mut open = true;
         egui::Window::new("Launch machine")
             .open(&mut open)
             .resizable(true)
-            .default_width(460.0)
+            .default_width(480.0)
             .constrain_to(bounds)
             .show(ctx, |ui| {
-                ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
+                ScrollArea::vertical().max_height(580.0).show(ui, |ui| {
+                    // Presets bar (shared with classic UI localStorage key)
+                    if !self.launch.presets.is_empty() {
+                        let mut apply_idx: Option<usize> = None;
+                        let mut del_idx: Option<usize> = None;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Presets").font(plain(SMALL)).color(DIM));
+                            for (i, pr) in self.launch.presets.iter().enumerate() {
+                                if ui.add(Button::ghost(&pr.name).size(Size::XSmall)).clicked() {
+                                    apply_idx = Some(i);
+                                }
+                                if ui.add(Button::ghost(RichText::new("×").color(DIM)).size(Size::XSmall)).clicked() {
+                                    del_idx = Some(i);
+                                }
+                            }
+                        });
+                        if let Some(i) = apply_idx {
+                            let spec = self.launch.presets[i].spec.clone();
+                            self.launch.apply_spec(&spec);
+                            self.launch.status = Some((format!("Loaded preset '{}'", self.launch.presets[i].name), true));
+                        }
+                        if let Some(i) = del_idx {
+                            self.launch.presets.remove(i);
+                            save_presets(&self.launch.presets);
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        Input::new(&mut self.launch.preset_name).placeholder("Preset name…").size(Size::XSmall).show(ui);
+                        if ui.add(Button::ghost("Save preset").size(Size::XSmall)).clicked() {
+                            let name = self.launch.preset_name.trim().to_owned();
+                            if !name.is_empty() {
+                                let spec = self.launch.build_spec();
+                                if let Some(existing) = self.launch.presets.iter_mut().find(|p| p.name == name) {
+                                    existing.spec = spec;
+                                } else {
+                                    self.launch.presets.push(LaunchPreset { name: name.clone(), spec });
+                                }
+                                save_presets(&self.launch.presets);
+                                self.launch.preset_name.clear();
+                                self.launch.status = Some((format!("Saved preset '{name}'"), true));
+                            }
+                        }
+                    });
+                    ui.separator();
                     // Backend
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Backend").font(plain(SMALL)).color(DIM));
@@ -359,71 +516,27 @@ impl Dialogs {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.add(Button::primary("Launch").size(Size::Small)).clicked() {
-                            let mut spec = serde_json::Map::new();
-                            if !self.launch.backend.is_empty() {
-                                spec.insert("backend".into(), self.launch.backend.clone().into());
-                            }
-                            if !self.launch.profile_file.is_empty() {
-                                spec.insert("profileFile".into(), self.launch.profile_file.clone().into());
-                            } else if !self.launch.profile.is_empty() {
-                                spec.insert("profile".into(), self.launch.profile.clone().into());
-                            }
-                            if !self.launch.dir.trim().is_empty() {
-                                spec.insert("dir".into(), self.launch.dir.trim().into());
-                            }
-                            if !self.launch.host.trim().is_empty() {
-                                spec.insert("host".into(), self.launch.host.trim().into());
-                            }
-                            if !self.launch.provider.trim().is_empty() {
-                                spec.insert("provider".into(), self.launch.provider.trim().into());
-                            }
-                            if !self.launch.name.trim().is_empty() {
-                                spec.insert("name".into(), self.launch.name.trim().into());
-                            }
-                            if !self.launch.rendezvous.is_empty() {
-                                spec.insert("rendezvous".into(), self.launch.rendezvous.clone().into());
-                            }
-                            if !self.launch.hold_mode.is_empty() {
-                                spec.insert("holdMode".into(), self.launch.hold_mode.clone().into());
-                            }
-                            if !self.launch.ttl.trim().is_empty() {
-                                spec.insert("ttl".into(), self.launch.ttl.trim().into());
-                            }
-                            if !self.launch.image.trim().is_empty() {
-                                spec.insert("image".into(), self.launch.image.trim().into());
-                            }
-                            if !self.launch.message.trim().is_empty() {
-                                spec.insert("message".into(), self.launch.message.clone().into());
-                            }
-                            let labels: Vec<String> = self.launch.labels.lines().map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned).collect();
-                            if !labels.is_empty() {
-                                spec.insert("labels".into(), labels.into());
-                            }
-                            let args: Vec<String> = self.launch.args.lines().map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned).collect();
-                            if !args.is_empty() {
-                                spec.insert("args".into(), args.into());
-                            }
-                            if self.launch.keep {
-                                spec.insert("keep".into(), true.into());
-                            }
+                            let spec = self.launch.build_spec();
                             self.launch.status = Some(("Submitting to provisioning queue…".into(), true));
-                            net.submit_launch(serde_json::Value::Object(spec), self.launch.copies.max(1));
+                            net.submit_launch(spec, self.launch.copies.max(1));
                         }
                         if ui.add(Button::ghost("Queue").size(Size::Small)).clicked() {
-                            self.queue_open = true;
+                            core.apply(Op::Open(Panel::Queue));
                             net.fetch_provisioning();
                         }
                     });
                 });
             });
-        self.launch.open = open;
+        if !open {
+            core.apply(Op::Close(Panel::Launch));
+        }
     }
 
-    fn draw_queue(&mut self, ctx: &egui::Context, bounds: Rect, net: &Net) {
-        if !self.queue_open {
+    fn draw_queue(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core, net: &Net) {
+        if !core.is_open(Panel::Queue) {
             return;
         }
-        let mut open = self.queue_open;
+        let mut open = true;
         egui::Window::new("Provisioning Queue")
             .open(&mut open)
             .resizable(true)
@@ -472,14 +585,16 @@ impl Dialogs {
                     });
                 }
             });
-        self.queue_open = open;
+        if !open {
+            core.apply(Op::Close(Panel::Queue));
+        }
     }
 
-    fn draw_doctor(&mut self, ctx: &egui::Context, bounds: Rect, meta: &Meta, net: &Net) {
-        if !self.doctor.open {
+    fn draw_doctor(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core, meta: &Meta, net: &Net) {
+        if !core.is_open(Panel::Doctor) {
             return;
         }
-        let mut open = self.doctor.open;
+        let mut open = true;
         egui::Window::new("Preflight & Recover")
             .open(&mut open)
             .resizable(true)
@@ -584,14 +699,16 @@ impl Dialogs {
                     }
                 });
             });
-        self.doctor.open = open;
+        if !open {
+            core.apply(Op::Close(Panel::Doctor));
+        }
     }
 
-    fn draw_profiles(&mut self, ctx: &egui::Context, bounds: Rect, net: &Net) {
-        if !self.profiles.open {
+    fn draw_profiles(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core, net: &Net) {
+        if !core.is_open(Panel::Profiles) {
             return;
         }
-        let mut open = self.profiles.open;
+        let mut open = true;
         egui::Window::new("Profile Scripts")
             .open(&mut open)
             .resizable(true)
@@ -651,14 +768,16 @@ impl Dialogs {
                     }
                 });
             });
-        self.profiles.open = open;
+        if !open {
+            core.apply(Op::Close(Panel::Profiles));
+        }
     }
 
-    fn draw_artifacts(&mut self, ctx: &egui::Context, bounds: Rect, net: &Net) {
-        if !self.artifacts.open {
+    fn draw_artifacts(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core, net: &Net) {
+        if !core.is_open(Panel::Artifacts) {
             return;
         }
-        let mut open = self.artifacts.open;
+        let mut open = true;
         let title = format!("Artifacts · {}", self.artifacts.session_name);
         egui::Window::new(title)
             .open(&mut open)
@@ -737,14 +856,16 @@ impl Dialogs {
                     });
                 }
             });
-        self.artifacts.open = open;
+        if !open {
+            core.apply(Op::Close(Panel::Artifacts));
+        }
     }
 
-    fn draw_timeline(&mut self, ctx: &egui::Context, bounds: Rect, net: &Net) {
-        if !self.timeline.open {
+    fn draw_timeline(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core, net: &Net) {
+        if !core.is_open(Panel::Timeline) {
             return;
         }
-        let mut open = self.timeline.open;
+        let mut open = true;
         let title = format!("Timeline · {}", self.timeline.session_name);
         egui::Window::new(title)
             .open(&mut open)
@@ -784,14 +905,16 @@ impl Dialogs {
                     }
                 });
             });
-        self.timeline.open = open;
+        if !open {
+            core.apply(Op::Close(Panel::Timeline));
+        }
     }
 
-    fn draw_logs(&mut self, ctx: &egui::Context, bounds: Rect, net: &Net) {
-        if !self.logs.open {
+    fn draw_logs(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core, net: &Net) {
+        if !core.is_open(Panel::Logs) {
             return;
         }
-        let mut open = self.logs.open;
+        let mut open = true;
         egui::Window::new("Server Logs")
             .open(&mut open)
             .resizable(true)
@@ -857,14 +980,16 @@ impl Dialogs {
                     }
                 });
             });
-        self.logs.open = open;
+        if !open {
+            core.apply(Op::Close(Panel::Logs));
+        }
     }
 
-    fn draw_history(&mut self, ctx: &egui::Context, bounds: Rect, net: &Net, selected_id: Option<&str>) {
-        if !self.history.open {
+    fn draw_history(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core, net: &Net, selected_id: Option<&str>) {
+        if !core.is_open(Panel::History) {
             return;
         }
-        let mut open = self.history.open;
+        let mut open = true;
         egui::Window::new("Metric History")
             .open(&mut open)
             .resizable(true)
@@ -940,14 +1065,16 @@ impl Dialogs {
                     }
                 }
             });
-        self.history.open = open;
+        if !open {
+            core.apply(Op::Close(Panel::History));
+        }
     }
 
-    fn draw_nomad(&mut self, ctx: &egui::Context, bounds: Rect, meta: &Meta, net: &Net) {
-        if !self.nomad.open {
+    fn draw_nomad(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core, meta: &Meta, net: &Net) {
+        if !core.is_open(Panel::Nomad) {
             return;
         }
-        let mut open = self.nomad.open;
+        let mut open = true;
         if self.nomad.selected_job.is_empty()
             && let Some(first) = meta.nomad_jobs.first()
         {
@@ -992,15 +1119,17 @@ impl Dialogs {
                     }
                 });
             });
-        self.nomad.open = open;
+        if !open {
+            core.apply(Op::Close(Panel::Nomad));
+        }
     }
 
-    fn draw_activity(&mut self, ctx: &egui::Context, bounds: Rect) {
-        if !self.activity.open {
+    fn draw_activity(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core) {
+        if !core.is_open(Panel::Activity) {
             return;
         }
         self.activity.unseen = 0;
-        let mut open = self.activity.open;
+        let mut open = true;
         egui::Window::new("Activity")
             .open(&mut open)
             .resizable(true)
@@ -1034,7 +1163,119 @@ impl Dialogs {
                     });
                 }
             });
-        self.activity.open = open;
+        if !open {
+            core.apply(Op::Close(Panel::Activity));
+        }
+    }
+
+    fn draw_resources(&mut self, ctx: &egui::Context, bounds: Rect, core: &mut Core, fleet: &[Machine], fleet_run: &Run) {
+        if !core.is_open(Panel::Resources) {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Fleet Resources & Summary")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(500.0)
+            .constrain_to(bounds)
+            .show(ctx, |ui| {
+                ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let rate = fleet_run.rate().map_or_else(|| NA.to_owned(), |r| data::count(Some(r)));
+                        ui.label(RichText::new(rate).font(bold(FIGURE)).color(CYAN));
+                        ui.label(RichText::new("tok/s fleet-wide").font(plain(SMALL)).color(DIM));
+                    });
+                    ui.label(
+                        RichText::new(format!(
+                            "{} machines · {} reviews ({} ok, {} fail, {} active) · {} tokens",
+                            fleet.len(),
+                            data::grouped(Some(fleet_run.reviews)),
+                            data::grouped(Some(fleet_run.ok)),
+                            data::grouped(Some(fleet_run.failed)),
+                            data::grouped(Some(fleet_run.in_flight)),
+                            data::count(Some(fleet_run.tokens))
+                        ))
+                        .font(mono(SMALL))
+                        .color(DIM),
+                    );
+                    ui.separator();
+
+                    ui.label(RichText::new("BY STATE").font(bold(SMALL)).color(IDLE));
+                    ui.horizontal_wrapped(|ui| {
+                        for l in Lamp::ALL {
+                            ui.label(RichText::new(format!("{}: {}", l.name(), core.lamp_count(l))).font(mono(SMALL)).color(TEXT));
+                            ui.add_space(8.0);
+                        }
+                    });
+                    ui.add_space(6.0);
+
+                    let mut by_backend: BTreeMap<&str, usize> = BTreeMap::new();
+                    let mut by_profile: BTreeMap<&str, usize> = BTreeMap::new();
+                    for m in fleet {
+                        *by_backend.entry(&m.item.backend).or_default() += 1;
+                        *by_profile.entry(&m.item.profile).or_default() += 1;
+                    }
+                    ui.label(RichText::new("BY BACKEND").font(bold(SMALL)).color(IDLE));
+                    ui.horizontal_wrapped(|ui| {
+                        for (k, v) in by_backend {
+                            ui.label(RichText::new(format!("{k}: {v}")).font(mono(SMALL)).color(TEXT));
+                            ui.add_space(8.0);
+                        }
+                    });
+                    ui.add_space(6.0);
+
+                    ui.label(RichText::new("BY PROFILE").font(bold(SMALL)).color(IDLE));
+                    ui.horizontal_wrapped(|ui| {
+                        for (k, v) in by_profile {
+                            ui.label(RichText::new(format!("{k}: {v}")).font(mono(SMALL)).color(TEXT));
+                            ui.add_space(8.0);
+                        }
+                    });
+
+                    if !fleet_run.by_agent.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("BY AGENT").font(bold(SMALL)).color(IDLE));
+                        for (agent, st) in &fleet_run.by_agent {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(agent).font(plain(SMALL)).color(TEXT));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{} rev · {} tok", data::grouped(Some(st.reviews)), data::count(Some(st.tokens))))
+                                            .font(mono(SMALL))
+                                            .color(CYAN),
+                                    );
+                                });
+                            });
+                        }
+                    }
+
+                    let mut top: Vec<(usize, f64)> = fleet
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, m)| m.rate().map(|r| (i, r)))
+                        .collect();
+                    top.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    if !top.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("TOP THROUGHPUT").font(bold(SMALL)).color(IDLE));
+                        for (idx, r) in top.into_iter().take(10) {
+                            let m = &fleet[idx];
+                            ui.horizontal(|ui| {
+                                if ui.selectable_label(false, RichText::new(&m.name).font(plain(SMALL))).clicked() {
+                                    core.apply(Op::Select(idx as u16));
+                                    core.dirty.reveal = true;
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(RichText::new(format!("{} tok/s", data::count(Some(r)))).font(mono(SMALL)).color(CYAN));
+                                });
+                            });
+                        }
+                    }
+                });
+            });
+        if !open {
+            core.apply(Op::Close(Panel::Resources));
+        }
     }
 
     fn draw_rename(&mut self, ctx: &egui::Context, net: &Net) {
@@ -1093,8 +1334,8 @@ impl Dialogs {
         }
     }
 
-    fn draw_prune_confirm(&mut self, ctx: &egui::Context, net: &Net) {
-        if !self.confirm_prune {
+    fn draw_prune_confirm(&mut self, ctx: &egui::Context, core: &mut Core, net: &Net) {
+        if !core.is_open(Panel::Prune) {
             return;
         }
         let mut open = true;
@@ -1109,10 +1350,10 @@ impl Dialogs {
         match resp.action {
             Some(AlertDialogAction::Ok) => {
                 net.prune_sessions();
-                self.confirm_prune = false;
+                core.apply(Op::Close(Panel::Prune));
             }
-            Some(AlertDialogAction::Cancel) => self.confirm_prune = false,
-            None if !open => self.confirm_prune = false,
+            Some(AlertDialogAction::Cancel) => core.apply(Op::Close(Panel::Prune)),
+            None if !open => core.apply(Op::Close(Panel::Prune)),
             None => {}
         }
     }

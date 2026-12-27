@@ -83,6 +83,11 @@ pub struct FlightApp {
     last_uploaded_version: u32,
     last_free: Free,
     toasts: Vec<Toast>,
+    /// Reusable per-frame scratch buffers (zero heap allocations during steady frames).
+    shown_scratch: Vec<Slot>,
+    overlay_placed: Vec<Rect>,
+    overlay_boxes: Vec<(Slot, [f32; 4])>,
+    overlay_order: Vec<Slot>,
 }
 
 impl FlightApp {
@@ -137,6 +142,10 @@ impl FlightApp {
             last_uploaded_version: 0,
             last_free: [300.0, 48.0, 1280.0, 800.0],
             toasts: Vec::new(),
+            shown_scratch: Vec::with_capacity(64),
+            overlay_placed: Vec::with_capacity(32),
+            overlay_boxes: Vec::with_capacity(32),
+            overlay_order: Vec::with_capacity(32),
         }
     }
 
@@ -211,19 +220,20 @@ impl FlightApp {
                             .iter()
                             .map(|m| (m.item.id.clone(), (m.name.as_str(), m.item.machine.as_str())))
                             .collect();
+                        let act_open = self.core.is_open(Panel::Activity);
                         for (id, (name, st)) in &next_map {
                             match self.prev_states.get(id) {
-                                None => self.dialogs.activity.push(ts.clone(), format!("Joined: {name} ({st})"), 0),
+                                None => self.dialogs.activity.push(ts.clone(), format!("Joined: {name} ({st})"), 0, act_open),
                                 Some(old) if old != st => {
                                     let sev = if *st == "failed" { 2 } else if *st != "running" { 1 } else { 0 };
-                                    self.dialogs.activity.push(ts.clone(), format!("{name}: {old} → {st}"), sev);
+                                    self.dialogs.activity.push(ts.clone(), format!("{name}: {old} → {st}"), sev, act_open);
                                 }
                                 _ => {}
                             }
                         }
                         for id in self.prev_states.keys() {
                             if !next_map.contains_key(id) {
-                                self.dialogs.activity.push(ts.clone(), format!("Removed: {id}"), 0);
+                                self.dialogs.activity.push(ts.clone(), format!("Removed: {id}"), 0, act_open);
                             }
                         }
                     }
@@ -310,18 +320,18 @@ impl FlightApp {
                     self.dialogs.queue_jobs = list.jobs;
                 }
                 Event::Provisioning(Err(e)) => {
-                    if self.dialogs.queue_open {
+                    if self.core.is_open(Panel::Queue) {
                         self.push_toast(format!("Queue poll failed: {e}"), false, now_s);
                     }
                 }
                 Event::LaunchSubmitted(Ok(id)) => {
                     let short = &id[..id.len().min(8)];
                     self.dialogs.launch.status = Some((format!("Queued launch job {short}"), true));
-                    self.dialogs.launch.open = false;
-                    self.dialogs.queue_open = true;
+                    self.core.apply(Op::Close(Panel::Launch));
+                    self.core.apply(Op::Open(Panel::Queue));
                     self.net.fetch_provisioning();
                     self.push_toast(format!("Launch queued ({short})"), true, now_s);
-                    self.dialogs.activity.push(clock_hms(), format!("Launch queued ({short})"), 0);
+                    self.dialogs.activity.push(clock_hms(), format!("Launch queued ({short})"), 0, self.core.is_open(Panel::Activity));
                 }
                 Event::LaunchSubmitted(Err(e)) => {
                     self.dialogs.launch.status = Some((e.clone(), false));
@@ -336,7 +346,7 @@ impl FlightApp {
                 }
                 Event::PruneDone(Ok(_)) => {
                     self.push_toast("Pruned old sessions".into(), true, now_s);
-                    self.dialogs.activity.push(clock_hms(), "Pruned old sessions".into(), 0);
+                    self.dialogs.activity.push(clock_hms(), "Pruned old sessions".into(), 0, self.core.is_open(Panel::Activity));
                     self.fetch_sessions_now(now_s);
                 }
                 Event::PruneDone(Err(e)) => {
@@ -389,7 +399,7 @@ impl FlightApp {
                     self.dialogs.profiles.custom = resp.custom;
                 }
                 Event::Profiles(Err(e)) => {
-                    if self.dialogs.profiles.open {
+                    if self.core.is_open(Panel::Profiles) {
                         self.dialogs.profiles.status = Some((e, false));
                     }
                 }
@@ -554,6 +564,12 @@ impl FlightApp {
                 self.core.apply(Op::Step(-1));
             } else if i.key_pressed(Key::Space) {
                 self.core.apply(Op::Play);
+            } else if i.key_pressed(Key::L) {
+                self.dialogs.launch.open_fresh(&self.meta, &mut self.core);
+            } else if i.key_pressed(Key::T) {
+                self.core.apply(Op::Toggle(Panel::Dock));
+            } else if i.key_pressed(Key::R) {
+                self.core.apply(Op::Toggle(Panel::Resources));
             }
         });
     }
@@ -619,33 +635,37 @@ impl FlightApp {
                         }
                         let selected_id = self.selected_machine().map(|m| m.item.id.clone());
                         ui.menu_button(RichText::new("Tools").font(plain(SMALL)).color(TEXT), |ui| {
+                            if ui.button("Fleet resources (R)").clicked() {
+                                self.core.apply(Op::Open(Panel::Resources));
+                                ui.close();
+                            }
                             if ui.button("Provisioning queue").clicked() {
-                                self.dialogs.queue_open = true;
+                                self.core.apply(Op::Open(Panel::Queue));
                                 self.net.fetch_provisioning();
                                 ui.close();
                             }
                             if ui.button("Preflight & Recover").clicked() {
-                                self.dialogs.doctor.open = true;
+                                self.core.apply(Op::Open(Panel::Doctor));
                                 ui.close();
                             }
                             if ui.button("Profile scripts").clicked() {
-                                self.dialogs.profiles.open = true;
+                                self.core.apply(Op::Open(Panel::Profiles));
                                 self.net.fetch_profiles();
                                 ui.close();
                             }
                             if ui.button("Server logs").clicked() {
-                                self.dialogs.logs.open = true;
+                                self.core.apply(Op::Open(Panel::Logs));
                                 self.net.fetch_logs(&self.dialogs.logs.query, &self.dialogs.logs.level);
                                 ui.close();
                             }
                             if self.meta.metric_history && ui.button("Metric history").clicked() {
-                                self.dialogs.history.open = true;
+                                self.core.apply(Op::Open(Panel::History));
                                 let ids: Vec<String> = selected_id.into_iter().collect();
                                 self.net.fetch_history(&self.dialogs.history.range, &self.dialogs.history.metric, &ids);
                                 ui.close();
                             }
                             if !self.meta.nomad_jobs.is_empty() && ui.button("Nomad catalog").clicked() {
-                                self.dialogs.nomad.open = true;
+                                self.core.apply(Op::Open(Panel::Nomad));
                                 if let Some(first) = self.meta.nomad_jobs.first() {
                                     if self.dialogs.nomad.selected_job.is_empty() {
                                         self.dialogs.nomad.selected_job = first.clone();
@@ -655,12 +675,12 @@ impl FlightApp {
                                 ui.close();
                             }
                             if ui.button("Activity feed").clicked() {
-                                self.dialogs.activity.open = true;
+                                self.core.apply(Op::Open(Panel::Activity));
                                 ui.close();
                             }
                             ui.separator();
                             if ui.button("Prune old sessions…").clicked() {
-                                self.dialogs.confirm_prune = true;
+                                self.core.apply(Op::Open(Panel::Prune));
                                 ui.close();
                             }
                             if ui.button("Speed & Budget lab").clicked() {
@@ -672,17 +692,17 @@ impl FlightApp {
                         if unseen > 0
                             && ui.add(Button::ghost(RichText::new(format!("Alerts ({unseen})")).color(AMBER)).size(Size::XSmall)).clicked()
                         {
-                            self.dialogs.activity.open = true;
+                            self.core.apply(Op::Open(Panel::Activity));
                         }
                         let pending = self.dialogs.pending_copies();
                         if pending > 0
                             && ui.add(Button::ghost(RichText::new(format!("Queue ({pending})")).color(CYAN)).size(Size::XSmall)).clicked()
                         {
-                            self.dialogs.queue_open = true;
+                            self.core.apply(Op::Open(Panel::Queue));
                             self.net.fetch_provisioning();
                         }
                         if ui.add(Button::primary("+ Launch").size(Size::XSmall)).clicked() {
-                            self.dialogs.launch.open_fresh(&self.meta);
+                            self.dialogs.launch.open_fresh(&self.meta, &mut self.core);
                         }
                     });
                 });
@@ -750,8 +770,31 @@ impl FlightApp {
                 });
                 if ticked_n > 0 {
                     ui.horizontal_wrapped(|ui| {
-                        for action in [Action::Pull, Action::Check, Action::Update, Action::Release] {
-                            let btn = Button::ghost(action.name()).size(Size::XSmall);
+                        let mut bulk = [Action::Pull; 7];
+                        let mut bn = 3usize;
+                        bulk[0] = Action::Pull;
+                        bulk[1] = Action::Check;
+                        bulk[2] = Action::Update;
+                        if self.meta.pause {
+                            bulk[bn] = Action::Pause;
+                            bn += 1;
+                        }
+                        if self.meta.resume {
+                            bulk[bn] = Action::Resume;
+                            bn += 1;
+                        }
+                        if self.meta.recover {
+                            bulk[bn] = Action::Recover;
+                            bn += 1;
+                        }
+                        bulk[bn] = Action::Release;
+                        bn += 1;
+                        for &action in &bulk[..bn] {
+                            let btn = if action == Action::Release {
+                                Button::ghost(RichText::new(action.name()).color(RED)).size(Size::XSmall)
+                            } else {
+                                Button::ghost(action.name()).size(Size::XSmall)
+                            };
                             if ui.add(btn).clicked() {
                                 self.core.apply(Op::Ask(action));
                             }
@@ -771,8 +814,9 @@ impl FlightApp {
                 }
                 ui.separator();
 
-                // Machine rows (virtualized via show_rows)
-                let shown: Vec<Slot> = self.core.shown().to_vec();
+                // Machine rows (virtualized via show_rows; reuses scratch Vec for zero allocations)
+                self.shown_scratch.clear();
+                self.shown_scratch.extend_from_slice(self.core.shown());
                 let row_h = 42.0;
                 let reveal_rank = self.core.dirty.reveal.then(|| self.core.rank_of(self.core.selected)).flatten();
                 self.core.dirty.reveal = false;
@@ -781,8 +825,8 @@ impl FlightApp {
                 if let Some(rank) = reveal_rank {
                     scroll = scroll.vertical_scroll_offset((rank as f32 * row_h - 120.0).max(0.0));
                 }
-                scroll.show_rows(ui, row_h, shown.len(), |ui, range| {
-                    for &slot in &shown[range] {
+                scroll.show_rows(ui, row_h, self.shown_scratch.len(), |ui, range| {
+                    for &slot in &self.shown_scratch[range] {
                         let Some(m) = self.fleet.get(slot as usize) else { continue };
                         let selected = self.core.selected == slot;
                         let hovered = self.core.hover == slot;
@@ -837,7 +881,16 @@ impl FlightApp {
         if !self.core.is_open(Panel::Detail) || self.core.selected == NONE {
             return 0.0;
         }
-        let Some(m) = self.selected_machine().cloned() else { return 0.0 };
+        let slot = self.core.selected as usize;
+        if slot >= self.fleet.len() {
+            return 0.0;
+        }
+        // Borrow `&self.fleet[slot]` without cloning `Machine` every frame; defer mutations cleanly.
+        let mut do_clone = false;
+        let mut do_rename = false;
+        let mut do_artifacts = false;
+        let mut do_timeline = false;
+        let mut do_desktop = false;
         let resp = egui::Panel::right("flight_detail")
             .resizable(true)
             .default_size(340.0)
@@ -845,6 +898,7 @@ impl FlightApp {
             .max_size(480.0)
             .frame(Frame::new().fill(PANEL.gamma_multiply(0.93)).inner_margin(Margin::same(12)).stroke(Stroke::new(1.0, SEAM)))
             .show(ui, |ui| {
+                let m = &self.fleet[slot];
                 // Header (close button placed first on right so long names never push it off-screen)
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
@@ -868,18 +922,26 @@ impl FlightApp {
 
                 // Actions always apply to this selected machine, never to unrelated ticked rows.
                 ui.horizontal_wrapped(|ui| {
-                    let mut actions = vec![Action::Pull, Action::Check, Action::Update];
+                    let mut actions = [Action::Pull; 7];
+                    let mut an = 3usize;
+                    actions[0] = Action::Pull;
+                    actions[1] = Action::Check;
+                    actions[2] = Action::Update;
                     if self.meta.pause {
-                        actions.push(Action::Pause);
+                        actions[an] = Action::Pause;
+                        an += 1;
                     }
                     if self.meta.resume {
-                        actions.push(Action::Resume);
+                        actions[an] = Action::Resume;
+                        an += 1;
                     }
                     if self.meta.recover {
-                        actions.push(Action::Recover);
+                        actions[an] = Action::Recover;
+                        an += 1;
                     }
-                    actions.push(Action::Release);
-                    for action in actions {
+                    actions[an] = Action::Release;
+                    an += 1;
+                    for &action in &actions[..an] {
                         let btn = if action == Action::Release {
                             Button::ghost(RichText::new(action.name()).color(RED)).size(Size::XSmall)
                         } else {
@@ -890,29 +952,22 @@ impl FlightApp {
                         }
                     }
                     if ui.add(Button::primary("Terminal").size(Size::XSmall)).clicked() && !self.core.is_open(Panel::Dock) {
-                        self.core.apply(Op::Toggle(Panel::Dock));
+                        self.core.apply(Op::Open(Panel::Dock));
+                    }
+                    if m.is_up() && ui.add(Button::ghost("Desktop").size(Size::XSmall)).clicked() {
+                        do_desktop = true;
                     }
                     if ui.add(Button::ghost("Clone").size(Size::XSmall)).clicked() {
-                        self.dialogs.launch.clone_from(&m, &self.meta);
+                        do_clone = true;
                     }
                     if self.meta.rename && ui.add(Button::ghost("Rename").size(Size::XSmall)).clicked() {
-                        self.dialogs.rename = Some((m.item.id.clone(), m.name.clone(), m.name.clone()));
+                        do_rename = true;
                     }
                     if ui.add(Button::ghost("Artifacts").size(Size::XSmall)).clicked() {
-                        self.dialogs.artifacts.open = true;
-                        self.dialogs.artifacts.session_id = m.item.id.clone();
-                        self.dialogs.artifacts.session_name = m.name.clone();
-                        self.dialogs.artifacts.list = None;
-                        self.dialogs.artifacts.preview_path = None;
-                        self.dialogs.artifacts.preview = None;
-                        self.net.fetch_artifacts_list(m.item.id.clone());
+                        do_artifacts = true;
                     }
                     if ui.add(Button::ghost("Timeline").size(Size::XSmall)).clicked() {
-                        self.dialogs.timeline.open = true;
-                        self.dialogs.timeline.session_id = m.item.id.clone();
-                        self.dialogs.timeline.session_name = m.name.clone();
-                        self.dialogs.timeline.items = None;
-                        self.net.fetch_timeline(m.item.id.clone());
+                        do_timeline = true;
                     }
                 });
                 ui.separator();
@@ -1090,6 +1145,35 @@ impl FlightApp {
                     }
                 });
             });
+        if let Some(m) = self.fleet.get(slot) {
+            if do_clone {
+                self.dialogs.launch.clone_from(m, &self.meta, &mut self.core);
+            }
+            if do_rename {
+                self.dialogs.rename = Some((m.item.id.clone(), m.name.clone(), m.name.clone()));
+            }
+            if do_artifacts {
+                self.core.apply(Op::Open(Panel::Artifacts));
+                self.dialogs.artifacts.session_id = m.item.id.clone();
+                self.dialogs.artifacts.session_name = m.name.clone();
+                self.dialogs.artifacts.list = None;
+                self.dialogs.artifacts.preview_path = None;
+                self.dialogs.artifacts.preview = None;
+                self.net.fetch_artifacts_list(m.item.id.clone());
+            }
+            if do_timeline {
+                self.core.apply(Op::Open(Panel::Timeline));
+                self.dialogs.timeline.session_id = m.item.id.clone();
+                self.dialogs.timeline.session_name = m.name.clone();
+                self.dialogs.timeline.items = None;
+                self.net.fetch_timeline(m.item.id.clone());
+            }
+            if do_desktop
+                && let Some(w) = web_sys::window()
+            {
+                let _ = w.open_with_url_and_target(&format!("/#{}", m.item.id), "_blank");
+            }
+        }
         resp.response.rect.width()
     }
 
@@ -1228,14 +1312,14 @@ impl FlightApp {
                     }
                 }
 
-                // 2D projected labels & hover-grid index
-                let labels = self.draw_scene_overlays(ui, lens, free);
-                self.scene.index(&mut self.core, lens, &labels);
+                // 2D projected labels & hover-grid index (reuses scratch buffers, zero allocations)
+                self.draw_scene_overlays(ui, lens, free);
+                self.scene.index(&mut self.core, lens, &self.overlay_boxes);
             });
         airspace_hovered
     }
 
-    fn draw_scene_overlays(&self, ui: &Ui, lens: &Lens, free: Free) -> Vec<(Slot, [f32; 4])> {
+    fn draw_scene_overlays(&mut self, ui: &Ui, lens: &Lens, free: Free) {
         let p = ui.painter();
         let half = self.scene.layout.width / 2.0 + self.scene.layout.spacing.max(0.6);
         let far = if lens.right[2] >= 0.0 { half } else { -half };
@@ -1259,22 +1343,22 @@ impl FlightApp {
         }
 
         // Aircraft callout pills (selected + hovered first, then visible machines without overlap)
-        let mut placed: Vec<Rect> = Vec::new();
-        let mut label_boxes: Vec<(Slot, [f32; 4])> = Vec::new();
-        let mut order: Vec<Slot> = Vec::new();
+        self.overlay_placed.clear();
+        self.overlay_boxes.clear();
+        self.overlay_order.clear();
         if self.core.selected != NONE && self.core.visible.get(self.core.selected) {
-            order.push(self.core.selected);
+            self.overlay_order.push(self.core.selected);
         }
         if self.core.hover != NONE && self.core.hover != self.core.selected && self.core.visible.get(self.core.hover) {
-            order.push(self.core.hover);
+            self.overlay_order.push(self.core.hover);
         }
         for &slot in self.core.shown().iter().take(24) {
             if slot != self.core.selected && slot != self.core.hover {
-                order.push(slot);
+                self.overlay_order.push(slot);
             }
         }
 
-        for slot in order {
+        for &slot in &self.overlay_order {
             let Some(m) = self.fleet.get(slot as usize) else { continue };
             let Some([x, y]) = lens.project(self.scene.head(slot, self.core.time)) else { continue };
             if x < free[0] + 10.0 || x > free[2] - 10.0 || y < free[1] + 20.0 || y > free[3] - 48.0 {
@@ -1285,18 +1369,17 @@ impl FlightApp {
             let galley = p.layout_no_wrap(label, mono(11.0), TEXT);
             let box_rect = Rect::from_center_size(pos2(x, y - 18.0), galley.size() + vec2(14.0, 6.0));
             let priority = slot == self.core.selected || slot == self.core.hover;
-            if !priority && placed.iter().any(|r| r.expand(3.0).intersects(box_rect)) {
+            if !priority && self.overlay_placed.iter().any(|r| r.expand(3.0).intersects(box_rect)) {
                 continue;
             }
-            placed.push(box_rect);
-            label_boxes.push((slot, [box_rect.left(), box_rect.top(), box_rect.right(), box_rect.bottom()]));
+            self.overlay_placed.push(box_rect);
+            self.overlay_boxes.push((slot, [box_rect.left(), box_rect.top(), box_rect.right(), box_rect.bottom()]));
             let bg = if slot == self.core.selected { SELECT.gamma_multiply(0.95) } else { PANEL.gamma_multiply(0.82) };
             let border = if slot == self.core.selected { ROUTE } else if slot == self.core.hover { CYAN } else { lamp(m.lamp()).gamma_multiply(0.6) };
             p.rect_filled(box_rect, 4.0, bg);
             p.rect_stroke(box_rect, 4.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
             p.galley(box_rect.min + vec2(7.0, 3.0), galley, TEXT);
         }
-        label_boxes
     }
 
     fn draw_scrubber(&mut self, ui: &mut Ui, free: Free) -> bool {
@@ -1412,6 +1495,7 @@ impl FlightApp {
         let mut tools_group = CommandGroup::new("Tools");
         let tool_items = [
             "Launch machine",
+            "Fleet resources",
             "Provisioning queue",
             "Preflight & Recover",
             "Profile scripts",
@@ -1454,27 +1538,28 @@ impl FlightApp {
                     }
                 },
                 2 => match idx.item {
-                    0 => self.dialogs.launch.open_fresh(&self.meta),
-                    1 => {
-                        self.dialogs.queue_open = true;
+                    0 => self.dialogs.launch.open_fresh(&self.meta, &mut self.core),
+                    1 => self.core.apply(Op::Open(Panel::Resources)),
+                    2 => {
+                        self.core.apply(Op::Open(Panel::Queue));
                         self.net.fetch_provisioning();
                     }
-                    2 => self.dialogs.doctor.open = true,
-                    3 => {
-                        self.dialogs.profiles.open = true;
+                    3 => self.core.apply(Op::Open(Panel::Doctor)),
+                    4 => {
+                        self.core.apply(Op::Open(Panel::Profiles));
                         self.net.fetch_profiles();
                     }
-                    4 => {
-                        self.dialogs.logs.open = true;
+                    5 => {
+                        self.core.apply(Op::Open(Panel::Logs));
                         self.net.fetch_logs(&self.dialogs.logs.query, &self.dialogs.logs.level);
                     }
-                    5 if self.meta.metric_history => {
-                        self.dialogs.history.open = true;
+                    6 if self.meta.metric_history => {
+                        self.core.apply(Op::Open(Panel::History));
                         let ids: Vec<String> = self.selected_machine().map(|m| m.item.id.clone()).into_iter().collect();
                         self.net.fetch_history(&self.dialogs.history.range, &self.dialogs.history.metric, &ids);
                     }
-                    6 if !self.meta.nomad_jobs.is_empty() => {
-                        self.dialogs.nomad.open = true;
+                    7 if !self.meta.nomad_jobs.is_empty() => {
+                        self.core.apply(Op::Open(Panel::Nomad));
                         if let Some(first) = self.meta.nomad_jobs.first() {
                             if self.dialogs.nomad.selected_job.is_empty() {
                                 self.dialogs.nomad.selected_job = first.clone();
@@ -1482,8 +1567,8 @@ impl FlightApp {
                             self.net.fetch_nomad_status(self.dialogs.nomad.selected_job.clone());
                         }
                     }
-                    7 => self.dialogs.activity.open = true,
-                    8 => self.dialogs.confirm_prune = true,
+                    8 => self.core.apply(Op::Open(Panel::Activity)),
+                    9 => self.core.apply(Op::Open(Panel::Prune)),
                     _ => {}
                 },
                 3 if idx.item < self.fleet.len() => {
@@ -1595,7 +1680,7 @@ impl eframe::App for FlightApp {
             if now_s >= next_g {
                 self.fetch_gauntlet_now(now_s);
             }
-            if self.dialogs.queue_open || self.dialogs.pending_copies() > 0 {
+            if self.core.is_open(Panel::Queue) || self.dialogs.pending_copies() > 0 {
                 let next_q = *self.next_queue.get_or_insert(now_s + QUEUE_POLL_S);
                 if now_s >= next_q {
                     self.next_queue = Some(now_s + QUEUE_POLL_S);
@@ -1642,8 +1727,7 @@ impl eframe::App for FlightApp {
             self.core.apply(Op::Hover(NONE));
         }
 
-        let selected_id = self.selected_machine().map(|m| m.item.id.clone());
-        self.dialogs.draw_all(&ctx, &self.meta, &self.net, selected_id.as_deref());
+        self.dialogs.draw_all(&ctx, &mut self.core, &self.meta, &self.net, &self.fleet, &self.fleet_run);
         self.draw_speed_window(&ctx);
         self.draw_palette(&ctx, now_s);
         self.draw_confirm_dialog(&ctx);

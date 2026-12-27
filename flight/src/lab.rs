@@ -43,7 +43,9 @@ pub const CASES: &[Case] = &[
     Case { name: "Scrub through time", op: |i| Op::Scrub((i & 255) as f32 / 255.0) },
     Case { name: "Play or pause", op: |_| Op::Play },
     Case { name: "Open or close a panel", op: |i| Op::Toggle([Panel::Fleet, Panel::Dock, Panel::Speed, Panel::Palette][i & 3]) },
+    Case { name: "Open or close a dialog", op: |i| if i & 1 == 0 { Op::Open([Panel::Launch, Panel::Queue, Panel::Doctor, Panel::Resources][i >> 1 & 3]) } else { Op::Close([Panel::Launch, Panel::Queue, Panel::Doctor, Panel::Resources][i >> 1 & 3]) } },
     Case { name: "Ask for an action", op: |i| if i & 1 == 0 { Op::Ask(Action::Release) } else { Op::Dismiss } },
+    Case { name: "Ask selected machine", op: |i| if i & 1 == 0 { Op::AskSelected(Action::Release) } else { Op::Dismiss } },
     Case { name: "Confirm an action", op: |i| if i & 1 == 0 { Op::Ask(Action::Release) } else { Op::Confirm } },
     Case { name: "Type in the terminal", op: |i| Op::Key([i as u8; 8], 1 + (i & 3) as u8) },
 ];

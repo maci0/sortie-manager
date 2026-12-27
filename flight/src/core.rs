@@ -222,6 +222,18 @@ pub enum Panel {
     Speed,
     Palette,
     Motion,
+    Launch,
+    Queue,
+    Doctor,
+    Profiles,
+    Artifacts,
+    Timeline,
+    Logs,
+    History,
+    Nomad,
+    Activity,
+    Resources,
+    Prune,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -324,6 +336,8 @@ pub enum Op {
     /// Flies the last six hours again, or stops where it is.
     Play,
     Toggle(Panel),
+    Open(Panel),
+    Close(Panel),
     /// Asks for an action on the ticked machines, or on the selected one when none is ticked.
     Ask(Action),
     /// Asks for an action on the selected machine only, ignoring any ticked machines.
@@ -401,7 +415,7 @@ pub struct Core {
     close_up: f32,
     pub pick: Box<[Slot; PICK_W * PICK_H]>,
 
-    panels: u8,
+    panels: u32,
     pub asking: Option<Request>,
     outbox: [Request; OUTBOX],
     outbox_n: usize,
@@ -444,7 +458,7 @@ impl Default for Core {
             lanes: Box::new([0.0; MAX]),
             close_up: 1.0,
             pick: Box::new([NONE; PICK_W * PICK_H]),
-            panels: 1 << Panel::Fleet as u8 | 1 << Panel::Detail as u8 | 1 << Panel::Motion as u8,
+            panels: 1 << Panel::Fleet as u32 | 1 << Panel::Detail as u32 | 1 << Panel::Motion as u32,
             asking: None,
             outbox: [Request { action: Action::Pull, on: Bits::EMPTY }; OUTBOX],
             outbox_n: 0,
@@ -552,7 +566,9 @@ impl Core {
                     self.time = 0.0;
                 }
             }
-            Op::Toggle(panel) => self.panels ^= 1 << panel as u8,
+            Op::Toggle(panel) => self.panels ^= 1u32 << panel as u32,
+            Op::Open(panel) => self.panels |= 1u32 << panel as u32,
+            Op::Close(panel) => self.panels &= !(1u32 << panel as u32),
             Op::Ask(action) => {
                 let on = if !self.ticked.is_empty() {
                     self.ticked
@@ -766,7 +782,7 @@ impl Core {
         self.ids.iter().position(|x| x == id).map(|i| i as Slot)
     }
     pub fn is_open(&self, panel: Panel) -> bool {
-        self.panels >> panel as u8 & 1 == 1
+        self.panels >> panel as u32 & 1 == 1
     }
     pub fn preset(&self) -> Cam {
         self.presets[self.view as usize]
