@@ -13,8 +13,6 @@ const TICKS_S = [5, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 /** Between the plot and its scale. */
 const PAD_PX = 8;
 const TIME_PX = 18;
-/** Width of a letter of the scale. A percent sign takes two. */
-const CHAR_PX = 6.6;
 /** Width of every trace. */
 export const TRACE_PX = 2;
 /** Longest corner of a trace, in half widths: a sharper spike must not point past its reading. */
@@ -40,7 +38,7 @@ function plotOf(chart: Chart, row: HTMLElement, base: DOMRect, text: number): { 
   rowClient.set(row, [row.clientLeft, row.clientTop]);
   const plot = {
     x: r.left - base.left + inset, y: r.top - base.top + head,
-    w: r.width - 2 * inset - PAD_PX - Math.max(...FIGURES.map((f) => figure(chart, f).replace("%", "%%").length)) * CHAR_PX * text, h: r.height - head - TIME_PX * text,
+    w: r.width - 2 * inset - PAD_PX - Math.max(...FIGURES.map((f) => widthOf(figure(chart, f), isWin2k() ? 10.75 : 12))) * text, h: r.height - head - TIME_PX * text,
   };
   // A hidden or collapsed row has no plot; `NaN <= 0` is false, so the range alone would let one through.
   return Number.isFinite(plot.x) && Number.isFinite(plot.y) && Number.isFinite(plot.w) && Number.isFinite(plot.h) && plot.w > 0 && plot.h > 0 ? { plot, rect: r } : null;

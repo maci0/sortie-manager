@@ -170,7 +170,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
   const { out, code } = await probe(script, `${JSON.stringify([mode, path])}\n`);
   if (code !== 0) {
     logLine("warn", "artifact probe failed", { ...ridField(), id, mode, exitCode: code, ...errFields(new Error(`artifact probe exited ${code}`)) }, undefined, ts);
-    return { error: "Could not read session artifacts. Check SSH and remote Python 3.", status: 502 };
+    return { error: "SSH or remote Python 3 failed", status: 502 };
   }
   try {
     const payload = JSON.parse(out);

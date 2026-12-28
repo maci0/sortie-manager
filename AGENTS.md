@@ -146,14 +146,14 @@ Loaded via `import()` from `app.ts` or each other.
 - `doctor.ts`: **Preflight** dialog.
 - `history.ts`: metric history dialog (imports no renderer).
 - `insights.ts`: start page.
-- `instrument.ts`: state bars, time axis, figures, `sparkline`, `calling` (start page, machine, workloads, map, history; never entry).
+- `instrument.ts`: state bars, time axis, figures, `outcomes`, `sparkline`, `calling` (start page, machine, workloads, map, history; never entry).
 - `lanes.ts`: map machine layout buttons/roving focus.
 - `launch.ts`: launch form; `launch-presets.ts` preset bar; `presets.ts` storage/validation.
 - `machine.ts`: single-machine view.
 - `mean.ts`: `meanStep` overflow-safe running mean.
 - `nomad.ts`: Nomad dialog.
 - `operations.ts`: log search and job timeline.
-- `panes.ts`: panel splitters; writes terminal height to `--dock`.
+- `panes.ts`: panel splitters; writes terminal height to `--dock` and the width of the machine page's scroll bar to `--bar`.
 - `paseo.ts`: Paseo forward controls.
 - `profile-views.ts`: workload views; `stopSampling` halts polls.
 - `profiles.ts`: `mountProfiles` script profile editor.
@@ -177,7 +177,7 @@ Loaded via `import()` from `app.ts` or each other.
 - `css.d.ts`, `novnc.d.ts`: ambient module declarations.
 - `style.css`: first-load stylesheet (with `index.html`).
 - `shell.css`, `branches.css`, `insights.css`, `machine.css`, `history.css`, `panels.css` (dialogs/terminals), `desktop.css`, `win2k.css` (scoped `[data-theme="win2k"]`): adopted via `adoptStyles`. Sheets persist, so every rule must scope to its area (`tests/ux.test.ts`).
-- `win2k/`: vendored `win2kcss` 0.14.0 (`win2k-core.min.css`, `displays.min.css`, `native.min.css`, MIT `LICENSE`), bundled only in lazy `win2k.ts`.
+- `win2k/`: vendored `win2kcss` 0.15.0 (`win2k-core.min.css`, `displays.min.css`, `native.min.css`, MIT `LICENSE`), bundled only in lazy `win2k.ts`.
 - `xterm.css`, `fonts/`: byte-for-byte copies of pinned packages (`tests/release.test.ts`).
 
 ## Invariants

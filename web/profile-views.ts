@@ -5,7 +5,7 @@ import type { Card, Item, Run } from "./types.ts";
 import { runBulk } from "./bulk.ts";
 import { nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
-import { el, meter, missing, share, svg } from "./dom.ts";
+import { el, errMessage, keepItems, meter, missing, share, svg } from "./dom.ts";
 import { figure, spanOf } from "./instrument.ts";
 import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
 import { lampOf } from "./viz/model.ts";
@@ -36,7 +36,7 @@ type Focus = { title: string; metrics: Metric[]; fields: Field[]; probe?: boolea
 const cardOf = (r: Reading, title: string) => r.cards?.find((c): c is Extract<Card, { kind: "kv" }> => c.kind === "kv" && c.title === title);
 const valueOf = (r: Reading, title: string, name: string): string => cardOf(r, title)?.rows.find(([key]) => key === name)?.[1] ?? "n/a";
 /** "3 failed, 1 n/a" of the counts above zero. */
-const tally = (counts: readonly (readonly [number, string])[]): string => counts.filter(([n]) => n > 0).map(([n, name]) => `${n} ${name}`).join(", ");
+const tally = (counts: readonly (readonly [number, string])[]): string => keepItems(counts.filter(([n]) => n > 0).map(([n, name]) => `${n} ${name}`).join(", "));
 
 const CHECKOUT: Field = { name: "Checkout", say: (i) => (i.repo ? { text: i.repo, sub: i.branch ?? "" } : { text: i.branch || "n/a" }) };
 
@@ -248,7 +248,7 @@ function write(cell: HTMLElement, { text, sub = "", part, failed }: Say): void {
 function summaryCell(name: string, value: string, sub: readonly string[], trace?: SVGElement, scale?: HTMLElement): HTMLElement {
   return el("div", { className: "kpi" }, el("div", { className: "kpi-name" }, name),
     el("div", { className: "kpi-line" }, el("div", { className: value === "n/a" ? "kpi-value missing" : "kpi-value" }, ...figure(value)), ...(trace ? [trace] : [])),
-    ...(scale ? [scale] : []), ...sub.filter(Boolean).map((line) => el("div", { className: "kpi-sub" }, line)));
+    ...(scale ? [scale] : []), el("div", { className: "kpi-sub" }, ...sub.filter(Boolean).map((line) => el("div", {}, line))));
 }
 
 /** Where each machine stands on one scale, 0 to `max`, and the average as the bright edge. */
@@ -316,9 +316,9 @@ function td(name: string, className: string, text = ""): HTMLElement {
 /** One number for each review reading, in the order of `REVIEWS`. `mixed` marks the averages among live rates; without one the heading says it for all. */
 function reviewCells(run: Run, mixed: boolean): HTMLElement[] {
   const cells = [run.inFlight, run.reviews, run.ok, run.failed, run.timeouts, run.skipped].map((n, at) =>
-    td(defined(REVIEWS[at]), `num${n ? at === 3 ? " failed" : "" : " zero"}`, String(n)));
+    td(defined(REVIEWS[at]), `num${n ? at === 3 ? " failed" : at === 4 ? " caution" : "" : " zero"}`, n.toLocaleString()));
   if (run.other) cells[1]?.append(el("div", { className: "hint" }, `${run.other} with another outcome`));
-  const rate = td("tok/s", "num", (run.live ?? run.tokPerS).toFixed(1));
+  const rate = td("tok/s", "num", (run.live ?? run.tokPerS).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
   if (mixed && !liveRate(run)) rate.append(el("div", { className: "hint" }, "10 min average"));
   return [...cells, rate];
 }
@@ -475,7 +475,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     const counted = reviews && run && !("error" in run) ? run : undefined;
     const lamp = lampOf(i.machine);
     const identity = el("td", { className: "who", role: "cell" }, el("div", {}, el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }), button),
-      el("div", { className: "hint" }, el("span", { className: `state ${lamp}` }, i.machine), ` · ${[context.hostOf(context.hubOf(i)), ...(name === i.id ? [] : [i.id]), ...(counted?.truncated ? ["newest reviews only"] : [])].join(" · ")}`));
+      el("div", { className: "hint" }, el("span", { className: `state ${lamp}` }, i.machine), `\u00a0· ${[context.hostOf(context.hubOf(i)), ...(name === i.id ? [] : [i.id]), ...(counted?.truncated ? ["newest reviews only"] : [])].join("\u00a0· ")}`));
     const unread = el("td", { className: "missing", role: "cell", colSpan: REVIEWS.length + 1 }, "Review data n/a");
     const said = focus.fields.map((f) => td(f.name, f.num ? "num" : ""));
     const cells = focus.metrics.map((k) => td(metrics[k], "num missing", "n/a"));
@@ -678,7 +678,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
           }
         }
         const spread = values.length > 1 ? spanOf(spell(k, low), spell(k, high)) : "";
-        summary.append(summaryCell(`Avg ${metrics[k]}`, spell(k, average), [spread, together ? "" : `${s.count} / ${workers.length} reporting`],
+        summary.append(summaryCell(`Avg ${metrics[k].replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}`, spell(k, average), [spread, together ? "" : `${s.count} / ${workers.length} reporting`],
           series.length > 1 && series.some(v => v !== null) ? trend(k, series) : undefined,
           average !== null && (values.length > 1 || !RATES.has(k)) ? scaleOf(average, values, RATES.has(k) ? high : 100) : undefined));
       });
@@ -729,7 +729,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       const sample = await sampleMachine(i.id, (context.interval * 2 + 10) * 1000, signal, true, context.timers).catch((e: unknown) => {
         if (!signal.aborted) {
           console.warn(`sortie-manager: resource sample failed for ${i.id}`, e);
-          failedSamples.push(`${i.id} (${e instanceof Error ? e.message : String(e)})`);
+          failedSamples.push(`${shortName(i)}: ${errMessage(e)}`);
         }
         return undefined;
       });
@@ -750,7 +750,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     });
     await Promise.all([probes, samples]);
     // Written once both queues are done: `report()` writes the status line at every completion and would replace it.
-    if (!signal.aborted && failedSamples.length) status.textContent = `Could not sample ${failedSamples.join(", ")}. Shown as n/a. Press Refresh readings to try again.`;
+    if (!signal.aborted && failedSamples.length) status.textContent = `Could not sample ${failedSamples.join("; ")}. Shown as n/a. Press Refresh readings to try again.`;
     if (!signal.aborted && (cluster || profile === "blender")) updateFilters();
     if (!signal.aborted && sort) reorder(fleetOrder);
     current = undefined;

@@ -423,11 +423,19 @@ test("buttons, close buttons and summaries are large enough to press, and larger
   expect(css).toMatch(/\.shut \{[^}]*width: 2\.25rem; height: 2\.25rem;[^}]*color: var\(--dim\);/);
   expect(css).toMatch(/\.shut::before, \.shut::after \{[^}]*border-top: 1\.75px solid;/);
   // The End button has no frame: its cross is a control mark, 28px to press and 44px on touch.
-  expect(machineCss).toContain(".grid .close { border: 0; background: transparent; padding: 0; min-width: 1.75rem; min-height: 1.75rem; color: var(--dim); }");
-  expect(machineCss).toContain(".grid .close { min-width: 2.75rem; min-height: 2.75rem; }");
+  expect(machineCss).toContain(".grid .close { border: 0; margin: 0 -0.5625rem 0 0; background: transparent; padding: 0; min-width: 1.75rem; min-height: 1.75rem; display: inline-grid; place-items: center; vertical-align: top; color: var(--dim); }");
+  expect(machineCss).toContain(".grid .close { min-width: 2.75rem; min-height: 2.75rem; margin-inline: -0.5rem -1.0625rem; }");
+  // Footer buttons and the sort buttons of a dialog have heights of their own, which the plain rule for its buttons does not reach.
+  expect(panelsCss).toContain("dialog button, dialog :is(.dialog-foot > button, .empty button), dialog .readings thead button, dialog .presets > label > select { min-height: var(--field); }");
+  expect(machineCss).toContain("#paseo-controls :is(input, button), #log-search-form :is(input, select, button) { min-height: 2.75rem; }");
+  // The Windows 2000 theme sets narrower buttons, so it needs the touch sizes once more.
+  const win2k = readFileSync("web/win2k.css", "utf8");
+  expect(win2k).toContain('.bar [aria-label="Layout"] button { min-width: 2.75rem; }');
+  expect(win2k).toContain(".dialog-head .shut { width: 2.75rem; height: 2.75rem; }");
+  expect(win2k).toContain("#processes .close { min-width: 2.75rem; min-height: 2.75rem;");
   // 44px on a coarse pointer at any width of the window, not only on narrow ones.
   expect(css).toContain("@media (pointer: coarse)");
-  expect(css).toContain(".fleet input[type=\"checkbox\"] { width: 2.75rem; min-width: 2.75rem; height: 2.75rem; min-height: 2.75rem; }");
+  expect(css).toContain(".fleet input[type=\"checkbox\"] { width: 2.75rem; min-width: 2.75rem; height: 2.75rem; min-height: 2.75rem;");
 });
 
 test("the page has rules for reduced motion, forced colors and narrow windows", () => {
@@ -451,8 +459,26 @@ test("focus is always drawn, with a line along the top edge of a terminal", () =
   expect(panelsCss).toContain(".xterm-accessibility {");
   expect(panelsCss).toContain(".dock:has(.pane:focus-within) .dock-bar { border-bottom-color: var(--amber); }");
   expect(panelsCss).toContain(".dock:has(.pane:focus-within) .dock-bar { border-bottom-color: Highlight; }");
-  // The machines on the map stand edge to edge and the map clips: an outward ring would be cut off (WCAG 2.4.7).
-  expect(readFileSync("web/branches.css", "utf8")).toContain("#lanes .spot:focus-visible { outline-offset: -2px; }");
+  // A machine button is as tall as its row, and the list clips at the first one: the row draws the ring, inside itself.
+  expect(readFileSync("web/branches.css", "utf8")).toContain(".fleet-list .pick:focus-visible { outline: 0; }\n.fleet-list .row:has(.pick:focus-visible) { outline: 2px solid var(--amber); outline-offset: -2px; }");
+  expect(readFileSync("web/branches.css", "utf8")).toContain(".fleet-list .row:has(.pick:focus-visible) { outline: 4px solid Highlight; outline-offset: -4px; }");
+  // A resize handle is an unseen strip across both panels: the seam lights up instead, except where a background shows no color.
+  expect(shell).toMatch(/@media \(forced-colors: none\) \{\s*\.deck \[role="separator"\]:focus-visible \{ outline: 0; color: var\(--amber\); \}/);
+  // The 44px target of a tick box starts at the edge of its panel.
+  expect(shell).toContain(".fleet input[type=\"checkbox\"] { border-radius: 0.75rem; outline-offset: -0.5rem; }");
+  // Scrolled content of a dialog clips a ring outside it, and so do the session picks of History without room beside them.
+  expect(panelsCss).toContain("dialog [role=\"region\"]:focus-visible { outline-offset: -2px; }");
+  expect(readFileSync("web/history.css", "utf8")).toContain("margin: 0.125rem 0 0 -0.4375rem; padding: 0.125rem 0 0.125rem 0.4375rem;");
+  // The machines on the map stand edge to edge, and their marks and names start at the edge: the ring stands off them and stops short of the next mark (WCAG 2.4.7).
+  expect(readFileSync("web/branches.css", "utf8")).toContain("#lanes .spot:focus-visible { outline: 0; overflow: visible; }\n#lanes .spot:focus-visible::before { content: \"\"; position: absolute; inset: 1px 6px -2px -5px; border: 2px solid var(--amber);");
+  // Column headings and commit hashes have room between their words and a ring inside them.
+  expect(panelsCss).toMatch(/dialog \.readings thead button \{[^}]*margin-inline: -0\.375rem; padding: 0 0\.375rem;/);
+  expect(insightsCss).toMatch(/\.grid th button \{[^}]*margin-inline: -0\.375rem; padding: 0 0\.375rem;/);
+  expect(machineCss).toMatch(/\.commits \.sha \{[^}]*margin-inline: -0\.375rem; padding: 0\.25rem 0\.375rem;/);
+  // Windows 2000 hides focus marks until the keyboard is used; the native sheet of the theme draws them after a click too.
+  const win2k = readFileSync("web/win2k.css", "utf8");
+  expect(win2k).toContain(':where([data-theme="win2k"] button:focus:not(:focus-visible)) { outline: 0; }');
+  expect(win2k).toContain('[data-theme="win2k"] label:has(> input:focus-visible)::after { content: none; }');
 });
 
 test("what scrolls is a tab stop with a name", () => {
@@ -697,7 +723,9 @@ test("focus rings are whole at the edges of what scrolls", () => {
   // A ring reaches 3px past its control. The machine panel has room for it at the sides, and its sticky
   // header covers the added strip. The list and its full-width entries have no room, so theirs lies inside.
   const branches = readFileSync("web/branches.css", "utf8");
-  expect(branches).toContain("\n.machine, .machine-head { padding-inline: 3px; margin-inline: -3px; }");
+  expect(branches).toContain("\n.machine { padding-inline: 0.5rem; margin-inline: -0.5rem; }");
+  // The rest of the strip is a shadow: a header that wide would take the pointer from the handle between the panels.
+  expect(branches).toContain("\n.machine-head { padding-inline: 3px; margin-inline: -3px; box-shadow: calc(3px - 0.5rem) 0 var(--night), calc(0.5rem - 3px) 0 var(--night); }");
   expect(branches).toContain("\n.machine, .fleet-list, #lanes { scroll-padding-bottom: 3px; }");
   // What the keyboard scrolls to stops below the sticky headings.
   expect(branches).toContain("\n.fleet-list .group ~ .row > * { scroll-margin-top: 2.25rem; }");

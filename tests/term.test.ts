@@ -59,5 +59,5 @@ test("a terminal without its style sheet says so in the pane", () => {
 
 test("the line that ends a session also hides the terminal cursor", () => {
   const term = readFileSync("web/term.ts", "utf8");
-  expect(term).toContain("put(`\\x1b[?25l\\r\\n\\x1b[2m[${why}]");
+  expect(term).toContain("put(`\\x1b[?25l\\r\\n\\x1b[2m${wrapWords(`[${why}]");
 });

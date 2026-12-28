@@ -8,7 +8,7 @@ import type { Item } from "./types.ts";
 import { LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { adoptStyles, el, natural, refocus } from "./dom.ts";
 import { calling } from "./instrument.ts";
-import { CHAR_PX, ceiling, fastest, layout, onPaper, pickMachine, scaleLines, stepMachine, stepRow, SWEEP, textScale, type Layout, type Station, type TopologyView, widthOf } from "./viz/flow.ts";
+import { CHAR_PX, ceiling, fastest, layout, onPaper, pickMachine, rateOf, scaleLines, stepMachine, stepRow, SWEEP, textScale, type Layout, type Station, type TopologyView, widthOf } from "./viz/flow.ts";
 import type { Graph, MachineNode } from "./viz/model.ts";
 import { formatCount } from "./bytes.ts";
 
@@ -56,7 +56,14 @@ function trace(id: string | null): void {
   sign();
 }
 
-/** The name beside a machine: the traced one's with all there is to say, else the selected one's where the marks have no names. */
+/** Whether a box lies over the name of a station, or over the climbs and the scale of an airway. */
+function covers(L: Layout, left: number, top: number, width: number, height: number): boolean {
+  const meets = (from: number, to: number, y: number, tall: number) => from < left + width && to > left && y - tall < top + height && y > top;
+  return L.stations.some((s) => meets(s.x, s.x + s.width, s.y, L.climb)
+    || s.rows.some((r) => r.machines.some((m) => rateOf(m) !== null) && meets(r.x, r.end + L.reach / SWEEP, r.y, L.reach)));
+}
+
+/** The name beside a machine: the traced one's with all there is to say, else the selected one's where the marks have no names and it hides nothing. */
 function sign(): void {
   if (!drawn) return;
   const { L, host, names, selected, tips } = drawn;
@@ -71,9 +78,12 @@ function sign(): void {
   tip.className = traced === null ? "topo-tip picked" : "topo-tip";
   tip.textContent = (traced === null ? names : tips).get(id) ?? "";
   const below = at.y + L.block + TIP_GAP_PX;
-  tip.style.left = `${Math.max(0, Math.min(at.left, L.w - tip.offsetWidth))}px`;
+  const left = Math.max(0, Math.min(at.left, L.w - tip.offsetWidth));
   // Under its machine, or over it where it would run out of the map.
-  tip.style.top = `${host.offsetTop + (below + tip.offsetHeight <= L.h ? below : Math.max(0, at.y - L.climb - tip.offsetHeight - TIP_GAP_PX))}px`;
+  const top = below + tip.offsetHeight <= L.h ? below : Math.max(0, at.y - L.climb - tip.offsetHeight - TIP_GAP_PX);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${host.offsetTop + host.clientTop + top}px`;
+  tip.hidden = traced === null && covers(L, left, top, tip.offsetWidth, tip.offsetHeight);
 }
 
 /** Puts the keyboard on `id`: one stop in the tab order, the arrow keys go on from it. */
@@ -324,6 +334,20 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const tiles = new Map<string, HTMLButtonElement>();
   const fragment = document.createDocumentFragment();
   const stop = tile0(graph, L);
+  const ratedOf = (m: MachineNode) => m.lamp === "running" ? rateOf(m) : null;
+  // The mark tells the state; one other than running is spelled out too, in place of the rate it no longer has.
+  // A profile that the station names already gives its place to the age.
+  const wordOf = (m: MachineNode, station: string) => m.lamp !== "running" ? defined(states.get(m.id)) : gauntlet.has(m.id) ? m.rate === undefined ? "…" : "n/a" : m.detail !== station ? m.detail : L.lines === 2 ? m.age ?? "" : "";
+  const cell = L.pitch / text - 7;
+  // 6px after the name, and 5px more than between two names before the next one, so no figure reads as the next machine's.
+  const beside = (figure: string) => widthOf(figure, 12) + 11;
+  // On one line a figure or a word would cut a name. All are left out then, not that one alone: mark, color and height say it.
+  const whole = (figureOf: (m: MachineNode, station: string) => string) => L.lines > 1 || L.pitch >= 92 * text && L.stations.every((s) => s.machines.every((m) => {
+    const figure = figureOf(m, s.name), name = widthOf(m.label, 12);
+    return !figure || name > cell || name + beside(figure) <= cell;
+  }));
+  // A width that every rate has, or the rates would come and go with their digits.
+  const rated = whole((m) => ratedOf(m) === null ? "" : "0.0k"), spelled = whole((m, station) => ratedOf(m) === null ? wordOf(m, station) : "");
   for (const s of L.stations) {
     const counts = { running: 0, failed: 0, caution: 0, idle: 0 };
     for (const m of s.machines) counts[m.lamp]++;
@@ -338,23 +362,20 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     for (const m of s.machines) {
       const at = defined(L.machines.get(m.id));
       const machine = defined(states.get(m.id));
-      const rate = typeof m.rate === "number" && Number.isFinite(m.rate) ? m.rate : null;
+      const rate = ratedOf(m);
       const percent = pctOf(rate, best?.rate);
       const flight = m.flight ? `${m.flight} in flight` : "";
       const title = [...new Set([m.label, m.backend, m.detail, machine, m.id])].join(" · ");
       const button = el("button", { type: "button", className: `spot ${m.lamp}`, "aria-pressed": String(graph.selected === m.id),
         "aria-label": `${title}${flight ? ` · ${flight}` : ""}${percent === null ? "" : ` · ${Math.round(percent)}% of the fastest visible rate`}` });
-      // The mark tells the state; one other than running is spelled out too, in place of the rate it no longer has.
-      const reading = rate !== null && m.lamp === "running" ? el("span", { className: "rate" }, el("b", {}, formatCount(rate)), node(" tok/s", "unit"))
-        : m.lamp !== "running" ? node(machine, "state")
-        // A profile that the station names already gives its place to the age.
-        : node(gauntlet.has(m.id) ? "n/a" : m.detail !== s.name ? m.detail : L.lines === 2 ? m.age ?? "" : "", "hint");
-      const beside = L.lines === 1 && L.pitch >= 92 * text;
+      const word = wordOf(m, s.name);
+      const reading = rate !== null ? el("span", { className: "rate" }, el("b", {}, formatCount(rate)), node(" tok/s", "unit")) : node(word, m.lamp !== "running" ? "state" : "hint");
       // On one line the sheet hides the unit of a rate.
-      const figure = rate !== null && m.lamp === "running" ? formatCount(rate) : reading.textContent ?? "";
-      const room = L.pitch / text - 7 - (beside && figure ? widthOf(figure, 12) + 6 : 0);
+      const figure = rate !== null ? formatCount(rate) : word;
+      const shown = figure && (rate !== null ? rated : spelled);
+      const room = cell - (shown && L.lines === 1 ? beside(figure) : 0);
       if (L.lines) button.append(el("strong", { lang: "und", dir: "auto" }, apart(m.label, labelIndex, room, defined(NAME_PX[L.lines]))));
-      if (figure && (L.lines > 1 || beside)) button.append(" ", reading);
+      if (shown) button.append(" ", reading);
       const more = [m.age, flight].filter(Boolean).join(" · ");
       if (L.lines > 2 && more) button.append(" ", node(more, "hint"));
       // Without text the box holds the mark alone: what presses its middle would else press the leaning climb of a neighbour.
@@ -419,5 +440,5 @@ function note(best: MachineNode | null, name: boolean): void {
     line = el("p", { id: "map-note", className: "hint" });
     document.getElementById("map-title")?.after(line);
   }
-  line.replaceChildren(...(best && !name ? ["Height is tok/s"] : best ? ["Height is tok/s. Fastest: ", el("strong", { lang: "und", dir: "auto" }, best.label), " ", el("b", {}, formatCount(best.rate ?? 0))] : []));
+  line.replaceChildren(...(best ? [el("span", {}, "Height is tok/s")] : []), ...(best && name ? [el("span", {}, ". Fastest: ", el("strong", { lang: "und", dir: "auto" }, best.label), " ", el("b", {}, formatCount(best.rate ?? 0)))] : []));
 }

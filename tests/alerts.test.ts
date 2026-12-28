@@ -173,7 +173,7 @@ test("a percentage too large for a number is shown as the largest safe integer",
 });
 
 test("lines changed never coerces an unmeasured side to zero", () => {
-  expect(readFileSync("web/app.ts", "utf8")).toContain("s.linesAdded === null && s.linesRemoved === null ? na : `+${s.linesAdded?.toLocaleString() ?? na} / -${s.linesRemoved?.toLocaleString() ?? na}`;");
+  expect(readFileSync("web/app.ts", "utf8")).toContain("s.linesAdded === null && s.linesRemoved === null ? na : `+${s.linesAdded?.toLocaleString() ?? na} / \\u2212${s.linesRemoved?.toLocaleString() ?? na}`;");
   for (const f of ["app", "insights", "machine"]) expect(readFileSync(`web/${f}.ts`, "utf8"), f).not.toMatch(/lines(?:Added|Removed)(?:\?\.\w+\(\))? \?\? 0/);
 });
 

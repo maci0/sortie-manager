@@ -43,7 +43,13 @@ const FIRST = 4;
 /** Drawn against the full 0 to 100, as on the machine page: a scale up to the highest reading would draw 40% busy as if it were the limit. */
 const percents = new Set(["cpu", "memory", "gpu", "gpuMemory"]);
 const byteRates = new Set(["diskRead", "diskWrite", "networkIn", "networkOut"]);
-const reading = (metric: string, v: number): string => byteRates.has(metric) ? formatBytes(v, "/s") : `${Number(v.toPrecision(3)).toLocaleString()}${metric === "gpuTemperature" ? " °C" : "%"}`;
+const reading = (metric: string, v: number): string => {
+  if (byteRates.has(metric)) return formatBytes(v, "/s");
+  const text = percents.has(metric) || metric === "gpuTemperature" ? v.toFixed(1) : Number(v.toPrecision(3)).toLocaleString(); // the share of a process group can be far below 0.1%
+  return `${text}${metric === "gpuTemperature" ? " °C" : "%"}`;
+};
+/** The end of a scale: a whole number where it is one. */
+const bound = (metric: string, max: number): string => reading(metric, max).replace(/\.0(?=%| °)/, "");
 /** Alerts after which work is lost. The others are warnings. */
 const grave = (kind: Result["events"][number]["kind"]): boolean => kind === "oom" || kind === "disk-full";
 /** The time zone keeps the repeated hour of a clock change readable (1:30 AM EDT, then EST). An unnameable instant reads n/a, never "Invalid Date". */
@@ -104,13 +110,18 @@ export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
   ctx.fillStyle = win2k ? WIN2K_SCOPE.gap : COLORS.idle;
   ctx.globalAlpha = win2k ? 1 : 0.14;
   let from = 0;
+  // Whole pixels: two gaps meet at a lone reading without a seam. The first one starts at the edge of the screen.
+  const gap = (to: number) => {
+    const left = from && Math.round(x(from));
+    ctx.fillRect(left, HEADROOM, Math.round(x(to)) - left, base - HEADROOM);
+  };
   for (const run of runs) {
     const [first, last] = [defined(run[0]).bucket, defined(run.at(-1)).bucket];
-    if (first > from) ctx.fillRect(x(from), HEADROOM, x(first) - x(from), base - HEADROOM);
+    if (first > from) gap(first);
     from = last;
   }
   // The newest bucket has only begun: it is no gap yet.
-  if (from < lane.buckets - 2) ctx.fillRect(x(from), HEADROOM, x(lane.buckets - 1) - x(from), base - HEADROOM);
+  if (from < lane.buckets - 2) gap(lane.buckets - 1);
 
   ctx.strokeStyle = win2k ? WIN2K_SCOPE.grid : COLORS.grid;
   ctx.globalAlpha = win2k ? 1 : GRID_ALPHA;
@@ -122,32 +133,13 @@ export function draw(canvas: HTMLCanvasElement, lane: Lane): void {
     ctx.stroke();
   };
   // Half pixels keep a 1px line on one pixel row.
-  if (win2k) {
-    const plotH = base - HEADROOM;
-    const rows = Math.max(4, Math.round(plotH / 12));
-    const cell = Math.max(10, Math.round(plotH / rows));
-    for (let k = 0; k <= rows; k++) {
-      const at = Math.floor(HEADROOM + (plotH * k) / rows) + 0.5;
-      rule(0, at, width, at);
-    }
-    for (let gx = width - cell; gx > 0; gx -= cell) {
-      const at = Math.floor(gx) + 0.5;
-      rule(at, HEADROOM, at, base);
-    }
-    ctx.strokeStyle = WIN2K_SCOPE.baseline;
-    for (const tick of lane.ticks) {
-      const at = Math.floor(across(tick)) + 0.5;
-      rule(at, HEADROOM, at, base);
-    }
-  } else {
-    for (const f of [0, 0.5, 1]) {
-      const at = Math.floor(y(lane.max * f)) + 0.5;
-      rule(0, at, width, at);
-    }
-    for (const tick of lane.ticks) {
-      const at = Math.floor(across(tick)) + 0.5;
-      rule(at, HEADROOM, at, base);
-    }
+  for (const f of win2k ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1]) {
+    const at = Math.floor(y(lane.max * f)) + 0.5;
+    rule(0, at, width, at);
+  }
+  for (const tick of lane.ticks) {
+    const at = Math.floor(across(tick)) + 0.5;
+    rule(at, HEADROOM, at, base);
   }
 
   ctx.fillStyle = ctx.strokeStyle = win2k ? WIN2K_SCOPE.trace : COLORS.trace;
@@ -375,7 +367,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       shown = { ...result, of: metric.value };
       if (kept !== null && (kept < result.start || kept > result.start + last() * result.step)) kept = null;
       status.textContent = points.length
-        ? `${time(result.start)} to ${time(result.start + last() * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0 to ${reading(metric.value, max)}`
+        ? `${time(result.start)} to ${when(result.start + last() * result.step, result.start, true)}\u00a0· ${metric.selectedOptions[0]?.text}, scale 0 to ${bound(metric.value, max)}`
         : !choices.length ? "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then press Refresh." : !ids.length ? "Tick a session to see its readings." : "No readings for the selected sessions, metric and range. Pick another session, metric or range.";
       const marks = (id: string) => result.events.filter((e) => e.id === id).map((e) => ({ at: along(e.at), grave: grave(e.kind) })).sort((a, b) => Number(a.grave) - Number(b.grave));
       rows = ids.map((id) => {
@@ -386,10 +378,10 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       });
       lanes.replaceChildren(...rows.map((row, n) => {
         const agg = byId.get(defined(ids[n]));
-        const facts = agg ? `average ${Number.isFinite(agg.mean) ? reading(metric.value, agg.mean) : "n/a"} · peak ${reading(metric.value, agg.peak)}` : "no readings";
+        const facts = agg ? [el("span", {}, `average ${Number.isFinite(agg.mean) ? reading(metric.value, agg.mean) : "n/a"}\u00a0·`), " ", el("span", {}, `peak ${reading(metric.value, agg.peak)}`)] : ["no readings"];
         return el("li", {}, el("span", { className: "name" }, ...named(defined(ids[n]))),
-          el("span", { className: "lane-plot" }, row.canvas, row.cursor, ...(n ? [] : [el("span", { className: "bounds", "aria-hidden": "true" }, el("span", {}, reading(metric.value, max)), el("span", {}, "0"))])),
-          el("span", { className: "lane-facts" }, row.reading, " ", el("span", { className: "hint" }, facts)));
+          el("span", { className: "lane-plot" }, row.canvas, row.cursor, ...(n ? [] : [el("span", { className: "bounds", "aria-hidden": "true" }, el("span", {}, bound(metric.value, max)), el("span", {}, "0"))])),
+          el("span", { className: "lane-facts" }, row.reading, " ", el("span", { className: "hint" }, ...facts)));
       }));
       lanes.dataset.lanes = rows.length > 4 ? "many" : rows.length > 1 ? "few" : "one";
       legend.textContent = `Line: average of ${span(result.step)}. Shade: highest reading. Gray: no readings. Red diamond: disk full or a process killed for memory. Amber ring: memory pressure or connection lost.`;
@@ -403,7 +395,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>, nameOf: (id: 
       if (!result.events.length) events.append(el("li", { className: "hint" }, "No alerts in this selection."));
       paint = () => {
         const width = playhead.clientWidth || 600;
-        const ticks = timeTicks(shown.start, shown.start + last() * shown.step, Math.max(2, Math.floor(width / 110)));
+        const ticks = timeTicks(shown.start, shown.start + last() * shown.step, Math.max(3, Math.floor(width / 110)));
         axis.replaceChildren(timeAxis(ticks, along));
         for (const row of rows) draw(row.canvas, { ...row.lane, ticks: ticks.map((t) => along(t.at)) });
       };

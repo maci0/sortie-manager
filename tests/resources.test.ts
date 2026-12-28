@@ -112,7 +112,7 @@ test("sampleMachine gives a silent stream up after its window, by the injected t
   expect(outcome).toBe("pending");
   fake.advance(1);
   await done;
-  expect(outcome).toContain("timed out after 30000 ms");
+  expect(outcome).toContain("no sample within 30 s");
 });
 
 test("sampleMachine takes VRAM figures that make no share as missing", async () => {
@@ -153,7 +153,7 @@ test("sampleMachine skips a malformed frame, and ends with what it has when the 
   const down = sampleMachine("m", 5_000, noAbort());
   FakeSocket.last?.emit("message", "not json");
   FakeSocket.last?.emit("message", JSON.stringify({ t: "down", message: "cannot run sortie ssh m", retryMs: 5000 }));
-  await expect(down).rejects.toThrow("stats stream for m down: cannot run sortie ssh m");
+  await expect(down).rejects.toThrow("cannot run sortie ssh m");
   expect(FakeSocket.last?.closed).toBe(true);
 
   // After a sample, `down` keeps it, as a timeout does.
@@ -178,7 +178,7 @@ test("sampleMachine skips a malformed frame, and ends with what it has when the 
 test("sampleMachine rejects when its window ends without a sample", async () => {
   // The callers show it as a failed sample. An empty one would show as `n/a`.
   const timedOut = sampleMachine("m", 20, noAbort());
-  await expect(timedOut).rejects.toThrow("stats stream for m timed out after 20 ms with no sample");
+  await expect(timedOut).rejects.toThrow("no sample within 0.02 s");
   expect(FakeSocket.last?.closed).toBe(true);
 
   // One incomplete frame in hand is the answer.
@@ -192,19 +192,19 @@ test("sampleMachine rejects a stream that closes before a sample, with the reaso
   const capped = sampleMachine("m", 5_000, noAbort());
   FakeSocket.last?.emit("open");
   FakeSocket.last?.emit("close", undefined, "too many live streams");
-  await expect(capped).rejects.toThrow("stats stream for m closed before a sample: too many live streams");
+  await expect(capped).rejects.toThrow("telemetry closed before a sample: too many live streams");
 
   // A connection lost after opening reports an error first; the close still names it.
   const dropped = sampleMachine("m", 5_000, noAbort());
   FakeSocket.last?.emit("open");
   FakeSocket.last?.emit("error");
   FakeSocket.last?.emit("close");
-  await expect(dropped).rejects.toThrow("stats stream for m closed before a sample");
+  await expect(dropped).rejects.toThrow("telemetry closed before a sample");
 
   const unopened = sampleMachine("m", 5_000, noAbort());
   FakeSocket.last?.emit("error");
   FakeSocket.last?.emit("close");
-  await expect(unopened).rejects.toThrow("stats stream for m closed before opening");
+  await expect(unopened).rejects.toThrow("telemetry closed before opening");
 
   // One frame in hand stays the answer, and a cancelled scan settles without an error.
   const partial = sampleMachine("m", 5_000, noAbort());
@@ -277,5 +277,5 @@ test("formatRate follows formatBytes, and a negative rate is missing", () => {
   expect(formatRate(Number.POSITIVE_INFINITY)).toBe("n/a");
   expect(formatRate(-5)).toBe("n/a");
   // The dialog dims exactly these cells; a real 0 ("0.0%", "0 B/s") keeps the reading colour.
-  expect(readFileSync("web/resources.ts", "utf8")).toContain('className: text === "n/a" ? "missing" : ""');
+  expect(readFileSync("web/resources.ts", "utf8")).toContain('className: v === null ? "missing" : ""');
 });

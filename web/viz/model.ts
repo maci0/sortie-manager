@@ -59,11 +59,10 @@ export const WIN2K_SCOPE = {
   face: "#d4d0c8",
   screen: "#000000",
   grid: "#006800",
-  baseline: "#008040",
   trace: "#00ff00",
   trace2: "#ffff00",
   wash: "#002b00",
-  gap: "#001a00",
+  gap: "#2a2a2a",
   alert: "#ff3333",
   shadow: "#808080",
   dkShadow: "#404040",
@@ -97,8 +96,8 @@ export type MachineNode = {
   detail: string;
   lamp: Lamp;
   backend: string;
-  /** Tokens per second; null without a reading. */
-  rate?: number | null;
+  /** Tokens per second; null without a reading, undefined before the first answer. */
+  rate?: number | null | undefined;
   age?: string;
   /** Reviews in flight. */
   flight?: number | null;

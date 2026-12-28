@@ -19,6 +19,9 @@ export function mountPanes(): void {
   /** The notices and terminals stand under the map and the machine, beside the list. */
   const dockHeight = () => compact.matches ? 0 : dock.getBoundingClientRect().height + (toasts?.getBoundingClientRect().height ?? 0);
   const share = () => { deck.style.setProperty("--dock", `${dockHeight()}px`); };
+  const machine = defined(document.querySelector<HTMLElement>(".machine"));
+  /** The machine's scroll bar stands in the margin of the page, so its width decides what is left of that. */
+  const bar = () => { deck.style.setProperty("--bar", `${machine.offsetWidth - machine.clientWidth}px`); };
 
   function pane(target: HTMLElement, name: string, side: boolean) {
     const icon = svg("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" });
@@ -126,7 +129,7 @@ export function mountPanes(): void {
     };
     grip.onlostpointercapture = save;
     const sizes = new ResizeObserver(() => {
-      if (!side) share();
+      if (!side) { share(); bar(); }
       relayout();
     });
     sizes.observe(deck);
@@ -147,6 +150,7 @@ export function mountPanes(): void {
       }, true);
     }
   }
+  addEventListener("sortie-theme-change", bar);
   pane(fleet, "Machines", true);
   pane(defined(document.querySelector<HTMLElement>(".map")), "Topology", false);
 }

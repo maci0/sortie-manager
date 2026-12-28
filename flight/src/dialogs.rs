@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Align, Layout, Rect, RichText, ScrollArea, Stroke, Ui, pos2, vec2};
-use fastframe_ui::{AlertDialog, AlertDialogAction, Button, Input, Size};
+use egui::{Align, Align2, Color32, Frame, Id, Layout, Margin, Rect, RichText, ScrollArea, Stroke, Ui, pos2, vec2};
+use fastframe_ui::{AlertDialog, AlertDialogAction, Button, Icon, Input, NumberInput, Picker, Size, Toggle};
 use serde::{Deserialize, Serialize};
 
 use crate::core::{Core, Lamp, Op, Panel};
@@ -14,7 +14,7 @@ use crate::data::{
     self, ArtifactList, ArtifactPreview, CustomProfile, DoctorReport, HistoryResult, LogsResp, Machine, Meta, NA, ProvisionJob, Run, TimelineEvent,
 };
 use crate::net::Net;
-use crate::theme::{AMBER, BODY, CYAN, DIM, FIGURE, GREEN, IDLE, NIGHT, RED, SEAM, SMALL, TEXT, bold, mono, plain};
+use crate::theme::{AMBER, BODY, CYAN, DIM, GREEN, MenuField, NIGHT, RED, SEAM, SMALL, TEXT, TITLE, beacon, bold, choice, clipped, figure, icon_button, kv_row, mono, pick, plain, primary, scroll_in_margin, section_heading, text, tinted};
 
 const PRESETS_KEY: &str = "sortie-manager.launch-presets";
 
@@ -114,6 +114,32 @@ impl LaunchState {
         self.status = None;
     }
 
+    /// The lifetime in the seconds `POST /api/provisioning` takes. A plain number counts seconds.
+    fn ttl_seconds(&self) -> Result<Option<u64>, String> {
+        let text = self.ttl.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        data::span_seconds(text).map(Some).ok_or_else(|| "Lifetime must be a number with s, m, h or d, such as 90m.".into())
+    }
+
+    fn save_preset(&mut self) {
+        let name = self.preset_name.trim().to_owned();
+        if name.is_empty() {
+            self.status = Some(("Enter a preset name first.".into(), false));
+            return;
+        }
+        let spec = self.build_spec();
+        if let Some(existing) = self.presets.iter_mut().find(|p| p.name == name) {
+            existing.spec = spec;
+        } else {
+            self.presets.push(LaunchPreset { name: name.clone(), spec });
+        }
+        save_presets(&self.presets);
+        self.preset_name.clear();
+        self.status = Some((format!("Saved preset {name}"), true));
+    }
+
     pub fn build_spec(&self) -> serde_json::Value {
         let mut spec = serde_json::Map::new();
         if !self.backend.is_empty() {
@@ -142,8 +168,8 @@ impl LaunchState {
         if !self.hold_mode.is_empty() {
             spec.insert("holdMode".into(), self.hold_mode.clone().into());
         }
-        if !self.ttl.trim().is_empty() {
-            spec.insert("ttl".into(), self.ttl.trim().into());
+        if let Ok(Some(seconds)) = self.ttl_seconds() {
+            spec.insert("ttlSeconds".into(), seconds.into());
         }
         if !self.image.trim().is_empty() {
             spec.insert("image".into(), self.image.trim().into());
@@ -176,7 +202,7 @@ impl LaunchState {
         self.name = s("name");
         self.rendezvous = s("rendezvous");
         self.hold_mode = s("holdMode");
-        self.ttl = s("ttl");
+        self.ttl = spec.get("ttlSeconds").and_then(serde_json::Value::as_u64).map(|n| format!("{n}s")).unwrap_or_default();
         self.image = s("image");
         self.message = s("message");
         self.keep = spec.get("keep").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -204,7 +230,7 @@ pub struct DoctorState {
     pub loading: bool,
     pub report: Option<Result<DoctorReport, String>>,
     pub recover_loading: bool,
-    pub recover: Option<Result<serde_json::Value, String>>,
+    pub recover: Option<Result<data::Untracked, String>>,
 }
 
 #[derive(Default)]
@@ -215,6 +241,17 @@ pub struct ProfilesState {
     pub edit_script: String,
     pub status: Option<(String, bool)>,
 }
+
+impl ProfilesState {
+    /// Gives an empty editor the first lines of a script.
+    pub fn start(&mut self) {
+        if self.edit_name.is_empty() && self.edit_script.is_empty() {
+            self.edit_script = NEW_SCRIPT.into();
+        }
+    }
+}
+
+const NEW_SCRIPT: &str = "#!/bin/sh\nset -eu\n";
 
 #[derive(Default)]
 pub struct ArtifactsState {
@@ -240,6 +277,8 @@ pub struct LogsState {
 }
 
 pub struct HistoryState {
+    /// The session `resp` was asked for.
+    pub of: String,
     pub range: String,
     pub metric: String,
     pub resp: Option<Result<HistoryResult, String>>,
@@ -247,14 +286,14 @@ pub struct HistoryState {
 
 impl Default for HistoryState {
     fn default() -> Self {
-        Self { range: "6h".into(), metric: "cpu".into(), resp: None }
+        Self { of: String::new(), range: "24h".into(), metric: "cpu".into(), resp: None }
     }
 }
 
 #[derive(Default)]
 pub struct NomadState {
     pub selected_job: String,
-    pub status: Option<Result<serde_json::Value, String>>,
+    pub status: Option<Result<data::NomadStatus, String>>,
 }
 
 pub struct ActivityEntry {
@@ -310,6 +349,11 @@ impl Dialogs {
             .count()
     }
 
+    /// A question is open that takes the keys.
+    pub fn asks(&self, core: &Core) -> bool {
+        self.rename.is_some() || self.kill_proc.is_some() || core.is_open(Panel::Prune)
+    }
+
     pub fn draw_all(
         &mut self,
         ctx: &egui::Context,
@@ -346,187 +390,133 @@ impl Dialogs {
             return;
         }
         self.launch.ensure_presets();
-        let mut open = true;
-        egui::Window::new("Launch machine")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(480.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                ScrollArea::vertical().max_height(580.0).show(ui, |ui| {
-                    // Presets bar (shared with classic UI localStorage key)
-                    if !self.launch.presets.is_empty() {
-                        let mut apply_idx: Option<usize> = None;
-                        let mut del_idx: Option<usize> = None;
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("Presets").font(plain(SMALL)).color(DIM));
-                            for (i, pr) in self.launch.presets.iter().enumerate() {
-                                if ui.add(Button::ghost(&pr.name).size(Size::XSmall)).clicked() {
-                                    apply_idx = Some(i);
-                                }
-                                if ui.add(Button::ghost(RichText::new("×").color(DIM)).size(Size::XSmall)).clicked() {
-                                    del_idx = Some(i);
-                                }
+        let open = tool_window(ctx, bounds, Panel::Launch, "Launch machine", 480.0, |ui| {
+            if !self.launch.presets.is_empty() {
+                let mut apply_idx: Option<usize> = None;
+                let mut del_idx: Option<usize> = None;
+                row(ui, "Presets", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, pr) in self.launch.presets.iter().enumerate() {
+                            if ui.add(Button::new(&pr.name).size(Size::XSmall)).clicked() {
+                                apply_idx = Some(i);
                             }
-                        });
-                        if let Some(i) = apply_idx {
-                            let spec = self.launch.presets[i].spec.clone();
-                            self.launch.apply_spec(&spec);
-                            self.launch.status = Some((format!("Loaded preset '{}'", self.launch.presets[i].name), true));
-                        }
-                        if let Some(i) = del_idx {
-                            self.launch.presets.remove(i);
-                            save_presets(&self.launch.presets);
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        Input::new(&mut self.launch.preset_name).placeholder("Preset name…").size(Size::XSmall).show(ui);
-                        if ui.add(Button::ghost("Save preset").size(Size::XSmall)).clicked() {
-                            let name = self.launch.preset_name.trim().to_owned();
-                            if !name.is_empty() {
-                                let spec = self.launch.build_spec();
-                                if let Some(existing) = self.launch.presets.iter_mut().find(|p| p.name == name) {
-                                    existing.spec = spec;
-                                } else {
-                                    self.launch.presets.push(LaunchPreset { name: name.clone(), spec });
-                                }
-                                save_presets(&self.launch.presets);
-                                self.launch.preset_name.clear();
-                                self.launch.status = Some((format!("Saved preset '{name}'"), true));
+                            if ui.add(tinted("×", DIM, false)).on_hover_text(format!("Delete preset {}", pr.name)).clicked() {
+                                del_idx = Some(i);
                             }
-                        }
-                    });
-                    ui.separator();
-                    // Backend
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Backend").font(plain(SMALL)).color(DIM));
-                        egui::ComboBox::from_id_salt("launch_backend")
-                            .selected_text(if self.launch.backend.is_empty() { "default" } else { &self.launch.backend })
-                            .show_ui(ui, |ui| {
-                                for b in &meta.backends {
-                                    ui.selectable_value(&mut self.launch.backend, b.clone(), b);
-                                }
-                            });
-                    });
-
-                    // Profile (built-in or custom script)
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Profile").font(plain(SMALL)).color(DIM));
-                        let sel = if !self.launch.profile_file.is_empty() {
-                            format!("script: {}", self.launch.profile_file.rsplit('/').next().unwrap_or(&self.launch.profile_file))
-                        } else if self.launch.profile.is_empty() {
-                            "choose…".into()
-                        } else {
-                            self.launch.profile.clone()
-                        };
-                        egui::ComboBox::from_id_salt("launch_profile").selected_text(sel).show_ui(ui, |ui| {
-                            for p in &meta.profiles {
-                                if ui.selectable_label(self.launch.profile_file.is_empty() && self.launch.profile == *p, p).clicked() {
-                                    self.launch.profile = p.clone();
-                                    self.launch.profile_file.clear();
-                                }
-                            }
-                            for cp in &self.profiles.custom {
-                                if ui.selectable_label(self.launch.profile_file == cp.path, format!("{} (script)", cp.name)).clicked() {
-                                    self.launch.profile.clear();
-                                    self.launch.profile_file = cp.path.clone();
-                                }
-                            }
-                        });
-                    });
-
-                    if self.launch.backend == "ssh" {
-                        field_input(ui, "SSH host", &mut self.launch.host, "user@host");
-                    }
-                    if self.launch.backend == "provider" {
-                        field_input(ui, "Provider", &mut self.launch.provider, "provider-name");
-                    }
-                    field_input(ui, "Checkout dir", &mut self.launch.dir, "/abs/path/to/repo (optional)");
-
-                    if meta.session_name {
-                        field_input(ui, "Name", &mut self.launch.name, "optional (1 copy only)");
-                    }
-
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Copies").font(plain(SMALL)).color(DIM));
-                        let max_c = meta.launch_limits.as_ref().and_then(|l| l.max_machines).unwrap_or(20).clamp(1, 20);
-                        ui.add(egui::Slider::new(&mut self.launch.copies, 1..=max_c));
-                    });
-
-                    if meta.workload_ttl {
-                        let hint = meta
-                            .launch_limits
-                            .as_ref()
-                            .and_then(|l| l.max_ttl_seconds)
-                            .map_or_else(|| "e.g. 2h or 3600s".into(), |s| format!("max {s}s"));
-                        field_input(ui, "TTL", &mut self.launch.ttl, &hint);
-                    }
-
-                    if !meta.rendezvous.is_empty() && self.launch.backend != "ssh" && self.launch.backend != "provider" {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Rendezvous").font(plain(SMALL)).color(DIM));
-                            egui::ComboBox::from_id_salt("launch_rv")
-                                .selected_text(if self.launch.rendezvous.is_empty() { "default" } else { &self.launch.rendezvous })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.launch.rendezvous, String::new(), "default");
-                                    for rv in &meta.rendezvous {
-                                        ui.selectable_value(&mut self.launch.rendezvous, rv.clone(), rv);
-                                    }
-                                });
-                        });
-                    }
-
-                    if self.launch.backend == "grok" && (meta.no_hold || meta.hold) {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Agent hold").font(plain(SMALL)).color(DIM));
-                            egui::ComboBox::from_id_salt("launch_hold")
-                                .selected_text(if self.launch.hold_mode.is_empty() { "default" } else { &self.launch.hold_mode })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.launch.hold_mode, String::new(), "default");
-                                    if meta.no_hold {
-                                        ui.selectable_value(&mut self.launch.hold_mode, "no-hold".into(), "no-hold");
-                                    }
-                                    if meta.hold {
-                                        ui.selectable_value(&mut self.launch.hold_mode, "hold".into(), "hold");
-                                    }
-                                });
-                        });
-                    }
-
-                    if meta.labels {
-                        ui.label(RichText::new("Labels (KEY=VALUE, one per line)").font(plain(SMALL)).color(DIM));
-                        ui.add(egui::TextEdit::multiline(&mut self.launch.labels).desired_rows(2).desired_width(f32::INFINITY));
-                    }
-
-                    if self.launch.backend != "ssh" && self.launch.backend != "provider" {
-                        ui.label(RichText::new("Instructions (--message, optional)").font(plain(SMALL)).color(DIM));
-                        ui.add(egui::TextEdit::multiline(&mut self.launch.message).desired_rows(2).desired_width(f32::INFINITY));
-                    }
-
-                    ui.label(RichText::new("Profile args (one per line, optional)").font(plain(SMALL)).color(DIM));
-                    ui.add(egui::TextEdit::multiline(&mut self.launch.args).desired_rows(2).desired_width(f32::INFINITY));
-
-                    ui.checkbox(&mut self.launch.keep, "Keep machine after exit (--keep)");
-
-                    if let Some((msg, ok)) = &self.launch.status {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(msg).font(plain(SMALL)).color(if *ok { GREEN } else { RED }));
-                    }
-
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.add(Button::primary("Launch").size(Size::Small)).clicked() {
-                            let spec = self.launch.build_spec();
-                            self.launch.status = Some(("Submitting to provisioning queue…".into(), true));
-                            net.submit_launch(spec, self.launch.copies.max(1));
-                        }
-                        if ui.add(Button::ghost("Queue").size(Size::Small)).clicked() {
-                            core.apply(Op::Open(Panel::Queue));
-                            net.fetch_provisioning();
                         }
                     });
                 });
+                if let Some(i) = apply_idx {
+                    let spec = self.launch.presets[i].spec.clone();
+                    self.launch.apply_spec(&spec);
+                    self.launch.status = Some((format!("Loaded preset {}", self.launch.presets[i].name), true));
+                }
+                if let Some(i) = del_idx {
+                    self.launch.presets.remove(i);
+                    save_presets(&self.launch.presets);
+                }
+            }
+            row(ui, "Preset name", |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let save = ui.add(Button::new("Save preset").size(Size::Small)).clicked();
+                    Input::new(&mut self.launch.preset_name)
+                        .accessibility_label("Preset name")
+                        .placeholder("a name for this form")
+                        .size(Size::Small)
+                        .width(ui.available_width())
+                        .show(ui);
+                    if save {
+                        self.launch.save_preset();
+                    }
+                });
             });
+            ui.separator();
+            scroll(ui, bounds, 500.0, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                row(ui, "Backend", |ui| menu(ui, "launch_backend", "Backend", &mut self.launch.backend, None, &meta.backends));
+                row(ui, "Profile", |ui| {
+                    let was = (!self.launch.profile_file.is_empty(), if self.launch.profile_file.is_empty() { &self.launch.profile } else { &self.launch.profile_file }.clone());
+                    let mut chosen = was.clone();
+                    let picker = Picker::new("launch_profile", &mut chosen)
+                        .items(meta.profiles.iter().map(|p| ((false, p.clone()), p.clone())))
+                        .items(self.profiles.custom.iter().map(|c| ((true, c.path.clone()), format!("{} (script)", c.name))))
+                        .placeholder("choose…")
+                        .label("Profile")
+                        .style(&MenuField)
+                        .size(Size::Small)
+                        .width(ui.available_width());
+                    pick(ui, picker);
+                    if chosen != was {
+                        (self.launch.profile, self.launch.profile_file) = if chosen.0 { (String::new(), chosen.1) } else { (chosen.1, String::new()) };
+                    }
+                });
+                if self.launch.backend == "ssh" {
+                    field_input(ui, "SSH host", &mut self.launch.host, "user@host:22");
+                }
+                if self.launch.backend == "provider" {
+                    field_input(ui, "Provider", &mut self.launch.provider, "name of sortie-provider-NAME");
+                }
+                field_input(ui, "Checkout", &mut self.launch.dir, "/home/you/src/project");
+                if meta.session_name {
+                    field_input(ui, "Session name", &mut self.launch.name, "optional, for one machine");
+                }
+                row(ui, "Machines", |ui| {
+                    let most = meta.launch_limits.as_ref().and_then(|l| l.max_machines).unwrap_or(20).clamp(1, 20);
+                    ui.add(
+                        NumberInput::new(&mut self.launch.copies)
+                            .range(1.0..=f64::from(most))
+                            .accessibility_label("Machines")
+                            .size(Size::Small)
+                            .width(120.0),
+                    );
+                });
+                if meta.workload_ttl {
+                    let most = meta.launch_limits.as_ref().and_then(|l| l.max_ttl_seconds);
+                    let hint = most.map_or_else(|| "optional, such as 90m or 2h".into(), |s| format!("at most {s}s, such as 90m or 2h"));
+                    field_input(ui, "Lifetime", &mut self.launch.ttl, &hint);
+                }
+                if !meta.rendezvous.is_empty() && self.launch.backend != "ssh" && self.launch.backend != "provider" {
+                    row(ui, "Rendezvous", |ui| {
+                        menu(ui, "launch_rv", "Rendezvous", &mut self.launch.rendezvous, Some("default"), &meta.rendezvous);
+                    });
+                }
+                if self.launch.backend == "grok" && (meta.no_hold || meta.hold) {
+                    let modes: Vec<String> = [(meta.no_hold, "no-hold"), (meta.hold, "hold")].into_iter().filter(|m| m.0).map(|m| m.1.into()).collect();
+                    row(ui, "Agent hold", |ui| menu(ui, "launch_hold", "Agent hold", &mut self.launch.hold_mode, Some("default"), &modes));
+                }
+                if meta.labels {
+                    field_lines(ui, "Labels", &mut self.launch.labels, "KEY=VALUE, one per line", 2);
+                }
+                if self.launch.backend != "ssh" && self.launch.backend != "provider" {
+                    field_lines(ui, "Instructions", &mut self.launch.message, "optional, for the cloud agent", 2);
+                }
+                field_lines(ui, "Arguments", &mut self.launch.args, "optional, for the profile, one per line", 2);
+                let keep = Toggle::new(&mut self.launch.keep, "Keep the VM after the profile exits").size(Size::Small);
+                unlabelled(ui, |ui| ui.add(keep));
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(primary("Launch").size(Size::Small)).clicked() {
+                        match self.launch.ttl_seconds() {
+                            Err(why) => self.launch.status = Some((why, false)),
+                            Ok(_) => {
+                                let spec = self.launch.build_spec();
+                                self.launch.status = Some(("Adding to the launch queue…".into(), true));
+                                net.submit_launch(spec, self.launch.copies.max(1));
+                            }
+                        }
+                    }
+                    if ui.add(Button::new("Queue").size(Size::Small)).clicked() {
+                        core.apply(Op::Open(Panel::Queue));
+                        net.fetch_provisioning();
+                    }
+                    if let Some((msg, ok)) = &self.launch.status {
+                        ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), |ui| note(ui, msg, if *ok { GREEN } else { RED }));
+                    }
+                });
+            });
+        });
         if !open {
             core.apply(Op::Close(Panel::Launch));
         }
@@ -536,55 +526,53 @@ impl Dialogs {
         if !core.is_open(Panel::Queue) {
             return;
         }
-        let mut open = true;
-        egui::Window::new("Provisioning Queue")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(440.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{} job(s)", self.queue_jobs.len())).font(mono(SMALL)).color(DIM));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(Button::ghost("Refresh").size(Size::XSmall)).clicked() {
-                            net.fetch_provisioning();
-                        }
-                    });
-                });
-                ui.separator();
-                if self.queue_jobs.is_empty() {
-                    ui.label(RichText::new("No active or recent launch jobs.").font(plain(SMALL)).color(DIM));
-                } else {
-                    ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                        for job in &self.queue_jobs {
-                            let active = job.copies.iter().any(|c| c.state == "queued" || c.state == "running");
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&job.from).font(bold(BODY)).color(TEXT));
-                                ui.label(RichText::new(&job.id[..job.id.len().min(8)]).font(mono(SMALL)).color(DIM));
-                                if active {
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if ui.add(Button::ghost(RichText::new("Cancel").color(RED)).size(Size::XSmall)).clicked() {
-                                            net.cancel_provisioning(&job.id);
-                                        }
-                                    });
+        let open = tool_window(ctx, bounds, Panel::Queue, "Provisioning queue", 440.0, |ui| {
+            if bar(ui, &data::counted(self.queue_jobs.len(), "job"), "Refresh") {
+                net.fetch_provisioning();
+            }
+            if self.queue_jobs.is_empty() {
+                note(ui, "No active or recent launches.", DIM);
+                return;
+            }
+            scroll(ui, bounds, 380.0, |ui| {
+                for job in &self.queue_jobs {
+                    let active = job.copies.iter().any(|c| c.state == "queued" || c.state == "running");
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(24.0);
+                        ui.label(RichText::new(&job.from).font(bold(BODY)).color(TEXT));
+                        ui.label(RichText::new(data::prefix(&job.id, 8)).font(mono(SMALL)).color(DIM));
+                        if active {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.add(tinted("Cancel", RED, true)).clicked() {
+                                    net.cancel_provisioning(&job.id);
                                 }
                             });
-                            for (i, c) in job.copies.iter().enumerate() {
-                                let col = match c.state.as_str() {
-                                    "started" => GREEN,
-                                    "failed" => RED,
-                                    "running" => CYAN,
-                                    "queued" => AMBER,
-                                    _ => DIM,
-                                };
-                                let detail = c.session.as_deref().or(c.message.as_deref()).unwrap_or("");
-                                ui.label(RichText::new(format!("  #{}: {} {detail}", i + 1, c.state)).font(mono(SMALL)).color(col));
-                            }
-                            ui.add_space(6.0);
                         }
                     });
+                    for (i, c) in job.copies.iter().enumerate() {
+                        let col = match c.state.as_str() {
+                            "started" => GREEN,
+                            "failed" => RED,
+                            "running" => CYAN,
+                            "queued" => AMBER,
+                            _ => DIM,
+                        };
+                        ui.horizontal_top(|ui| {
+                            for (width, word, color) in [(16.0, (i + 1).to_string(), DIM), (56.0, c.state.clone(), col)] {
+                                ui.allocate_ui(vec2(width, 15.0), |ui| {
+                                    ui.set_min_width(width);
+                                    note(ui, word, color);
+                                });
+                            }
+                            if let Some(detail) = c.session.as_deref().or(c.message.as_deref()) {
+                                ui.vertical(|ui| note(ui, detail, TEXT));
+                            }
+                        });
+                    }
+                    ui.add_space(8.0);
                 }
             });
+        });
         if !open {
             core.apply(Op::Close(Panel::Queue));
         }
@@ -594,111 +582,94 @@ impl Dialogs {
         if !core.is_open(Panel::Doctor) {
             return;
         }
-        let mut open = true;
-        egui::Window::new("Preflight & Recover")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(500.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("doc_backend")
-                        .selected_text(if self.doctor.backend.is_empty() { "any backend" } else { &self.doctor.backend })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.doctor.backend, String::new(), "any backend");
-                            for b in &meta.backends {
-                                ui.selectable_value(&mut self.doctor.backend, b.clone(), b);
-                            }
-                        });
-                    egui::ComboBox::from_id_salt("doc_profile")
-                        .selected_text(if self.doctor.profile.is_empty() { "any profile" } else { &self.doctor.profile })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.doctor.profile, String::new(), "any profile");
-                            for p in &meta.profiles {
-                                ui.selectable_value(&mut self.doctor.profile, p.clone(), p);
-                            }
-                        });
-                    if meta.doctor_all {
-                        ui.checkbox(&mut self.doctor.all, "--all");
-                    }
-                });
-                if self.doctor.backend == "ssh" {
-                    field_input(ui, "SSH host", &mut self.doctor.host, "user@host");
+        let open = tool_window(ctx, bounds, Panel::Doctor, "Preflight & Recover", 500.0, |ui| {
+            row(ui, "Backend", |ui| menu(ui, "doc_backend", "Backend", &mut self.doctor.backend, Some("any backend"), &meta.backends));
+            row(ui, "Profile", |ui| menu(ui, "doc_profile", "Profile", &mut self.doctor.profile, Some("any profile"), &meta.profiles));
+            if self.doctor.backend == "ssh" {
+                field_input(ui, "SSH host", &mut self.doctor.host, "user@host:22");
+            }
+            if self.doctor.backend == "provider" {
+                field_input(ui, "Provider", &mut self.doctor.provider, "name of sortie-provider-NAME");
+            }
+            field_input(ui, "Checkout", &mut self.doctor.dir, "optional, /home/you/src/project");
+            if meta.doctor_all {
+                unlabelled(ui, |ui| ui.add(Toggle::new(&mut self.doctor.all, "Check every backend").size(Size::Small)));
+            }
+            unlabelled(ui, |ui| {
+                if ui.add(primary("Run checks").size(Size::Small)).clicked() {
+                    self.doctor.loading = true;
+                    net.fetch_doctor(
+                        &self.doctor.backend,
+                        &self.doctor.profile,
+                        self.doctor.host.trim(),
+                        self.doctor.provider.trim(),
+                        self.doctor.dir.trim(),
+                        self.doctor.all,
+                    );
                 }
-                if self.doctor.backend == "provider" {
-                    field_input(ui, "Provider", &mut self.doctor.provider, "provider-name");
+                if meta.recover && ui.add(Button::new("Scan untracked agents").size(Size::Small)).clicked() {
+                    self.doctor.recover_loading = true;
+                    net.fetch_recover();
                 }
-                field_input(ui, "Checkout dir", &mut self.doctor.dir, "/abs/path (optional)");
-
-                ui.horizontal(|ui| {
-                    if ui.add(Button::primary("Run checks").size(Size::XSmall)).clicked() {
-                        self.doctor.loading = true;
-                        net.fetch_doctor(
-                            &self.doctor.backend,
-                            &self.doctor.profile,
-                            self.doctor.host.trim(),
-                            self.doctor.provider.trim(),
-                            self.doctor.dir.trim(),
-                            self.doctor.all,
-                        );
-                    }
-                    if meta.recover && ui.add(Button::new("Scan untracked (recover)").size(Size::XSmall)).clicked() {
-                        self.doctor.recover_loading = true;
-                        net.fetch_recover();
-                    }
-                });
-                ui.separator();
-
-                ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                    if self.doctor.loading {
-                        ui.label(RichText::new("Running preflight checks…").font(plain(SMALL)).color(AMBER));
-                    } else if let Some(res) = &self.doctor.report {
-                        match res {
-                            Ok(rep) => {
-                                if rep.checks.is_empty() {
-                                    ui.label(RichText::new("No checks returned.").font(plain(SMALL)).color(DIM));
-                                }
-                                for c in &rep.checks {
-                                    let col = match c.status.as_str() {
-                                        "ok" | "pass" => GREEN,
-                                        "warn" | "warning" => AMBER,
-                                        "fail" | "error" => RED,
-                                        _ => DIM,
-                                    };
-                                    let msg = c.message.as_deref().or(c.detail.as_deref()).unwrap_or("");
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.label(RichText::new(format!("[{}]", c.status)).font(mono(SMALL)).color(col));
+            });
+            if !self.doctor.loading && self.doctor.report.is_none() && !self.doctor.recover_loading && self.doctor.recover.is_none() {
+                return;
+            }
+            ui.separator();
+            scroll(ui, bounds, 340.0, |ui| {
+                if self.doctor.loading {
+                    note(ui, "Running the checks…", AMBER);
+                } else if let Some(res) = &self.doctor.report {
+                    match res {
+                        Ok(rep) => {
+                            if rep.checks.is_empty() {
+                                note(ui, "No checks came back.", DIM);
+                            }
+                            for c in &rep.checks {
+                                let lamp = match c.status.as_str() {
+                                    "ok" | "pass" => Lamp::Running,
+                                    "warn" | "warning" => Lamp::Caution,
+                                    "fail" | "error" => Lamp::Failed,
+                                    _ => Lamp::Idle,
+                                };
+                                let msg = c.message.as_deref().or(c.detail.as_deref()).unwrap_or("");
+                                ui.horizontal_top(|ui| {
+                                    lamp_mark(ui, lamp).on_hover_text(&c.status);
+                                    ui.vertical(|ui| {
                                         ui.label(RichText::new(&c.name).font(bold(SMALL)).color(TEXT));
                                         if !msg.is_empty() {
-                                            ui.label(RichText::new(msg).font(plain(SMALL)).color(DIM));
+                                            note(ui, msg, DIM);
                                         }
                                     });
-                                }
-                            }
-                            Err(e) => {
-                                ui.label(RichText::new(format!("Could not run preflight checks: {e}")).font(plain(SMALL)).color(RED));
+                                });
+                                ui.add_space(6.0);
                             }
                         }
+                        Err(e) => note(ui, format!("Could not run the checks: {e}"), RED),
                     }
-
-                    if self.doctor.recover_loading {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new("Scanning for untracked agents…").font(plain(SMALL)).color(AMBER));
-                    } else if let Some(res) = &self.doctor.recover {
-                        ui.add_space(8.0);
-                        ui.label(RichText::new("RECOVER SCAN").font(bold(SMALL)).color(IDLE));
-                        match res {
-                            Ok(val) => {
-                                let pretty = serde_json::to_string_pretty(val).unwrap_or_default();
-                                ui.label(RichText::new(pretty).font(mono(SMALL)).color(DIM));
+                }
+                if self.doctor.recover_loading {
+                    ui.add_space(6.0);
+                    note(ui, "Scanning for untracked Grok agents…", AMBER);
+                } else if let Some(res) = &self.doctor.recover {
+                    ui.add_space(6.0);
+                    section_heading(ui, "Untracked agents");
+                    match res {
+                        Ok(found) if found.agents.is_empty() => note(ui, "None found.", DIM),
+                        Ok(found) => {
+                            for agent in &found.agents {
+                                ui.horizontal(|ui| {
+                                    lamp_mark(ui, Lamp::Caution);
+                                    ui.label(RichText::new(agent).font(mono(SMALL)).color(TEXT));
+                                });
                             }
-                            Err(e) => {
-                                ui.label(RichText::new(e).font(plain(SMALL)).color(RED));
-                            }
+                            note(ui, "Inspect or remove one with sortie rm --force <id>.", DIM);
                         }
+                        Err(e) => note(ui, e, RED),
                     }
-                });
+                }
             });
+        });
         if !open {
             core.apply(Op::Close(Panel::Doctor));
         }
@@ -708,66 +679,57 @@ impl Dialogs {
         if !core.is_open(Panel::Profiles) {
             return;
         }
-        let mut open = true;
-        egui::Window::new("Profile Scripts")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(540.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Built-in: {}", self.profiles.builtin.join(", "))).font(plain(SMALL)).color(DIM));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(Button::ghost("Refresh").size(Size::XSmall)).clicked() {
-                            net.fetch_profiles();
-                        }
-                    });
-                });
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add(Button::ghost("+ New").size(Size::XSmall)).clicked() {
-                        self.profiles.edit_name.clear();
-                        self.profiles.edit_script = "#!/bin/sh\nset -eu\n".into();
+        let open = tool_window(ctx, bounds, Panel::Profiles, "Profile scripts", 540.0, |ui| {
+            if bar(ui, &format!("Built in: {}", self.profiles.builtin.join(", ")), "Refresh") {
+                net.fetch_profiles();
+            }
+            ui.horizontal_wrapped(|ui| {
+                for cp in &self.profiles.custom {
+                    let on = self.profiles.edit_name == cp.name;
+                    if choice(ui, &cp.name, on, "").clicked() {
+                        self.profiles.edit_name = cp.name.clone();
+                        self.profiles.edit_script = cp.script.clone();
                         self.profiles.status = None;
                     }
-                    for cp in &self.profiles.custom {
-                        let active = self.profiles.edit_name == cp.name;
-                        let btn = if active { Button::primary(&cp.name).size(Size::XSmall) } else { Button::ghost(&cp.name).size(Size::XSmall) };
-                        if ui.add(btn).clicked() {
-                            self.profiles.edit_name = cp.name.clone();
-                            self.profiles.edit_script = cp.script.clone();
-                            self.profiles.status = None;
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                field_input(ui, "Profile name", &mut self.profiles.edit_name, "my-script (lowercase, digits, hyphens)");
+                }
+                if ui.add(Button::new("New script").size(Size::Small)).clicked() {
+                    self.profiles.edit_name.clear();
+                    self.profiles.edit_script = NEW_SCRIPT.into();
+                    self.profiles.status = None;
+                }
+            });
+            field_input(ui, "Name", &mut self.profiles.edit_name, "lowercase letters, digits and hyphens");
+            scroll(ui, bounds, 320.0, |ui| {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.profiles.edit_script)
                         .font(mono(12.5))
-                        .desired_rows(12)
+                        .margin(Margin::symmetric(10, 8))
+                        .desired_rows(14)
                         .desired_width(f32::INFINITY),
                 );
-                if let Some((msg, ok)) = &self.profiles.status {
-                    ui.label(RichText::new(msg).font(plain(SMALL)).color(if *ok { GREEN } else { RED }));
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.add(Button::primary("Save").size(Size::XSmall)).clicked() {
+            });
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(primary("Save").size(Size::Small)).clicked() {
                         let name = self.profiles.edit_name.trim().to_owned();
                         if name.is_empty() {
-                            self.profiles.status = Some(("Enter a profile name first.".into(), false));
+                            self.profiles.status = Some(("Enter a name first.".into(), false));
                         } else {
                             net.save_profile(name, self.profiles.edit_script.clone());
                         }
                     }
-                    if !self.profiles.edit_name.trim().is_empty()
-                        && ui.add(Button::ghost(RichText::new("Delete").color(RED)).size(Size::XSmall)).clicked()
+                    let name = self.profiles.edit_name.trim();
+                    if self.profiles.custom.iter().any(|c| c.name == name)
+                        && ui.add(tinted("Delete", RED, true).size(Size::Small)).clicked()
                     {
-                        net.delete_profile(self.profiles.edit_name.trim().to_owned());
+                        net.delete_profile(name.to_owned());
+                    }
+                    if let Some((msg, ok)) = &self.profiles.status {
+                        ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), |ui| note(ui, msg, if *ok { GREEN } else { RED }));
                     }
                 });
             });
+        });
         if !open {
             core.apply(Op::Close(Panel::Profiles));
         }
@@ -777,85 +739,65 @@ impl Dialogs {
         if !core.is_open(Panel::Artifacts) {
             return;
         }
-        let mut open = true;
         let title = format!("Artifacts · {}", self.artifacts.session_name);
-        egui::Window::new(title)
-            .open(&mut open)
-            .resizable(true)
-            .default_width(560.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&self.artifacts.session_id).font(mono(SMALL)).color(DIM));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(Button::ghost("Refresh").size(Size::XSmall)).clicked() {
-                            net.fetch_artifacts_list(self.artifacts.session_id.clone());
-                        }
-                    });
-                });
-                ui.separator();
-                match &self.artifacts.list {
-                    None => {
-                        ui.label(RichText::new("Loading artifacts…").font(plain(SMALL)).color(DIM));
+        let open = tool_window(ctx, bounds, Panel::Artifacts, &title, 560.0, |ui| {
+            if bar(ui, &self.artifacts.session_id, "Refresh") {
+                net.fetch_artifacts_list(self.artifacts.session_id.clone());
+            }
+            match &self.artifacts.list {
+                None => note(ui, "Loading artifacts…", DIM),
+                Some(Err(e)) => note(ui, e, RED),
+                Some(Ok(list)) if list.entries.is_empty() => note(ui, "This session has no artifacts.", DIM),
+                Some(Ok(list)) => {
+                    if list.truncated {
+                        note(ui, "Showing the first 250 entries.", AMBER);
                     }
-                    Some(Err(e)) => {
-                        ui.label(RichText::new(e).font(plain(SMALL)).color(RED));
-                    }
-                    Some(Ok(list)) => {
-                        if list.entries.is_empty() {
-                            ui.label(RichText::new("No artifacts found for this session.").font(plain(SMALL)).color(DIM));
-                        } else {
-                            if list.truncated {
-                                ui.label(RichText::new("Showing first 250 entries.").font(plain(SMALL)).color(AMBER));
-                            }
-                            let mut pick: Option<String> = None;
-                            let mut dl: Option<String> = None;
-                            ScrollArea::vertical().id_salt("art_list").max_height(200.0).show(ui, |ui| {
-                                for e in &list.entries {
-                                    ui.horizontal(|ui| {
-                                        let active = self.artifacts.preview_path.as_deref() == Some(e.path.as_str());
-                                        if ui.selectable_label(active, RichText::new(&e.path).font(mono(SMALL))).clicked() {
+                    let mut pick: Option<String> = None;
+                    let mut dl: Option<String> = None;
+                    scroll(ui, bounds, 200.0, |ui| {
+                        for e in &list.entries {
+                            ui.horizontal(|ui| {
+                                let active = self.artifacts.preview_path.as_deref() == Some(e.path.as_str());
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.add(Button::new("Download").size(Size::XSmall)).clicked() {
+                                        dl = Some(e.path.clone());
+                                    }
+                                    note(ui, data::bytes(Some(e.size), 0), DIM);
+                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                        let name = RichText::new(&e.path).font(mono(SMALL)).color(if active { TEXT } else { CYAN });
+                                        if ui.add(egui::Link::new(name)).clicked() {
                                             pick = Some(e.path.clone());
                                         }
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            if ui.add(Button::ghost("Download").size(Size::XSmall)).clicked() {
-                                                dl = Some(e.path.clone());
-                                            }
-                                            ui.label(RichText::new(data::bytes(Some(e.size), 0)).font(mono(SMALL)).color(DIM));
-                                        });
                                     });
-                                }
+                                });
                             });
-                            if let Some(p) = pick {
-                                self.artifacts.preview_path = Some(p.clone());
-                                self.artifacts.preview = None;
-                                net.fetch_artifact_preview(self.artifacts.session_id.clone(), p);
-                            }
-                            if let Some(p) = dl {
-                                net.download_artifact(&self.artifacts.session_id, &p);
-                            }
-                        }
-                    }
-                }
-                if let Some(path) = &self.artifacts.preview_path {
-                    ui.separator();
-                    ui.label(RichText::new(path).font(bold(SMALL)).color(CYAN));
-                    ScrollArea::vertical().id_salt("art_prev").max_height(220.0).show(ui, |ui| match &self.artifacts.preview {
-                        None => {
-                            ui.label(RichText::new("Loading preview…").font(plain(SMALL)).color(DIM));
-                        }
-                        Some(Err(e)) => {
-                            ui.label(RichText::new(e).font(plain(SMALL)).color(RED));
-                        }
-                        Some(Ok(prev)) => {
-                            if prev.truncated {
-                                ui.label(RichText::new("Preview truncated at 32 KiB.").font(plain(SMALL)).color(AMBER));
-                            }
-                            ui.label(RichText::new(&prev.text).font(mono(12.0)).color(TEXT));
                         }
                     });
+                    if let Some(p) = pick {
+                        self.artifacts.preview_path = Some(p.clone());
+                        self.artifacts.preview = None;
+                        net.fetch_artifact_preview(self.artifacts.session_id.clone(), p);
+                    }
+                    if let Some(p) = dl {
+                        net.download_artifact(&self.artifacts.session_id, &p);
+                    }
                 }
-            });
+            }
+            if let Some(path) = &self.artifacts.preview_path {
+                ui.separator();
+                ui.label(RichText::new(path).font(bold(SMALL)).color(TEXT));
+                scroll(ui, bounds, 220.0, |ui| match &self.artifacts.preview {
+                    None => note(ui, "Loading the preview…", DIM),
+                    Some(Err(e)) => note(ui, e, RED),
+                    Some(Ok(prev)) => {
+                        if prev.truncated {
+                            note(ui, "Showing the first 32 KiB.", AMBER);
+                        }
+                        ui.label(RichText::new(&prev.text).font(mono(SMALL)).color(TEXT));
+                    }
+                });
+            }
+        });
         if !open {
             core.apply(Op::Close(Panel::Artifacts));
         }
@@ -865,46 +807,28 @@ impl Dialogs {
         if !core.is_open(Panel::Timeline) {
             return;
         }
-        let mut open = true;
         let title = format!("Timeline · {}", self.timeline.session_name);
-        egui::Window::new(title)
-            .open(&mut open)
-            .resizable(true)
-            .default_width(480.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&self.timeline.session_id).font(mono(SMALL)).color(DIM));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(Button::ghost("Refresh").size(Size::XSmall)).clicked() {
-                            net.fetch_timeline(self.timeline.session_id.clone());
-                        }
-                    });
-                });
-                ui.separator();
-                ScrollArea::vertical().max_height(360.0).show(ui, |ui| match &self.timeline.items {
-                    None => {
-                        ui.label(RichText::new("Loading timeline…").font(plain(SMALL)).color(DIM));
+        let open = tool_window(ctx, bounds, Panel::Timeline, &title, 480.0, |ui| {
+            if bar(ui, &self.timeline.session_id, "Refresh") {
+                net.fetch_timeline(self.timeline.session_id.clone());
+            }
+            scroll(ui, bounds, 360.0, |ui| match &self.timeline.items {
+                None => note(ui, "Loading the timeline…", DIM),
+                Some(Err(e)) => note(ui, e, RED),
+                Some(Ok(items)) if items.is_empty() => note(ui, "Nothing recorded for this session.", DIM),
+                Some(Ok(items)) => {
+                    for ev in items.iter().rev() {
+                        ui.horizontal_wrapped(|ui| {
+                            note(ui, local_time(&ev.time), DIM);
+                            note(ui, &ev.action, TEXT);
+                            if let Some(code) = ev.exit_code {
+                                note(ui, format!("exit {code}"), if code == 0 { GREEN } else { RED });
+                            }
+                        });
                     }
-                    Some(Err(e)) => {
-                        ui.label(RichText::new(e).font(plain(SMALL)).color(RED));
-                    }
-                    Some(Ok(items)) if items.is_empty() => {
-                        ui.label(RichText::new("No timeline events recorded.").font(plain(SMALL)).color(DIM));
-                    }
-                    Some(Ok(items)) => {
-                        for ev in items.iter().rev() {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(&ev.time).font(mono(11.5)).color(DIM));
-                                ui.label(RichText::new(&ev.action).font(plain(SMALL)).color(TEXT));
-                                if let Some(code) = ev.exit_code {
-                                    ui.label(RichText::new(format!("exit {code}")).font(mono(11.5)).color(if code == 0 { GREEN } else { RED }));
-                                }
-                            });
-                        }
-                    }
-                });
+                }
             });
+        });
         if !open {
             core.apply(Op::Close(Panel::Timeline));
         }
@@ -914,72 +838,61 @@ impl Dialogs {
         if !core.is_open(Panel::Logs) {
             return;
         }
-        let mut open = true;
-        egui::Window::new("Server Logs")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(600.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                let mut run = false;
-                ui.horizontal(|ui| {
-                    let inp = Input::new(&mut self.logs.query).placeholder("Search logs…").size(Size::Small).show(ui);
-                    if inp.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        let open = tool_window(ctx, bounds, Panel::Logs, "Server logs", 640.0, |ui| {
+            let mut run = false;
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(primary("Search").size(Size::Small)).clicked() {
                         run = true;
                     }
-                    egui::ComboBox::from_id_salt("log_level")
-                        .selected_text(if self.logs.level.is_empty() { "all levels" } else { &self.logs.level })
-                        .show_ui(ui, |ui| {
-                            for lv in ["", "debug", "info", "warn", "error"] {
-                                if ui.selectable_value(&mut self.logs.level, lv.into(), if lv.is_empty() { "all levels" } else { lv }).changed() {
-                                    run = true;
-                                }
-                            }
-                        });
-                    if ui.add(Button::primary("Search").size(Size::XSmall)).clicked() {
+                    let was = self.logs.level.clone();
+                    let levels = ["debug", "info", "warn", "error"].map(String::from);
+                    ui.allocate_ui(vec2(120.0, FIELD), |ui| menu(ui, "log_level", "Level", &mut self.logs.level, Some("all levels"), &levels));
+                    run |= was != self.logs.level;
+                    let field = Input::new(&mut self.logs.query)
+                        .accessibility_label("Search the logs")
+                        .placeholder("Search the logs")
+                        .size(Size::Small)
+                        .width(ui.available_width())
+                        .show(ui);
+                    if field.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         run = true;
-                    }
-                });
-                if run {
-                    net.fetch_logs(&self.logs.query, &self.logs.level);
-                }
-                ui.separator();
-                ScrollArea::vertical().max_height(380.0).show(ui, |ui| match &self.logs.resp {
-                    None => {
-                        ui.label(RichText::new("Press Search to load recent server logs.").font(plain(SMALL)).color(DIM));
-                    }
-                    Some(Err(e)) => {
-                        ui.label(RichText::new(e).font(plain(SMALL)).color(RED));
-                    }
-                    Some(Ok(resp)) => {
-                        if resp.more {
-                            ui.label(RichText::new("Showing newest 100 matching lines.").font(plain(SMALL)).color(AMBER));
-                        }
-                        for row in &resp.items {
-                            let col = match row.level.as_str() {
-                                "error" => RED,
-                                "warn" => AMBER,
-                                "debug" => DIM,
-                                _ => CYAN,
-                            };
-                            let ts = row.ts.as_deref().unwrap_or("n/a");
-                            let route = row.route.as_deref().unwrap_or("");
-                            let err = row.error.as_deref().unwrap_or("");
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(ts).font(mono(11.0)).color(DIM));
-                                ui.label(RichText::new(&row.level).font(mono(11.0)).color(col));
-                                ui.label(RichText::new(&row.msg).font(plain(SMALL)).color(TEXT));
-                                if !route.is_empty() {
-                                    ui.label(RichText::new(route).font(mono(11.0)).color(DIM));
-                                }
-                                if !err.is_empty() {
-                                    ui.label(RichText::new(err).font(mono(11.0)).color(RED));
-                                }
-                            });
-                        }
                     }
                 });
             });
+            if run {
+                net.fetch_logs(&self.logs.query, &self.logs.level);
+            }
+            ui.separator();
+            scroll(ui, bounds, 420.0, |ui| match &self.logs.resp {
+                None => note(ui, "Loading the recent lines…", DIM),
+                Some(Err(e)) => note(ui, e, RED),
+                Some(Ok(resp)) if resp.items.is_empty() => note(ui, "No line matches.", DIM),
+                Some(Ok(resp)) => {
+                    if resp.more {
+                        note(ui, "Showing the newest 100 matching lines.", AMBER);
+                    }
+                    for line in &resp.items {
+                        let col = match line.level.as_str() {
+                            "error" => RED,
+                            "warn" => AMBER,
+                            "debug" => DIM,
+                            _ => CYAN,
+                        };
+                        ui.horizontal_wrapped(|ui| {
+                            note(ui, line.ts.as_deref().map_or_else(|| NA.to_owned(), local_time), DIM);
+                            note(ui, &line.level, col);
+                            note(ui, &line.msg, TEXT);
+                            for (part, col) in [(&line.route, DIM), (&line.error, RED)] {
+                                if let Some(part) = part.as_deref().filter(|p| !p.is_empty()) {
+                                    ui.label(RichText::new(part).font(mono(SMALL)).color(col));
+                                }
+                            }
+                        });
+                    }
+                }
+            });
+        });
         if !open {
             core.apply(Op::Close(Panel::Logs));
         }
@@ -989,82 +902,56 @@ impl Dialogs {
         if !core.is_open(Panel::History) {
             return;
         }
-        let mut open = true;
-        egui::Window::new("Metric History")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(540.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                let mut reload = false;
-                ui.horizontal(|ui| {
-                    for r in ["1h", "6h", "24h", "7d"] {
-                        let btn = if self.history.range == r { Button::primary(r).size(Size::XSmall) } else { Button::ghost(r).size(Size::XSmall) };
-                        if ui.add(btn).clicked() {
-                            self.history.range = r.into();
-                            reload = true;
-                        }
+        let open = tool_window(ctx, bounds, Panel::History, "Metric history", 620.0, |ui| {
+            let mut reload = false;
+            let apart = ui.available_width() < 600.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (r, hint) in [("1h", "The last hour"), ("24h", "The last day"), ("7d", "The last week")] {
+                    if choice(ui, r, self.history.range == r, hint).clicked() {
+                        self.history.range = r.into();
+                        reload = true;
                     }
+                }
+                if !apart {
+                    ui.add_space(6.0);
                     ui.separator();
-                    for m in ["cpu", "mem", "disk", "net"] {
-                        let btn = if self.history.metric == m { Button::primary(m).size(Size::XSmall) } else { Button::ghost(m).size(Size::XSmall) };
-                        if ui.add(btn).clicked() {
-                            self.history.metric = m.into();
-                            reload = true;
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(Button::ghost("Refresh").size(Size::XSmall)).clicked() {
-                            reload = true;
+                    ui.add_space(6.0);
+                    reload |= metric_tabs(ui, &mut self.history.metric);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    reload |= icon_button(ui, Icon::RefreshCw, "Refresh", false).clicked();
+                });
+            });
+            if apart {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                    reload |= metric_tabs(ui, &mut self.history.metric);
+                });
+            }
+            let Some(id) = selected_id else {
+                note(ui, "Pick a machine to see its history.", DIM);
+                return;
+            };
+            if reload || self.history.of != id {
+                id.clone_into(&mut self.history.of);
+                self.history.resp = None;
+                net.fetch_history(&self.history.range, &self.history.metric, &[id.to_owned()]);
+            }
+            match &self.history.resp {
+                None => note(ui, "Loading the history…", DIM),
+                Some(Err(e)) => note(ui, e, RED),
+                Some(Ok(hist)) => {
+                    history_chart(ui, hist, &self.history.metric);
+                    note(ui, format!("{} · {}", data::counted(hist.points.len(), "sample"), data::counted(hist.events.len(), "alert")), DIM);
+                    scroll(ui, bounds, 160.0, |ui| {
+                        for ev in hist.events.iter().rev().take(30) {
+                            note(ui, format!("{} {}", clock(&js_sys::Date::new(&ev.at.into())), ev.detail), AMBER);
                         }
                     });
-                });
-                if reload {
-                    let ids: Vec<String> = selected_id.into_iter().map(ToOwned::to_owned).collect();
-                    net.fetch_history(&self.history.range, &self.history.metric, &ids);
                 }
-                ui.separator();
-                match &self.history.resp {
-                    None => {
-                        ui.label(RichText::new("Loading metric history…").font(plain(SMALL)).color(DIM));
-                    }
-                    Some(Err(e)) => {
-                        ui.label(RichText::new(e).font(plain(SMALL)).color(RED));
-                    }
-                    Some(Ok(hist)) => {
-                        // Draw sparkline chart across buckets
-                        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), 120.0), egui::Sense::hover());
-                        let p = ui.painter_at(rect);
-                        p.rect_filled(rect, 4.0, NIGHT);
-                        p.rect_stroke(rect, 4.0, Stroke::new(1.0, SEAM), egui::StrokeKind::Inside);
-                        let max_v = hist.points.iter().filter_map(|pt| pt.value).fold(0.0f64, f64::max).max(1.0);
-                        let buckets = hist.buckets.max(2) as f32;
-                        let mut prev: Option<egui::Pos2> = None;
-                        for pt in &hist.points {
-                            if let Some(v) = pt.value {
-                                let x = rect.left() + 6.0 + (pt.bucket as f32 / (buckets - 1.0)) * (rect.width() - 12.0);
-                                let y = rect.bottom() - 6.0 - ((v / max_v).clamp(0.0, 1.0) as f32) * (rect.height() - 12.0);
-                                let cur = pos2(x, y);
-                                if let Some(pr) = prev
-                                    && cur.x >= pr.x
-                                {
-                                    p.line_segment([pr, cur], Stroke::new(1.8, CYAN));
-                                }
-                                prev = Some(cur);
-                            } else {
-                                prev = None;
-                            }
-                        }
-                        ui.add_space(6.0);
-                        ui.label(RichText::new(format!("{} points · {} alert(s)", hist.points.len(), hist.events.len())).font(mono(SMALL)).color(DIM));
-                        ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
-                            for ev in hist.events.iter().rev().take(30) {
-                                ui.label(RichText::new(format!("[{}] {} — {}", ev.kind, ev.id, ev.detail)).font(mono(11.5)).color(AMBER));
-                            }
-                        });
-                    }
-                }
-            });
+            }
+        });
         if !open {
             core.apply(Op::Close(Panel::History));
         }
@@ -1074,51 +961,44 @@ impl Dialogs {
         if !core.is_open(Panel::Nomad) {
             return;
         }
-        let mut open = true;
         if self.nomad.selected_job.is_empty()
             && let Some(first) = meta.nomad_jobs.first()
         {
             self.nomad.selected_job = first.clone();
         }
-        egui::Window::new("Nomad Catalog")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(500.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt("nomad_job")
-                        .selected_text(&self.nomad.selected_job)
-                        .show_ui(ui, |ui| {
-                            for j in &meta.nomad_jobs {
-                                if ui.selectable_value(&mut self.nomad.selected_job, j.clone(), j).changed() {
-                                    net.fetch_nomad_status(j.clone());
-                                }
-                            }
-                        });
-                    if ui.add(Button::ghost("Status").size(Size::XSmall)).clicked() {
-                        net.fetch_nomad_status(self.nomad.selected_job.clone());
-                    }
-                    if ui.add(Button::primary("Run").size(Size::XSmall)).clicked() {
-                        net.nomad_action(self.nomad.selected_job.clone(), "run".into());
-                    }
-                    if ui.add(Button::ghost(RichText::new("Stop").color(RED)).size(Size::XSmall)).clicked() {
-                        net.nomad_action(self.nomad.selected_job.clone(), "stop".into());
-                    }
-                });
-                ui.separator();
-                ScrollArea::vertical().max_height(320.0).show(ui, |ui| match &self.nomad.status {
-                    None => {
-                        ui.label(RichText::new("Press Status to query Nomad.").font(plain(SMALL)).color(DIM));
-                    }
-                    Some(Err(e)) => {
-                        ui.label(RichText::new(e).font(plain(SMALL)).color(RED));
-                    }
-                    Some(Ok(v)) => {
-                        ui.label(RichText::new(serde_json::to_string_pretty(v).unwrap_or_default()).font(mono(11.5)).color(TEXT));
-                    }
-                });
+        let open = tool_window(ctx, bounds, Panel::Nomad, "Nomad catalog", 500.0, |ui| {
+            let act = |ui: &mut Ui, job: &str| {
+                if ui.add(tinted("Stop", RED, true).size(Size::Small)).clicked() {
+                    net.nomad_action(job.to_owned(), "stop".into());
+                }
+                if ui.add(primary("Run").size(Size::Small)).clicked() {
+                    net.nomad_action(job.to_owned(), "run".into());
+                }
+                if ui.add(Button::new("Status").size(Size::Small)).clicked() {
+                    net.fetch_nomad_status(job.to_owned());
+                }
+            };
+            let apart = narrow(ui);
+            row_in(ui, "Job", Layout::right_to_left(Align::Center), |ui| {
+                if !apart {
+                    act(ui, &self.nomad.selected_job);
+                }
+                let was = self.nomad.selected_job.clone();
+                menu(ui, "nomad_job", "Job", &mut self.nomad.selected_job, None, &meta.nomad_jobs);
+                if was != self.nomad.selected_job {
+                    net.fetch_nomad_status(self.nomad.selected_job.clone());
+                }
             });
+            if apart {
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), FIELD), Layout::right_to_left(Align::Center), |ui| act(ui, &self.nomad.selected_job));
+            }
+            ui.separator();
+            scroll(ui, bounds, 320.0, |ui| match &self.nomad.status {
+                None => note(ui, "Asking Nomad…", DIM),
+                Some(Err(e)) => note(ui, e, RED),
+                Some(Ok(status)) => nomad_status(ui, status),
+            });
+        });
         if !open {
             core.apply(Op::Close(Panel::Nomad));
         }
@@ -1129,40 +1009,29 @@ impl Dialogs {
             return;
         }
         self.activity.unseen = 0;
-        let mut open = true;
-        egui::Window::new("Activity")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(420.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{} event(s)", self.activity.entries.len())).font(mono(SMALL)).color(DIM));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(Button::ghost("Clear").size(Size::XSmall)).clicked() {
-                            self.activity.entries.clear();
-                        }
-                    });
-                });
-                ui.separator();
-                if self.activity.entries.is_empty() {
-                    ui.label(RichText::new("No fleet transitions or alerts recorded yet.").font(plain(SMALL)).color(DIM));
-                } else {
-                    ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
-                        for e in &self.activity.entries {
-                            let col = match e.severity {
-                                2 => RED,
-                                1 => AMBER,
-                                _ => TEXT,
-                            };
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(&e.when).font(mono(11.0)).color(DIM));
-                                ui.label(RichText::new(&e.message).font(plain(SMALL)).color(col));
-                            });
-                        }
+        let open = tool_window(ctx, bounds, Panel::Activity, "Activity feed", 420.0, |ui| {
+            if self.activity.entries.is_empty() {
+                note(ui, "Nothing has changed since this page was opened.", DIM);
+                return;
+            }
+            let clear = bar(ui, &data::counted(self.activity.entries.len(), "event"), "Clear");
+            scroll(ui, bounds, 340.0, |ui| {
+                for e in &self.activity.entries {
+                    let col = match e.severity {
+                        2 => RED,
+                        1 => AMBER,
+                        _ => TEXT,
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        note(ui, &e.when, DIM);
+                        note(ui, &e.message, col);
                     });
                 }
             });
+            if clear {
+                self.activity.entries.clear();
+            }
+        });
         if !open {
             core.apply(Op::Close(Panel::Activity));
         }
@@ -1172,107 +1041,78 @@ impl Dialogs {
         if !core.is_open(Panel::Resources) {
             return;
         }
-        let mut open = true;
-        egui::Window::new("Fleet Resources & Summary")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(500.0)
-            .constrain_to(bounds)
-            .show(ctx, |ui| {
-                ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let rate = fleet_run.rate().map_or_else(|| NA.to_owned(), |r| data::count(Some(r)));
-                        ui.label(RichText::new(rate).font(bold(FIGURE)).color(CYAN));
-                        ui.label(RichText::new("tok/s fleet-wide").font(plain(SMALL)).color(DIM));
-                    });
-                    ui.label(
-                        RichText::new(format!(
-                            "{} machines · {} reviews ({} ok, {} fail, {} active) · {} tokens",
-                            fleet.len(),
-                            data::grouped(Some(fleet_run.reviews)),
-                            data::grouped(Some(fleet_run.ok)),
-                            data::grouped(Some(fleet_run.failed)),
-                            data::grouped(Some(fleet_run.in_flight)),
-                            data::count(Some(fleet_run.tokens))
-                        ))
-                        .font(mono(SMALL))
-                        .color(DIM),
-                    );
-                    ui.separator();
+        let open = tool_window(ctx, bounds, Panel::Resources, "Fleet resources", 440.0, |ui| {
+            scroll(ui, bounds, 640.0, |ui| {
+                figure(ui, &fleet_run.rate().map_or_else(|| NA.to_owned(), |r| data::count(Some(r))), "tok/s");
+                kv_row(ui, "Machines", &data::grouped(Some(fleet.len() as f64)));
+                kv_row(ui, "Reviews", &data::grouped(Some(fleet_run.reviews)));
+                kv_row(
+                    ui,
+                    "Outcome",
+                    &format!(
+                        "{} ok, {} failed, {} active",
+                        data::grouped(Some(fleet_run.ok)),
+                        data::grouped(Some(fleet_run.failed)),
+                        data::grouped(Some(fleet_run.in_flight))
+                    ),
+                );
+                kv_row(ui, "Tokens", &data::count(Some(fleet_run.tokens)));
 
-                    ui.label(RichText::new("BY STATE").font(bold(SMALL)).color(IDLE));
-                    ui.horizontal_wrapped(|ui| {
-                        for l in Lamp::ALL {
-                            ui.label(RichText::new(format!("{}: {}", l.name(), core.lamp_count(l))).font(mono(SMALL)).color(TEXT));
-                            ui.add_space(8.0);
-                        }
-                    });
-                    ui.add_space(6.0);
-
-                    let mut by_backend: BTreeMap<&str, usize> = BTreeMap::new();
-                    let mut by_profile: BTreeMap<&str, usize> = BTreeMap::new();
-                    for m in fleet {
-                        *by_backend.entry(&m.item.backend).or_default() += 1;
-                        *by_profile.entry(&m.item.profile).or_default() += 1;
+                ui.add_space(8.0);
+                section_heading(ui, "By state");
+                for l in Lamp::ALL {
+                    let n = core.lamp_count(l);
+                    if n > 0 {
+                        ui.horizontal(|ui| {
+                            lamp_mark(ui, l);
+                            note(ui, l.name(), DIM);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| note(ui, n.to_string(), TEXT));
+                        });
                     }
-                    ui.label(RichText::new("BY BACKEND").font(bold(SMALL)).color(IDLE));
-                    ui.horizontal_wrapped(|ui| {
-                        for (k, v) in by_backend {
-                            ui.label(RichText::new(format!("{k}: {v}")).font(mono(SMALL)).color(TEXT));
-                            ui.add_space(8.0);
-                        }
-                    });
-                    ui.add_space(6.0);
+                }
 
-                    ui.label(RichText::new("BY PROFILE").font(bold(SMALL)).color(IDLE));
-                    ui.horizontal_wrapped(|ui| {
-                        for (k, v) in by_profile {
-                            ui.label(RichText::new(format!("{k}: {v}")).font(mono(SMALL)).color(TEXT));
-                            ui.add_space(8.0);
-                        }
-                    });
-
-                    if !fleet_run.by_agent.is_empty() {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new("BY AGENT").font(bold(SMALL)).color(IDLE));
-                        for (agent, st) in &fleet_run.by_agent {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(agent).font(plain(SMALL)).color(TEXT));
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(
-                                        RichText::new(format!("{} rev · {} tok", data::grouped(Some(st.reviews)), data::count(Some(st.tokens))))
-                                            .font(mono(SMALL))
-                                            .color(CYAN),
-                                    );
-                                });
-                            });
+                let mut by_backend: BTreeMap<&str, usize> = BTreeMap::new();
+                let mut by_profile: BTreeMap<&str, usize> = BTreeMap::new();
+                for m in fleet {
+                    *by_backend.entry(&m.item.backend).or_default() += 1;
+                    *by_profile.entry(&m.item.profile).or_default() += 1;
+                }
+                for (name, counts) in [("By backend", by_backend), ("By profile", by_profile)] {
+                    if !counts.is_empty() {
+                        ui.add_space(8.0);
+                        section_heading(ui, name);
+                        for (k, v) in counts {
+                            kv_row(ui, k, &v.to_string());
                         }
                     }
+                }
 
-                    let mut top: Vec<(usize, f64)> = fleet
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, m)| m.rate().map(|r| (i, r)))
-                        .collect();
-                    top.sort_by(|a, b| b.1.total_cmp(&a.1));
-                    if !top.is_empty() {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new("TOP THROUGHPUT").font(bold(SMALL)).color(IDLE));
-                        for (idx, r) in top.into_iter().take(10) {
-                            let m = &fleet[idx];
-                            ui.horizontal(|ui| {
-                                if ui.selectable_label(false, RichText::new(&m.name).font(plain(SMALL))).clicked() {
-                                    core.apply(Op::Select(idx as u16));
-                                    core.dirty.reveal = true;
-                                }
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(RichText::new(format!("{} tok/s", data::count(Some(r)))).font(mono(SMALL)).color(CYAN));
-                                });
-                            });
-                        }
+                if !fleet_run.by_agent.is_empty() {
+                    ui.add_space(8.0);
+                    section_heading(ui, "By agent");
+                    for (agent, st) in &fleet_run.by_agent {
+                        kv_row(ui, agent, &data::agent_line(st));
                     }
-                });
+                }
+
+                let mut top: Vec<(usize, f64)> = fleet.iter().enumerate().filter_map(|(i, m)| m.rate().map(|r| (i, r))).collect();
+                top.sort_by(|a, b| b.1.total_cmp(&a.1));
+                if !top.is_empty() {
+                    ui.add_space(8.0);
+                    section_heading(ui, "Fastest machines");
+                    for (idx, r) in top.into_iter().take(10) {
+                        let m = &fleet[idx];
+                        ui.horizontal(|ui| {
+                            if ui.link(RichText::new(&m.name).font(plain(SMALL)).color(CYAN)).clicked() {
+                                core.apply(Op::Select(idx as u16));
+                                core.dirty.reveal = true;
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| note(ui, format!("{} tok/s", data::count(Some(r))), TEXT));
+                        });
+                    }
+                }
             });
+        });
         if !open {
             core.apply(Op::Close(Panel::Resources));
         }
@@ -1281,34 +1121,19 @@ impl Dialogs {
     fn draw_rename(&mut self, ctx: &egui::Context, net: &Net) {
         let Some((id, current, mut draft)) = self.rename.take() else { return };
         let mut open = true;
-        let mut submit = false;
-        let mut cancel = false;
-        egui::Window::new(format!("Rename {current}"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                let inp = Input::new(&mut draft).placeholder("new-session-name").size(Size::Small).show(ui);
-                if inp.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    submit = true;
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.add(Button::primary("Rename").size(Size::XSmall)).clicked() {
-                        submit = true;
-                    }
-                    if ui.add(Button::ghost("Cancel").size(Size::XSmall)).clicked() {
-                        cancel = true;
-                    }
-                });
+        let resp = AlertDialog::new("rename")
+            .title(format!("Rename {current}"))
+            .confirm()
+            .ok_text("Rename")
+            .cancel_text("Cancel")
+            .show_with_body(ctx, &mut open, |ui| {
+                Input::new(&mut draft).accessibility_label("New name").placeholder("new name").size(Size::Small).width(ui.available_width()).show(ui);
             });
-        if submit {
-            let trimmed = draft.trim().to_owned();
-            if !trimmed.is_empty() {
-                net.rename_session(id, trimmed);
-            }
-        } else if open && !cancel {
-            self.rename = Some((id, current, draft));
+        match resp.action {
+            Some(AlertDialogAction::Ok) if !draft.trim().is_empty() => net.rename_session(id, draft.trim().to_owned()),
+            Some(AlertDialogAction::Cancel) => {}
+            _ if !open => {}
+            _ => self.rename = Some((id, current, draft)),
         }
     }
 
@@ -1316,8 +1141,8 @@ impl Dialogs {
         let Some((id, pid, comm, started)) = self.kill_proc.clone() else { return };
         let mut open = true;
         let resp = AlertDialog::new("confirm_kill_proc")
-            .title(format!("Kill {comm} (PID {pid})?"))
-            .description(format!("Sends SIGTERM to process {pid} ({comm}) on session {id}."))
+            .title(format!("Kill {comm} ({pid})?"))
+            .description(format!("Sends SIGTERM to process {pid} of session {id}."))
             .confirm()
             .destructive()
             .ok_text("Kill process")
@@ -1341,7 +1166,7 @@ impl Dialogs {
         let mut open = true;
         let resp = AlertDialog::new("confirm_prune")
             .title("Prune old sessions?")
-            .description("Removes stopped and archived session records from local sortie state.")
+            .description("Removes the records of stopped and archived sessions.")
             .confirm()
             .destructive()
             .ok_text("Prune")
@@ -1359,9 +1184,273 @@ impl Dialogs {
     }
 }
 
-fn field_input(ui: &mut Ui, label: &str, value: &mut String, placeholder: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(label).font(plain(SMALL)).color(DIM));
-        Input::new(value).placeholder(placeholder).size(Size::Small).show(ui);
+/// The metrics of `GET /api/history` a machine without a GPU has, and their names here.
+const HISTORY_METRICS: [(&str, &str); 6] =
+    [("cpu", "CPU"), ("memory", "Memory"), ("diskRead", "Disk read"), ("diskWrite", "Disk write"), ("networkIn", "Net in"), ("networkOut", "Net out")];
+
+fn metric_tabs(ui: &mut Ui, metric: &mut String) -> bool {
+    let mut changed = false;
+    for (m, name) in HISTORY_METRICS {
+        if choice(ui, name, metric == m, "").clicked() {
+            *metric = m.into();
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The height of a one-line field, and so of the row it stands in.
+const FIELD: f32 = 32.0;
+const LABEL: f32 = 92.0;
+
+fn window_id(panel: Panel) -> Id {
+    Id::unique(("tool", panel as u32))
+}
+
+/// Closes the tool window in front. `false` when none is open.
+pub fn close_front(ctx: &egui::Context, core: &mut Core) -> bool {
+    let front = ctx.memory(|m| m.layer_ids().filter_map(|l| TOOL_WINDOWS.into_iter().find(|&p| core.is_open(p) && window_id(p) == l.id)).last());
+    if let Some(panel) = front {
+        core.apply(Op::Close(panel));
+    }
+    front.is_some()
+}
+
+const TOOL_WINDOWS: [Panel; 12] = [
+    Panel::Launch,
+    Panel::Queue,
+    Panel::Doctor,
+    Panel::Profiles,
+    Panel::Artifacts,
+    Panel::Timeline,
+    Panel::Logs,
+    Panel::History,
+    Panel::Nomad,
+    Panel::Activity,
+    Panel::Resources,
+    Panel::Speed,
+];
+
+/// A window of one width that opens in the middle of the deck and moves by its surface. `false` once
+/// its close button was pressed.
+pub fn tool_window(ctx: &egui::Context, bounds: Rect, panel: Panel, title: &str, width: f32, body: impl FnOnce(&mut Ui)) -> bool {
+    let mut open = true;
+    let width = width.min(bounds.width() - 64.0);
+    egui::Window::new(title)
+        .id(window_id(panel))
+        .title_bar(false)
+        .resizable(false)
+        .frame(Frame::window(&ctx.global_style()).inner_margin(16))
+        .pivot(Align2::CENTER_TOP)
+        .default_pos(bounds.center_top() + vec2(0.0, 32.0))
+        .constrain_to(bounds.shrink(8.0))
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let (head, _) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::hover());
+            clipped(ui.painter(), head.left_center(), title, bold(TITLE), TEXT, width - 40.0);
+            // The cross itself, not the square round it, ends where the fields below do.
+            let corner = Rect::from_center_size(head.right_center() - vec2(6.0, 0.0), vec2(32.0, 32.0));
+            let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(corner));
+            open = !icon_button(&mut corner, Icon::X, "Close (Esc)", false).clicked();
+            body(ui);
+        });
+    open
+}
+
+/// Lines that scroll once they are taller than `most`, or than a low screen has room for.
+fn scroll(ui: &mut Ui, bounds: Rect, most: f32, body: impl FnOnce(&mut Ui)) {
+    let tall = most.min(bounds.height() - 220.0).max(120.0);
+    // An automatic window does not grow for a scroll area unless that asks for the height.
+    scroll_in_margin(ui, 16.0);
+    ScrollArea::vertical().id_salt(ui.next_auto_id()).max_height(tall).min_scrolled_height(tall).auto_shrink([false, true]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        body(ui);
     });
+}
+
+fn note(ui: &mut Ui, text: impl Into<String>, color: Color32) {
+    ui.label(RichText::new(text).font(plain(SMALL)).color(color));
+}
+
+/// An instant of the server in this browser's time zone, or the text as it came when it is none.
+fn local_time(iso: &str) -> String {
+    let at = js_sys::Date::new(&iso.into());
+    if at.get_time().is_nan() { iso.to_owned() } else { clock(&at) }
+}
+
+fn clock(at: &js_sys::Date) -> String {
+    format!(
+        "{}-{:02}-{:02} {:02}:{:02}:{:02}",
+        at.get_full_year(),
+        at.get_month() + 1,
+        at.get_date(),
+        at.get_hours(),
+        at.get_minutes(),
+        at.get_seconds()
+    )
+}
+
+/// The averages of a range as a line, broken where no sample was taken, between its bounds.
+fn history_chart(ui: &mut Ui, hist: &HistoryResult, metric: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 160.0), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6.0, NIGHT);
+    p.rect_stroke(rect, 6.0, Stroke::new(1.0, SEAM), egui::StrokeKind::Inside);
+    let percent = matches!(metric, "cpu" | "memory");
+    let highest = hist.points.iter().filter_map(|pt| pt.value).fold(0.0_f64, f64::max);
+    let top = if percent { 100.0 } else { highest.max(1.0) };
+    let words = |v: f64| if percent { format!("{v:.0}%") } else { format!("{}/s", data::bytes(Some(v), 0)) };
+    let plot = Rect::from_min_max(rect.min + vec2(12.0, 26.0), rect.max - vec2(12.0, 26.0));
+    for y in [plot.top(), plot.bottom()] {
+        p.hline(plot.x_range(), y, Stroke::new(1.0, SEAM));
+    }
+    text(&p, pos2(plot.left(), plot.top() - 4.0), Align2::LEFT_BOTTOM, words(top), plain(SMALL), DIM);
+    let from = js_sys::Date::new(&hist.start.into());
+    let to = js_sys::Date::new(&(hist.start + hist.step * hist.buckets as f64).into());
+    text(&p, pos2(plot.left(), plot.bottom() + 4.0), Align2::LEFT_TOP, data::prefix(&clock(&from), 16), plain(SMALL), DIM);
+    text(&p, pos2(plot.right(), plot.bottom() + 4.0), Align2::RIGHT_TOP, data::prefix(&clock(&to), 16), plain(SMALL), DIM);
+    let last = hist.buckets.max(2) as f32 - 1.0;
+    let mut before: Option<(usize, egui::Pos2)> = None;
+    for pt in &hist.points {
+        let Some(v) = pt.value else { continue };
+        let at = pos2(
+            plot.left() + pt.bucket as f32 / last * plot.width(),
+            plot.bottom() - (v / top).clamp(0.0, 1.0) as f32 * plot.height(),
+        );
+        match before {
+            Some((bucket, prev)) if bucket + 1 == pt.bucket => _ = p.line_segment([prev, at], Stroke::new(1.8, CYAN)),
+            _ => _ = p.circle_filled(at, 2.0, CYAN),
+        }
+        before = Some((pt.bucket, at));
+    }
+}
+
+fn nomad_status(ui: &mut Ui, status: &data::NomadStatus) {
+    let why = status.scheduling.as_ref().map_or("Scheduling details unavailable", |s| s.reason.as_str());
+    if !why.is_empty() {
+        note(ui, why, AMBER);
+    }
+    for f in status.scheduling.iter().flat_map(|s| &s.failures) {
+        ui.label(RichText::new(if f.group.is_empty() { "Task group" } else { &f.group }).font(bold(SMALL)).color(TEXT));
+        if let Some(n) = f.exhausted {
+            note(ui, format!("Nodes exhausted: {}", data::grouped(Some(n))), DIM);
+        }
+        for r in f.constraints.iter().chain(&f.resources) {
+            note(ui, format!("{}, nodes: {}", r.reason, data::grouped(r.count)), DIM);
+        }
+    }
+    ui.add_space(8.0);
+    note(ui, format!("Latest {} of {}", status.allocations.len(), data::counted(status.total, "allocation")), DIM);
+    for a in &status.allocations {
+        ui.add_space(4.0);
+        let lamp = match a.state.as_str() {
+            "running" => Lamp::Running,
+            "failed" => Lamp::Failed,
+            "complete" => Lamp::Idle,
+            _ => Lamp::Caution,
+        };
+        ui.horizontal(|ui| {
+            lamp_mark(ui, lamp);
+            ui.label(RichText::new(data::prefix(&a.id, 8)).font(mono(SMALL)).color(TEXT));
+            note(ui, &a.state, DIM);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let load = [a.cpu.map(|v| format!("{v:.1}% CPU")), a.rss.map(|v| format!("{} RSS", data::bytes(Some(v), 0)))];
+                note(ui, load.into_iter().flatten().collect::<Vec<_>>().join(" · "), TEXT);
+            });
+        });
+        let place = a.node.as_deref().map_or_else(|| "Unplaced".into(), |n| format!("Node {}", data::prefix(n, 8)));
+        let session = a.session.as_deref().map(|s| format!("Session {s}"));
+        let reason = Some(a.reason.clone()).filter(|r| !r.is_empty());
+        ui.horizontal_top(|ui| {
+            ui.add_space(12.0 + ui.spacing().item_spacing.x);
+            ui.vertical(|ui| {
+                note(ui, [Some(place), session].into_iter().flatten().collect::<Vec<_>>().join(" · "), DIM);
+                if let Some(reason) = reason {
+                    note(ui, reason, if lamp == Lamp::Failed { RED } else { DIM });
+                }
+            });
+        });
+    }
+}
+
+fn lamp_mark(ui: &mut Ui, lamp: Lamp) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(12.0, 15.0), egui::Sense::hover());
+    beacon(ui.painter(), rect.center(), lamp);
+    response
+}
+
+/// What a list holds, and the button that acts on the whole of it.
+fn bar(ui: &mut Ui, text: &str, action: &str) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            clicked = ui.add(Button::new(action).size(Size::XSmall)).clicked();
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(text).font(plain(SMALL)).color(DIM)).truncate());
+            });
+        });
+    });
+    ui.separator();
+    clicked
+}
+
+/// A form row: its label in one column, centred on the first line of the field in the other.
+fn row<R>(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui) -> R) {
+    row_in(ui, label, Layout::left_to_right(Align::Center), field);
+}
+
+/// Whether a window has too little room for a field beside anything but its label.
+fn narrow(ui: &Ui) -> bool {
+    ui.available_width() < 400.0
+}
+
+/// A row without a label: under the fields, or in a narrow window from its edge.
+fn unlabelled<R>(ui: &mut Ui, field: impl FnOnce(&mut Ui) -> R) {
+    if narrow(ui) {
+        ui.horizontal(field);
+    } else {
+        row(ui, "", field);
+    }
+}
+
+fn row_in<R>(ui: &mut Ui, label: &str, layout: Layout, field: impl FnOnce(&mut Ui) -> R) {
+    ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(vec2(LABEL, FIELD), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_size(vec2(LABEL, FIELD));
+            note(ui, label, DIM);
+        });
+        let size = vec2(ui.available_width(), FIELD);
+        ui.allocate_ui_with_layout(size, layout, |ui| {
+            ui.set_min_height(FIELD);
+            field(ui);
+        });
+    });
+}
+
+fn field_input(ui: &mut Ui, label: &str, value: &mut String, placeholder: &str) {
+    row(ui, label, |ui| {
+        Input::new(value).accessibility_label(label).placeholder(placeholder).size(Size::Small).width(ui.available_width()).show(ui);
+    });
+}
+
+fn field_lines(ui: &mut Ui, label: &str, value: &mut String, placeholder: &str, rows: usize) {
+    row_in(ui, label, Layout::top_down(Align::Min), |ui| {
+        let field = egui::TextEdit::multiline(value)
+            .font(plain(14.0))
+            .hint_text(placeholder)
+            .margin(Margin::symmetric(10, 8))
+            .desired_rows(rows)
+            .desired_width(f32::INFINITY);
+        ui.add(field).widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, label));
+    });
+}
+
+/// A menu over `items`. `none` names the choice of leaving the value empty.
+fn menu(ui: &mut Ui, id: &str, label: &str, value: &mut String, none: Option<&str>, items: &[String]) {
+    let mut picker = Picker::new(id, value);
+    if let Some(none) = none {
+        picker = picker.item(String::new(), none);
+    }
+    pick(ui, picker.items(items.iter().map(|i| (i.clone(), i.clone()))).label(label).style(&MenuField).size(Size::Small).width(ui.available_width()));
 }

@@ -200,6 +200,15 @@ def wait_until(page: Page, expression: str, arg: object = None) -> None:
         page.wait_for_timeout(50)
 
 
+# Pairs of the elements given that lie on each other.
+OVERLAPS = """els => {
+    const boxes = els.filter(e => e.checkVisibility()).map(e => [e, e.getBoundingClientRect()]);
+    return boxes.flatMap(([a, p], i) => boxes.slice(i + 1).filter(([b, q]) => !a.contains(b) && !b.contains(a)
+        && Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1)
+        .map(([b]) => [a, b].map(e => e.id || e.className || e.textContent).join(" on ")));
+}"""
+
+
 def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) -> None:
     def capture(name: str) -> None:
         page.screenshot(path=output / f"{name}.png", animations="disabled")
@@ -423,6 +432,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         assert page.locator(".bar-actions button:visible").evaluate_all(
             "buttons => buttons.every(b => { const r = document.createRange(); r.selectNodeContents(b); const [t, o] = [r, b].map(x => x.getBoundingClientRect()); return t.left >= o.left && t.right <= o.right; })"), width
         assert page.locator(".bar-actions").evaluate("nav => nav.scrollWidth <= nav.clientWidth"), width
+        assert page.locator(".time-axis").evaluate_all(f"axes => axes.flatMap(axis => ({OVERLAPS})([...axis.children]))") == [], width
         expect(page.locator("#totals")).to_be_visible()
         assert page.locator("#totals").evaluate("el => el.scrollWidth <= el.clientWidth")
         assert page.locator("#lanes").evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -797,12 +807,25 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
             expect(board.locator("tbody")).to_contain_text("4350")
         if name != "gauntlet":
             expect(board.get_by_text("1 / 1 reporting").first).to_be_visible()
-        for width in (390, 1024, 1440):
+        for width in (390, 900, 1024, 1250, 1366, 1440):
             page.set_viewport_size({"width": width, "height": 960})
             assert board.evaluate("el => el.scrollWidth <= el.clientWidth"), (name, width)
             assert board.locator(".board").evaluate("el => el.scrollWidth <= el.clientWidth"), (name, width)
             # The cells of a row are of one kind: a rule for another part of the page once took the first one out of the table.
             assert board.locator(".board tbody tr:not([hidden])").evaluate_all("rows => rows.every(row => new Set([...row.cells].map(cell => getComputedStyle(cell).display)).size < 2)"), (name, width)
+            # Values side by side stand on one line, also where the name over one of them wraps.
+            assert board.locator(".board tbody tr:not([hidden])").evaluate_all("""rows => rows.every(row => {
+                const lines = new Map();
+                return [...row.querySelectorAll("td[data-name]")].filter(cell => cell.checkVisibility() && cell.firstChild).every(cell => {
+                    const value = document.createRange(), at = Math.round(cell.getBoundingClientRect().top);
+                    value.selectNode(cell.firstChild);
+                    const { top } = value.getBoundingClientRect();
+                    if (!lines.has(at)) lines.set(at, top);
+                    return Math.abs(lines.get(at) - top) < 3;
+                });
+            })"""), (name, width)
+            # Where a machine is, and its ID, stand right under its name.
+            assert board.locator(".who:visible").evaluate_all("cells => cells.every(({ children: [name, where] }) => where.getBoundingClientRect().top - name.getBoundingClientRect().bottom < 3)"), (name, width)
             assert board.evaluate("el => el.clientWidth > 280"), (name, width)
             assert board.locator(".run-card").count() == 0 or board.locator(".run-card").evaluate(
                 "el => el.scrollWidth <= el.clientWidth"), (name, width)
@@ -1493,11 +1516,12 @@ def races(page: Page, base: str) -> None:
     expect(last).to_be_in_viewport(ratio=1)
     assert page.evaluate("scrollY") == 0
     # The result of an action stands in a line that is kept for it.
-    below = page.locator("#machine-body").bounding_box()["y"]
+    shown = page.locator("#machine-body > :visible").first
+    below = shown.bounding_box()["y"]
     page.locator('[data-act="release"]').click()
     page.locator("#confirm-cancel").click()
     expect(page.locator("#action-status")).to_contain_text("Release cancelled")
-    assert page.locator("#machine-body").bounding_box()["y"] == below, "the result of an action moved the page"
+    assert shown.bounding_box()["y"] == below, "the result of an action moved the page"
     # A pressed button looks pressed, of each kind, and a disabled one does not.
     for control in ("#open-launch", "#open-resources", "#refresh-fleet", "#prune", '[data-act="release"]', '[data-act="logs"]', "#fleet .pick", ".render-mode label", "#prune:disabled"):
         if control.endswith(":disabled"):
@@ -1655,6 +1679,19 @@ def races(page: Page, base: str) -> None:
     page.locator("#refresh-fleet").click()
     expect(page.locator("#alarm")).to_have_text("1 failed")
     pick.filter(has_text="bravo").click()
+    # With an alarm and an open machine nothing in the header lies on its neighbour, the product name keeps to one line, and
+    # the header, the map and the machine end on one line.
+    for theme in ("", "win2k"):
+        for width in (320, 390, 534, 600, 700, 800, 1000, 1200, 1440, 1700):
+            page.set_viewport_size({"width": width, "height": 900})
+            over = page.locator(".bar button, .bar .mark, #fleet-count").evaluate_all(OVERLAPS)
+            assert over == [], (theme, width, over)
+            assert page.locator(".bar .mark").evaluate("el => el.getBoundingClientRect().height < 36"), (theme, width)
+            ends = page.evaluate("""["#open-launch", ".map", '#machine-actions [data-act="release"]'].map(q => document.querySelector(q).getBoundingClientRect().right)""")
+            assert max(ends) - min(ends) < 1, (theme, width, ends)
+        page.locator("#theme-toggle").click()
+        expect(page.locator("html[data-theme=win2k]")).to_have_count(0 if theme else 1)
+    page.set_viewport_size({"width": 1440, "height": 960})
 
     # The buttons that act on ticked machines go with the last tick, and the filter may be in a panel that is hidden.
     page.locator("#back-to-summary").click()

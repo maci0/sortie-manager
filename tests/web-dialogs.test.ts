@@ -74,6 +74,20 @@ test("a Nomad poll tick during a slow first load leaves that load's outcome on s
   expect(text("nomad-rows")).toContain("Ready");
 });
 
+test("the Nomad dialog counts the allocations it shows, and says of how many only where some are left out", async () => {
+  const n = nomadDialog();
+  n.open();
+  await settle();
+  const counted = async (shown: number, total: number) => {
+    n.last().answer.resolve({ total, scheduling: null, allocations: Array.from({ length: shown }, (_, i) => ({ id: `a${i}`, node: null, session: null, tasks: [], state: "running", reason: "", cpu: null, rss: null })) });
+    await settle();
+    const rows = text("nomad-rows");
+    await n.tick();
+    return /(?:No|Latest .*|\d+) allocations?/.exec(rows.replace("Scheduling details unavailable", ""))?.[0];
+  };
+  expect([await counted(0, 0), await counted(1, 1), await counted(3, 3), await counted(3, 12)]).toEqual(["No allocations", "1 allocation", "3 allocations", "Latest 3 of 12 allocations"]);
+});
+
 test("a slow first Nomad load that fails after a poll tick still names its failure", async () => {
   const n = nomadDialog();
   n.open();
@@ -788,7 +802,7 @@ test("the rows of the history stay in place, and their figures have the highest 
   expect(h.boxes().map((box) => box.checked)).toEqual([false, true]);
   // The scale holds the highest reading, which the lane shades, not only the averages.
   expect(h.status()).toEndWith("Disk read, scale 0 to 80 MiB/s");
-  expect(h.lanes()).toEqual([expect.stringContaining("average 35 MiB/s · peak 80 MiB/s")]);
+  expect(h.lanes()).toEqual([expect.stringContaining("average 35 MiB/s\u00a0· peak 80 MiB/s")]);
   expect(h.lanes()[0]).toStartWith(b);
 
   h.tick(1, false);
@@ -819,9 +833,9 @@ test("the history dialog names machines and draws percentages against 100", asyn
   h.one(".playhead").fire("keydown", { key: "ArrowLeft", preventDefault() {} });
   h.one(".playhead").fire("keydown", { key: "End", preventDefault() {} });
   h.one(".playhead").fire("keydown", { key: "ArrowLeft", preventDefault() {} });
-  expect(h.lanes()[0]).toContain("40%");
+  expect(h.lanes()[0]).toContain("40.0%");
   expect(h.lanes()[0]).not.toContain("B/s");
-  expect(h.lanes()).toEqual([expect.stringMatching(new RegExp(`^ledger ${id}.*average 40% · peak 40%$`)), expect.stringMatching(new RegExp(`^${old}.*no readings$`))]);
+  expect(h.lanes()).toEqual([expect.stringMatching(new RegExp(`^ledger ${id}.*average 40.0%\u00a0· peak 40.0%$`)), expect.stringMatching(new RegExp(`^${old}.*no readings$`))]);
   expect(h.one(".events").textContent).toMatch(new RegExp(` ledger ${id} out of memory$`));
   h.metric().value = "gpuTemperature";
   h.metric().fire("change");
@@ -863,10 +877,10 @@ test("the playhead reads all lanes at one moment, which a key, the pointer or an
   const said = () => (h.slider().getAttribute("aria-valuetext") ?? "").split(": ").at(-1);
   const now = () => [h.slider().getAttribute("aria-valuenow"), said()];
   // At rest it stands on the newest reading of any lane.
-  expect(now()).toEqual(["118", "ledger n/a, docs 80%"]);
-  expect(h.all(".lane-reading").map((r) => r.textContent)).toEqual(["n/a", "80%"]);
+  expect(now()).toEqual(["118", "ledger n/a, docs 80.0%"]);
+  expect(h.all(".lane-reading").map((r) => r.textContent)).toEqual(["n/a", "80.0%"]);
   h.slider().fire("keydown", { key: "Home" });
-  expect(now()).toEqual(["0", "ledger 10%, docs n/a"]);
+  expect(now()).toEqual(["0", "ledger 10.0%, docs n/a"]);
   h.slider().fire("keydown", { key: "ArrowLeft" });
   expect(now()[0]).toBe("0");
   h.slider().fire("keydown", { key: "PageUp" });
@@ -876,7 +890,7 @@ test("the playhead reads all lanes at one moment, which a key, the pointer or an
   // An alert puts it into the span of time that holds the alert.
   Object.assign(h.slider(), { scrollIntoView() {} });
   h.one(".event").click();
-  expect(now()).toEqual(["60", "ledger 20%, docs 70%"]);
+  expect(now()).toEqual(["60", "ledger 20.0%, docs 70.0%"]);
   // The pointer only looks: leaving gives the kept moment back.
   Object.assign(h.slider(), { getBoundingClientRect: () => ({ left: 100, right: 700 }) });
   h.slider().fire("pointermove", { clientX: 100 });

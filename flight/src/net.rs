@@ -13,9 +13,7 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{AbortController, BinaryType, CloseEvent, Headers, MessageEvent, Request, RequestCredentials, RequestInit, Response, UrlSearchParams, WebSocket};
 
 use crate::core::{Action, MAX};
-use crate::data::{
-    ArtifactList, ArtifactPreview, Card, Cards, DoctorReport, Gauntlet, HistoryResult, LogsResp, Meta, PaseoStatus, ProfilesResp, ProvisioningList, Sessions, Stat, TimelineEvent, TimelineResp,
-};
+use crate::data::{ArtifactList, ArtifactPreview, Card, Cards, DoctorReport, Gauntlet, HistoryResult, LogsResp, Meta, NomadStatus, PaseoStatus, ProfilesResp, ProvisioningList, Sessions, Stat, TimelineEvent, TimelineResp, Untracked, Usage};
 
 const READ_TIMEOUT_MS: i32 = 120_000;
 const ACTION_TIMEOUT_MS: i32 = 1_260_000;
@@ -43,16 +41,16 @@ pub enum Event {
     Timeline { id: String, res: Result<Vec<TimelineEvent>, String> },
     ArtifactsList { id: String, res: Result<ArtifactList, String> },
     ArtifactPreview { id: String, path: String, res: Result<ArtifactPreview, String> },
-    Usage { id: String, res: Result<serde_json::Value, String> },
+    Usage { id: String, res: Result<Usage, String> },
     Paseo { id: String, res: Result<PaseoStatus, String> },
     Doctor(Result<DoctorReport, String>),
-    RecoverScan(Result<serde_json::Value, String>),
+    RecoverScan(Result<Untracked, String>),
     Profiles(Result<ProfilesResp, String>),
     ProfileSaved { name: String, res: Result<String, String> },
     ProfileDeleted { name: String, res: Result<String, String> },
     Logs(Result<LogsResp, String>),
     History(Result<HistoryResult, String>),
-    NomadStatus { job: String, res: Result<serde_json::Value, String> },
+    NomadStatus { job: String, res: Result<NomadStatus, String> },
     NomadAction { job: String, action: String, res: Result<String, String> },
 }
 
@@ -388,7 +386,7 @@ impl Net {
 
     pub fn fetch_usage(&self, id: String) {
         let url = format!("/api/sessions/{}/usage", encode_segment(&id));
-        self.spawn_json::<serde_json::Value>("GET", url, None, READ_TIMEOUT_MS, move |res| Event::Usage { id, res });
+        self.spawn_json::<Usage>("GET", url, None, READ_TIMEOUT_MS, move |res| Event::Usage { id, res });
     }
 
     pub fn fetch_paseo(&self, id: String) {
@@ -420,7 +418,7 @@ impl Net {
     }
 
     pub fn fetch_recover(&self) {
-        self.spawn_json::<serde_json::Value>("GET", "/api/recover".into(), None, READ_TIMEOUT_MS, Event::RecoverScan);
+        self.spawn_json::<Untracked>("GET", "/api/recover".into(), None, READ_TIMEOUT_MS, Event::RecoverScan);
     }
 
     pub fn fetch_profiles(&self) {
@@ -464,7 +462,7 @@ impl Net {
         let Ok(qs) = UrlSearchParams::new() else { return };
         qs.append("job", &job);
         let url = format!("/api/nomad?{}", qs.to_string().as_string().unwrap_or_default());
-        self.spawn_json::<serde_json::Value>("GET", url, None, READ_TIMEOUT_MS, move |res| Event::NomadStatus { job, res });
+        self.spawn_json::<NomadStatus>("GET", url, None, READ_TIMEOUT_MS, move |res| Event::NomadStatus { job, res });
     }
 
     pub fn nomad_action(&self, job: String, action: String) {

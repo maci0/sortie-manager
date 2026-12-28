@@ -307,7 +307,7 @@ test("the middle of a machine's button is that machine's at every density", () =
   });
 });
 
-test("stations whose names begin alike show the ends, and a rate without its unit leaves the room to the name", () => {
+test("stations whose names begin alike show the ends, and on one line a figure cuts no name", () => {
   onMap(({ draw, picker, panel, tiles, drawn }) => {
     picker.value = "repo";
     const repos = ["acme/platform-team-customer-service-console", "acme/platform-team-customer-service-gateway", "acme/platform-team-customer-service-worker"];
@@ -323,7 +323,27 @@ test("stations whose names begin alike show the ends, and a rate without its uni
     const L = defined(drawn.at(-1));
     expect(L.lines).toBe(1);
     expect(L.pitch).toBeGreaterThan(92);
-    expect(defined(tiles()["worker-12"]).textContent).toBe("…12 415 tok/s"); // the whole name is 60 px wide beside its rate, 2 more than its cell has
+    // Beside its rate the name would be cut, so no machine has a rate there: the climb, the list and the tip have it.
+    expect(defined(tiles()["worker-12"]).textContent).toBe("worker-12");
+    const brief = many.map((i, n) => ({ ...i, id: `w${n}`, name: `w${n}` }));
+    draw(brief, graphOf(brief, { rate: 415 }));
+    expect(defined(tiles()["w2"]).textContent).toBe("w2 415 tok/s");
+    // A name too long for its cell is cut either way, so it does not take the rates from the others.
+    const long = [...brief.slice(1), item("a-name-that-no-cell-of-this-map-can-hold", { profile: "gauntlet" })];
+    draw(long, graphOf(long, { rate: 415 }));
+    expect(defined(tiles()["w2"]).textContent).toBe("w2 415 tok/s");
+    // So it is with a state, a word for what mark and color say already.
+    const few = [item("a", { profile: "gauntlet" })];
+    const ended = many.map((i) => ({ ...i, machine: "stopped" }));
+    draw([...ended.slice(1), item("w", { profile: "gauntlet", machine: "stopped" })]);
+    expect(defined(drawn.at(-1)).lines).toBe(1);
+    expect(defined(tiles()["worker-12"]).textContent).toBe("worker-12");
+    expect(defined(tiles()["w"]).textContent).toBe("w");
+    draw(ended.map((i, n) => ({ ...i, id: `w${n}`, name: `w${n}` })));
+    expect(defined(tiles()["w2"]).textContent).toBe("w2 stopped");
+    // A rate that is still to come is not a missing one.
+    const [asked, missing] = [undefined, null].map((rate) => { draw(few, graphOf(few, { rate })); return defined(tiles()["a"]).textContent; });
+    expect([asked, missing]).toEqual(["a …", "a n/a"]);
   });
 });
 

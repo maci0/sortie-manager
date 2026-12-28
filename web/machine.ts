@@ -9,7 +9,7 @@ import { TREND_SPANS } from "../trend.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import { formatCount } from "./bytes.ts";
 import { adoptStyles, dd, el, errMessage, isProcessList, refocus, remoteText, valueUnit } from "./dom.ts";
-import { sparkline } from "./instrument.ts";
+import { outcomes, sparkline } from "./instrument.ts";
 import styles from "./machine.css" with { type: "text" };
 import type { Card, Item, Run } from "./types.ts";
 import { COLORS, lampOf, type Lamp } from "./viz/model.ts";
@@ -50,14 +50,14 @@ const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : 
 /** What the heading says after the name: the state in one word, then for how long and what the machine is doing. Its token rate is a figure below. */
 export function nowLine(i: Item, status: Status | undefined, run: RunAnswer | undefined, up: string): { word: string; rest: string } {
   const known = up !== na;
-  if (i.machine !== "running") return { word: capital(i.machine), rest: known ? ` · launched ${up} ago` : "" };
+  if (i.machine !== "running") return { word: capital(i.machine), rest: known ? `\u00a0· launched ${up} ago` : "" };
   const code = exitCode(status?.run);
   const rest: string[] = [];
   if (code !== null) rest.push(code ? `run ended with exit ${code}` : "run finished");
   else if (status?.run === "disabled") rest.push("no profile runs");
   else if (status?.run === "gone") rest.push("no run found");
   else if (run && !("error" in run)) rest.push(run.inFlight ? `${plural(run.inFlight, "review")} in flight` : "no review in flight");
-  return { word: "Running", rest: [known ? ` for ${up}` : "", ...rest].join(" · ") };
+  return { word: "Running", rest: [known ? ` for ${up}` : "", ...rest].join("\u00a0· ") };
 }
 
 /** `told`: a toast or the telemetry line has announced it already. */
@@ -96,12 +96,6 @@ function figure(name: string, text: string, note: (Node | string)[] = [], kind =
     el("span", { className: "figure-line" }, el("span", { className: missing ? "figure-value missing" : "figure-value" }, value ?? ""), ...unit),
     el("span", { className: "figure-note" }, ...note),
   );
-}
-
-/** Reviews by outcome, without those that count zero. What went wrong keeps the color of its state. */
-function outcomes(r: Run): (Node | string)[] {
-  const parts = [["ok", r.ok, ""], ["failed", r.failed, "bad"], ["timed out", r.timeouts, "caution"], ["skipped", r.skipped, ""], ["other", r.other, ""]] as const;
-  return parts.filter(([, n]) => n > 0).flatMap(([name, n, tone], k) => [k ? ", " : "", el("span", { className: `whole ${tone}` }, `${n.toLocaleString()} ${name}`)]);
 }
 
 /** Shades for the parts of one bar. No lamp color is among them: a red part would read as a failure. */
@@ -310,7 +304,7 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
         fact("Host", remoteText(dd(info.hostname))),
         fact("Kernel", remoteText(dd(info.kernel))),
         fact("OS", os),
-        fact("CPU", remoteText(dd(`${info.cpus} x ${info.cpuModel ?? "unknown model"}`))),
+        fact("CPU", remoteText(dd(`${info.cpus} × ${info.cpuModel ?? "unknown model"}`))),
         fact("Uptime", uptime),
       );
       if (!info.os) return;
@@ -450,7 +444,7 @@ export function mountMachine($: (id: string) => HTMLElement, deps: PageDeps): Ma
     // Scrollable text is keyboard-reachable (WCAG 2.1.1), and its language is not known (WCAG 3.1.2).
     const pre = el("pre", { tabIndex: 0, role: "region", "aria-label": "Machine output", lang: "und", dir: "auto" }, text.join("\n") || "no output");
     // Wrapping would split flags and break the pid columns; the region scrolls sideways instead.
-    if (isProcessList(text)) pre.style.whiteSpace = "pre";
+    if (isProcessList(text)) pre.className = "columns";
     return pre;
   }
 }

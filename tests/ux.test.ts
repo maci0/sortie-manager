@@ -44,7 +44,7 @@ test("the first read of the fleet does not wait for meta", () => {
   expect(firstRead).toBeGreaterThan(-1);
   expect(firstRead).toBeLessThan(boot.indexOf("await metaReady"));
   // Both sortie and manager versions are labelled under the brand so neither reads as the other.
-  expect(app).toContain('const versions = meta ? `\\u00a0· sortie\\u00a0${meta.version}${meta.managerVersion ? `\\u00a0· manager\\u00a0${meta.managerVersion}` : ""}` : "";');
+  expect(app).toContain('fleetNote([note, ...(meta ? [`\\u00a0· sortie ${meta.version}`] : []), ...(meta?.managerVersion ? [`\\u00a0· manager ${meta.managerVersion}`] : [])]);');
 });
 
 test("the fleet count has the version whether meta or the first read of the fleet comes last", () => {
@@ -242,10 +242,10 @@ test("a cancelled bulk confirm leaves with the selection; results and progress s
 });
 
 test("a line of figures breaks between its items only", () => {
-  // On the machine page each outcome is an item.
-  expect(app).toContain("return keepItems(parts.filter(");
-  expect(machine).toContain("el(\"span\", { className: `whole ${tone}` }");
+  // On the machine page and the start page each outcome is an item.
+  expect(readFileSync("web/instrument.ts", "utf8")).toContain("el(\"span\", { className: `whole ${tone}` }");
   expect(machineCss).toContain(".whole { white-space: nowrap; }");
+  expect(readFileSync("web/insights.css", "utf8")).toContain(".whole { white-space: nowrap; }");
 });
 
 test("a failed start and a failed launch say what to do next", () => {
@@ -340,7 +340,7 @@ test("a failed action says which it was, and most say what to press", () => {
   expect(app).toContain("Could not open History:");
   expect(app).toContain("Could not complete the action:");
   // The header states the fact in a few words; the cause, of any length, goes above the list.
-  expect(app).toContain('fleetNote(signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${when(fleetRead, nowMs())}` : "Fleet unavailable", true);');
+  expect(app).toContain('fleetNote([signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${when(fleetRead, nowMs())}` : "Fleet unavailable"], true);');
   expect(app).toContain('fleetWarn(`${errMessage(e)}${signedOut || !fleetLoaded ? "" : ". Retrying automatically."}`, true);');
 });
 
@@ -365,8 +365,8 @@ test("a failed reading of a profile and a bad telemetry frame are told with thei
   const pv = readFileSync("web/profile-views.ts", "utf8");
   expect(pv).toContain("console.warn(`sortie-manager: probe failed for ${i.id}`, e)");
   // The status line names a failed sample too: its cells show n/a, as those of an idle machine may.
-  expect(pv).toContain("failedSamples.push(`${i.id} (${e instanceof Error ? e.message : String(e)})`)");
-  expect(pv).toContain('Could not sample ${failedSamples.join(", ")}. Shown as n/a. Press Refresh readings to try again.');
+  expect(pv).toContain("failedSamples.push(`${shortName(i)}: ${errMessage(e)}`)");
+  expect(pv).toContain('Could not sample ${failedSamples.join("; ")}. Shown as n/a. Press Refresh readings to try again.');
   expect(app).toContain('console.warn("sortie-manager: bad telemetry frame", err)');
 });
 
@@ -713,7 +713,8 @@ test("an empty machine table reads n/a across its own header columns, and rows r
 test("only process listings keep their lines whole; logs and git status still wrap", () => {
   expect(isProcessList(["  PID  AGE  COMMAND", "10733   0m  claude -p"])).toBe(true);
   for (const lines of [["(no output)"], ["none found"], [], [" M web/app.ts"], ["412 93 gauntlet run", "done"], ["2026-12-23 10:00:01 started"]]) expect(isProcessList(lines), lines.join()).toBe(false);
-  expect(machine).toContain('if (isProcessList(text)) pre.style.whiteSpace = "pre";');
+  expect(machine).toContain('if (isProcessList(text)) pre.className = "columns";');
+  expect(machineCss).toContain(":where(#machine-body) .cell pre.columns { white-space: pre; }");
   expect(machineCss).toMatch(/\.cell pre \{[^}]*white-space: pre-wrap;/);
   // An unwrapped line that runs past the card shows that it continues.
   expect(machineCss).toMatch(/\.cell pre \{[^}]*overflow: auto; text-overflow: ellipsis;/);
@@ -1099,7 +1100,8 @@ test("the sheet of one area names its area in every rule, so it changes nothing 
     ["shell", /^(#|:root$|\.(bar|deck|bulk|activity|activity-[a-z]+|fleet|fleet-tools|fleet-head|search|dash-row|dock|lamp|badge)(?![\w-]))/],
     ["desktop", /^\.(dock|desktop-[a-z]+|wall-screen|pane\.desktop)(?![\w-])/],
     ["machine", /^(body:not\(\.potato\) )?(#|:is\(#|:where\(#machine-body\)|\.(actions|machine-head|machine-name|records|field)(?![\w-]))/],
-    ["win2k", /^(:root)?\[data-theme="win2k"\]/],
+    // A font face has no selector; its family is named in no other sheet.
+    ["win2k", /^((:root|:where\()?\[data-theme="win2k"\]|@font-face$)/],
   ];
   for (const [sheet, own] of areas) {
     // The ink of a printed page is the whole page's.
@@ -1112,6 +1114,9 @@ test("the sheet of one area names its area in every rule, so it changes nothing 
     expect(selectors.length, sheet).toBeGreaterThan(sheet === "desktop" ? 15 : 40);
     for (const s of selectors) expect(s, sheet).toMatch(own);
   }
+  const faces = [...readFileSync("web/win2k.css", "utf8").matchAll(/@font-face \{ font-family: "([^"]+)"/g)].map(([, name]) => name ?? "");
+  expect(faces.length).toBeGreaterThan(0);
+  for (const sheet of ["style", "panels", ...areas.map(([name]) => name).filter((name) => name !== "win2k")]) for (const face of faces) expect(readFileSync(`web/${sheet}.css`, "utf8"), sheet).not.toContain(face);
 });
 
 test("runs replacements keep visibleMemo sound, updateSubmits clears on any exit code, and polls coalesce with backoff", () => {

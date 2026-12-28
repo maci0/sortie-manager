@@ -6,7 +6,7 @@ import { draw, type Lane } from "../web/history.ts";
 import { type Camera, Color, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, Vector3, WebGPURenderer } from "three/webgpu";
 import { createGpuScope, createGpuTopology } from "../web/viz/gpu.ts";
 import { PotatoScope, PotatoTopology } from "../web/viz/potato.ts";
-import { advancePhase, band, layout, picture, type Layout, type Point, type TopologyView } from "../web/viz/flow.ts";
+import { advancePhase, band, layout, picture, type Layout, type Point, type TopologyView, widthOf } from "../web/viz/flow.ts";
 import { traces } from "../web/viz/trace.ts";
 import { canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, type Chart, type Graph, type Lamp, type MachineNode, type ScopeView } from "../web/viz/model.ts";
 
@@ -76,7 +76,9 @@ test("a history lane draws the average as its line, the highest reading as its s
   expect(by("line", COLORS.trace).map((c) => c.at)).toEqual([[x(0), 63, x(1), 38], [x(6), 13, x(7), 13]]);
   expect(by("box", COLORS.trace).map((c) => c.at)).toEqual([[x(4) - 2, 51, 4, 4]]);
   expect(by("shape", COLORS.trace).map((c) => [c.alpha, ...c.at])[0]).toEqual([0.22, x(0), 63, x(0), 63, x(1), 13, x(1), 63]);
-  expect(by("box", COLORS.idle).map((c) => [c.at[0], Number(((c.at[0] ?? 0) + (c.at[2] ?? 0)).toFixed(3))])).toEqual([[x(1), x(4)], [x(4), x(6)], [x(7), x(10)]]);
+  expect(by("box", COLORS.idle).map((c) => [c.at[0], Number(((c.at[0] ?? 0) + (c.at[2] ?? 0)).toFixed(3))])).toEqual([[61, 240], [240, 360], [420, 599]]);
+  // Without a first reading the gap starts at the edge of the screen.
+  expect(drawn({ points: [at(2, 5)], buckets: 11 }).filter((c) => c.color === COLORS.idle).map((c) => [c.at[0], c.at[2]])).toEqual([[0, 121], [121, 478]]);
   // The newest bucket has only begun: without a reading it is no gap yet.
   expect(drawn({ points: [at(0, 1), at(1, 1)], buckets: 3 }).filter((c) => c.color === COLORS.idle)).toEqual([]);
   expect(drawn({ points: [at(0, null), at(1, Infinity), at(2, Number.NaN)], buckets: 3 }).filter((c) => c.color === COLORS.trace)).toEqual([]);
@@ -208,9 +210,27 @@ test("controls have round corners and lamps are round", () => {
   expect(css).toContain("border-radius: var(--radius);");
   expect(css).toMatch(/\.lamp \{[^}]*border-radius: 50%/);
   expect(css).toContain("border: 1px solid var(--hair);");
-  expect(css).toContain(".mark { font-size: var(--step-1); line-height: 1.3; }");
+  expect(css).toContain(".mark { font-size: var(--step-1); --lh: 1.3; }");
   expect(css).toContain(".mark a { color: inherit; padding-block: 1px; text-decoration: none; text-transform: capitalize; }");
   expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");
+});
+
+test("lines are whole pixels high, those of pseudo-elements too", () => {
+  // `*` does not match a pseudo-element. One in larger text than its element would inherit the pixels of the smaller text,
+  // and the first reading of a chart would then move its heading.
+  expect(readFileSync("web/style.css", "utf8")).toContain("\n*, ::before, ::after { line-height: round(var(--lh) * 1em, 1px); }");
+  for (const sheet of new Bun.Glob("web/*.css").scanSync(".")) {
+    if (sheet === "web/xterm.css") continue; // a copy of the package's
+    expect(readFileSync(sheet, "utf8"), sheet).not.toMatch(/line-height: [\d.]+[;\s}]/);
+  }
+});
+
+test("map, start page and heading take their ages from the time of the list, so a machine has one age on the page", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  expect(app).toContain("const since = (iso: string): string => sinceAt(parseInstantMs(iso), agesAt);");
+  expect(app).toContain("view: view.value, now: agesAt, duration, since,");
+  expect(app).toContain("age: sinceAt(memoOf(i).createdMs, agesAt),");
+  expect(app).toContain("const now = nowMs();\n  agesAt = now;");
 });
 
 test("the marks of every chart are square, for where they end is the reading", () => {
@@ -528,9 +548,9 @@ test("the page has flat paint, two weights, and text sizes from its scale", () =
   // The fonts have 400 and 700. The browser would make up the weights between them.
   expect(css).not.toMatch(/font-weight:\s*(500|600)\b/);
   // The figures of the start page, a workload view and a machine are the largest type beside their units.
-  expect(readFileSync("web/insights.css", "utf8")).toContain(".hero { font: 700 min(3.5rem, 20cqi)/1 var(--num);");
-  expect(readFileSync("web/insights.css", "utf8")).toContain(".kpi-value { font: 700 var(--step-2)/1.1 var(--num);");
-  expect(readFileSync("web/machine.css", "utf8")).toContain(".figure-value { font: 700 1.375rem/1.5 var(--num);");
+  expect(readFileSync("web/insights.css", "utf8")).toContain(".hero { font-size: min(3.5rem, 20cqi); font-weight: 700; --lh: 1;");
+  expect(readFileSync("web/insights.css", "utf8")).toContain(".kpi-value { font-size: var(--step-2); font-weight: 700; --lh: 1.1;");
+  expect(readFileSync("web/machine.css", "utf8")).toContain(".figure-value { font-size: 1.375rem; font-weight: 700; --lh: 1.5;");
   expect(css).toContain("font: var(--step-0)/1.45 var(--ui);");
   expect(css).toContain(".fleet-list .repo { grid-area: repo; font-weight: 700; font-size: var(--step-0);");
   // A text size is a step of the scale, or one of the display sizes DESIGN.md names (vendored xterm and win2kcss sheets keep their own).
@@ -1065,8 +1085,8 @@ test("a plot starts below the first letter of its heading, and its scale ends as
       const [chart] = traces([busyChart([1, 2])], [row], { left: 20, top: 30 } as DOMRect, 2);
       const xs = defined(chart).fills.flatMap(({ p }) => p.filter((_, i) => i % 2 === 0));
       expect(Math.min(...xs)).toBe(inset);
-      // "100%" stands right of the plot, 8 px away, a percent sign as wide as two letters.
-      expect(Math.max(...xs)).toBeCloseTo(260 - inset - 8 - 5 * 6.6, 5);
+      // "100%" stands right of the plot, 8 px away.
+      expect(Math.max(...xs)).toBeCloseTo(260 - inset - 8 - widthOf("100%", 12), 5);
     }
   });
 });

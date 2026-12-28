@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { countTicks, firstSteps, median, overview, sessionAges, type Context } from "../web/insights.ts";
-import { calling, figure, fullScale, spanOf, sparkline, stateBar, timeTicks } from "../web/instrument.ts";
+import { calling, figure, fullScale, spanOf, sparkline, stateBar, timeAxis, timeTicks } from "../web/instrument.ts";
 import { compareReading, profileFocus, renderTotals } from "../web/profile-views.ts";
 import { meanStep } from "../web/mean.ts";
 import { breakdown, head, compareCreated, compareInstants } from "../web/dashboard.ts";
@@ -170,12 +170,41 @@ function dashboard(view: string, machines: (Pick<Item, "machine" | "profile"> & 
   return withRecordingDom(() => overview(items, {
     view, now: Date.parse("2026-12-12T01:00:00Z"), readAt: 0, interval: 2, nowMs: () => 0, monoMs: () => 0, timers: { ...REAL_BROWSER_TIMERS, setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout> }, runs: {}, api: () => Promise.reject(new Error("no server")),
     duration: (s) => `${s}s`, since: (at) => at, setFilter() {}, changeView() {}, select() {}, shortName: (i) => i.id, hubOf: (i) => i.backend, tokRate: () => null, tok: String,
-    fleet: null, outcomes: () => "", linesChanged: () => "n/a",
+    fleet: null, linesChanged: () => "n/a",
     sorters: { state: () => 0, rate: () => 0, oldest: () => 0 }, ...over,
   }) as unknown as FakeNode[]).flatMap(walk);
 }
 
 const classed = (nodes: FakeNode[], name: string) => nodes.filter((n) => (n.className ?? "").split(" ").includes(name));
+
+test("a card keeps the place of its title as it folds, and every folded card is equally high", () => {
+  const css = readFileSync("web/insights.css", "utf8");
+  expect(css).toContain(".dashboard .card { padding: 0.875rem clamp(1rem, 100% - 29rem, 1.25rem) 1.125rem;");
+  expect(css).toContain(".dashboard .card:not([open], .wall-card) { align-self: start; padding-bottom: 0.875rem; }");
+  expect(css).toContain(".dashboard .card[open]:has(> .dash-list:last-child) { padding-bottom: 0.75rem; }"); // folded, it would outweigh the line above
+  // A summary 44px high for a finger takes the padding, not more height. The two lines of **Needs attention** on a phone fill it.
+  const shell = readFileSync("web/shell.css", "utf8");
+  expect(shell).toContain(".deck .card > summary { margin-top: var(--pull, -0.625rem); }");
+  expect(shell).toContain(".deck .card:not([open]) > summary { margin-bottom: var(--pull, -0.625rem); }");
+  expect(css).toContain(".dashboard .attention > summary { --pull: 0;");
+  // The folded cards outside the start page are as high.
+  expect(readFileSync("web/style.css", "utf8")).toContain("#job-timeline, #log-search { margin-top: var(--gap); padding: 0.875rem clamp(1rem, 100% - 29rem, 1.25rem);");
+  expect(readFileSync("web/machine.css", "utf8")).toContain("#grok-usage { padding: 0.875rem clamp(1rem, 100% - 29rem, 1.25rem);");
+});
+
+test("a time label stays inside the charts that end at the edge of their card", () => {
+  const left = withRecordingDom(() => (timeAxis([{ at: 0, label: "8:00 PM", day: false }, { at: 1, label: "12:00 PM", day: false }], (at) => at) as unknown as FakeNode).children.map((c) => (c as FakeNode).style["left"]));
+  expect(left).toEqual(["clamp(var(--keep, 0) * 2.1em, 0%, 100% - var(--keep, 0) * 2.1em)", "clamp(var(--keep, 0) * 2.4em, 100%, 100% - var(--keep, 0) * 2.4em)"]);
+  expect(readFileSync("web/insights.css", "utf8")).toContain(".plot + .time-axis { --keep: 1;");
+  expect(readFileSync("web/history.css", "utf8")).toContain(".axis { --keep: 1;");
+});
+
+test("the shares of a fleet mix have one count of decimals over the card, whose columns stand side by side", () => {
+  const shares = (profiles: string[], backends: string[]) => classed(dashboard("", profiles.map((profile, i) => ({ machine: "running", profile, backend: defined(backends[i]) }))), "share").map((n) => words(n));
+  const eight = (n: number, one: string, other: string) => Array.from({ length: 8 }, (_, i) => (i < n ? one : other));
+  expect(shares(eight(7, "gauntlet", "shell"), eight(6, "grok", "agy"))).toEqual(["87.5%", "12.5%", "75.0%", "25.0%"]);
+  expect(shares(eight(6, "gauntlet", "shell"), eight(6, "grok", "agy"))).toEqual(["75%", "25%", "75%", "25%"]);
+});
 
 test("a profile page paints every machine state in its own lamp color, all six at once", () => {
   // The groups stand largest first. A color by position gave the sixth one, "stopped", the red of a failed machine.
@@ -199,7 +228,7 @@ test("a mix of ten profiles shows no color but the states, and the row that fold
   const roots = withRecordingDom(() => overview(items, {
     view: "", now: Date.parse("2026-12-12T01:00:00Z"), readAt: 0, interval: 2, nowMs: () => 0, monoMs: () => 0, timers: { ...REAL_BROWSER_TIMERS, setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout> }, runs: {}, api: () => Promise.reject(new Error("no server")),
     duration: (s) => `${s}s`, since: (at) => at, setFilter() {}, changeView() {}, select() {}, shortName: (i) => i.id, hubOf: (i) => i.backend, tokRate: () => null, tok: String,
-    fleet: null, outcomes: () => "", linesChanged: () => "n/a",
+    fleet: null, linesChanged: () => "n/a",
     sorters: { state: () => 0, rate: () => 0, oldest: () => 0 },
   }) as unknown as FakeNode[]);
   const before = roots.flatMap(walk);
@@ -236,8 +265,8 @@ test("a trait that part of the fleet has is not said of all of it", () => {
 
 test("a fleet of one reads in the singular", () => {
   const nodes = dashboard("", [{ machine: "running", profile: "shell" }]);
-  expect(nodes.some((n) => words(n) === "Median age 3600s · 1 start")).toBe(true);
-  expect(nodes.map((n) => n.attrs["aria-label"] ?? "")).toContain("grok, 1 machine, filter the fleet to grok");
+  expect(nodes.some((n) => words(n) === "Median age 3600s\u00a0· 1 start")).toBe(true);
+  expect(nodes.map((n) => n.attrs["aria-label"] ?? "")).toContain("grok, 1 of 1, 100 percent, filter the fleet to grok");
   expect(classed(nodes, "line").map((n) => words(defined(n.children.at(-1) as FakeNode)))).toEqual(["1 machine", "1 machine", "1 machine"]);
 });
 

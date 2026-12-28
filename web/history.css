@@ -7,12 +7,14 @@ dialog.history { width: min(76rem, 96vw); }
 :where(.history) .history-filters { align-items: flex-end; }
 :where(.history) .history-filters > label { flex: 0 1 14rem; }
 :where(.history) .history-filters > button { margin-left: auto; }
+:where(.history) .history-filters > .render-mode { align-items: stretch; min-height: 2.5rem; }
+:where(.history) .picks label { display: flex; align-items: center; gap: 0.5rem; min-height: 1.75rem; }
+:where(.history) .history-filters > .render-mode label { display: grid; place-items: center; min-height: 2rem; }
 .history fieldset { min-width: 0; margin: 0; }
 :where(.history) .sessions { border: 0; padding: 0; }
 :where(.history) .sessions legend { padding: 0; font-size: var(--step--1); color: var(--text); }
 :where(.history) .sessions legend span { margin-left: 0.5rem; color: var(--dim); }
-:where(.history) .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 0 1rem; max-height: 7.5rem; margin: 0.25rem 0 0 -0.25rem; padding-left: 0.25rem; overflow: auto; }
-:where(.history) .picks label { display: flex; align-items: center; gap: 0.5rem; min-height: 1.75rem; }
+:where(.history) .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 0 1rem; max-height: 8rem; margin: 0.125rem 0 0 -0.4375rem; padding: 0.125rem 0 0.125rem 0.4375rem; overflow: auto; }
 :where(.history) .picks b, .history .name b, :where(.history) .event b { color: var(--text); }
 :where(.history) .picks b { font-weight: 400; }
 .history .session { color: var(--dim); font-size: var(--step--2); }
@@ -24,24 +26,28 @@ dialog.history { width: min(76rem, 96vw); }
 :where(.history) .lanes { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
 :where(.history) .lanes > li { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; border-top: 1px solid var(--seam); }
 :where(.history) .lanes .name { overflow-wrap: anywhere; padding-right: 1.5rem; }
-:where(.history) .lanes .name b { display: block; font-size: var(--step-0); line-height: 1.25; }
+:where(.history) .lanes .name b { display: block; font-size: var(--step-0); --lh: 1.25; }
 :where(.history) .lane-plot { position: relative; display: block; }
 /* The lane grows with the text size (WCAG 1.4.4). */
 :where(.history) .history-graph { display: block; width: 100%; height: 4.5rem; }
 :where(.history) .lanes[data-lanes="one"] .history-graph { height: 11rem; }
 :where(.history) .lanes[data-lanes="many"] .history-graph { height: 3.5rem; }
 :where(.history) .bounds span { position: absolute; right: 100%; margin-right: 0.375rem; font-size: var(--step--2); color: var(--dim); white-space: nowrap; }
-:where(.history) .bounds span:first-child { top: 0.25rem; }
-:where(.history) .bounds span:last-child { bottom: -0.375rem; }
-:where(.history) .lane-reading { display: block; font: 700 1.375rem/1.2 var(--num); }
+/* Both ends of the scale stand inside their lines: 13px is `HEADROOM` in web/history.ts. */
+:where(.history) .bounds span:first-child { top: 13px; }
+:where(.history) .bounds span:last-child { bottom: 0; }
+:where(.history) .lane-reading { display: block; font-size: 1.375rem; font-weight: 700; --lh: 1.2; }
 :where(.history) .lane-reading.missing { font-size: var(--step--1); font-weight: 400; color: var(--dim); }
-:where(.history) .lane-reading small { margin-left: 0.25rem; font-size: var(--step--1); font-weight: 400; color: var(--dim); }
+:where(.history) .lane-reading small { margin-left: 0; font-size: var(--step--1); font-weight: 400; color: var(--dim); }
+:where(.history) .lane-reading .tight { margin-left: 1px; }
 :where(.history) .lane-facts .hint { margin: 0; font-size: var(--step--2); }
+:where(.history) .lane-facts .hint span { display: inline-block; } /* breaks between the two, not inside one */
 /* The square rides on the scale, which leaves 13 px over it for the alert marks. */
 :where(.history) .cursor { position: absolute; inset-block: 13px 1px; width: 1px; margin-left: -0.5px; background: var(--rule); pointer-events: none; }
-:where(.history) .lanes > li:first-child .cursor { top: 0; }
+/* Up to the flag, without a change to the height the square is placed on. */
+:where(.history) .lanes > li:first-child .cursor::before { content: ""; position: absolute; bottom: 100%; width: 1px; height: 13px; background: inherit; }
 :where(.history) .cursor i { position: absolute; left: -3px; width: 7px; height: 7px; margin-bottom: -3px; background: var(--text); }
-:where(.history) .axis { grid-column: 2; position: relative; height: 1.75rem; border-top: 1px solid var(--rule); }
+:where(.history) .axis { --keep: 1; grid-column: 2; position: relative; height: 1.75rem; border-top: 1px solid var(--rule); }
 :where(.history) .axis .time-axis { position: absolute; inset: 0; color: var(--dim); font-size: var(--step--2); }
 :where(.history) .axis .time-axis span { position: absolute; top: 0.375rem; transform: translateX(-50%); white-space: nowrap; }
 /* The head of the playhead: over the lanes, where it hides no label of the axis. */
@@ -50,14 +56,14 @@ dialog.history { width: min(76rem, 96vw); }
 .history .key { margin: 0; }
 :where(.history) .events { margin-top: 0.25rem; }
 :where(.history) .events > li + li { border-top: 1px solid var(--seam); }
-:where(.history) .event { width: 100%; display: grid; grid-template-columns: 0.5rem 12rem minmax(8rem, 1fr) minmax(0, 1.6fr); gap: 0 0.75rem; align-items: baseline; min-height: 2rem; padding: 0.25rem 0; text-align: left; background: transparent; border: 0; border-radius: 0; overflow-wrap: anywhere; }
+:where(.history) .event { width: 100%; display: grid; grid-template-columns: 0.5rem 12rem minmax(8rem, 1fr) minmax(0, 1.6fr); gap: 0 0.75rem; align-items: baseline; align-content: center; min-height: 2rem; padding: 0.25rem 0; text-align: left; background: transparent; border: 0; border-radius: 0; overflow-wrap: anywhere; }
 :where(.history) button.event:hover { background: var(--panel-raised); }
 :where(.history) .event .lamp { margin: 0; align-self: center; }
 :where(.history) .event .when { color: var(--dim); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 48rem) {
   :where(.history) .recorder { grid-template-columns: minmax(0, 1fr); }
-  :where(.history) .lanes > li { grid-template-columns: minmax(0, 1fr) auto; column-gap: 0.75rem; padding-top: 0.5rem; }
+  :where(.history) .lanes > li { grid-template-columns: minmax(6.75rem, 1fr) minmax(0, auto); column-gap: 0.75rem; padding-top: 0.5rem; } /* the averages wrap before they reach the id */
   :where(.history) .lanes .name { padding: 0; }
   :where(.history) .lanes .lane-plot { grid-area: 2 / 1 / auto / -1; }
   :where(.history) .lane-facts { text-align: right; }
@@ -69,7 +75,11 @@ dialog.history { width: min(76rem, 96vw); }
   :where(.history) .event { grid-template-columns: 0.5rem minmax(0, 1fr); padding-block: 0.375rem; }
   :where(.history) .event > span:nth-child(n + 3) { grid-column: 2; }
 }
-@media (pointer: coarse), (max-width: 60rem) { :where(.history) .picks label, :where(.history) .event { min-height: 2.75rem; } }
+@media (pointer: coarse), (max-width: 60rem) {
+  :where(.history) .picks label, :where(.history) .event { min-height: 2.75rem; }
+  :where(.history) .picks { max-height: 9.625rem; } /* half a row says that there are more */
+}
+@media (pointer: coarse) { :where(.history) .history-filters > .render-mode label { min-height: 2.25rem; } }
 @media (forced-colors: active) {
   :where(.history) .history-graph, :where(.history) .cursor, :where(.history) .flag { forced-color-adjust: none; }
 }

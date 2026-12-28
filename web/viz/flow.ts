@@ -258,7 +258,7 @@ export const FIN_TRACED: string = mix(COLORS.route, 0.5);
 
 /** One filled polygon, y down: convex, or with `strip` a band of left and right points in turn. `d` is its depth, which only the GPU map draws. */
 export type Shape = { c: string; p: number[]; d?: number; strip?: true };
-/** Reviews in flight on one climb: `n` marks between `a` and `b`, each `w` wide. `share` is the machine's rate over the full height. */
+/** Reviews in flight on one climb: `n` marks from `a` on the airway to `b` under the top edge, each `w` wide. `share` is the machine's rate over the full height. */
 export type Traffic = { a: Point; b: Point; w: number; n: number; share: number };
 export type Picture = {
   /** Painted in the order of these fields: airways and scale, climbs, their top edges, reviews, lit routes, marks. */
@@ -307,12 +307,13 @@ export function band(points: Point[], w: number): number[] {
 
 /** Height of the mark for one review in flight. */
 const PACKET_PX = 3;
-/** One review `at` 0..1 of the way up its climb: a slice of it, cut level. */
+/** One review `at` 0..1 of the way up its climb: a slice of it, cut level, with that point in its middle. */
 export function packet(t: Traffic, at: number): number[] {
   const x = t.a.x + (t.b.x - t.a.x) * at;
   const y = t.a.y + (t.b.y - t.a.y) * at;
-  const lean = PACKET_PX / SWEEP;
-  return [x - t.w / 2, y, x + t.w / 2, y, x + t.w / 2 + lean, y - PACKET_PX, x - t.w / 2 + lean, y - PACKET_PX];
+  const half = PACKET_PX / 2;
+  const lean = half / SWEEP;
+  return [x - t.w / 2 - lean, y + half, x + t.w / 2 - lean, y + half, x + t.w / 2 + lean, y - half, x - t.w / 2 + lean, y - half];
 }
 
 export interface TopologyView {
@@ -356,7 +357,9 @@ export function picture(L: Layout, g: Pick<Graph, "selected">, traced: string | 
       for (const share of full && row.machines.some((m) => rateOf(m) !== null) ? scaleLines(L) : []) {
         const up = reach * share;
         const start = defined(L.machines.get(defined(row.machines[0]).id));
-        under.push(line(COLORS.gridline, start.x + up / SWEEP, Math.min(L.w - Math.min(PAD_X_PX, L.w / 20), row.end + Math.max(L.pitch - mark * 2, up / SWEEP + mark * 2 + fin)), row.y - up, 1));
+        // Both ends lean as the climbs do. The highest line passes the last climb and stays inside the edge.
+        const end = Math.min(L.w - Math.min(PAD_X_PX, L.w / 20), row.end + Math.max(L.pitch - mark * 2, reach / SWEEP + mark * 2 + fin));
+        under.push(line(COLORS.gridline, start.x + up / SWEEP, end - (reach - up) / SWEEP, row.y - up, 1));
       }
       let flow = flowOf(row.machines);
       let x = from;
@@ -372,13 +375,14 @@ export function picture(L: Layout, g: Pick<Graph, "selected">, traced: string | 
         const x0 = foot(at, mark);
         const lean = up / SWEEP;
         const y = Math.round(row.y);
+        const edge = Math.min(3, base + 0.5);
         if (up > 0) {
           climbs.push({ c: sel ? FIN_ROUTE : m.id === traced ? FIN_TRACED : m === top ? FIN_TOP : FIN, d: depth, p: [x0, y, x0 + fin, y, x0 + fin + lean, y - up, x0 + lean, y - up] });
           const n = Math.min(Math.max(0, Math.floor(m.flight ?? 0)), Math.floor(up / 7));
-          if (n && fin >= 7) traffic.push({ a: { x: x0 + fin / 2, y }, b: { x: x0 + fin / 2 + lean, y: y - up }, w: fin * 0.55, n, share: rate === null ? 0 : rate / full });
+          if (n && fin >= 7) traffic.push({ a: { x: x0 + fin / 2, y }, b: { x: x0 + fin / 2 + (up - edge) / SWEEP, y: y - up + edge }, w: fin * 0.55, n, share: rate === null ? 0 : rate / full });
         }
         // The top edge is the reading: flat, at its exact height. At 0 nothing stands on the airway.
-        if (rate !== null) tops.push({ c: sel || m.id === traced ? COLORS.trace3 : COLORS.cyan, ...(up > 0 && { d: depth }), p: [x0 + lean, y - up, x0 + fin + lean, y - up, x0 + fin + lean, y - up + Math.min(3, base + 0.5), x0 + lean, y - up + Math.min(3, base + 0.5)] });
+        if (rate !== null) tops.push({ c: sel || m.id === traced ? COLORS.trace3 : COLORS.cyan, ...(up > 0 && { d: depth }), p: [x0 + lean, y - up, x0 + fin + lean, y - up, x0 + fin + lean, y - up + edge, x0 + lean, y - up + edge] });
         if (sel || m.id === traced) {
           const way: Point[] = r ? [{ x: s.x, y: s.y }, { x: s.x, y: row.y - turn }, { x: from, y: row.y }] : [{ x: s.x, y: s.y }];
           way.push({ x: at.x, y: row.y });

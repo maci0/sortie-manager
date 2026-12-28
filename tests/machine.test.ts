@@ -15,19 +15,19 @@ test("the exit code comes from sortie's run state, and from nothing else", () =>
 });
 
 test("the heading says the state, how long, and what the machine is doing", () => {
-  expect(words(item(), status("running"), run(), "2h 0m")).toBe("Running for 2h 0m · 2 reviews in flight");
-  expect(words(item(), status("running"), run({ inFlight: 1, live: null }), "5m")).toBe("Running for 5m · 1 review in flight");
-  expect(words(item(), status("running"), run({ inFlight: 0, live: 0 }), "5m")).toBe("Running for 5m · no review in flight");
+  expect(words(item(), status("running"), run(), "2h 0m")).toBe("Running for 2h 0m\u00a0· 2 reviews in flight");
+  expect(words(item(), status("running"), run({ inFlight: 1, live: null }), "5m")).toBe("Running for 5m\u00a0· 1 review in flight");
+  expect(words(item(), status("running"), run({ inFlight: 0, live: 0 }), "5m")).toBe("Running for 5m\u00a0· no review in flight");
   // An ended run has no reviews in flight, whatever its journal last said.
-  expect(words(item(), status("exited 143"), run(), "5m")).toBe("Running for 5m · run ended with exit 143");
-  expect(words(item(), status("exited 0"), run(), "5m")).toBe("Running for 5m · run finished");
-  expect(words(item(), status("disabled"), undefined, "5m")).toBe("Running for 5m · no profile runs");
+  expect(words(item(), status("exited 143"), run(), "5m")).toBe("Running for 5m\u00a0· run ended with exit 143");
+  expect(words(item(), status("exited 0"), run(), "5m")).toBe("Running for 5m\u00a0· run finished");
+  expect(words(item(), status("disabled"), undefined, "5m")).toBe("Running for 5m\u00a0· no profile runs");
   // Not known yet, or not readable: no claim. A stamp that names no instant gives no age.
   expect(words(item(), undefined, undefined, "5m")).toBe("Running for 5m");
   expect(words(item(), undefined, { error: "journal is not JSON" }, "n/a")).toBe("Running");
-  expect(words(item({ machine: "stopped" }), status("exited 1"), run(), "2d 1h")).toBe("Stopped · launched 2d 1h ago");
+  expect(words(item({ machine: "stopped" }), status("exited 1"), run(), "2d 1h")).toBe("Stopped\u00a0· launched 2d 1h ago");
   // "Failed launched 2h ago" would read as a failed launch.
-  for (const machine of ["failed", "finished", "refused", "unknown"]) expect(words(item({ machine }), undefined, undefined, "2h 0m")).toBe(`${machine.charAt(0).toUpperCase()}${machine.slice(1)} · launched 2h 0m ago`);
+  for (const machine of ["failed", "finished", "refused", "unknown"]) expect(words(item({ machine }), undefined, undefined, "2h 0m")).toBe(`${machine.charAt(0).toUpperCase()}${machine.slice(1)}\u00a0· launched 2h 0m ago`);
   expect(words(item({ machine: "failed" }), undefined, undefined, "n/a")).toBe("Failed");
 });
 
@@ -64,7 +64,7 @@ test("a run that is nowhere on its machine is told as such, not as a quiet one",
   const [first, ...more] = attention(item(), status("gone"), run(), [], "");
   expect(more).toEqual([]);
   expect([first?.tone, first?.text]).toEqual(["caution", "This machine has no run: neither a tmux session nor an exit code."]);
-  expect(words(item(), status("gone"), run(), "5h 0m")).toBe("Running for 5h 0m · no run found");
+  expect(words(item(), status("gone"), run(), "5h 0m")).toBe("Running for 5h 0m\u00a0· no run found");
   expect(attention(item(), status("unknown (ssh: timed out)"), run(), [], "").map((t) => t.text)).toEqual(["The state of the run could not be read: ssh: timed out."]);
 });
 
@@ -95,6 +95,18 @@ test("the page goes from the state of a machine to its detail", () => {
   const order = ["machine-title", "machine-actions", "troubles", "run-card", "telemetry-title", "scope", "profile-title", "run-agents", "profile-cards", "job-timeline"].map((id) => html.indexOf(` id="${id}"`));
   expect(order).not.toContain(-1);
   expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
+test("a machine never heard from says why once, in the alert, and still announces it from the telemetry line", () => {
+  const css = readFileSync("web/machine.css", "utf8");
+  expect(css).toContain(":where(#machine-body).silent #telemetry-state { position: absolute; clip-path: inset(50%); }"); // not `display: none`: a hidden status is not read out
+});
+
+test("a process table without processes says n/a where its rows begin, with no name of a column", () => {
+  const css = readFileSync("web/machine.css", "utf8");
+  // The one cell of that row is its first and its last: neither the column of the end buttons nor `PID` may claim it.
+  expect(css).toContain("#processes td:not([colspan]):last-child { width: 2.5rem; padding-block: 0.125rem; text-align: right; }");
+  expect(css).toContain('#processes td:not([colspan]):first-child::before { content: "PID "; }');
 });
 
 test("the machine sheet draws no bar without a reading, scrolls no panel over the charts and prints no control", () => {

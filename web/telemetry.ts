@@ -80,7 +80,7 @@ export function readings(m: Metrics, means: Point["values"]): Record<ChartKey, R
   const free = finite(m.memTotalKiB) && finite(m.memUsedKiB) ? Math.max(0, m.memTotalKiB - m.memUsedKiB) : null;
   return {
     cpu: [
-      { name: "Load average", text: keepItems(m.load.map((x, i) => `${[1, 5, 15][i]}m ${Number.isFinite(x) ? x.toFixed(2) : na}`).join(", ")), kind: "wide" },
+      { name: "Load, 1/5/15m", text: keepItems(m.load.map((x) => (Number.isFinite(x) ? x.toFixed(2) : na)).join(", ")), kind: "wide" },
       { name: "Average", text: formatPct(means.cpu) },
       { name: "Tasks", text: finite(m.procsRunning) && finite(m.procsTotal) ? `${m.procsRunning} running of ${m.procsTotal}` : na },
       { name: "Steal", text: formatPct(m.stealPct) },
@@ -429,11 +429,14 @@ export function mountTelemetry(scope: HTMLElement, endButton: (pid: number, star
       const held = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const row = held?.closest<HTMLTableRowElement>("#processes tr")?.sectionRowIndex;
       const busiest = Math.max(0, ...m.top.map((p) => (finite(p.cpu) ? p.cpu : 0)));
+      // One count of decimals for a column, so that its points stand under each other.
+      const digits = (key: "cpu" | "mem") => (m.top.some((p) => finite(p[key]) && !Number.isInteger(p[key])) ? 1 : 0);
+      const [cpuDigits, memDigits] = [digits("cpu"), digits("mem")];
       fillRows("processes", m.top.map((p) => {
-        const load = finite(p.cpu) ? `${p.cpu}%` : na;
+        const load = finite(p.cpu) ? `${p.cpu.toFixed(cpuDigits)}%` : na;
         const cpu = num(load);
         cpu.replaceChildren(...behindBar(share(busiest ? p.cpu / busiest : 0), load));
-        return el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), cpu, num(finite(p.mem) ? `${p.mem}%` : na), num(duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm)));
+        return el("tr", {}, num(String(p.pid)), el("td", {}, p.comm), cpu, num(finite(p.mem) ? `${p.mem.toFixed(memDigits)}%` : na), num(duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm)));
       }));
       refocus(held, processes);
       // Its process has ended: on to the one that took its place in the list.

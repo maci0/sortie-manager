@@ -36,7 +36,8 @@ const markup = `<dialog id="resources" aria-labelledby="resources-title">
 
 type Machine = { id: string; name: string; machine: string };
 export type Measure = { cpu: number | null; gpu: number | null; memory: number | null; disk: number | null; read: number | null; write: number | null; receive: number | null; send: number | null };
-type ResourceRow = Machine & Measure & { pressure?: number };
+/** `pending`: asked and not answered yet, which reads "…" where a machine without the reading says "n/a". */
+type ResourceRow = Machine & Measure & { pressure?: number; pending?: boolean };
 type ResourceSort = keyof ResourceRow;
 
 const empty: Measure = { cpu: null, gpu: null, memory: null, disk: null, read: null, write: null, receive: null, send: null };
@@ -101,19 +102,19 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
       else resolve(sample);
     });
     // On the given timers, so a seeded test can expire a silent stream without waiting.
-    timer = timers.setTimeout(() => settleOrFail(() => `stats stream for ${id} timed out after ${timeout} ms with no sample`), timeout);
+    timer = timers.setTimeout(() => settleOrFail(() => `no sample within ${timeout / 1000} s`), timeout);
     signal.addEventListener("abort", finish, { once: true });
     ws.addEventListener("open", () => { opened = true; });
     ws.addEventListener("close", (event) => {
       // An error needs no listener, since a close event always follows it.
-      settleOrFail(() => `stats stream for ${id} closed before ${opened ? "a sample" : "opening"}${event.reason ? `: ${event.reason}` : ""}`);
+      settleOrFail(() => `telemetry closed before ${opened ? "a sample" : "opening"}${event.reason ? `: ${event.reason}` : ""}`);
     }, { once: true });
     ws.addEventListener("message", (event) => {
       try {
         const frame = JSON.parse(String(event.data)) as { t?: string; m?: unknown; message?: unknown } | null;
         if (frame?.t === "down") {
           const why = typeof frame.message === "string" && frame.message !== "" ? frame.message : "telemetry stream down";
-          settleOrFail(() => `stats stream for ${id} down: ${why}`);
+          settleOrFail(() => why);
           return;
         }
         if (frame?.t !== "m") return;
@@ -158,9 +159,9 @@ export function resourceOverview(fleet: () => Machine[], total: () => number, in
   function readingCell(row: ResourceRow, [field, name]: [keyof Measure, string]): HTMLElement {
     const v = row[field];
     const share100 = field === "cpu" || field === "gpu" || field === "memory" || field === "disk";
-    const text = share100 && v !== null ? `${v.toFixed(1)}%` : formatRate(v);
+    const text = row.pending ? "…" : share100 && v !== null ? `${v.toFixed(1)}%` : formatRate(v);
     const waits = field === "memory" && row.pressure !== undefined && row.pressure >= MEMORY_PRESSURE_PCT ? row.pressure : null;
-    const cell = el("td", { role: "cell", className: text === "n/a" ? "missing" : "", hidden: field === "gpu" && !gpus }, el("div", {}, ...reading(text)));
+    const cell = el("td", { role: "cell", className: v === null ? "missing" : "", hidden: field === "gpu" && !gpus }, el("div", {}, ...reading(text)));
     cell.dataset.name = name;
     if (share100 && v !== null) cell.append(field === "disk" ? meter(v / 100) : share(v / 100, waits === null ? "" : "caution"));
     if (waits !== null) cell.append(el("div", { className: "waits" }, `pressure ${waits.toFixed(0)}%`));
@@ -208,7 +209,7 @@ export function resourceOverview(fleet: () => Machine[], total: () => number, in
       }
     };
     void (async () => {
-    rows = fleet().map((i) => ({ ...i, ...empty }));
+    rows = fleet().map((i) => ({ ...i, ...empty, pending: isUp(i.machine) }));
     const targets = rows.filter((row) => isUp(row.machine));
     let finished = 0;
     const failedNames: string[] = [];
@@ -225,7 +226,7 @@ export function resourceOverview(fleet: () => Machine[], total: () => number, in
         return empty;
       });
       if (cancel.signal.aborted) return;
-      Object.assign(row, result);
+      Object.assign(row, result, { pending: false });
       finished++;
       report();
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!cancel.signal.aborted) render(); });

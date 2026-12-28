@@ -1,10 +1,33 @@
 #refresh-fleet .icon { margin: 0; }
 /* A focus ring reaches 3px past its control. What scrolls cuts it off at the edge, so leave room for it or draw it inside. */
-.machine, .machine-head { padding-inline: 3px; margin-inline: -3px; }
+.machine { padding-inline: 0.5rem; margin-inline: -0.5rem; }
+/* Beside the list the content ends where the map does: the scroll bar, `--bar` wide (panes.ts), keeps to the margin of the page. */
+@media (min-width: 60.01rem) and (min-height: 42.01rem) {
+  .machine { --end: calc(var(--gap) - var(--bar, 0px)); padding-right: var(--end); margin-right: calc(-1 * var(--gap)); scrollbar-gutter: stable; }
+}
+/* The shadow covers the rest of the scroller's width and, unlike a wider box, leaves the pointer to the resize handle. */
+.machine-head { padding-inline: 3px; margin-inline: -3px; box-shadow: calc(3px - 0.5rem) 0 var(--night), calc(0.5rem - 3px) 0 var(--night); }
+.machine-head h2 { margin-inline: -0.3125rem -0.375rem; padding-inline: 0.3125rem 0.375rem; } /* room in the focus ring */
+.machine-head h2:focus-visible { outline-offset: -1px; }
 .machine, .fleet-list, #lanes { scroll-padding-bottom: 3px; }
+.fleet-list:focus-visible > * { clip-path: inset(0 2px); }
 /* The heading of a grouped list stays at the top: a row reached by keyboard stops below it. */
 .fleet-list .group ~ .row > * { scroll-margin-top: 2.25rem; }
 .activity-list:empty { display: none; }
+/* The focus ring of a machine goes around its whole row, inside the lines above and below it. */
+.fleet-list .pick:focus-visible { outline: 0; }
+.fleet-list .row:has(.pick:focus-visible) { outline: 2px solid var(--amber); outline-offset: -2px; }
+.machine:focus-visible { outline-offset: -2px; }
+/* What is positioned in a scroller, or sticks to its top, is drawn over its ring: it is cut back by as much. */
+.fleet-list:focus-visible::before, .fleet-list:focus-visible::after, .machine:focus-visible::before, .machine:focus-visible::after { content: ""; position: sticky; z-index: 4; inset-block: 0; grid-column: 1 / -1; display: block; border-top: 2px solid var(--amber); margin-bottom: -2px; }
+.fleet-list:focus-visible::after, .machine:focus-visible::after { margin-block: -2px 0; }
+@media (min-width: 60.01rem) and (min-height: 42.01rem) {
+  .machine:focus-visible .machine-head { clip-path: inset(0 -5px 0 -3px); }
+  .machine:focus-visible::before, .machine:focus-visible::after { margin-inline: -0.5rem calc(-1 * var(--end)); }
+  .machine:focus-visible::after { translate: 0 1rem; } /* over the padding at the bottom */
+}
+/* Where the page scrolls instead, nothing covers it. */
+@media (max-width: 60rem), (max-height: 42rem) { .machine:focus-visible::before, .machine:focus-visible::after { content: none; } }
 .fleet-list:focus-visible, .activity-list button:focus-visible, .commits .sha:focus-visible { outline-offset: -2px; }
 /* Beside a terminal in a low window a resized map leaves the machine no more height than its header needs. */
 @media (max-height: 48rem) {
@@ -14,7 +37,7 @@
 .map .map-head { gap: 0.5rem 0.875rem; padding: 0.5rem 1rem; }
 #map-view { width: auto; max-width: 100%; font-size: var(--step--1); }
 .map-head > #map-view { margin-left: auto; }
-#map-note { flex: 1 1 0; min-width: min(11rem, 100%); display: flex; gap: 0.35em; margin: 0; font-size: var(--step--2); white-space: nowrap; }
+#map-note { flex: 1 1 0; min-width: min(7rem, 100%); display: flex; flex-wrap: wrap; height: 1lh; overflow: hidden; margin: 0.1875rem 0 0; font-size: var(--step--2); white-space: nowrap; } /* one line on the baseline of the title: the fastest machine is left out where its name has no room */
 .render-mode {
   display: flex; align-items: center; padding: 0.1875rem; margin: 0; border: 1px solid var(--seam);
   background: var(--night); border-radius: var(--radius); font-size: var(--step--1);
@@ -25,7 +48,7 @@
 .render-mode label:has(:checked) { background: var(--selection); color: var(--route-hover); box-shadow: inset 0 0 0 1px var(--route); }
 .render-mode label:has(:focus-visible) { outline: 2px solid var(--amber); }
 .render-mode input[type="radio"] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; min-width: 0; min-height: 0; cursor: pointer; }
-#renderer:not(:empty)::after { content: " ·"; }
+#renderer:not(:empty)::after { content: "\a0·"; margin-right: -0.125rem; }
 .map-foot { gap: 0.375rem; border-top: 1px solid var(--seam); padding: 0.25rem 0.625rem; }
 .state-chips { margin-right: auto; gap: 0.375rem; }
 .state-chips button {
@@ -38,7 +61,7 @@
 .state-chips .none .lamp { opacity: 0.5; }
 .state-chips button:hover { background: var(--panel-raised); color: var(--text); }
 .state-chips button[aria-pressed="true"] { border-color: var(--route); background: var(--selection); color: var(--text); }
-#sync-time, #renderer { color: var(--dim); font-size: var(--step--2); font-variant-numeric: tabular-nums; }
+#sync-time, #renderer { color: var(--dim); font-size: var(--step--2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #refresh-fleet { background: transparent; color: var(--dim); border: 0; padding-inline: 0.375rem; }
 /* These name every session file sortie cannot read, every machine checked or every one out of reach. Many names would push the list or table below them out of view. */
 #fleet-warnings, #bulk-status, #resources .status-line, .readings > [role="status"] { max-height: 6rem; overflow: auto; }
@@ -62,10 +85,11 @@
 }
 @container (max-width: 26rem) {
   #map-note { flex-basis: 100%; }
+  #map-note:empty { height: 0; margin-top: -0.5rem; } /* still ends the line of the title */
 }
 /* 200% text on a phone. */
 @container (max-width: 14rem) {
-  #map-note { flex-wrap: wrap; white-space: normal; }
+  #map-note { height: auto; white-space: normal; }
   .state-chips { grid-template-columns: 1fr; }
 }
 @media (pointer: coarse) {
@@ -80,16 +104,16 @@
 #lanes { position: absolute; inset: 0; z-index: 1; }
 :where(#lanes) .station {
   position: absolute; overflow: hidden; display: flex; flex-flow: column; justify-content: flex-end;
-  font-size: var(--step--2); line-height: 1.25; pointer-events: none;
+  font-size: var(--step--2); --lh: 1.25; pointer-events: none;
 }
-:where(#lanes) .station.low { flex-flow: row; align-items: flex-end; justify-content: flex-start; gap: 0.375rem; }
+:where(#lanes) .station.low { flex-flow: row; align-items: last baseline; justify-content: flex-start; gap: 0.375rem; }
 /* No climbs and one row: more of the window for the page below. */
 @media (min-width: 60.01rem) and (min-height: 42.01rem) { .deck:has(#lanes.low) { grid-template-rows: var(--rows, min(14.25rem, (100% - var(--dock, 0px)) * 0.5) minmax(0, 1fr)); } }
 /* The picked machine where the marks have no names. */
 .topo-tip.picked { padding: 0 0.375rem; border-color: transparent; color: var(--route); font-family: inherit; font-weight: 700; }
 :where(#lanes) .station strong, :where(#lanes) .station .hint { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :where(#lanes) .station .hint { margin: 0; flex: none; }
-#lanes .scale { position: absolute; translate: 0 -50%; color: var(--dim); font-size: var(--step--2); line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none; }
+#lanes .scale { position: absolute; translate: 0 -50%; color: var(--dim); font-size: var(--step--2); --lh: 1; font-variant-numeric: tabular-nums; pointer-events: none; }
 :where(#lanes) .station strong, :where(#lanes) .spot strong { font-size: var(--step--1); }
 :where(#lanes).lines-3 :is(.station, .spot) strong { font-size: var(--step-0); }
 :where(#lanes) .spot[aria-pressed="true"] strong { color: var(--route); }
@@ -102,26 +126,32 @@
 :where(#lanes).lines-1 .spot .unit { display: none; }
 #lanes .spot {
   position: absolute; margin: 0; padding: 0; min-width: 0; min-height: 0; border: 0; border-radius: 0.25rem; background: none;
-  display: flex; flex-direction: column; align-items: flex-start; overflow: hidden; line-height: 1.25; text-align: left; font-size: var(--step--2);
+  display: flex; flex-direction: column; align-items: flex-start; overflow: hidden; --lh: 1.25; text-align: left; font-size: var(--step--2);
 }
 #lanes .spot > * { flex: none; max-width: calc(100% - 0.375rem); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#lanes .spot:focus-visible { outline-offset: -2px; }
+/* The mark and the name start at the edge of the button: the ring stands off it, short of the mark that follows. */
+#lanes .spot:focus-visible { outline: 0; overflow: visible; }
+#lanes .spot:focus-visible::before { content: ""; position: absolute; inset: 1px 6px -2px -5px; border: 2px solid var(--amber); border-radius: 0.25rem; }
+#lanes:has(.spot:focus-visible) .scale { z-index: 1; background: var(--night); } /* the ring of the first machine passes behind it */
 #lanes.lines-1 .spot { flex-direction: row; align-items: baseline; gap: 0.375rem; padding-right: 0.375rem; }
 #lanes.lines-1 .spot > * { max-width: none; flex: none; }
 #lanes.lines-1 .spot > strong { flex: 0 1 auto; min-width: 0; font-weight: 400; font-size: var(--step--2); }
 #lanes > .hint { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; padding: 1rem; text-align: center; font-size: var(--step--1); }
-#map-note strong { overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--text); } /* a long name must not push the controls to a second row */
+#map-note strong { font-weight: 400; color: var(--text); }
 #map-note b { color: var(--cyan); font-variant-numeric: tabular-nums; }
 @media (max-width: 42rem) {
-  .map > .topology { height: 20rem; }
   .map > .topology:has(> #lanes.low) { height: 9rem; }
 }
 @media (forced-colors: active) {
   .render-mode label:has(:checked) { outline: 1px solid Highlight; }
   .render-mode label:has(:checked:focus-visible) { outline-width: 3px; }
+  /* Thicker than the outline of the current row. */
+  .fleet-list .row:has(.pick:focus-visible) { outline: 4px solid Highlight; outline-offset: -4px; }
   /* The map keeps its palette: a system color may not show on it. */
   #lanes button[aria-pressed="true"] { outline-color: var(--route); }
-  #lanes .spot:focus-visible { outline-color: var(--amber); }
+  #lanes .spot:focus-visible::before { forced-color-adjust: none; }
+  /* The ring and the name on the map say it; a line round the cell would cross the names. */
+  #lanes .spot[aria-pressed="true"]:not(:focus-visible) { outline: none; }
 }
 /* Paper does not scroll: what scrolls on the screen is printed whole, one panel after the other. */
 @media print {
@@ -129,11 +159,20 @@
   .deck [role="separator"] { display: none; }
   .lamp, .core, .bar-meter, .stack { print-color-adjust: exact; }
   body, .deck, .fleet { display: block; overflow: visible; }
+  /* One measure for the page: that of the pictures, which `onPaper` in `viz/flow.ts` draws anew for it. */
+  body { max-width: 42rem; margin-inline: auto; }
+  .bar, .deck { padding-inline: 0; }
+  .bar .mark svg { left: 0; }
+  .fleet, .card { box-decoration-break: clone; } /* closed at the end of a page, open again on the next */
   .fleet { margin-bottom: 0.75rem; }
+  .deck, .machine { padding-bottom: 0; } /* or it may take a page of its own */
   .machine, .fleet-list, .card pre, .commits, .activity-list { max-height: none; overflow: visible; }
+  .fleet-list { min-height: 0; padding-bottom: 0; border-bottom: 1px solid var(--seam); }
+  .fleet-list > .row { margin-bottom: -1px; } /* the line under it lies on that of the list */
+  .fleet .activity { margin-top: 0; }
   .fleet-list .group, .machine-head { position: static; }
-  /* As wide as any paper takes: `onPaper` in `viz/flow.ts` places the pictures for this size. */
-  .map > .topology { flex: none; width: 42rem; max-width: 100%; height: 15rem; margin-inline: auto; break-inside: avoid; print-color-adjust: exact; }
-  /* Drawn for the night ground: turned over in lightness, not in hue, it reads under the ink of the page. */
-  .topology canvas { filter: invert(1) hue-rotate(180deg); }
+  .map > .topology { flex: none; width: 42rem; max-width: 100%; height: 15rem; margin: 2px auto; border-top: 0; break-inside: avoid; print-color-adjust: exact; }
+  .map > .map-head { border-bottom: 1px solid var(--seam); }
+  /* Drawn for the night ground: turned over in lightness, not in hue, with the ground as white as the paper. */
+  .topology canvas { filter: invert(1) hue-rotate(180deg) brightness(1.1); }
 }

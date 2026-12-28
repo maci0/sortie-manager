@@ -31,3 +31,10 @@ export function unloadWin2kTheme(): void {
   const drop = new Set(sheets);
   document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => !drop.has(s));
 }
+
+/** Lays every scrolled box out again: WebKit keeps the scroll bars a box already has when `::-webkit-scrollbar` rules start or stop matching. */
+export function renewScrollbars(): void {
+  const boxes = [...document.querySelectorAll<HTMLElement>("body, body *")].filter((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === "auto");
+  for (const box of boxes) box.style.overflowY = "hidden";
+  for (const box of boxes) { void box.offsetWidth; box.style.overflowY = ""; }
+}

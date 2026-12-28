@@ -2,11 +2,18 @@
 import { el, svg } from "./dom.ts";
 import { LAMP_NAME, LAMP_ORDER, type Breakdown } from "./dashboard.ts";
 import { dateOf } from "./time.ts";
+import type { Run } from "./types.ts";
 
 /** Minutes between two axis marks. */
 const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080];
 
 export type Tick = { at: number; label: string; /** Starts a day, and is labelled with the date. */ day: boolean };
+
+/** Reviews by outcome, without those that count zero. What went wrong keeps the color of its state. */
+export function outcomes(r: Pick<Run, "ok" | "failed" | "timeouts" | "skipped" | "other">): (Node | string)[] {
+  const parts = [["ok", r.ok, ""], ["failed", r.failed, "bad"], ["timed out", r.timeouts, "caution"], ["skipped", r.skipped, ""], ["other", r.other, ""]] as const;
+  return parts.filter(([, n]) => n > 0).flatMap(([name, n, tone], k) => [k ? ", " : "", el("span", { className: `whole ${tone}` }, `${n.toLocaleString()} ${name}`)]);
+}
 
 /** Marks of a time axis at even local times (10:15, 10:30, or midnights) inside `start` to `end`, at most `most` of them. */
 export function timeTicks(start: number, end: number, most: number): Tick[] {
@@ -28,11 +35,12 @@ export function timeTicks(start: number, end: number, most: number): Tick[] {
   return ticks;
 }
 
-/** The labels of a time axis, each centred under its mark, which `at` places from 0 to 1. */
+/** The labels of a time axis, each centred under its mark, which `at` places from 0 to 1. Where the sheet sets `--keep: 1`, none runs past an end. */
 export function timeAxis(ticks: readonly Tick[], at: (ms: number) => number): HTMLElement {
   return el("div", { className: "time-axis", "aria-hidden": "true" }, ...ticks.map((t) => {
     const mark = el("span", { className: t.day ? "day" : "" }, t.label);
-    mark.style.left = `${100 * at(t.at)}%`;
+    const half = `var(--keep, 0) * ${0.3 * t.label.length}em`; // digits and capitals are 0.6em wide, or less
+    mark.style.left = `clamp(${half}, ${100 * at(t.at)}%, 100% - ${half})`;
     return mark;
   }));
 }
@@ -80,7 +88,7 @@ export const spanOf = (least: string, most: string): string => least === most ? 
 /** A reading with its number large and its unit small: "49%", "1.5 MiB/s", "852 tok/s". Text without a leading number stays whole. */
 export function figure(text: string): (string | HTMLElement)[] {
   const [, value = "", unit = ""] = /^([+-]?[\d.,]+[kMBT]?)(\D.*)$/.exec(text) ?? [];
-  return value ? [value, el("small", {}, unit)] : [text];
+  return value ? [value, el("small", unit === "%" ? { className: "tight" } : {}, unit)] : [text];
 }
 
 /** Keyboard slider navigation (Arrow, Page, Home, End, optional Escape) shared by chart cursors and playheads. */
@@ -106,7 +114,7 @@ export function bindSliderKeys(
   });
 }
 
-/** A group's machines as one bar, split by state at the sweep, worst first. `max` is the largest group. */
+/** A group's machines as one bar, split by state at the sweep, worst first. `max` fills the track. */
 export function stateBar(r: Breakdown, max: number): HTMLElement {
   const bar = el("span", { className: "stack" });
   for (const lamp of LAMP_ORDER) {

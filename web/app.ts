@@ -3,7 +3,7 @@ import { isGone } from "../machinestate.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dropPeriod, el, errMessage, keepFocus, keepItems, natural, refocus, svg } from "./dom.ts";
+import { byId, dropPeriod, el, errMessage, keepFocus, natural, refocus, svg } from "./dom.ts";
 import { compareInstants, LAMP_NAME, LAMP_ORDER, nameAndId, shortName } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -173,16 +173,7 @@ reportLoadTiming();
 const na = "n/a";
 /** Lines changed: each side is its own measurement, so an unmeasured side reads n/a, never 0. */
 const linesChanged = (s: { linesAdded: number | null; linesRemoved: number | null }): string =>
-  s.linesAdded === null && s.linesRemoved === null ? na : `+${s.linesAdded?.toLocaleString() ?? na} / -${s.linesRemoved?.toLocaleString() ?? na}`;
-function since(iso: string): string {
-  // A stamp without a zone names no instant: read in this browser's zone it would be hours off,
-  // and ambiguous in the hour a clock change repeats.
-  const at = parseInstantMs(iso);
-  if (at === null) return na;
-  // A `duration` day is 86400 s, though a day with a clock change has 23 or 25 h. ServerClock takes
-  // out this browser's skew; the clamp to 0 is for a machine whose clock runs ahead of the server's.
-  return duration(Math.max(0, (nowMs() - at) / 1000));
-}
+  s.linesAdded === null && s.linesRemoved === null ? na : `+${s.linesAdded?.toLocaleString() ?? na} / \u2212${s.linesRemoved?.toLocaleString() ?? na}`;
 
 const nowMs = () => serverClock.now(browserClocks.wall(), browserClocks.mono());
 /** Local rendering of a stamp's instant, or n/a when the stamp names no instant. */
@@ -294,6 +285,7 @@ function applyWin2kSync(mod: typeof import("./win2k.ts")) {
   mod.loadWin2kTheme();
   document.documentElement.dataset.theme = "win2k";
   document.documentElement.classList.add("win2k-accessible");
+  mod.renewScrollbars();
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#d4d0c8");
   window.dispatchEvent(new Event("sortie-theme-change"));
 }
@@ -318,6 +310,7 @@ function applyTheme(next: Theme, persist = true): Promise<void> | void {
   win2kTheme.value?.unloadWin2kTheme();
   delete document.documentElement.dataset.theme;
   document.documentElement.classList.remove("win2k-accessible");
+  win2kTheme.value?.renewScrollbars();
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#0b0e16");
   window.dispatchEvent(new Event("sortie-theme-change"));
 }
@@ -500,12 +493,12 @@ function drawTopology() {
         const rate = tokRate(i.id);
         return {
           id: i.id,
-          rate,
+          rate: rate ?? (Object.hasOwn(runs, i.id) ? null : undefined),
           label: shortName(i),
           detail: rate === null ? i.profile : `${tok(rate)} tok/s`,
           lamp: lampOf(i.machine),
           backend: hubOf(i), // one hub per SSH host
-          age: since(i.created),
+          age: sinceAt(memoOf(i).createdMs, agesAt),
           flight: inFlight(i.id),
         };
       }),
@@ -693,9 +686,10 @@ let bootFailed = false;
 /** When the rows on the page were read. */
 let fleetRead = Number.NaN;
 
-/** The line is read out: each poll writes it only when it changed. */
-function fleetNote(text: string, bad = false) {
-  if (!bootFailed && $("fleet-count").textContent !== text) $("fleet-count").textContent = text;
+/** The line is read out: each poll writes it only when it changed. Each segment is an element, which a narrow header leaves out whole. */
+function fleetNote(segments: string[], bad = false) {
+  const text = segments.join("");
+  if (!bootFailed && $("fleet-count").textContent !== text) $("fleet-count").replaceChildren(...segments.map((s) => el("span", {}, s)));
   $("fleet-count").classList.toggle("bad", bad);
 }
 
@@ -735,9 +729,8 @@ function showFleetCount() {
   }
   const all = items.length;
   const note = !all ? "No machines" : all > 1 && running === all ? `All ${all} running` : `${running} of ${all} running`;
-  // Both sortie and manager versions stand beside the fleet count. A narrow header breaks between segments only.
-  const versions = meta ? `\u00a0· sortie\u00a0${meta.version}${meta.managerVersion ? `\u00a0· manager\u00a0${meta.managerVersion}` : ""}` : "";
-  fleetNote(`${note.replaceAll(" ", "\u00a0")}${versions}`);
+  // Both sortie and manager versions stand beside the fleet count.
+  fleetNote([note, ...(meta ? [`\u00a0· sortie ${meta.version}`] : []), ...(meta?.managerVersion ? [`\u00a0· manager ${meta.managerVersion}`] : [])]);
   const alarm = $("alarm");
   if (!failed && alarm === document.activeElement) $("machine-title").focus({ preventScroll: true });
   alarm.hidden = !failed;
@@ -792,7 +785,7 @@ async function refreshFleet(withStats = false) {
     if (fleetFailed && !document.hidden) renderFleet();
     else if (fleetFailed) pendingFleetRender = true;
     const signedOut = e instanceof ApiError && e.kind === "auth";
-    fleetNote(signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${when(fleetRead, nowMs())}` : "Fleet unavailable", true);
+    fleetNote([signedOut ? "Signed out" : fleetLoaded ? `Not updated since ${when(fleetRead, nowMs())}` : "Fleet unavailable"], true);
     fleetWarn(`${errMessage(e)}${signedOut || !fleetLoaded ? "" : ". Retrying automatically."}`, true); // an empty list says so itself
     return;
   } finally {
@@ -848,9 +841,14 @@ let lastTicked: string | null = null;
 /** The traits of every visible machine, and those rows that name and age do not tell apart, such as copies launched together. */
 let common: string[] = [];
 let twins = new Set<string>();
+/** When the list was last drawn. All ages on the page count to it: the map, the start page and the heading are drawn at other moments and must not run a minute ahead. */
+let agesAt = 0;
 function sinceAt(ms: number | null, now: number): string {
+  // A `duration` day is 86400 s, though a day with a clock change has 23 or 25 h. ServerClock takes
+  // out this browser's skew; the clamp to 0 is for a machine whose clock runs ahead of the server's.
   return ms === null ? na : duration(Math.max(0, (now - ms) / 1000));
 }
+const since = (iso: string): string => sinceAt(parseInstantMs(iso), agesAt);
 function shareTraits(shown: Item[], sinceMap: Map<Item, string>) {
   common = sharedTraits(shown.map((i) => memoOf(i).traits));
   const seen = new Set<string>();
@@ -916,7 +914,7 @@ function fleetRow(i: Item, sinceText: string, group: string): HTMLLIElement {
   // The spans can be cut, so each has its full text as `title`, like the row label in resources.ts.
   const repoSpan = el("span", { className: "repo" }, name);
   repoSpan.title = name;
-  const rateSpan = el("span", { className: `rate ${lamp}` }, ...(rate !== null && lamp === "running" ? [el("b", {}, tok(rate)), " tok/s"] : [lamp === "running" && i.profile === "gauntlet" ? na : i.machine]));
+  const rateSpan = el("span", { className: `rate ${lamp}` }, ...(rate !== null && lamp === "running" ? [el("b", {}, tok(rate)), " tok/s"] : [lamp === "running" && i.profile === "gauntlet" ? Object.hasOwn(runs, i.id) ? na : "…" : i.machine]));
   if (lamp !== "running") rateSpan.title = i.machine;
   const profileSpan = el("span", { className: "profile" }, rowLine(memo.traits, common, name, group, twins.has(look) ? i.id : ""));
   profileSpan.title = [i.repo, memo.hub, i.branch, i.profile, i.id].filter(Boolean).join(" · ");
@@ -951,6 +949,7 @@ function renderFleet(opts?: { topology?: boolean; dashboard?: boolean }) {
   }
   const shown = computeVisible(all);
   const now = nowMs();
+  agesAt = now;
   const sinceMap = new Map<Item, string>();
   for (const i of shown) sinceMap.set(i, sinceAt(memoOf(i).createdMs, now));
   shareTraits(shown, sinceMap);
@@ -965,7 +964,7 @@ function renderFleet(opts?: { topology?: boolean; dashboard?: boolean }) {
     if (groupBy !== "none") groupNames.set(i, g);
     const sinceText = sinceMap.get(i) ?? na;
     const rate = tokRate(i.id);
-    snapParts.push(`${i.id}\x1f${i.machine}\x1f${rate ?? ""}\x1f${sinceText}\x1f${shortName(i)}\x1f${g}\x1f${checked.has(i.id) ? 1 : 0}\x1f${collapsed.has(g) ? 1 : 0}\x1f${i.branch ?? ""}\x1f${i.labels?.join(",") ?? ""}`);
+    snapParts.push(`${i.id}\x1f${i.machine}\x1f${rate ?? Object.hasOwn(runs, i.id)}\x1f${sinceText}\x1f${shortName(i)}\x1f${g}\x1f${checked.has(i.id) ? 1 : 0}\x1f${collapsed.has(g) ? 1 : 0}\x1f${i.branch ?? ""}\x1f${i.labels?.join(",") ?? ""}`);
   }
   const fleetSnap = snapParts.join("\x1e");
   const hint = $("machine-hint");
@@ -1114,8 +1113,8 @@ async function paintDashboard({ firstSteps, overview }: typeof import("./insight
   // The dashboard does not wait for the wall, whose chunk can be slow or fail. The wall comes
   // after it, unless the dashboard has been hidden by then.
   const cards = shown.length ? overview(shown, {
-    view: view.value, now: nowMs(), duration, since,
-    setFilter, select, shortName, hubOf, runs, fleet, readAt: runsAt, tokRate, tok, outcomes, linesChanged, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
+    view: view.value, now: agesAt, duration, since,
+    setFilter, select, shortName, hubOf, runs, fleet, readAt: runsAt, tokRate, tok, linesChanged, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
     nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono()),
     monoMs: browserClocks.mono,
     timers: browserTimers,
@@ -1228,7 +1227,7 @@ function syncBulk() {
   // A reason that several buttons share (one bulk action running) is said once.
   const dynamic = [...new Set([wait, needsRunning, pullReason, releaseReason])].filter(Boolean).join(" ");
   $("bulk-hint").textContent = `Pull, Check and Update work on gauntlet machines (Check and Update not on stopped or failed ones); Release works on any ticked machine.${dynamic ? ` ${dynamic}` : ""}`;
-  $("bulk-why").textContent = dynamic;
+  $("bulk-why").textContent = bulking && !bulkCancel ? "" : dynamic; // nothing runs while the dialog asks
 }
 
 const BULK_BTN: Record<BulkVerb, string> = { pull: "bulk-pull", release: "bulk-release", check: "bulk-check", update: "bulk-update" };
@@ -1365,12 +1364,6 @@ function dropStoppedRuns() {
 /** Token counts and rates in the page's compact form. */
 const tok = formatCount;
 
-/** "X ok, Y failed, …" omits zero counts. */
-function outcomes(s: { ok: number; failed: number; timeouts: number; skipped: number; other: number }): string {
-  const parts = [["ok", s.ok], ["failed", s.failed], ["timed out", s.timeouts], ["skipped", s.skipped], ["other", s.other]] as const;
-  return keepItems(parts.filter(([, n]) => n > 0).map(([label, n]) => `${n.toLocaleString()} ${label}`).join(", "));
-}
-
 /** Read once a minute: an unchanged note is not announced again. */
 function totalsNote(text: string, tone: "" | "bad" = "") {
   if ($("totals-note").textContent !== text) setStatus("totals-note", text, tone);
@@ -1490,7 +1483,7 @@ function syncGauntletActions(i: Item) {
     const b = actButton(a);
     if (b) b.hidden = !show;
   }
-  const hintText = [i.repo, i.repo && i.branch, hubOf(i), i.id].filter(Boolean).join(" · ");
+  const hintText = [i.repo, i.repo && i.branch, hubOf(i), i.id].filter(Boolean).join("\u00a0· ");
   if ($("machine-hint").textContent !== hintText) $("machine-hint").textContent = hintText;
   // The visible label stays short; the name says which machine it acts on (WCAG 4.1.2). For a
   // stopped machine the name and #troubles say why the action refuses, never `title` alone, which
@@ -2257,15 +2250,15 @@ async function boot() {
   warmOnIntent(themeBtn, win2kTheme.warm);
   themeBtn.onclick = () => { void applyTheme(theme === "win2k" ? "dark" : "win2k"); };
   const pulse = "M2 12h5l3-9 4 18 3-9h5";
-  const layers = "M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5";
+  const layers = "M12 3 2 8l10 5 10-5z M2 12.5l10 5 10-5M2 17l10 5 10-5";
   const shield = "M12 3 4 6v5q0 6 8 10 8-4 8-10V6z M8.5 11.5l2.5 2.5 5-5";
   for (const [id, path] of Object.entries({
     overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     "open-resources": pulse,
-    "open-provisioning": "M3 6h12M3 12h8M3 18h6M21 15a5 5 0 1 1-10 0 5 5 0 1 1 10 0M16 12v3l2 1",
+    "open-provisioning": "M3 5h18M3 11h7M3 17h5M22 16.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 1 1 11 0M16.5 13.5v3h2",
     "open-profiles": layers,
     "open-doctor": shield,
-    "open-nomad": "M4 19V5l16 14V5",
+    "open-nomad": "M12 2 21 7v10l-9 5-9-5V7zM8.5 15.5v-7l7 7v-7",
     "map-title": "M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4M6 16v-4h12v4",
     "refresh-fleet": "M21 10a9 9 0 1 0-2 8M21 4v6h-6",
   })) $(id).prepend(icon(path));

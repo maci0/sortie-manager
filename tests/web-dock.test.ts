@@ -5,7 +5,7 @@ import { Terminal } from "@xterm/xterm";
 import { readFileSync } from "node:fs";
 import { showDesktop } from "../web/desktop.ts";
 import { mountPanes } from "../web/panes.ts";
-import { Dock } from "../web/term.ts";
+import { Dock, wrapWords } from "../web/term.ts";
 import { FakeElement, installDom, settle } from "./fixtures/fake-dom.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
@@ -62,6 +62,7 @@ const openXterm = () => spyOn(Terminal.prototype, "open").mockImplementation((pa
 
 let dom: ReturnType<typeof installDom>;
 let clipboard: PromiseWithResolvers<string>;
+let fonts: { ready: boolean; loaded: PromiseWithResolvers<FontFace[]> };
 beforeEach(() => {
   Socket.all = [];
   Watcher.all = [];
@@ -78,7 +79,8 @@ beforeEach(() => {
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     localStorage: { getItem: () => null, setItem() {} },
   });
-  Object.assign(dom.document, { adoptedStyleSheets: [] });
+  fonts = { ready: true, loaded: Promise.withResolvers<FontFace[]>() };
+  Object.assign(dom.document, { adoptedStyleSheets: [], fonts: { check: () => fonts.ready, load: () => fonts.loaded.promise } });
 });
 afterEach(() => { mock.restore(); dom.restore(); });
 
@@ -366,6 +368,42 @@ test("xterm's style blocks, which the page's policy blocks, apply through an ado
   expect(watch?.on.has(late)).toBe(true);
   k.close("shell");
   expect([css(), watch?.on.size]).toEqual([[], 0]);
+});
+
+test("a terminal opened before its font is there measures its cells again when it is", async () => {
+  openXterm();
+  const fit = spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  spyOn(Terminal.prototype, "write").mockImplementation(() => {});
+  fonts.ready = false;
+  const k = dock();
+  const family = spyOn(Terminal.prototype, "options", "get");
+  void k.d.open("shell ledger", "/ws/term", { kind: "shell" });
+  const ws = Socket.all.at(-1);
+  ws?.fire("open");
+  fit.mockClear();
+  const sent = ws?.sent.length ?? 0;
+  fonts.loaded.resolve([]);
+  await fonts.loaded.promise;
+  await Promise.resolve();
+  expect(family).toHaveBeenCalled();
+  expect(fit).toHaveBeenCalledTimes(1);
+  expect(ws?.sent.slice(sent)).toEqual([JSON.stringify({ t: "r", c: 80, r: 24 })]); // the machine gets the new size
+});
+
+test("on a phone the reason a terminal ended breaks between words, and its first output replaces all of the connecting text", () => {
+  expect(wrapWords("[exited 1] See the output above; close this tab when done.", 40)).toBe("[exited 1] See the output above; close\r\nthis tab when done.");
+  expect(wrapWords("[exited 0] Close this tab to finish.", 40)).toBe("[exited 0] Close this tab to finish.");
+  expect(wrapWords(`${"x".repeat(12)} no`, 10)).toBe(`${"x".repeat(12)}\r\nno`); // no space to break at: the terminal does
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  const wrote = spyOn(Terminal.prototype, "write").mockImplementation(() => {});
+  void dock().d.open("session shell mobile-api", "/ws/term", { kind: "session" });
+  const ws = Socket.all.at(-1);
+  ws?.fire("open");
+  wrote.mockClear();
+  ws?.fire("message", { data: new TextEncoder().encode("$ ").buffer });
+  // Home, then clear to the end: `\x1b[2K` clears one line, and this text can take two.
+  expect(wrote.mock.calls[0]?.[0]).toBe("\x1b[H\x1b[J");
 });
 
 test("a terminal says why it ended, and that its work runs on only where it does", () => {
@@ -710,7 +748,7 @@ test("a desktop that ends while it is being typed into keeps keyboard focus in i
 test("the map's splitter announces the height shown and never moves against its key", () => {
   const { document } = dom;
   Object.assign(document, { createElementNS: (_ns: string, tag: string) => document.createElement(tag) });
-  document.body.insertAdjacentHTML("beforeend", `<a href="#fleet-filter"></a><div class="bar-actions"></div><div class="deck"><div class="fleet"></div><div class="map"><div id="lanes"></div></div><div id="machine-body"></div><div class="toasts"></div><div class="dock"></div></div>`);
+  document.body.insertAdjacentHTML("beforeend", `<a href="#fleet-filter"></a><div class="bar-actions"></div><div class="deck"><div class="fleet"></div><div class="map"><div id="lanes"></div></div><div class="machine"><div id="machine-body"></div></div><div class="toasts"></div><div class="dock"></div></div>`);
   const deck = document.querySelector(".deck") as FakeElement;
   const map = document.querySelector(".map") as FakeElement;
   const set = new Map<string, string>();
@@ -722,6 +760,8 @@ test("the map's splitter announces the height shown and never moves against its 
   let terminals = 348;
   let notices = 0;
   let usual = "264.6";
+  // Its scroll bar stands in the margin of the page: the sheet takes the width off.
+  Object.assign(document.querySelector(".machine") as FakeElement, { offsetWidth: 960, clientWidth: 950 });
   let reads = 0;
   deck.getBoundingClientRect = () => { reads++; return { left: 0, right: 0, width: 1280, height: room }; };
   (document.querySelector(".dock") as FakeElement).getBoundingClientRect = () => ({ left: 0, right: 0, height: terminals });
@@ -732,6 +772,7 @@ test("the map's splitter announces the height shown and never moves against its 
   // The dock and notices are in the deck: the map and the machine share what they leave, and follow when either changes.
   for (const w of Watcher.all) if (w.on.has(document.querySelector(".dock"))) w.run();
   expect(set.get("--dock")).toBe("348px");
+  expect(set.get("--bar")).toBe("10px");
   notices = 70;
   for (const w of Watcher.all) if (w.on.has(document.querySelector(".toasts"))) w.run();
   expect(set.get("--dock")).toBe("418px");

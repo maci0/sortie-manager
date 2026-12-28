@@ -314,6 +314,89 @@ pub struct HistoryResult {
     pub buckets: usize,
 }
 
+/// The token counts of `sortie usage`. One it does not report stays `None`.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Usage {
+    pub source: Option<String>,
+    pub total_tokens: Option<f64>,
+    pub launch_tokens: Option<f64>,
+    pub followup_tokens: Option<f64>,
+    pub cache_read_tokens: Option<f64>,
+    pub cache_write_tokens: Option<f64>,
+    pub cache_hit_percent: Option<f64>,
+    pub input_tokens: Option<f64>,
+    pub output_tokens: Option<f64>,
+    pub model_steps: Option<f64>,
+    pub followups: Option<f64>,
+}
+
+impl Usage {
+    pub fn rows(&self) -> [(&'static str, String); 10] {
+        [
+            ("Total tokens", count(self.total_tokens)),
+            ("Launch tokens", count(self.launch_tokens)),
+            ("Follow-up tokens", count(self.followup_tokens)),
+            ("Cache read", count(self.cache_read_tokens)),
+            ("Cache write", count(self.cache_write_tokens)),
+            ("Cache hit", self.cache_hit_percent.filter(|v| v.is_finite()).map_or_else(|| NA.to_owned(), |v| format!("{v:.1}%"))),
+            ("Input tokens", count(self.input_tokens)),
+            ("Output tokens", count(self.output_tokens)),
+            ("Model steps", grouped(self.model_steps)),
+            ("Follow-ups", grouped(self.followups)),
+        ]
+    }
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Untracked {
+    pub agents: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct NomadStatus {
+    pub allocations: Vec<Allocation>,
+    pub total: usize,
+    pub scheduling: Option<Scheduling>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Allocation {
+    pub id: String,
+    pub node: Option<String>,
+    pub session: Option<String>,
+    pub state: String,
+    pub reason: String,
+    pub cpu: Option<f64>,
+    pub rss: Option<f64>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Scheduling {
+    pub reason: String,
+    pub failures: Vec<Unplaced>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Unplaced {
+    pub group: String,
+    pub exhausted: Option<f64>,
+    pub constraints: Vec<Reason>,
+    pub resources: Vec<Reason>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Reason {
+    pub reason: String,
+    pub count: Option<f64>,
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PaseoStatus {
@@ -563,6 +646,38 @@ pub fn percent(v: Option<f64>) -> String {
     )
 }
 
+pub fn byte_rate(v: Option<f64>) -> String {
+    v.filter(|v| v.is_finite()).map_or_else(|| NA.to_owned(), |v| format!("{}/s", bytes(Some(v), 0)))
+}
+
+/// "1 job", "2 jobs".
+pub fn counted(n: usize, one: &str) -> String {
+    format!("{} {one}{}", grouped(Some(n as f64)), if n == 1 { "" } else { "s" })
+}
+
+pub fn agent_line(agent: &Agent) -> String {
+    let reviews = agent.reviews.max(0.0) as usize;
+    format!("{} · {} tok", counted(reviews, "review"), count(Some(agent.tokens)))
+}
+
+/// The first `n` characters.
+pub fn prefix(s: &str, n: usize) -> &str {
+    s.char_indices().nth(n).map_or(s, |(at, _)| &s[..at])
+}
+
+/// Seconds of a span such as `90m`, `2h` or `3600`.
+pub fn span_seconds(text: &str) -> Option<u64> {
+    let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let unit = match &text[digits.len()..] {
+        "" | "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86400,
+        _ => return None,
+    };
+    digits.trim_end().parse::<u64>().ok()?.checked_mul(unit).filter(|&s| s > 0)
+}
+
 /// Whole number with thousands separators, for figures read in full.
 pub fn grouped(v: Option<f64>) -> String {
     let Some(v) = v.filter(|v| v.is_finite()) else { return NA.to_owned() };
@@ -605,6 +720,25 @@ mod tests {
         assert_eq!([bytes(Some(0.0), 1), bytes(Some(2048.0), 1), bytes(None, 0)], ["0 B", "2.0 MiB", NA]);
         assert_eq!([duration(Some(9_780.0)), duration(Some(90_000.0)), duration(Some(59.0)), duration(None)], ["2h 43m", "1d 1h", "0m", NA]);
         assert_eq!([grouped(Some(14_825.0)), grouped(Some(-6_335.0)), grouped(Some(7.0)), grouped(None)], ["14,825", "-6,335", "7", NA]);
+    }
+
+    #[test]
+    fn a_count_agrees_with_its_noun() {
+        assert_eq!([counted(0, "job"), counted(1, "job"), counted(1_204, "allocation")], ["0 jobs", "1 job", "1,204 allocations"]);
+        assert_eq!([byte_rate(Some(2048.0)), byte_rate(None)], ["2.0 KiB/s", NA]);
+    }
+
+    #[test]
+    fn a_span_is_read_in_its_unit() {
+        assert_eq!(["90", "45s", "90m", "2h", "1d", "3 h"].map(span_seconds), [Some(90), Some(45), Some(5_400), Some(7_200), Some(86_400), Some(10_800)]);
+        for bad in ["", "h", "0", "-5m", "1.5h", "2w", "2hh", "é", "99999999999999999d"] {
+            assert_eq!(span_seconds(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_cut_id_keeps_whole_characters() {
+        assert_eq!([prefix("11aa22bb-1111", 8), prefix("né", 8), prefix("ééé", 2)], ["11aa22bb", "né", "éé"]);
     }
 
     #[test]

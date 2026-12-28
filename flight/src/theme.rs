@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use egui::{Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
-use fastframe_ui::{BaseColors, Colors, Icon, Look, Theme, Tooltip, Weight};
+use egui::{Align2, Color32, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, pos2, vec2};
+use fastframe_ui::{BaseColors, Button, ButtonColors, Colors, Icon, Look, Picker, PickerConfiguration, PickerLayout, PickerStyle, Size, Theme, Tooltip, Weight};
 
 use crate::core::Lamp;
 
@@ -141,6 +141,51 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str, on: bool) -> Response {
     Tooltip::new(name).show(response)
 }
 
+/// The button to press. Its label has the weight of its neighbours: at 12 px the hinted bold capitals are a
+/// pixel taller, and a label centred on them stands a pixel below the others.
+pub fn primary(label: &str) -> Button<'static> {
+    Button::primary(RichText::new(label).family(FontFamily::Proportional))
+}
+
+/// A small button in a colour of its own, framed like its neighbours or bare. A plain [`Button`] draws
+/// every label in the theme's colour, whatever colour the text carries.
+pub fn tinted(label: impl Into<egui::WidgetText>, color: Color32, framed: bool) -> Button<'static> {
+    let (background, hover_background) = if framed { (RAISED, SEAM) } else { (Color32::TRANSPARENT, RAISED) };
+    Button::new(label).size(Size::XSmall).colors(ButtonColors { background, foreground: color, hover_background, hover_foreground: color })
+}
+
+/// Adds a menu whose arrows work after a click, too: a [`Picker`] reads them only while its trigger has the
+/// focus. Once something is chosen the focus is let go, so the deck's own keys work again.
+pub fn pick<T: PartialEq + Clone>(ui: &mut Ui, picker: Picker<'_, T>) -> Response {
+    let response = ui.add(picker);
+    if response.changed() {
+        response.surrender_focus();
+    } else if response.clicked() {
+        response.request_focus();
+    }
+    response
+}
+
+/// The trigger of a menu, with its words where a text field of the same size has them.
+pub struct MenuField;
+
+impl PickerStyle for MenuField {
+    fn layout(&self, _horizontal: bool) -> PickerLayout {
+        PickerLayout::Menu
+    }
+
+    fn paint(&self, ui: &Ui, menu: &PickerConfiguration<'_>) {
+        let (inset, font, icon) = if menu.size == Size::XSmall { (8.0, SMALL, 14.0) } else { (10.0, 14.0, 16.0) };
+        let p = ui.painter();
+        let fill = if menu.open || menu.state.pressed { SEAM } else if menu.state.hovered { hex(0x262d3e) } else { RAISED };
+        p.rect(menu.rect, 7.0, fill, Stroke::new(1.0, hex(0x353d51)), egui::StrokeKind::Inside);
+        let cy = menu.rect.center().y;
+        clipped(p, pos2(menu.rect.left() + inset, cy), menu.label.text(), plain(font), if menu.placeholder { DIM } else { TEXT }, menu.rect.width() - 2.0 * inset - icon - 4.0);
+        Icon::ChevronDown.paint(p, Rect::from_center_size(pos2(menu.rect.right() - inset - icon / 2.0, cy), vec2(icon, icon)), DIM);
+        menu.paint_focus_ring(ui, 7.0);
+    }
+}
+
 /// A small text button for a row of choices.
 pub fn choice(ui: &mut Ui, label: &str, on: bool, hint: &str) -> Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), plain(BODY), if on { TEXT } else { DIM });
@@ -161,4 +206,45 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
 
 pub fn dim(color: Color32, share: f32) -> Color32 {
     color.gamma_multiply(share)
+}
+
+pub fn section_heading(ui: &mut Ui, title: &str) {
+    ui.label(RichText::new(title).font(bold(SMALL)).color(IDLE));
+    ui.add_space(2.0);
+}
+
+pub fn kv_row(ui: &mut Ui, key: &str, value: &str) {
+    let w = ui.available_width().max(80.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{key}: {value}")));
+    let p = ui.painter();
+    let kg = p.layout_no_wrap(key.to_owned(), plain(SMALL), DIM);
+    let val_max = (w - kg.size().x - 10.0).max(20.0);
+    let mut vj = egui::text::LayoutJob::simple_singleline(value.to_owned(), plain(SMALL), TEXT);
+    vj.wrap = egui::text::TextWrapping::truncate_at_width(val_max);
+    let vg = p.layout_job(vj);
+    let cy = rect.center().y;
+    p.galley(pos2(rect.left(), cy - kg.size().y * 0.5), kg, DIM);
+    p.galley(pos2(rect.right() - vg.size().x, cy - vg.size().y * 0.5), vg, TEXT);
+}
+
+/// The one large figure of a panel and its unit, on one baseline.
+pub fn figure(ui: &mut Ui, value: &str, unit: &str) {
+    let p = ui.painter();
+    let big = p.layout_no_wrap(value.to_owned(), bold(FIGURE), CYAN);
+    let small = p.layout_no_wrap(unit.to_owned(), plain(SMALL), DIM);
+    let (rect, response) = ui.allocate_exact_size(vec2(big.size().x + 8.0 + small.size().x, big.size().y), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{value} {unit}")));
+    let ascent = |g: &egui::Galley| g.rows.first().and_then(|r| r.glyphs.first()).map_or(g.size().y, |g| g.pos.y);
+    let drop = ascent(&big) - ascent(&small);
+    let at = pos2(rect.left() + big.size().x + 8.0, rect.top() + drop);
+    ui.painter().galley(rect.min, big, CYAN);
+    ui.painter().galley(at, small, DIM);
+}
+
+/// Puts the scroll bars of this [`Ui`] in the margin beside it, off its rows. `margin` is that wide.
+pub fn scroll_in_margin(ui: &mut Ui, margin: f32) {
+    let bar = &mut ui.spacing_mut().scroll;
+    bar.bar_width = 6.0;
+    bar.bar_outer_margin = -(margin / 2.0 + 3.0).round();
 }

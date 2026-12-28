@@ -1,4 +1,5 @@
 import { graphemeSegmenter } from "../grapheme.ts";
+import { formatBytes } from "./bytes.ts";
 import { fillSelect, lamp, mountDialog, reading } from "./dialog.ts";
 import { beginBusy, byId, el, errMessage, remoteText, showDialogRestoringFocus } from "./dom.ts";
 import { backoffMs, pollTimer, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
@@ -65,15 +66,15 @@ function drawn({ allocations, total, scheduling }: Answer): HTMLElement[] {
       "",
       ...(f.exhausted === null ? [] : [`nodes exhausted: ${f.exhausted}`]),
       ...[...f.constraints, ...f.resources].map((c) => `${c.reason}, nodes: ${c.count ?? "n/a"}`),
-    ].join(" · "))),
-    el("p", { className: "why" }, `Latest ${allocations.length} of ${total} allocations`),
+    ].join("\u00a0· "))),
+    el("p", { className: "why" }, !total ? "No allocations" : allocations.length < total ? `Latest ${allocations.length} of ${total} allocations` : total === 1 ? "1 allocation" : `${total} allocations`),
     ...(allocations.length ? [el("ul", { className: "allocations" }, ...allocations.map((a) => {
-      const load = [...(a.cpu === null ? [] : [reading(`${a.cpu.toFixed(1)}% CPU`)]), ...(a.rss === null ? [] : [reading(`${(a.rss / 1048576).toFixed(1)} MiB RSS`)])];
+      const load = [...(a.cpu === null ? [] : [reading(`${a.cpu.toFixed(1)}% CPU`)]), ...(a.rss === null ? [] : [reading(`${formatBytes(a.rss)} RSS`)])];
       return el("li", {},
         lamp(lampOfAllocation(a.state)),
         el("span", {}, a.state),
-        el("span", { className: "where" }, [head8(a.id), a.node ? `Node ${head8(a.node)}` : "Unplaced", a.session ? `Session ${a.session}` : ""].filter(Boolean).join(" · ")),
-        el("span", { className: "load" }, ...load.flatMap((part, n) => (n ? [" · ", ...part] : part))),
+        el("span", { className: "where" }, ...[head8(a.id), a.node ? `Node ${head8(a.node)}` : "Unplaced", ...(a.session ? [`Session ${a.session}`] : [])].flatMap((part, n) => [n ? "\u00a0· " : "", el("span", {}, part)])),
+        el("span", { className: "load" }, ...load.flatMap((part, n) => (n ? [el("span", { className: "unit" }, "\u00a0· "), ...part] : part))),
         ...(a.reason ? [el("span", { className: "cause" }, a.reason)] : []));
     }))] : []),
   ];

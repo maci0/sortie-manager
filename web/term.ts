@@ -57,6 +57,19 @@ function adoptXtermStyles(screen: Element): () => void {
   };
 }
 
+/** Breaks a line at its spaces where a terminal of `cols` columns would break inside a word. */
+export function wrapWords(line: string, cols: number): string {
+  const lines: string[] = [];
+  let last = "";
+  for (const word of line.split(" ")) {
+    if (last && last.length + 1 + word.length > cols) {
+      lines.push(last);
+      last = word;
+    } else last = last ? `${last} ${word}` : word;
+  }
+  return [...lines, last].join("\r\n");
+}
+
 type XtermCell = { isInverse(): number; isBgDefault(): boolean };
 type XtermRows = {
   _themeService?: { colors: { background: unknown } };
@@ -361,6 +374,15 @@ export class Dock {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "r", c: term.cols, r: term.rows }));
     };
     const ro = new ResizeObserver(() => resize());
+    // The font loads on first use. Until then xterm measures its cells on the next font in the list, whose letters are
+    // narrower: the last column was cut off. It measures again only for another value.
+    const mono = "13px 'B612 Mono'";
+    if (!document.fonts.check(mono)) document.fonts.load(mono).then(() => {
+      if (!pane.isConnected) return;
+      term.options.fontFamily = "'B612 Mono', ui-monospace, monospace";
+      lastPaneW = 0; // out of view, the next `resize` fits it
+      resize();
+    }, () => {}); // not loaded: the cells fit the font that stands in
     let opened = false;
     // The URL carries the size from before the socket opened.
     const connected = () => { opened = true; this.mark(n, "running", "Connected"); resize(true); };
@@ -429,8 +451,8 @@ export class Dock {
           if (m.t === "exit") code = m.code ?? null;
           return;
         }
-        // The first output replaces the "Connecting to…" line instead of running on after it.
-        if (waiting) term.write("\r\x1b[2K");
+        // The first output replaces the "Connecting to…" text, which takes two lines on a phone.
+        if (waiting) term.write("\x1b[H\x1b[J");
         waiting = false;
         put(new Uint8Array(e.data as ArrayBuffer));
       });
@@ -447,7 +469,7 @@ export class Dock {
         const lost = opened && code === null && e.code !== 1011;
         const hint = lost && params.kind === "components" && params.mode !== "check" ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : lost && path === "/ws/launch" ? " The launch may still be running. Look for the machine in the fleet before you launch it again." : cut ? " Close this tab and try again." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
-        put(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
+        put(`\x1b[?25l\r\n\x1b[2m${wrapWords(`[${why}]${hint}`, term.cols)}\x1b[0m\r\n`);
         // The server closes with 1008 and no exit frame for a component check or update that it refuses while one runs.
         const refused = code === null && e.code === 1008;
         this.mark(n, lost && !refused ? "caution" : cut || code !== 0 ? "failed" : "idle", refused ? "Refused" : lost ? "Connection lost" : cut ? "Not connected" : `Exited ${code}`);

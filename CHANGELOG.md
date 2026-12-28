@@ -4,6 +4,44 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Changed] Updated vendored `win2kcss` from `0.14.0` to `0.15.0` (`win2k-core.min.css`, `displays.min.css`, `native.min.css`, `LICENSE`): adopted `0.15.0`'s masked search clear button glyph, `:focus:not(:where(:open))` and single-row `base-select` dropdown highlighting, `--win2k-graph-grid` on inline sparklines, whole-3px LED segment snapping on per-core CPU gauges, `--win2k-etched-h` dialog dividers and sunken list boxes across Launch/Preflight/Nomad/Queue, `win2k-console` styling for Nomad allocation logs, `--sys-info-text` callout/tooltip borders, restored fine-pointer number spin buttons, and preserved forced-colors `<select>` borders and single-line segmented controls.
+
+- [Fixed] Flight deck (`/flight`):
+  - Hover, click, drag, pan and zoom reach the airspace. It had been given only the strip under the replay scrubber.
+  - A launch sends its lifetime as `ttlSeconds`; before, the lifetime typed in the form was not applied.
+  - Metric history asks for the ranges and metrics the server offers.
+  - Arrow keys and `Escape` stay in an open menu instead of moving the fleet selection.
+  - An ID with a multi-byte character no longer stops the page.
+- [Changed] Flight deck fits windows down to 390 px: the top bar leaves out what has no room, one side panel shows below 900 px, panels fill a phone, and dialogs and terminal kinds adapt. Airspace labels no longer overlap, panning follows the pointer, and the cursor shows what a press does.
+- [Fixed] Cockpit layout and readings:
+  - Lines of text are whole pixels high, so rows of one kind are equally high. Digits, bars, lamps and marks on a line share its middle.
+  - A machine has the same age in the list, on the map, on the start page and in its heading. They could differ by a minute.
+  - **Resources** shows `…` for a machine not yet sampled and `n/a` only for a reading it does not have.
+  - **History** names the end date when a range crosses midnight, and its first and last time labels stay inside the chart.
+  - Columns of percentages have one count of decimals, in **Fleet mix** and **History** too. Start-page backends show their share of the fleet.
+  - Folded cards are equally high, and a title stays in place as its card folds. On a phone all cards share one left edge.
+  - A process table without processes shows `n/a` under its first column instead of its last.
+  - A machine that never sent telemetry gives the reason once, in the alert.
+  - Messages about failed samples and artifact listings are shorter, name the machine, and are no longer cut off on a phone.
+  - The header leaves out a version that does not fit whole, and its navigation no longer runs over at any width, with **Nomad** or at 200% text. From 528 to 710 px the alarm no longer covers the theme button.
+  - The map note and the selected machine's name no longer cover other names, climbs or the scale.
+  - On a phone the process table keeps the margin of its card, **Kernel log** shares a line, and the product name stays on one line.
+  - Header, map and machine page end on one line beside the scroll bar, and cards stand equally far apart.
+  - The machine's actions stay on one row down to narrower windows, and **Release** ends at the right edge.
+  - Workload boards no longer scroll sideways in windows up to 1500 px wide. On narrow ones the values of a row stand on one line where the name over one of them wraps.
+  - A bar beside a percentage is drawn against the whole fleet instead of the largest group.
+  - On a one-line map rates stand beside all names or none, and cut no name.
+  - Focus rings keep clear of the words, figures and scale they surround, and the band of a hovered table row reaches past its text.
+  - **Rename** is a card on a phone, clear of the keyboard, instead of a full screen.
+  - A terminal opened before its font has loaded measures its columns again once it has. Lines could lose their last letters. The reason a terminal ended breaks between words.
+  - In the launch form on a phone, folded sections show what they hold in full under their name, **Machines** stays beside the backend, and the preset buttons fit one line.
+  - On touch screens the scroll bar of **Agents** lies under the last line instead of on it.
+  - Print and forced colors keep every mark and value readable, and a printed list ends with one whole line.
+- [Fixed] Touch targets are 44 px for dialog footer buttons, sort buttons, Paseo controls and the product link, and in the Windows 2000 theme for layout, refresh, close and end-process buttons.
+- [Changed] Counts of failed and timed-out reviews are colored on the start page and the review board. In windows of 768 to 960 px the header navigation shows its icons.
+- [Fixed] Windows 2000 theme: aligned captions, field text, focus lines, stacked tables, History lanes and the terminal's frame and scroll bar. Keyboard focus on the throughput chart is visible.
+- [Changed] Redrew the **Queue**, **Profiles** and **Nomad** icons.
+
 ## [0.24.0] - 2026-12-27
 
 - [Changed] Updated vendored `win2kcss` from `0.12.1` to `0.14.0` (picking up zero-specificity `:where()` retargeting and `--win2k-progress` emission in `native.min.css`, scoped `[data-kind]` and `::-webkit-scrollbar-button`, coarse-pointer/forced-colors/Safari/Firefox fixes, and Task Manager display stability), simplified the disabled checkbox selector in `web/win2k.css`, added `[aria-current="false"]` guards, styled machine `#troubles` alerts in Win2K InfoTip/callout style, and fixed Resources table column header alignment and duplicate sort arrows.

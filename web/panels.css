@@ -18,6 +18,7 @@ dialog > form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 1.25rem var(--edge); }
 .dialog-body > :first-child:not(.presets) { margin-top: 0; }
 .dialog-body > .step:first-child { padding-top: 0; }
+.dialog-body > .step:last-child { padding-bottom: 0; }
 .dialog-body > :last-child { margin-bottom: 0; }
 .dialog-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.625rem 0.75rem; padding: 0.875rem var(--edge); border-top: 1px solid var(--seam); }
 .dialog-foot > button { min-height: 2.375rem; min-width: 5.5rem; }
@@ -32,12 +33,23 @@ dialog .hint { font-size: var(--step--1); overflow-wrap: anywhere; }
 dialog label { display: block; min-width: 0; color: var(--dim); font-size: var(--step--1); overflow-wrap: anywhere; }
 dialog label[hidden] { display: none; }
 dialog label > :is(input:not([type="checkbox"]), select, textarea) { display: block; margin-top: 0.375rem; }
+/* Firefox: no single word on the last line. */
+@supports not (text-wrap: pretty) { :is(p, .hint) { text-wrap: balance; } }
+/* The arrows of a number field, which the browser draws on a gray plate. They fill the height, so each half is a target. */
+@media (pointer: fine) {
+  input[type="number"]::-webkit-inner-spin-button {
+    appearance: none; opacity: 1; width: 1.5rem; margin: -0.5rem -0.4375rem -0.5rem 0; cursor: pointer;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16' fill='none' stroke='%23a6b0c6' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='m1 5 4-4 4 4M1 11l4 4 4-4'/%3E%3C/svg%3E") no-repeat center / 0.625rem;
+  }
+}
 dialog label > .hint { display: block; margin: 0.375rem 0 0; }
 dialog :is(input, select, textarea) { color: var(--text); min-width: 0; }
 dialog :is(input, select) { font-size: var(--step-0); }
 dialog :is(input, select, textarea):disabled { color: var(--dim); border-color: var(--seam); background: none; }
 dialog .checks label:has(:disabled) { color: var(--dim); }
-dialog :is(select, input:not([type="checkbox"], .visually-hidden)), dialog .row > button { min-height: 2.375rem; }
+/* The height of a field of one line: names, ticks and checkboxes beside it center on it. */
+dialog { --field: 2.5rem; }
+dialog :is(select, input:not([type="checkbox"], .visually-hidden)), dialog .row > button { min-height: var(--field); }
 dialog textarea { font-family: var(--mono); font-size: var(--step--1); resize: vertical; }
 /* Beside the red * stands a visually hidden "required", so that color is not the only sign (WCAG 1.4.1, 3.3.2). */
 .required-marker { color: var(--red); font-weight: 700; }
@@ -50,23 +62,26 @@ dialog .quiet:disabled { border-color: transparent; background: none; opacity: 0
 
 /* Choices of a form, one line each: what it is about at the left, the fields at the right. */
 dialog .step { display: grid; grid-template-columns: 11rem minmax(0, 1fr); column-gap: 1rem; padding-block: 1rem; }
-dialog .step + .step, dialog .group { border-top: 1px solid var(--seam); }
-dialog .step > :is(label, .step-name) { grid-column: 1; margin: 0; padding-top: 0.5rem; color: var(--text); font-size: var(--step-0); font-weight: 700; }
+dialog .step + .step, #doctor-recover-step, dialog .group { border-top: 1px solid var(--seam); }
+dialog .step > :is(label, .step-name) { grid-column: 1; margin: 0; padding-top: calc((var(--field) - 1lh) / 2); color: var(--text); font-size: var(--step-0); font-weight: 700; }
 dialog .step > .hint { grid-column: 1; margin: 0.125rem 0 0; }
 dialog .step > .fields { grid-column: 2; grid-row: 1 / span 4; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 0.75rem 1rem; }
 dialog .step > .fields > * { flex: 1 1 100%; }
 dialog .step > .fields > select { flex: 1 1 10rem; }
-:is(#launch-dir-hint, #launch-ttl-hint) { margin: -0.375rem 0 0; }
+#launch-dir-hint { margin: -0.375rem 0 0; }
+#launch-ttl-hint { margin: -0.625rem 0 0; }
 dialog .step .count { flex: 0 1 auto; display: flex; align-items: center; gap: 0.625rem; }
 dialog .step .count > input { width: 5rem; margin: 0; }
-dialog .checks label { display: flex; align-items: center; gap: 0.625rem; min-height: 2.375rem; color: var(--text); }
+dialog .checks label { display: flex; align-items: center; gap: 0.625rem; min-height: var(--field); color: var(--text); }
 dialog .step > .checks > label { flex: 0 1 auto; margin-right: 1rem; }
 dialog .step > .checks { gap: 0.25rem 1rem; }
 dialog .checks .hint { margin: 0; }
 /* What is optional folds into a line that says what it holds. */
 dialog summary::after { order: -1; }
-dialog .group > summary { display: grid; min-height: 2.875rem; font-weight: 700; }
+dialog .group > summary { display: grid; align-items: baseline; align-content: center; min-height: 2.875rem; font-weight: 700; }
+dialog .group > summary::before, dialog .group > summary::after { align-self: center; }
 dialog .group > .fields { display: grid; gap: 1rem; padding-block: 0.25rem 1.125rem; }
+.dialog-body > .group:last-of-type > .fields { padding-bottom: 0; }
 dialog .group:not(:has(label:not([hidden]))) { display: none; }
 dialog .held { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: var(--step--1); font-weight: 400; }
 dialog .held.set { color: var(--text); }
@@ -77,13 +92,15 @@ dialog .group[open] .held { visibility: hidden; }
 #launch .step { grid-template-columns: 1rem 11rem minmax(0, 1fr); column-gap: 0.75rem; }
 #launch .step > :is(label, .step-name, .hint) { grid-column: 2; }
 #launch .step > .fields { grid-column: 3; }
-#launch .step::before { content: ""; box-sizing: border-box; width: 0.375rem; height: 0.6875rem; margin: 0.6875rem 0 0 0.25rem; border: solid var(--route); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-#launch .step:has(:invalid, [aria-invalid="true"])::before { width: 0.625rem; height: 0.625rem; margin: 0.875rem 0 0 0.125rem; border: 2px solid var(--amber); border-radius: 50%; transform: none; }
+#launch .step::before { content: ""; box-sizing: border-box; width: 0.375rem; height: 0.6875rem; margin: calc(var(--field) / 2 - 0.5rem) 0 0 0.25rem; border: solid var(--route); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#launch .step:has(:invalid, [aria-invalid="true"])::before { width: 0.625rem; height: 0.625rem; margin: calc(var(--field) / 2 - 0.3125rem) 0 0 0.125rem; border: 2px solid var(--amber); border-radius: 50%; transform: none; }
 #launch .group > summary { grid-template-columns: 1rem 11rem minmax(0, 1fr); gap: 0.75rem; }
 #launch .group > .fields { padding-left: 13.5rem; }
 dialog .presets { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; margin: -1.25rem calc(-1 * var(--edge)) 0; padding: 0.625rem var(--edge); border-bottom: 1px solid var(--seam); }
 dialog .presets > label { flex: 1 1 10rem; display: flex; align-items: center; gap: 0.625rem; margin-right: 0.25rem; white-space: nowrap; }
-dialog .presets > label > select { margin: 0; }
+dialog .presets > label > select { margin: 0; min-height: 0; padding-block: 0.3125rem; font-size: var(--step--1); }
+/* Without a frame at rest, its word ends where the fields do. */
+@media (min-width: 40.01rem) { #preset-import-button { margin-right: -0.75rem; } }
 #preset-name-row { padding-block: 0.875rem; border-bottom: 1px solid var(--seam); }
 #preset-name-hint { flex-basis: 100%; margin: 0; }
 #launch-status { flex-basis: 100%; }
@@ -95,7 +112,7 @@ dialog .plan strong { color: var(--text); }
 #launch-go { min-width: 8rem; min-height: 2.75rem; font-size: var(--step-0); }
 
 #confirm, #prompt { --top: max(1rem, 20dvh); width: min(30rem, 94vw); }
-#confirm h2 { font-size: var(--step-1); line-height: 1.35; }
+#confirm h2 { font-size: var(--step-1); --lh: 1.35; }
 #confirm p { margin: 0.5rem 0 0; color: var(--dim); overflow-wrap: anywhere; }
 #prompt-input { margin-top: 0.375rem; }
 #prompt-hint { margin: 0.375rem 0 0; }
@@ -122,6 +139,8 @@ dialog .checks-list :is(.failed, .caution) ~ .message { color: var(--text); }
 dialog .checks-list > .stale, dialog .checks-list > .stale .message { color: var(--dim); }
 dialog .verdict { margin: 0; font-size: var(--step-1); font-weight: 700; }
 #doctor-result { border-top: 1px solid var(--seam); padding-top: 1rem; }
+#doctor-status { margin: 0; }
+#doctor-recover-step { margin-top: 1rem; }
 #doctor-result .state-bar { margin: 0.625rem 0 0.75rem; }
 #doctor-status + ul:not(:empty) { margin-top: 0.75rem; }
 
@@ -150,14 +169,19 @@ dialog .copies .failed ~ :last-child { color: var(--text); }
 /* A table of readings that sorts by its headings. Each cell has two lines: the reading, and its bar or what explains it. */
 #resources { width: min(76rem, 96vw); }
 #resources .dialog-body { container-type: inline-size; padding: 0; }
-dialog .readings { width: 100%; border-collapse: collapse; font-size: var(--step--1); font-variant-numeric: tabular-nums; }
+dialog [role="region"]:focus-visible { outline-offset: -2px; }
+dialog .readings { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--step--1); font-variant-numeric: tabular-nums; }
 dialog .readings :is(th, td) { padding: 0.4375rem 0.5rem; border-bottom: 1px solid var(--seam); text-align: right; vertical-align: top; white-space: nowrap; font-weight: 400; }
 dialog .readings :is(th, td)[hidden] { display: none; }
 dialog .readings th:first-child { min-width: 13rem; padding-left: var(--edge); text-align: left; }
 dialog .readings :is(th, td):last-child { padding-right: var(--edge); }
 dialog .readings thead th { position: sticky; top: 0; z-index: 1; padding-block: 0; background: var(--panel); color: var(--dim); font-size: var(--step--1); letter-spacing: 0; }
+/* The headings that stick to the top stay clear of the scroller's ring. In Win2K it lies on the frame. */
+:root:not([data-theme]) dialog [role="region"]:focus-visible thead th { clip-path: inset(2px 0 0); }
+:root:not([data-theme]) dialog [role="region"]:focus-visible thead th:first-child { clip-path: inset(2px 0 0 2px); }
+:root:not([data-theme]) dialog [role="region"]:focus-visible thead th:last-child { clip-path: inset(2px 2px 0 0); }
 /* A heading ends where its figures end: the arrow stands before it there. */
-dialog .readings thead button { display: inline-flex; flex-direction: row-reverse; align-items: center; gap: 0.5rem; min-height: 2.5rem; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; }
+dialog .readings thead button { display: inline-flex; flex-direction: row-reverse; align-items: center; gap: 0.5rem; min-height: 2.5rem; margin-inline: -0.375rem; padding: 0 0.375rem; border: 0; background: none; color: inherit; }
 dialog .readings th:first-child button { flex-direction: row; }
 dialog .readings thead button:hover { color: var(--text); }
 dialog .readings thead button:focus-visible { outline-offset: -2px; }
@@ -168,7 +192,7 @@ dialog .readings [aria-sort] button::after { visibility: visible; }
 dialog .readings [aria-sort="descending"] button::after { rotate: 225deg; translate: 0 -0.125rem; }
 dialog .readings tbody th { color: var(--text); font-size: var(--step--1); letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; }
 dialog .readings tbody th > div { display: flex; align-items: baseline; font-weight: 700; }
-dialog .readings tbody th small { display: block; color: var(--dim); font-size: var(--step--2); }
+dialog .readings tbody th small { display: block; margin-left: 1rem; color: var(--dim); font-size: var(--step--2); }
 dialog .readings tbody tr:last-child > * { border-bottom: 0; }
 dialog .readings tbody tr:hover > * { background: var(--panel-raised); }
 dialog .readings .lamp { flex: none; margin-right: 0.5rem; }
@@ -193,9 +217,11 @@ dialog .readings .waits { color: var(--amber); font-size: var(--step--2); }
   dialog .readings .bar-meter { width: min(4rem, 100%); margin-left: 0; }
 }
 @container (width <= 40rem) {
-  dialog .readings tbody tr { grid-template-columns: repeat(auto-fill, minmax(min(4.25rem, 100%), 1fr)); gap: 0.5rem 0.75rem; }
-  dialog .readings tbody th { grid-area: auto / 1 / auto / -1; }
-  dialog .readings td[data-name="Read"] { grid-column-start: 1; }
+  /* The headings stand over their readings. */
+  dialog .readings :is(thead, tbody) tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(4.25rem, 100%), 1fr)); gap: 0.5rem 0.75rem; }
+  dialog .readings thead tr { row-gap: 0; }
+  dialog .readings :is(tbody th, thead th:first-child) { grid-area: auto / 1 / auto / -1; }
+  dialog .readings :is(td[data-name="Read"], th:has([data-sort="read"])) { grid-column-start: 1; }
 }
 dialog .unit { color: var(--dim); }
 
@@ -205,9 +231,10 @@ dialog .unit { color: var(--dim); }
 #nomad-rows .why { color: var(--dim); overflow-wrap: anywhere; }
 #nomad-rows .why strong { color: var(--text); }
 dialog .allocations { list-style: none; margin: 0.75rem 0 0; padding: 0; }
-dialog .allocations li { display: grid; grid-template-columns: 0.5rem 5.5rem minmax(0, 1fr) auto; gap: 0.125rem 0.75rem; padding-block: 0.5rem; border-top: 1px solid var(--seam); overflow-wrap: anywhere; }
+dialog .allocations li { display: grid; grid-template-columns: 0.5rem 4.5rem minmax(0, 1fr) auto; gap: 0.125rem 0.75rem; padding-block: 0.5rem; border-top: 1px solid var(--seam); overflow-wrap: anywhere; }
 dialog .allocations .lamp { margin: calc((1lh - 0.5rem) / 2) 0 0; }
 dialog .allocations :is(.where, .cause) { color: var(--dim); }
+dialog .allocations .where > span { display: inline-block; } /* an id breaks between lines only where it is longer than one */
 dialog .allocations .cause { grid-column: 3 / -1; }
 dialog .allocations .load { text-align: right; font-variant-numeric: tabular-nums; }
 #nomad-logs { margin-top: 1rem; border-top: 1px solid var(--seam); }
@@ -215,14 +242,14 @@ dialog .allocations .load { text-align: right; font-variant-numeric: tabular-num
 #nomad-log-text {
   margin: 0.75rem 0 0; padding: 0.625rem 0.75rem;
   background: var(--night); border-radius: var(--radius);
-  font: var(--step--1)/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--mono); font-size: var(--step--1); white-space: pre-wrap; overflow-wrap: anywhere;
   max-height: 18rem; overflow: auto;
 }
 #nomad-log-text:empty { display: none; }
 
 #profiles { width: min(66rem, 96vw); }
-#profiles .dialog-body { display: grid; grid-template-columns: 15rem minmax(0, 1fr); padding: 0; }
-dialog .profile-index { padding: 1.25rem 0.875rem 1.25rem var(--edge); border-right: 1px solid var(--seam); }
+#profiles .dialog-body { display: grid; grid-template-columns: 15.75rem minmax(0, 1fr); padding: 0; }
+dialog .profile-index { padding: 1.25rem var(--edge); border-right: 1px solid var(--seam); }
 dialog .profile-index h3 { margin: 1.25rem 0 0.375rem; color: var(--dim); font-weight: 400; }
 dialog .profile-index p { margin: 0; color: var(--dim); font-size: var(--step--1); }
 dialog .profile-index #builtin-profiles { color: var(--text); }
@@ -242,21 +269,30 @@ dialog .profile-edit textarea { min-height: 20rem; height: 48dvh; }
 #profiles .dialog-foot > .status-line { order: -1; flex-basis: 100%; }
 
 @media (max-width: 40rem) {
-  /* A sheet over the whole screen, with the actions under the thumb. */
-  dialog:not(#confirm) { --top: 0px; --edge: 1rem; width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
-  #confirm { --edge: 1.125rem; }
+  /* A sheet over the whole screen, with the actions under the thumb. A question stays a card, and one that takes text clear of the keyboard. */
+  dialog:not(#confirm, #prompt) { --top: 0px; --edge: 1rem; width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
+  #confirm, #prompt { --edge: 1.125rem; }
+  #prompt { --top: max(1rem, 10dvh); }
+  .dialog-foot > .status-line.bad { flex-basis: 100%; } /* a reason is long: above the buttons, not beside them */
   dialog .step { grid-template-columns: minmax(0, 1fr); }
   dialog .step > :is(label, .step-name) { padding-top: 0; }
   dialog .step > .fields { grid-column: 1; grid-row: auto; margin-top: 0.5rem; }
   #launch .step { grid-template-columns: 1rem minmax(0, 1fr); }
   #launch .step > .fields { grid-column: 2; }
+  /* The count stays beside the backend. */
+  #launch .step > .fields > select { flex-basis: 5.5rem; }
+  #launch .count > input { width: 4rem; }
   #launch .step::before { margin-top: 0.125rem; }
   #launch .step:has(:invalid, [aria-invalid="true"])::before { margin-top: 0.3125rem; }
-  #launch .group > summary { grid-template-columns: 1rem auto minmax(0, 1fr); }
+  /* What a fold holds stands under its name, as in the steps above. */
+  #launch .group > summary { grid-template-columns: 1rem minmax(0, 1fr); row-gap: 0.125rem; align-content: start; padding-block: 0.75rem; }
+  #launch .held { grid-column: 2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; overflow-wrap: anywhere; }
+  #launch .group[open] .held { display: none; }
   #launch .group > .fields { padding-left: 1.75rem; }
   dialog .presets { padding-block: 0.5rem; }
-  dialog .presets > label { flex-basis: 100%; }
+  dialog .presets > label { flex-basis: 100%; margin-right: 0; }
   dialog .presets > .quiet { padding-inline: 0.5rem; }
+  dialog .presets > label + .quiet { margin-left: calc(-0.5rem - 1px); }
   dialog .plan { flex-basis: 100%; }
   #launch-go { flex: 1; }
   dialog .checks-list > li { grid-template-columns: 0.5rem minmax(0, 1fr); }
@@ -264,6 +300,11 @@ dialog .profile-edit textarea { min-height: 20rem; height: 48dvh; }
   dialog .allocations li { grid-template-columns: 0.5rem minmax(0, 1fr) auto; }
   dialog .allocations .where { grid-column: 2 / -1; grid-row: 2; }
   dialog .allocations .cause { grid-column: 2 / -1; }
+}
+/* All four words of the preset bar on one line. */
+@media (max-width: 22rem) {
+  dialog .presets > .quiet { padding-inline: 0.375rem; }
+  dialog .presets > label + .quiet { margin-left: calc(-0.375rem - 1px); }
 }
 @media (max-width: 48rem) {
   #profiles .dialog-body { grid-template-columns: minmax(0, 1fr); }
@@ -275,31 +316,34 @@ dialog .profile-edit textarea { min-height: 20rem; height: 48dvh; }
   dialog .dialog-body { overflow: visible; }
 }
 @media (pointer: coarse) {
-  dialog :is(button, select, input:not([type="checkbox"], .visually-hidden)), dialog .checks label { min-height: 2.75rem; }
+  dialog { --field: 2.75rem; }
+  dialog button, dialog :is(.dialog-foot > button, .empty button), dialog .readings thead button, dialog .presets > label > select { min-height: var(--field); }
   dialog .shut { width: 2.75rem; }
 }
 
 
 .dock { border-top: 1px solid var(--seam); background: var(--night); }
 .dock.folded .panes { display: none; }
-.dock-bar { display: flex; align-items: stretch; min-height: 2.5rem; padding-right: 0.5rem; background: var(--panel); border-bottom: 2px solid var(--panel); }
+.dock-bar { display: flex; align-items: stretch; min-height: 2.5rem; padding-right: 0.1875rem; background: var(--panel); border-bottom: 2px solid var(--panel); }
 .dock.folded .dock-bar { border-bottom-width: 0; }
-.dock-title { align-self: center; padding: 0 1rem 0 1.5rem; font-size: var(--step--1); color: var(--dim); }
+/* Its words, the words of a terminal and the last button end where the page above does. */
+.dock-title { align-self: center; padding-inline: 1rem; font-size: var(--step--1); color: var(--dim); }
 #dock-toggle { align-self: center; border-color: transparent; background: none; color: var(--dim); }
 #dock-toggle:hover { color: var(--text); }
 .tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.tab { position: relative; flex: none; display: flex; align-items: center; color: var(--dim); }
+/* Each reaches under the next one by the lean of its end, which so scrolls into view with it. */
+.tab { position: relative; flex: none; display: flex; align-items: center; margin-right: -0.625rem; padding-right: 0.625rem; color: var(--dim); }
 .tab:hover { color: var(--text); }
 /* The tab in front continues the terminal under it, cut at the sweep on both sides. */
 .tab:has([aria-selected="true"]) { color: var(--text); }
-.tab:has([aria-selected="true"])::before { content: ""; position: absolute; inset: 0 -0.625rem -2px; background: linear-gradient(var(--route) 0 2px, var(--night) 0); clip-path: polygon(2rem 0, 100% 0, calc(100% - 2rem) 100%, 0 100%); }
+.tab:has([aria-selected="true"])::before { content: ""; position: absolute; inset: 0 0 -2px; background: linear-gradient(var(--route) 0 2px, var(--night) 0); clip-path: polygon(2rem 0, 100% 0, calc(100% - 2rem) 100%, 0 100%); }
 .tab > * { position: relative; }
 .tab-select { min-height: 2.25rem; padding: 0 0.375rem 0 1.25rem; border: 0; background: none; color: inherit; white-space: nowrap; }
 .tab .lamp { margin: 0 0.625rem 0 0; }
 .tab .close { width: 1.75rem; height: 1.75rem; margin-right: 0.625rem; }
 /* The strip scrolls sideways, which clips a ring outside its buttons. */
 .tab :focus-visible { outline-offset: -2px; }
-.panes { height: 34vh; padding: 0.25rem 0.75rem 0.5rem 1rem; }
+.panes { height: 34vh; padding: 0.25rem 0.5rem 0.5rem; }
 .pane { height: 100%; }
 /* xterm.css removes its focus outline. Focus in a terminal is a line along its top edge, from one side of the dock to the other (WCAG 2.4.7). */
 .dock:has(.pane:focus-within) .dock-bar { border-bottom-color: var(--amber); }
@@ -307,8 +351,10 @@ dialog .profile-edit textarea { min-height: 20rem; height: 48dvh; }
 /* While a terminal has the keyboard, readings that arrive above it do not push it out of view. */
 body:has(.pane:focus-within) > main > :not(.dock) { overflow-anchor: none; }
 .pane .xterm { padding: 0.375rem 0.5rem; }
-/* xterm.css paints this black, which shows through the padding. */
-.pane .xterm .xterm-viewport { background: transparent; }
+/* xterm.css paints this black, which shows through the padding, and gives it a scrollbar beside the one xterm draws. */
+.pane .xterm .xterm-viewport { overflow: hidden; background: transparent; }
+/* The page's own line height is taller than a row, whose lower edge then cuts brackets and underscores. */
+.pane .xterm-rows > div > span { line-height: inherit; }
 .pane[hidden] { display: none; }
 /* xterm sets the width inline and does not lower it with the columns, which widened the page. */
 .xterm-accessibility { position: absolute; width: 1px; max-width: 100%; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

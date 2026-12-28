@@ -87,7 +87,9 @@ fn rule(x: f32, width: f32) -> f32 {
   // The instant shown is a line across the lanes.
   let now = clamp(1.6 - abs(z - g.up.w) / max(fwidth(z), 1e-6), 0.0, 1.0) * step(abs(in.world.x), half_width);
   c += ROUTE * now * 0.55;
-  return vec4<f32>(mix(c, mix(NIGHT, HAZE, 0.55), haze(in.world)), 1.0);
+  // Away from the deck the ground turns into the sky's colour, in the flat views as well, so its end does not show.
+  let away = 1.0 - exp(-max(edge, 0.0) * 0.05);
+  return vec4<f32>(mix(c, mix(NIGHT, HAZE, 0.55), max(haze(in.world), away)), 1.0);
 }
 
 struct Screen { @builtin(position) at: vec4<f32>, @location(0) uv: vec2<f32> }
@@ -98,8 +100,12 @@ struct Screen { @builtin(position) at: vec4<f32>, @location(0) uv: vec2<f32> }
 }
 
 @fragment fn fs_sky(in: Screen) -> @location(0) vec4<f32> {
-  let up = clamp(1.0 - in.uv.y, 0.0, 1.0);
-  return vec4<f32>(mix(mix(NIGHT, HAZE, 0.55), NIGHT * 0.72, smoothstep(0.35, 1.0, up)), 1.0);
+  // It darkens from the horizon up, where it has the colour the haze gives the ground.
+  let ahead = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), g.right.xyz));
+  let level = g.view * vec4<f32>(ahead, 0.0);
+  let horizon = level.y / select(level.w, 1e-6, abs(level.w) < 1e-6);
+  let up = 1.0 - 2.0 * in.uv.y - horizon;
+  return vec4<f32>(mix(mix(NIGHT, HAZE, 0.55), NIGHT * 0.72, smoothstep(0.0, 1.4, up)), 1.0);
 }
 
 // ---- trails ---------------------------------------------------------------

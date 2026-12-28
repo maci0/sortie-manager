@@ -65,7 +65,7 @@ async function board(profile: string, answers: (object[] | null)[], over: Partia
     heads: table.querySelectorAll("th").map((h) => h.textContent),
     cell: (row: number, name: string) => defined(rows[row]?.querySelectorAll("td").find((c) => c.dataset["name"] === name)),
     read: (row: number, name: string) => { const c = defined(rows[row]?.querySelectorAll("td").find((x) => x.dataset["name"] === name)); return c.children.map((line) => line.textContent); },
-    lead: () => defined(defined(panel).querySelector(".kpi")).children.map((line) => line.textContent),
+    lead: () => defined(defined(panel).querySelector(".kpi")).children.flatMap((line) => line.className === "kpi-sub" ? line.children.map((note) => note.textContent) : [line.textContent]),
   };
 }
 const tone = (cell: FakeElement) => cell.querySelector(".bar-meter")?.className.replace("bar-meter", "").trim();
@@ -77,13 +77,14 @@ test("a board has a column for each reading of its workload, and its figure says
     null,
   ]);
   expect(b.heads).toEqual(["Machine", "Kubelet", "Peer paths", "Run", "CPU", "Memory", "Net in", "Net out"]);
-  expect([b.read(0, "Kubelet"), b.read(0, "Peer paths"), b.read(0, "Run")]).toEqual([["ok"], ["1 peer relay, 1 DERP", "1 offline"], ["running"]]);
+  expect([b.read(0, "Kubelet"), b.read(0, "Peer paths"), b.read(0, "Run")]).toEqual([["ok"], ["1\u00a0peer\u00a0relay, 1\u00a0DERP", "1\u00a0offline"], ["running"]]);
   // Only trouble is red. A probe without an answer is missing, not failed.
   expect([0, 1, 2].map((n) => ["Kubelet", "Run"].map((name) => b.cell(n, name).className))).toEqual([["", ""], ["failed", "failed"], ["missing", "missing"]]);
   expect(b.read(1, "Run")).toEqual(["exited 1"]);
   expect(b.read(2, "Kubelet")).toEqual(["n/a", "Probe unavailable"]);
-  expect(b.lead()).toEqual(["Kubelets ok", "1 / 3", "1 failing, 1 n/a", "Peer paths: 1 peer relay, 1 DERP, 1 offline"]);
-  expect(defined(b.rows[0]?.querySelector(".who")).textContent).toBe("docsrunning · build-01 · s0");
+  // A count keeps to its name: the line under a figure breaks after a comma.
+  expect(b.lead()).toEqual(["Kubelets ok", "1 / 3", "1\u00a0failing, 1\u00a0n/a", "Peer paths: 1\u00a0peer\u00a0relay, 1\u00a0DERP, 1\u00a0offline"]);
+  expect(defined(b.rows[0]?.querySelector(".who")).textContent).toBe("docsrunning\u00a0· build-01\u00a0· s0");
   // Filtered by a path, the cell names the peers on it.
   defined(b.panel.querySelector("select")).choose("DERP");
   expect(b.rows.map((r) => r.hidden)).toEqual([false, true, true]);
@@ -110,7 +111,7 @@ test("what a workload measured gets columns of its own, the rest is counted, and
   // Figures end where their heading ends. A long row of digits is a name, and may break.
   expect(["cpu sha256", "seed"].map((name) => b.cell(0, name).className)).toEqual(["num", "free"]);
   expect([b.read(1, "disk"), b.cell(1, "disk").classList.contains("missing"), b.read(1, "Run")]).toEqual([["n/a"], true, ["running"]]);
-  expect(b.lead()).toEqual(["Still running", "1 / 2", "1 exited 0"]);
+  expect(b.lead()).toEqual(["Still running", "1 / 2", "1\u00a0exited\u00a00"]);
 });
 
 test("a column holds figures only where every machine measured one, in whatever order they answer", async () => {

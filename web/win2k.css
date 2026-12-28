@@ -1,4 +1,8 @@
-/* Windows 2000 theme built on vendored win2kcss 0.14.0. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
+/* Windows 2000 theme built on vendored win2kcss 0.15.0. Loaded lazily via web/win2k.ts; every rule is scoped to [data-theme="win2k"]. */
+
+/* The font used where Tahoma is missing, with its capitals in the middle of a line. Chromium on Linux moves its text up a pixel on high-density screens. */
+@font-face { font-family: "DejaVu Sans Condensed"; src: local("DejaVu Sans Condensed"); ascent-override: 100%; descent-override: 27%; }
+@font-face { font-family: "DejaVu Sans Condensed"; font-weight: 700; src: local("DejaVu Sans Condensed Bold"); ascent-override: 100%; descent-override: 27%; }
 
 :root[data-theme="win2k"] {
   /* Keep browser root font size intact so rem-based layout breakpoints and 200% zoom work as designed. */
@@ -30,6 +34,7 @@
   --ui: var(--win2k-font);
   --num: var(--win2k-font);
   --mono: var(--win2k-font-mono);
+  --lh: 1.4;
   color-scheme: light;
 }
 
@@ -39,10 +44,20 @@
   font: var(--step-0) / 1.4 var(--win2k-font);
 }
 
+/* The vendored sheet sets these at 11px. Without the weight of a class, so the page's own sizes hold. */
+:where([data-theme="win2k"]) :where(dialog, fieldset, details, table, label, legend, summary) { font-family: inherit; font-size: inherit; line-height: round(var(--lh) * 1em, 1px); }
 [data-theme="win2k"] [hidden] { display: none; }
 [data-theme="win2k"] :is(h1, h2, h3) { letter-spacing: 0; }
 [data-theme="win2k"] ::selection { background: var(--sys-sel); color: var(--sys-sel-text); }
 [data-theme="win2k"] :focus-visible { outline: 1px dotted var(--sys-text); outline-offset: -3px; }
+/* The dots that mark a scroller are 1px wide, right inside its frame. */
+[data-theme="win2k"] .fleet-list:focus-visible > * { clip-path: inset(0 1px); }
+[data-theme="win2k"] :is(.fleet-list, .machine):focus-visible::before { border-top: 1px dotted var(--sys-text); margin-bottom: -1px; }
+[data-theme="win2k"] :is(.fleet-list, .machine):focus-visible::after { border-top: 1px dotted var(--sys-text); margin-top: -1px; }
+/* What has no frame has no room for the mark inside: it goes around the words. */
+[data-theme="win2k"] :is(.link, .group-head, #activity-toggle, #clear-filters):focus-visible { outline-offset: 1px; }
+/* As in Windows 2000, the mark waits for the keyboard. The native sheet draws it after a click too. */
+:where([data-theme="win2k"] button:focus:not(:focus-visible)) { outline: 0; }
 [data-theme="win2k"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea):focus-visible {
   outline: 1px solid var(--sys-sel);
   outline-offset: -2px;
@@ -74,6 +89,15 @@
   outline-offset: -1px;
   font-weight: 700;
 }
+/* The outline is the frame of a default button, so its focus is a line of its own. */
+[data-theme="win2k"] :is(button.primary, .desktop-bar button:first-child):focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  border: 1px dotted var(--sys-text);
+  pointer-events: none;
+}
+[data-theme="win2k"] :is(button.primary, .desktop-bar button:first-child) { position: relative; }
 [data-theme="win2k"] button.primary:hover:not(:disabled) {
   background: var(--win2k-raised), var(--sys-face);
   color: var(--sys-text);
@@ -107,6 +131,42 @@
   color: var(--sys-window-text);
   caret-color: var(--sys-window-text);
 }
+/* An up-down pair: restore the spin button that win2kcss 0.15.0 hides for .win2k-spinner, painted as a Win2K plate. */
+@media (pointer: fine) {
+  [data-theme="win2k"] input[type="number"] {
+    appearance: auto;
+  }
+  [data-theme="win2k"] input[type="number"]::-webkit-inner-spin-button {
+    display: block;
+    opacity: 1;
+    width: 16px;
+    margin-right: -0.625rem;
+  }
+}
+@media (pointer: fine) and (forced-colors: none) {
+  [data-theme="win2k"] input[type="number"]::-webkit-inner-spin-button {
+    background:
+      var(--win2k-arrow-up) 4px 25% / 7px 4px no-repeat,
+      var(--win2k-arrow-down) 4px 75% / 7px 4px no-repeat,
+      linear-gradient(var(--sys-dk-shadow) 50%, var(--sys-hilight) 0) center / 100% 2px no-repeat,
+      var(--win2k-raised), var(--sys-face);
+    color: var(--sys-text);
+  }
+}
+/* Use win2kcss 0.15.0's masked close glyph instead of the dark theme's rotated cross. */
+[data-theme="win2k"] input[type="search"]::-webkit-search-cancel-button {
+  width: 1rem;
+  height: 1rem;
+  margin: 0 -0.125rem 0 0.25rem;
+  background: var(--sys-text);
+  -webkit-mask-position: center;
+  mask-position: center;
+  transform: none;
+  forced-color-adjust: none;
+}
+[data-theme="win2k"] input[type="search"]::-webkit-search-cancel-button:hover {
+  background: var(--sys-hot);
+}
 [data-theme="win2k"] :is(input, select, textarea)[aria-invalid="true"] {
   box-shadow: inset 0 0 0 2px var(--sys-error);
 }
@@ -125,7 +185,7 @@
     padding-right: 1.5rem;
     background: var(--win2k-select), var(--sys-window);
   }
-  [data-theme="win2k"] select:not([multiple], [size]):focus-visible {
+  [data-theme="win2k"] select:not([multiple], [size]):focus:not(:where(:open)) {
     background: var(--win2k-select-focus), var(--sys-window);
     outline: 0;
     color: var(--sys-sel-text);
@@ -142,35 +202,56 @@
       align-items: center;
       overflow: clip;
       overflow-clip-margin: content-box;
+      text-overflow: clip;
       white-space: nowrap;
     }
+    /* As a block, its word would stand at the top of a field taller than it. */
+    [data-theme="win2k"] dialog label > select:not([multiple], [size]) { display: flex; }
     [data-theme="win2k"] select:not([multiple], [size])::picker-icon,
     [data-theme="win2k"] select:not([multiple], [size]) option::checkmark {
       display: none;
     }
     [data-theme="win2k"] select:not([multiple], [size])::picker(select) {
       margin: 0;
+      position-try-order: normal;
       padding: 0;
       border: var(--win2k-px) solid var(--sys-frame);
       border-radius: 0;
       background: var(--sys-window);
+      box-shadow: none;
       color: var(--sys-window-text);
       font: inherit;
     }
     [data-theme="win2k"] select:not([multiple], [size]) option {
+      box-sizing: border-box;
       min-height: max(15px, var(--win2k-target));
       padding: 1px 4px;
       background: none;
       color: inherit;
+      text-indent: 0;
     }
-    [data-theme="win2k"] select:not([multiple], [size]) option:is(:hover, :focus, :checked) {
+    [data-theme="win2k"] select:not([multiple], [size]) optgroup {
+      text-indent: calc(4px - 0.5em);
+    }
+    [data-theme="win2k"] select:not([multiple], [size]) optgroup option {
+      padding-inline-start: 16px;
+    }
+    [data-theme="win2k"] select:not([multiple], [size]) option:disabled {
+      color: var(--sys-gray-text);
+    }
+    [data-theme="win2k"] select:not([multiple], [size]) option:where(:not(:disabled)):is(:hover, :focus-visible, :checked) {
       outline: 0;
       background: var(--sys-sel);
       color: var(--sys-sel-text);
     }
-    [data-theme="win2k"] select:not([multiple], [size]):has(option:hover) option:checked:not(:hover) {
+    [data-theme="win2k"] select:not([multiple], [size]):has(option:focus-visible) option:enabled:not(:focus-visible),
+    [data-theme="win2k"] select:not([multiple], [size]):has(option:hover:not(:disabled)) option:checked:not(:hover, :focus-visible) {
       background: none;
       color: inherit;
+    }
+    [data-theme="win2k"] select:not([multiple], [size]):has(option:focus-visible) option:enabled:hover:not(:focus-visible) {
+      outline: 1px dotted;
+      outline-offset: -1px;
     }
   }
 }
@@ -197,12 +278,13 @@
 [data-theme="win2k"] .deck select {
   padding-block: 0.25rem;
 }
+[data-theme="win2k"] .fleet .fleet-tools { padding-inline: 1px; }
 [data-theme="win2k"] .fleet-tools select {
   padding: 0.2rem 0.35rem;
 }
 @media (forced-colors: none) {
   [data-theme="win2k"] .fleet-tools select {
-    padding-right: 1.5rem;
+    padding-right: 1.25rem;
   }
 }
 [data-theme="win2k"] input[type="checkbox"] {
@@ -246,6 +328,19 @@
 [data-theme="win2k"] input[type="checkbox"]:disabled::after {
   background-color: var(--sys-gray-text);
 }
+/* The mark is around the box. The native sheet draws a second one around the word, 16px from the edge of the label: not where the word starts here. */
+[data-theme="win2k"] label:has(> input:focus-visible)::after { content: none; }
+/* The box is 13px of a 24px target: its edge stands on the line of the fields. */
+[data-theme="win2k"] :is(dialog, .fleet-head, .activity-foot) input[type="checkbox"] {
+  margin-inline: -5.5px 1.5px;
+}
+/* Of a 44px target: over the boxes of the rows, and on the line of the text above. */
+@media (pointer: coarse) {
+  [data-theme="win2k"] .fleet input[type="checkbox"] { border-radius: 0; }
+  [data-theme="win2k"] .fleet-head input[type="checkbox"] { margin-left: -2px; }
+  [data-theme="win2k"] .activity-foot input[type="checkbox"] { margin-left: -15.5px; }
+  [data-theme="win2k"] .history .history-filters > .render-mode label { min-height: 2.375rem; }
+}
 [data-theme="win2k"] #fleet-filter {
   min-height: 2rem;
 }
@@ -276,6 +371,7 @@
   background: var(--win2k-raised), var(--sys-error);
   color: var(--sys-title-text);
 }
+[data-theme="win2k"] #alarm:focus-visible { outline-color: #ffffff; }
 [data-theme="win2k"] #alarm[aria-pressed="true"] {
   background: var(--win2k-pressed), var(--sys-error);
   color: var(--sys-title-text);
@@ -284,7 +380,7 @@
 [data-theme="win2k"] .bar-actions button {
   align-self: center;
   min-width: 0;
-  min-height: 2rem;
+  min-height: 2.125rem;
   border: var(--win2k-px) solid transparent;
   background: transparent;
   color: var(--sys-text);
@@ -300,15 +396,14 @@
   background: var(--win2k-raised-thin), var(--sys-face);
   color: var(--sys-text);
 }
+[data-theme="win2k"] .bar-actions button[aria-current] { padding-inline: 0.75rem; font-weight: 700; }
 [data-theme="win2k"] .bar-actions button:active:not(:disabled),
 [data-theme="win2k"] .bar-actions button[aria-current]:not([aria-current="false"]) {
   border: var(--win2k-px) solid transparent;
   background: var(--win2k-sunken-thin), var(--win2k-dither);
   color: var(--sys-text);
-  font-weight: 700;
-  padding: 0.25rem 0.75rem;
 }
-[data-theme="win2k"] .bar-actions button[aria-current]:not([aria-current="false"])::before { display: none; }
+[data-theme="win2k"] .bar-actions button[aria-current]::before { display: none; }
 [data-theme="win2k"] .bar [aria-label="Layout"] button {
   min-width: 0;
   border: var(--win2k-px) solid transparent;
@@ -332,11 +427,6 @@
   color: var(--sys-text);
   font-weight: 700;
 }
-[data-theme="win2k"] #theme-toggle:focus:not(:focus-visible),
-[data-theme="win2k"] .bar-actions button:focus:not(:focus-visible),
-[data-theme="win2k"] .bar [aria-label="Layout"] button:focus:not(:focus-visible) {
-  outline: 0;
-}
 /* Classic Win2K etched splitter grip instead of floating dark-theme bar. */
 [data-theme="win2k"] .deck [role="separator"] { color: var(--sys-shadow); }
 [data-theme="win2k"] .deck [role="separator"]:is(:hover, :focus-visible, :active) { color: var(--sys-sel); }
@@ -358,6 +448,7 @@
 }
 /* Management Console (MMC) sunken pane header bars. */
 [data-theme="win2k"] .fleet-heading {
+  min-height: 2.0625rem;
   margin-inline: 0.5rem;
   padding: 0.125rem 0.5rem;
   border: var(--win2k-px) solid transparent;
@@ -373,6 +464,7 @@
   margin-inline: 0.5rem;
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-sunken), var(--sys-window);
+  box-shadow: none;
   color: var(--sys-window-text);
 }
 [data-theme="win2k"] .fleet-list .row {
@@ -381,6 +473,9 @@
 [data-theme="win2k"] .fleet-list .row:hover {
   background: #ece9e2;
 }
+/* The focus rectangle goes around the row, as in a list view, and clears the tick box. */
+[data-theme="win2k"] .fleet-list .row:has(.pick:focus-visible) { outline: 1px dotted var(--sys-text); outline-offset: -2px; }
+[data-theme="win2k"] .fleet-list .row:has([aria-current="true"]:focus-visible) { outline-color: var(--sys-sel-text); }
 [data-theme="win2k"] .fleet-list .row:has(.lamp.failed):not(:has([aria-current="true"])) {
   background: #fde8e8;
 }
@@ -393,10 +488,10 @@
 [data-theme="win2k"] .fleet-list .row:has([aria-current="true"]) :is(.pick, .repo, .profile, .age, .rate, .rate b, .unit) {
   color: var(--sys-sel-text);
 }
-[data-theme="win2k"] .fleet-list .row:has([aria-current="true"]) .lamp.running { color: #7dffb3; }
-[data-theme="win2k"] .fleet-list .row:has([aria-current="true"]) .lamp.caution { color: #ffe082; }
-[data-theme="win2k"] .fleet-list .row:has([aria-current="true"]) .lamp.failed { color: #ff9e9e; }
-[data-theme="win2k"] .fleet-list .row:has([aria-current="true"]) .lamp.idle { color: #d4d0c8; }
+[data-theme="win2k"] :is(.activity-list button:hover, .dashboard .dash-row:hover:not(:disabled), .fleet-list .row:has([aria-current="true"])) .lamp.running { color: #7dffb3; }
+[data-theme="win2k"] :is(.activity-list button:hover, .dashboard .dash-row:hover:not(:disabled), .fleet-list .row:has([aria-current="true"])) .lamp.caution { color: #ffe082; }
+[data-theme="win2k"] :is(.activity-list button:hover, .dashboard .dash-row:hover:not(:disabled), .fleet-list .row:has([aria-current="true"])) .lamp.failed { color: #ff9e9e; }
+[data-theme="win2k"] :is(.activity-list button:hover, .dashboard .dash-row:hover:not(:disabled), .fleet-list .row:has([aria-current="true"])) .lamp.idle { color: #d4d0c8; }
 [data-theme="win2k"] .fleet-list .pick,
 [data-theme="win2k"] .group-head,
 [data-theme="win2k"] #activity-toggle,
@@ -412,9 +507,17 @@
   background: transparent;
 }
 [data-theme="win2k"] #activity-toggle {
+  justify-content: flex-start;
+  align-items: center;
+  width: calc(100% + 2 * var(--win2k-out));
+  margin-inline: calc(-1 * var(--win2k-out));
   border: var(--win2k-px) solid transparent;
-  padding: 0.125rem 0.25rem;
+  padding: 0.125rem calc(var(--win2k-out) - var(--win2k-px));
 }
+@media (pointer: coarse) { [data-theme="win2k"] #activity-toggle { padding-block: 0.75rem; } }
+/* The open list is as wide as the machine list above it, marks under marks. */
+[data-theme="win2k"] .activity { --win2k-out: 0.625rem; }
+@media (max-width: 30rem) { [data-theme="win2k"] .activity { --win2k-out: 0.25rem; } }
 [data-theme="win2k"] #activity-toggle:hover {
   background: var(--win2k-raised-thin), var(--sys-face);
 }
@@ -423,7 +526,8 @@
 }
 [data-theme="win2k"] #prune {
   min-width: 0;
-  padding: 0.1875rem 0.625rem;
+  margin: 0;
+  padding: 0.1875rem 0.375rem;
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-raised), var(--sys-face);
   color: var(--sys-text);
@@ -451,7 +555,7 @@
 }
 [data-theme="win2k"] .activity-unseen {
   padding: 0 4px;
-  border: var(--win2k-px) solid var(--sys-frame);
+  border: var(--win2k-px) solid var(--sys-info-text);
   background: var(--sys-info);
   color: var(--sys-info-text);
 }
@@ -463,9 +567,12 @@
   color: var(--sys-text);
 }
 [data-theme="win2k"] .bulk {
-  border-top: var(--win2k-edge) solid transparent;
+  margin-inline: 0.5rem; /* as wide as the list above it */
+  padding-inline: calc(1.125rem - 0.5rem - var(--win2k-edge));
+  border: var(--win2k-edge) solid transparent;
   background: var(--win2k-raised), var(--sys-face);
 }
+@media (max-width: 30rem) { [data-theme="win2k"] .bulk { padding-inline: 0.375rem; } }
 [data-theme="win2k"] .bulk button {
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-raised), var(--sys-face);
@@ -485,9 +592,11 @@
   text-shadow: 1px 1px var(--sys-hilight);
 }
 [data-theme="win2k"] .activity-list {
+  margin-inline: calc(-1 * var(--win2k-out));
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-sunken), var(--sys-window);
 }
+[data-theme="win2k"] .activity-list button { padding-inline: calc(0.5rem + var(--win2k-out)); }
 [data-theme="win2k"] .activity-list button:hover:not(:disabled) {
   background: var(--sys-sel);
   color: var(--sys-sel-text);
@@ -510,7 +619,7 @@
   color: var(--sys-text);
 }
 [data-theme="win2k"] #troubles:has(> .caution) {
-  border: var(--win2k-px) solid var(--sys-frame);
+  border: var(--win2k-px) solid var(--sys-info-text);
   background: var(--sys-info);
   color: var(--sys-info-text);
 }
@@ -519,8 +628,8 @@
   background: var(--sys-info);
   color: var(--sys-info-text);
 }
-[data-theme="win2k"] .machine-head { background: var(--sys-face); }
-[data-theme="win2k"] .machine-name button.mini { color: var(--sys-text); }
+[data-theme="win2k"] .machine-head { background: var(--sys-face); box-shadow: calc(3px - 0.5rem) 0 var(--sys-face), calc(0.5rem - 3px) 0 var(--sys-face); }
+[data-theme="win2k"] .machine-name button.mini { flex-wrap: wrap; align-items: baseline; align-content: center; color: var(--sys-text); } /* its words are on the line of the name, not its arrow */
 [data-theme="win2k"] :is(#log-search-results, #job-timeline-results):not(:empty) {
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-sunken), var(--sys-window);
@@ -528,15 +637,32 @@
   padding: 0.25rem 0.5rem;
   margin-top: 0.5rem;
 }
-[data-theme="win2k"] #artifact-preview,
-[data-theme="win2k"] #nomad-log-text {
+[data-theme="win2k"] #artifact-preview {
   border: var(--win2k-edge) solid transparent;
   border-radius: 0;
   background: var(--win2k-sunken), var(--sys-window);
   color: var(--sys-window-text);
 }
-[data-theme="win2k"] .actions > div > button { border-radius: 0; margin-left: 2px; }
-[data-theme="win2k"] .actions > div > button:first-child { margin-left: 0; }
+/* Console stdout/stderr viewer (win2k-console pattern). */
+[data-theme="win2k"] #nomad-log-text {
+  min-height: 25px;
+  border: var(--win2k-edge) solid transparent;
+  border-radius: 0;
+  background: var(--win2k-sunken), #000000;
+  color: #c0c0c0;
+  forced-color-adjust: none;
+}
+/* A button is a flex box here: its own gap is a part of the room after the icon. */
+[data-theme="win2k"] :where(button) .icon { margin-right: 0.25rem; }
+/* Its letters and edges are wider. */
+[data-theme="win2k"] .actions { --wider: 0.07rem; --tight: 0.25rem; }
+[data-theme="win2k"] .actions [role="group"] > button { border-radius: 0; margin-left: 2px; }
+[data-theme="win2k"] .actions [role="group"] > button:nth-child(1 of :not([hidden])) { margin-left: 0; }
+@media (max-width: 40rem) {
+  /* The buttons stand apart, so a group too wide for one row takes two before it cuts a word. */
+  [data-theme="win2k"] .actions [role="group"] { flex-wrap: wrap; gap: 0.25rem 2px; }
+  [data-theme="win2k"] .actions [role="group"] > button { margin-left: 0; overflow-wrap: break-word; }
+}
 [data-theme="win2k"] .grid,
 [data-theme="win2k"] dialog .readings {
   border-collapse: separate;
@@ -568,9 +694,40 @@
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-sunken), var(--sys-window);
 }
+[data-theme="win2k"] .dashboard .board { margin-inline: 0; padding-inline: 0; }
+[data-theme="win2k"] .dashboard .board :is(th, td):first-child { padding-left: 0.5rem; }
+[data-theme="win2k"] .dashboard .board :is(th, td):last-child { padding-right: 0.5rem; }
+/* Less the raised edge of 2px, so a heading starts where its cells do. */
+[data-theme="win2k"] .dashboard .board thead th { vertical-align: middle; padding: 0.25rem; white-space: normal; }
+@container (width > 61.75rem) {
+  [data-theme="win2k"] .dashboard .board thead .num + :not(.num) { padding-left: 1.625rem; }
+  [data-theme="win2k"] .dashboard .board:not(.counts) .who { min-width: 14.25rem; }
+}
+[data-theme="win2k"] .dashboard .board thead th:first-child { padding-left: 0.375rem; }
+[data-theme="win2k"] .dashboard .board thead th:last-child { padding-right: 0.375rem; }
+/* A width in percent would leave the words and the arrow out of what the column needs. */
+[data-theme="win2k"] .dashboard .board thead button { justify-content: flex-start; align-items: center; min-height: 0; width: auto; min-width: 100%; }
+[data-theme="win2k"] .dashboard .board thead .num { text-align: right; }
+/* Stacked, a cell is as tall as what it holds, not a table row. */
+@container (max-width: 61.75rem) {
+  [data-theme="win2k"] .dashboard .board:not(.counts) thead tr { gap: 0; background: var(--sys-face); border-bottom: 0; }
+  [data-theme="win2k"] .dashboard .board:not(.counts) thead th:has(button) { padding: 0.25rem 0.5rem; }
+  [data-theme="win2k"] .dashboard .board:not(.counts) tbody tr { padding-inline: 0.5rem; }
+  [data-theme="win2k"] .dashboard .board:not(.counts) tbody tr:last-child { padding-bottom: 0.25rem; }
+  [data-theme="win2k"] .dashboard .board:not(.counts) td { height: auto; padding-inline: 0; border: 0; }
+}
+@container (max-width: 42rem) {
+  [data-theme="win2k"] .dashboard .board.counts thead tr { gap: 0; background: var(--sys-face); border-bottom: 0; }
+  [data-theme="win2k"] .dashboard .board.counts thead th:has(button) { padding: 0.25rem 0.5rem; }
+  [data-theme="win2k"] .dashboard .board.counts tbody tr { padding-inline: 0.5rem; }
+  [data-theme="win2k"] .dashboard .board.counts tbody tr:last-child { padding-bottom: 0.625rem; }
+  [data-theme="win2k"] .dashboard .board.counts td { height: auto; padding-inline: 0; border: 0; }
+}
+[data-theme="win2k"] .dashboard .plan rect { rx: 0; }
 [data-theme="win2k"] #machine-body #processes :is(th, td):first-child { padding-left: 0.5rem; }
 [data-theme="win2k"] #machine-body #processes :is(th, td):last-child { padding-right: 0.375rem; }
 [data-theme="win2k"] #machine-body #processes .close {
+  margin-right: 0;
   min-width: 1.5rem;
   min-height: 1.5rem;
   border: var(--win2k-px) solid transparent;
@@ -591,15 +748,25 @@
   background: var(--win2k-sunken), var(--sys-window);
 }
 [data-theme="win2k"] dialog .readings thead th button { justify-content: flex-start; }
+/* Less the raised edge, so a heading ends where its figures do. */
+@container (width > 60rem) {
+  [data-theme="win2k"] dialog .readings thead th { padding-inline: calc(0.5rem - 2px); }
+  [data-theme="win2k"] dialog .readings thead th:first-child { padding-left: calc(var(--edge) - 2px); }
+  [data-theme="win2k"] dialog .readings thead th:last-child { padding-right: calc(var(--edge) - 2px); }
+}
 [data-theme="win2k"] dialog .readings thead button::after {
-  width: 8px;
-  height: 7px;
+  width: 9px;
+  height: 5px;
   margin-left: 0;
   border: 0;
+  background: var(--sys-dk-shadow);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
   rotate: none;
   translate: none;
 }
+[data-theme="win2k"] .dashboard .board thead button::after { margin-bottom: 0; }
 [data-theme="win2k"] dialog .readings [aria-sort="descending"] button::after {
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
   rotate: none;
   translate: none;
 }
@@ -619,6 +786,7 @@
 [data-theme="win2k"] .dashboard .board tbody tr:hover,
 [data-theme="win2k"] dialog .readings tbody tr:hover,
 [data-theme="win2k"] dialog .readings tbody tr:hover > * {
+  box-shadow: none;
   background: #ece9e2;
 }
 [data-theme="win2k"] .dashboard .dash-row {
@@ -676,9 +844,10 @@
 }
 [data-theme="win2k"] .card > summary { justify-content: flex-start; gap: 0.5rem; }
 [data-theme="win2k"] summary::after { display: none; }
+[data-theme="win2k"] :is(.dashboard, #machine-body, #job-timeline, #log-search) summary:focus-visible { outline-offset: 3px; }
 
 /* Meters, gauges, stacked bars, and progress bars: crisp sunken Win2K wells on --sys-face and segmented fills (no diagonal cuts). */
-[data-theme="win2k"] :is(.bar-meter, .progress, .gauge, .dashboard .track, .dashboard .stack, #machine-body .shares, dialog .state-bar) {
+[data-theme="win2k"] :is(.bar-meter, .progress, #machine-body .gauge, .dashboard :is(.track, .stack:not(.track > *), .kpi-scale), #machine-body .shares, dialog .state-bar) {
   border: var(--win2k-px) solid transparent;
   background: var(--win2k-sunken-thin), var(--sys-face);
 }
@@ -713,12 +882,23 @@
   height: 0.625rem;
   padding: 1px;
 }
-[data-theme="win2k"] .dashboard .stack > span,
-[data-theme="win2k"] #machine-body .shares > span,
+/* The states of one backend: its track is the well. */
+[data-theme="win2k"] .dashboard .track:has(> .stack) {
+  height: 0.625rem;
+  padding: 1px;
+}
+[data-theme="win2k"] .dashboard .track > .stack {
+  height: 100%;
+  padding: 0;
+}
+[data-theme="win2k"] .dashboard .stack > span:nth-child(n),
+[data-theme="win2k"] #machine-body .shares > span:nth-child(n),
 [data-theme="win2k"] dialog .state-bar > span {
   clip-path: none;
   margin-left: 0;
 }
+/* A copy each: they stay countable. */
+[data-theme="win2k"] dialog .state-bar { gap: 2px; }
 [data-theme="win2k"] #machine-body .shares {
   height: 0.75rem;
   padding: 1px;
@@ -784,27 +964,26 @@
   background: var(--win2k-sunken), #000000;
   color: #d8ffd8;
 }
-[data-theme="win2k"] .dashboard .rate-plot {
-  background: var(--win2k-graph-grid), #000000;
-}
 [data-theme="win2k"] .dashboard .rate-plot .newest {
   background: #00ff00;
   box-shadow: 0 0 0 1px #000000;
 }
 [data-theme="win2k"] .dashboard .rate-plot .cursor { background: #ffff00; }
 [data-theme="win2k"] .dashboard .rate-plot .cursor i { background: #00ff00; outline: 1px solid #000000; }
+[data-theme="win2k"] .dashboard .rate-plot:focus-visible { outline-color: var(--text); outline-offset: 2px; } /* light dots on black */
+[data-theme="win2k"] .dashboard .plot:focus-visible svg { outline: 1px dotted var(--sys-text); }
 /* Mini CRT oscilloscope frames for inline sparklines (machine token rate and workload KPIs). */
 [data-theme="win2k"] #machine-body .figure.lead svg,
 [data-theme="win2k"] .dashboard .kpi-line svg {
   --cyan: #00ff00;
   --wash: rgba(0, 255, 0, 0.22);
   --seam: #006800;
+  --win2k-graph-grid-color: #004400;
   border: var(--win2k-px) solid transparent;
   padding: 2px;
   background:
     var(--win2k-sunken-thin),
-    linear-gradient(#004400 1px, transparent 1px) 0 0 / 8px 8px,
-    linear-gradient(90deg, #004400 1px, transparent 1px) 0 0 / 8px 8px,
+    var(--win2k-graph-grid),
     #000000;
 }
 
@@ -847,19 +1026,21 @@
   color: var(--sys-text);
   border-top: var(--win2k-edge) solid transparent;
 }
-/* Task Manager CPU Usage segmented phosphor-green LED vertical gauges (dithered unlit segments after win2k-gauge). */
+/* Task Manager CPU Usage segmented phosphor-green LED vertical gauges (whole 3px segments after win2k-gauge). */
 [data-theme="win2k"] #machine-body .core::before {
   box-sizing: border-box;
   border: var(--win2k-edge) solid transparent;
   background:
     var(--win2k-sunken),
     linear-gradient(90deg, transparent calc(50% - 0.5px), #000000 calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)),
+    linear-gradient(#000000 0 0) 0 0 / 100% mod(100%, 3px) no-repeat content-box,
     repeating-linear-gradient(to top, #0000 0 2px, #000000 0 3px),
     conic-gradient(#008000 25%, #000000 0 50%, #008000 0 75%, #000000 0) 0 0 / 2px 2px;
 }
 [data-theme="win2k"] #machine-body .cores.many .core::before {
   background:
     var(--win2k-sunken),
+    linear-gradient(#000000 0 0) 0 0 / 100% mod(100%, 3px) no-repeat content-box,
     repeating-linear-gradient(to top, #0000 0 2px, #000000 0 3px),
     conic-gradient(#008000 25%, #000000 0 50%, #008000 0 75%, #000000 0) 0 0 / 2px 2px;
 }
@@ -869,10 +1050,10 @@
   border-top: 0;
   background:
     linear-gradient(90deg, transparent calc(50% - 0.5px), #000000 calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px)),
-    repeating-linear-gradient(to top, #00ff00 0 2px, #000000 2px 3px);
+    repeating-linear-gradient(to top, #00ff00 0 2px, #000000 2px 3px) 0 100% / 100% round(down, 100%, 3px) no-repeat;
 }
 [data-theme="win2k"] #machine-body .cores.many .core .level {
-  background: repeating-linear-gradient(to top, #00ff00 0 2px, #000000 2px 3px);
+  background: repeating-linear-gradient(to top, #00ff00 0 2px, #000000 2px 3px) 0 100% / 100% round(down, 100%, 3px) no-repeat;
 }
 [data-theme="win2k"] #machine-body .core.missing::before {
   background: var(--win2k-sunken), #000000;
@@ -911,15 +1092,24 @@
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-sunken), var(--sys-window);
 }
-[data-theme="win2k"] #machine-body .instrument .grid th {
-  padding: 0.1875rem 0.375rem;
-}
 [data-theme="win2k"] #machine-body .instrument .grid td {
   padding: 0.25rem 0.375rem;
 }
 [data-theme="win2k"] #machine-body .instrument .grid :is(th, td):first-child { padding-left: 0.375rem; }
 [data-theme="win2k"] #machine-body .instrument .grid :is(th, td):last-child { padding-right: 0.375rem; }
+/* Less the raised edge, so a heading starts and ends where its cells do. */
+[data-theme="win2k"] #machine-body .instrument .grid th:nth-child(n) { padding: 0.1875rem 0.25rem; }
+[data-theme="win2k"] #machine-body #processes th:nth-child(n) { padding-inline: 0.375rem; }
+@container machine (max-width: 22rem) {
+  [data-theme="win2k"] #processes tr { padding-inline: 0.5rem; }
+  [data-theme="win2k"] #machine-body #processes td:nth-child(n) { height: auto; padding-inline: 0; }
+}
+@container machine (max-width: 19rem) {
+  [data-theme="win2k"] #processes tr { column-gap: 0.375rem; }
+  [data-theme="win2k"] #machine-body #processes td:is(:nth-child(3), :nth-child(4)) { min-width: 4.125rem; }
+}
 @container instrument (max-width: 21.5rem) {
+  [data-theme="win2k"] :is(#ifaces, #filesystems) td { height: auto; }
   [data-theme="win2k"] #ifaces tr {
     grid-template-columns: minmax(0, 1fr) repeat(2, 4.5rem);
   }
@@ -927,8 +1117,8 @@
     padding-block: 0;
     border-bottom: 0;
   }
-  [data-theme="win2k"] #machine-body #ifaces thead th {
-    padding: 0.1875rem 0.25rem;
+  [data-theme="win2k"] #machine-body #ifaces thead th:nth-child(n) {
+    padding: 0.1875rem 0.125rem;
     border: var(--win2k-edge) solid transparent;
   }
   [data-theme="win2k"] #ifaces tbody tr {
@@ -956,6 +1146,9 @@
 [data-theme="win2k"] #refresh-fleet:active {
   background: var(--win2k-sunken-thin), var(--sys-face);
 }
+[data-theme="win2k"] .desktop-bar button { padding-block: 0.1875rem; }
+[data-theme="win2k"] .desktop-bar button:first-child:not(:disabled) { border-color: transparent; color: var(--sys-text); outline: 1px solid var(--sys-frame); outline-offset: -1px; }
+[data-theme="win2k"] .desktop-bar button:disabled { opacity: 1; }
 [data-theme="win2k"] .topology #lanes button {
   min-width: 0;
   border: 0;
@@ -966,13 +1159,17 @@
   border: 0;
   background: transparent;
 }
+/* The vendored sheet centers what a button holds and parts it. */
+[data-theme="win2k"] .spot { justify-content: flex-start; gap: 0; }
+[data-theme="win2k"] :is(.activity-list button, .commits .sha) { justify-content: flex-start; }
 [data-theme="win2k"] .topo-tip {
-  border: var(--win2k-px) solid var(--sys-frame);
+  border: var(--win2k-px) solid var(--sys-info-text);
   border-radius: 0;
   background: var(--sys-info);
   color: var(--sys-info-text);
 }
 [data-theme="win2k"] .state-chips button {
+  justify-content: flex-start;
   min-width: 0;
   border: var(--win2k-px) solid transparent;
   background: transparent;
@@ -1006,6 +1203,7 @@
   background: var(--win2k-raised), var(--sys-face);
   color: var(--sys-text);
 }
+[data-theme="win2k"] .render-mode label:has(:focus-visible) { outline: 1px dotted var(--sys-text); outline-offset: -4px; }
 [data-theme="win2k"] .render-mode label:has(input:checked) {
   background: var(--win2k-pressed), var(--win2k-dither);
   color: var(--sys-text);
@@ -1029,26 +1227,22 @@
   content: none;
 }
 [data-theme="win2k"] .history .sessions {
-  padding: 0.375rem 0.625rem 0.5rem;
+  padding: 0.25rem 0.625rem 0.375rem;
 }
-[data-theme="win2k"] .history .picks {
-  margin: 0;
-  padding: 0;
-}
+[data-theme="win2k"] .history .sessions legend { padding-inline: 0.25rem; }
 [data-theme="win2k"] .history .lane-plot {
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-sunken), var(--win2k-graph-grid), #000000;
 }
-[data-theme="win2k"] .history .lanes > li {
-  padding-block: 0.375rem;
-}
+@media (width > 48rem) { [data-theme="win2k"] .history .lanes > li { padding-block: 0.125rem; } }
 [data-theme="win2k"] .history .cursor { background: #ffff00; }
 [data-theme="win2k"] .history .cursor i { background: #00ff00; outline: 1px solid #000000; }
 [data-theme="win2k"] .history .flag {
-  border: var(--win2k-px) solid var(--sys-frame);
+  border: var(--win2k-px) solid var(--sys-info-text);
   background: var(--sys-info);
   color: var(--sys-info-text);
 }
+@media (pointer: fine) { [data-theme="win2k"] .history .history-filters > .render-mode label { min-height: 2.125rem; } }
 [data-theme="win2k"] .history .event { min-width: 0; border: 0; background: transparent; color: var(--sys-text); }
 [data-theme="win2k"] .history .event:is(:focus, :active) { border: 0; }
 [data-theme="win2k"] .history button.event:hover { background: var(--sys-sel); color: var(--sys-sel-text); }
@@ -1056,7 +1250,7 @@
 
 /* Notices: classic Windows 2000 yellow tooltip/balloon style. */
 [data-theme="win2k"] .toast {
-  border: var(--win2k-px) solid var(--sys-frame);
+  border: var(--win2k-px) solid var(--sys-info-text);
   border-radius: 0;
   background: var(--sys-info);
   color: var(--sys-info-text);
@@ -1081,6 +1275,7 @@
   background: var(--win2k-titlebar);
   color: var(--sys-title-text);
 }
+[data-theme="win2k"] #launch .step-name ~ .checks > label { translate: 0 1px; } /* on the baseline of the step's name */
 [data-theme="win2k"] .dialog-head h2 { color: var(--sys-title-text); font-size: var(--step-0); }
 [data-theme="win2k"] .dialog-head h2 .icon { color: var(--sys-title-text); }
 [data-theme="win2k"] .dialog-head .shut {
@@ -1090,19 +1285,15 @@
   height: 1.375rem;
   padding: 0;
   display: grid;
-  place-items: center;
+  gap: 0; /* its name takes a row of no height under the cross */
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-raised), var(--sys-face);
   color: var(--sys-text);
 }
-[data-theme="win2k"] .dialog-head .shut .icon {
-  width: 0.75rem;
-  height: 0.75rem;
-  margin: 0;
-}
 [data-theme="win2k"] .dialog-head .shut:is(:focus, :active) {
   padding: 0;
 }
+[data-theme="win2k"] .dialog-head .shut:not(:focus-visible) { outline: 0; }
 [data-theme="win2k"] .dialog-head .shut:active {
   background: var(--win2k-pressed), var(--sys-face);
 }
@@ -1110,6 +1301,29 @@
   border-top: 0;
   background: var(--win2k-etched-h), var(--sys-face);
 }
+/* Etched dialog dividers (win2k-details / --win2k-etched-h pattern) and sunken result list boxes. */
+[data-theme="win2k"] :is(dialog .step + .step, #doctor-result, #doctor-recover-step, dialog .group, #nomad-rows, #nomad-logs, dialog .job + .job) {
+  border-top: 0;
+  background: var(--win2k-etched-h);
+}
+[data-theme="win2k"] :is(dialog .presets, #preset-name-row) {
+  border-bottom: 2px solid transparent;
+  border-image: linear-gradient(var(--sys-shadow) 50%, var(--sys-hilight) 0) 0 0 2 0 / 0 0 2px 0;
+}
+[data-theme="win2k"] :is(dialog .checks-list, dialog .allocations, dialog .copies):not(:empty) {
+  padding: 0.25rem 0.5rem;
+  border: var(--win2k-edge) solid transparent;
+  background: var(--win2k-sunken), var(--sys-window);
+  color: var(--sys-window-text);
+}
+[data-theme="win2k"] :is(dialog .checks-list, dialog .allocations) > li {
+  border-top-color: #e4e1da;
+}
+[data-theme="win2k"] :is(dialog .checks-list, dialog .allocations) > li:first-child {
+  border-top: 0;
+}
+/* The readings stand in a well 0.5rem from the edge: the ends of the footer are under its ends. */
+[data-theme="win2k"] #resources .dialog-foot { padding-inline: 0.5rem; }
 [data-theme="win2k"] dialog .quiet {
   border: var(--win2k-edge) solid transparent;
   background: var(--win2k-raised), var(--sys-face);
@@ -1122,11 +1336,14 @@
   text-shadow: 1px 1px var(--sys-hilight);
   opacity: 1;
 }
+[data-theme="win2k"] #preset-import-button { margin-right: 0; }
+/* The sunken edge is 2px. */
+@media not (pointer: coarse) { [data-theme="win2k"] dialog { --field: 2.5625rem; } }
 /* Setup-style checklist markers in Launch dialog (win2k-steps pattern). */
 [data-theme="win2k"] #launch .step::before {
   width: 7px;
   height: 7px;
-  margin: 0.75rem 0 0 0.25rem;
+  margin: calc(var(--field) / 2 - 4.5px) 0 0 1px;
   border: 0;
   border-radius: 0;
   transform: none;
@@ -1138,7 +1355,7 @@
 [data-theme="win2k"] #launch .step:has(:invalid, [aria-invalid="true"])::before {
   width: 4px;
   height: 7px;
-  margin: 0.75rem 0 0 0.375rem;
+  margin: calc(var(--field) / 2 - 4.5px) 0 0 3px;
   border: 0;
   border-radius: 0;
   color: var(--sys-error);
@@ -1171,7 +1388,18 @@
   }
   [data-theme="win2k"] dialog .readings thead th { padding: 0 0.5rem; }
   [data-theme="win2k"] dialog .readings tbody td { height: auto; padding: 0; border: 0; }
-  [data-theme="win2k"] dialog .readings tbody th { border-bottom: 0; }
+  [data-theme="win2k"] dialog .readings tbody th { height: auto; padding: 0; border-bottom: 0; }
+}
+@container (width <= 40rem) {
+  /* Raised, with bold words: three to a row, the first over two so that no place stays empty. */
+  [data-theme="win2k"] dialog .readings thead tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  [data-theme="win2k"] dialog .readings tbody tr { grid-template-columns: repeat(auto-fill, minmax(min(3.75rem, 100%), 1fr)); } /* Net out stays with Net in beside two scroll bars */
+  [data-theme="win2k"] dialog .readings thead th { grid-column: auto; }
+  [data-theme="win2k"] dialog .readings thead th:first-child { grid-column: span 2; }
+}
+@container (width <= 20rem) {
+  [data-theme="win2k"] dialog .readings thead tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-theme="win2k"] dialog .readings thead th:first-child { grid-column: auto; }
 }
 [data-theme="win2k"] #confirm .dialog-body { padding: 0; }
 [data-theme="win2k"] #confirm h2 {
@@ -1193,9 +1421,9 @@
   background: var(--win2k-raised), var(--sys-face);
 }
 [data-theme="win2k"] .dock-bar {
-  background: var(--sys-face);
+  background: linear-gradient(var(--sys-hilight) 0 0) bottom / 100% 1px no-repeat, var(--sys-face); /* the edge the tab in front breaks */
   border-bottom: 0;
-  padding: 2px 0.5rem 0 0;
+  padding: 2px 0.125rem 0 0;
 }
 [data-theme="win2k"] .tabs {
   padding-top: 2px;
@@ -1203,12 +1431,14 @@
   padding-bottom: 0;
   background: linear-gradient(var(--sys-hilight) 0 0) bottom / 100% 1px no-repeat;
 }
+[data-theme="win2k"] .tabs::-webkit-scrollbar { display: none; } /* it stood under the tabs and took half their height */
 [data-theme="win2k"] .tab {
   border: 0;
   background: var(--win2k-tab);
   color: var(--sys-text);
   margin-right: 2px;
   margin-bottom: 1px;
+  padding-right: 0;
   forced-color-adjust: none;
 }
 [data-theme="win2k"] .tab:has([aria-selected="true"])::before { display: none; }
@@ -1218,7 +1448,6 @@
   margin-top: -2px;
   margin-bottom: 0;
   padding-bottom: 1px;
-  font-weight: 700;
 }
 [data-theme="win2k"] .tab-select,
 [data-theme="win2k"] .tab .close {
@@ -1252,8 +1481,19 @@
 }
 [data-theme="win2k"] .pane {
   border: var(--win2k-edge) solid transparent;
-  background: var(--win2k-sunken), #000000;
+  background: var(--win2k-sunken), #0b0e16; /* the terminal's own black */
 }
+/* xterm fits its columns and rows to the computed size, which is to leave out the frame. */
+[data-theme="win2k"] .pane:not(.desktop) { box-sizing: content-box; height: calc(100% - 2 * var(--win2k-edge)); }
+/* A tool bar over the screen, not on it. */
+[data-theme="win2k"] .pane.desktop {
+  padding: 0;
+}
+[data-theme="win2k"] .desktop-bar {
+  padding: 0.25rem 0.375rem;
+  background: var(--sys-face);
+}
+[data-theme="win2k"] .desktop-note { color: #c0c0c0; }
 
 /* Small screens where .brand uses display: contents: text sits on --sys-face, not the title gradient. */
 @media (max-width: 60rem), (max-height: 42rem) {
@@ -1266,11 +1506,66 @@
   [data-theme="win2k"] .fleet-count.bad { color: var(--sys-error); }
 }
 
+[data-theme="win2k"] .machine:focus-visible { outline-offset: -1px; }
+[data-theme="win2k"] .machine:focus-visible .machine-head { clip-path: inset(0 -5px 0 -4px); }
+[data-theme="win2k"] .machine-name button.mini .icon { align-self: center; }
+
+/* The scroll bar beside the machine is 16px here: a wider margin keeps it off what it scrolls. */
+@media (min-width: 60.01rem) and (min-height: 42.01rem) {
+  [data-theme="win2k"] :is(.bar, .deck) { --edge: 1.375rem; padding-right: var(--edge); }
+  [data-theme="win2k"] .machine { --end: calc(var(--edge) - var(--bar, 0px)); margin-right: calc(-1 * var(--edge)); }
+  [data-theme="win2k"] .dock { margin-right: calc(-1 * var(--edge)); }
+  [data-theme="win2k"] .dock-bar { padding-right: 0.5625rem; }
+}
+
+/* Tahoma's stand-ins run wider: the icons beside the words make room for them sooner. */
+@media (min-width: 60.01rem) and (max-width: 84rem), (min-width: 33.01rem) and (max-width: 48rem) { [data-theme="win2k"] .bar-actions .icon { display: none; } }
+@media (min-width: 60.01rem) and (max-width: 91rem) { [data-theme="win2k"] .bar-actions:has(#open-nomad:not([hidden])) .icon { display: none; } }
+@media (min-width: 34rem) and (max-width: 70rem) {
+  [data-theme="win2k"] .bar-actions { margin-left: -0.375rem; }
+  [data-theme="win2k"] .bar-actions button { padding-inline: 0.4375rem; }
+  [data-theme="win2k"] .bar-actions button[aria-current] { padding-inline: 0.5rem; }
+}
+@media (min-width: 60.01rem) and (max-width: 61.5rem) { [data-theme="win2k"] .bar-actions button { padding-inline: 0.3125rem; } }
+/* The dark tabs stand on the line under the bar, these buttons clear of it, and the first one over the edge of the panels. */
+@media (max-width: 60rem), (max-height: 42rem) {
+  [data-theme="win2k"] .bar { padding-bottom: 0.25rem; }
+  [data-theme="win2k"] .bar-actions { margin-inline: -0.5rem; }
+  [data-theme="win2k"] .bar-actions button, [data-theme="win2k"] .bar-actions button[aria-current] { padding-inline: 0.625rem; }
+}
+/* A step's name is the first line of its row here. */
+@media (max-width: 40rem) {
+  [data-theme="win2k"] dialog .presets { row-gap: 0.5rem; }
+  [data-theme="win2k"] dialog .presets > label + .quiet { margin-left: 0; }
+  [data-theme="win2k"] #launch .step::before,
+  [data-theme="win2k"] #launch .step:has(:invalid, [aria-invalid="true"])::before { margin-top: 0.375rem; }
+}
+@media (max-width: 22rem) { [data-theme="win2k"] dialog .presets > .quiet { padding-inline: 0.25rem; } }
+@media (max-width: 60rem), (max-height: 42rem), (pointer: coarse) {
+  [data-theme="win2k"] .bar-actions button { min-height: 2.75rem; }
+  [data-theme="win2k"] .bar [aria-label="Layout"] button { min-width: 2.75rem; }
+}
+@media (pointer: coarse) {
+  [data-theme="win2k"] #machine-body .cell pre.columns { margin-bottom: 0; padding-bottom: 0; } /* its scroll bar has a place of its own */
+  [data-theme="win2k"] #fleet-filter { min-height: 2.75rem; }
+  [data-theme="win2k"] #refresh-fleet { min-width: 2.75rem; }
+  [data-theme="win2k"] .dialog-head .shut { width: 2.75rem; height: 2.75rem; }
+  /* It reaches over the empty space beside it, so the column keeps its width. */
+  [data-theme="win2k"] #machine-body #processes .close { min-width: 2.75rem; min-height: 2.75rem; margin-inline: -0.875rem -0.375rem; }
+}
+/* Its letters are wider than those of the other theme: a smaller step keeps the name on one line. */
+@media (min-width: 33.76rem) and (max-width: 36rem) { [data-theme="win2k"] .mark { font-size: var(--step-0); } }
+@media (min-width: 19.01rem) and (max-width: 23rem), (min-width: 24.01rem) and (max-width: 25.5rem), (min-width: 33.01rem) and (max-width: 33.75rem) { [data-theme="win2k"] .mark { font-size: var(--step--1); } }
+@media (min-width: 19.01rem) and (max-width: 21.5rem) {
+  [data-theme="win2k"] .mark { font-size: var(--step--2); }
+  [data-theme="win2k"] #open-launch { padding-inline: 0.5rem; }
+}
 @media (max-width: 33rem) {
-  [data-theme="win2k"] .bar-actions { padding-left: 0.75rem; }
-  [data-theme="win2k"] .bar-actions button { flex-direction: column; justify-content: center; gap: 0.125rem; padding: 0.375rem 0.25rem; }
-  [data-theme="win2k"] .bar-actions button[aria-current] { padding-inline: 0.375rem; }
+  [data-theme="win2k"] .bar-actions { gap: 0; padding-inline: 0.5rem; }
+  [data-theme="win2k"] .bar-actions button { flex-direction: column; justify-content: center; gap: 0.125rem; padding: 0.375rem 0.125rem; font-size: var(--step--2); }
+  [data-theme="win2k"] .bar-actions button[aria-current] { padding-inline: 0.25rem; }
   [data-theme="win2k"] .bar-actions .icon { margin: 0; }
+  [data-theme="win2k"] #open-provisioning .badge { border: 0; background: none; }
 }
 
 @media (forced-colors: active) {
@@ -1293,7 +1588,28 @@
   [data-theme="win2k"] .fleet-list .row:has([aria-current="true"]) .lamp:is(.running, .caution, .failed, .idle) {
     color: HighlightText;
   }
-  [data-theme="win2k"] :is(.fleet-heading, .map .map-head, #renderer:not(:empty), #sync-time:not(:empty), #open-provisioning .badge, #machine-body .label-chip, .render-mode, .render-mode label) {
+  [data-theme="win2k"] select:not([multiple], [size]) {
+    border-color: ButtonBorder;
+    forced-color-adjust: auto;
+  }
+  [data-theme="win2k"] select:not([multiple], [size]):disabled {
+    border-color: GrayText;
+    color: GrayText;
+  }
+  [data-theme="win2k"] select:not([multiple], [size]):is(:hover, :focus-visible):not(:disabled) {
+    border-color: Highlight;
+  }
+  [data-theme="win2k"] .render-mode {
+    border-color: var(--sys-face);
+    gap: 0;
+  }
+  [data-theme="win2k"] .render-mode label {
+    border: 1px solid ButtonBorder;
+  }
+  [data-theme="win2k"] .render-mode label + label {
+    margin-left: -1px;
+  }
+  [data-theme="win2k"] :is(.fleet-heading, .map .map-head, #renderer:not(:empty), #sync-time:not(:empty), #open-provisioning .badge, #machine-body .label-chip, dialog .checks-list:not(:empty), dialog .allocations:not(:empty), dialog .copies:not(:empty)) {
     border-color: ButtonBorder;
   }
 }
