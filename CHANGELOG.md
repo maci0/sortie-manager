@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-28
+
 - [Added] Command palette. `Ctrl+K` (`⌘K` on macOS) or the new button in the search field opens one field that finds:
   - machines, by name, label, repository, branch, profile, host, state or ID;
   - every action on any machine, without opening it first: `logs ledger`, `release storefront`;
