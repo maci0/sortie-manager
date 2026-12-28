@@ -4,6 +4,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Added] Command palette. `Ctrl+K` (`⌘K` on macOS) or the new button in the search field opens one field that finds:
+  - machines, by name, label, repository, branch, profile, host, state or ID;
+  - every action on any machine, without opening it first: `logs ledger`, `release storefront`;
+  - the dialogs, panels and switches of the page, and every filter, group, order and map view.
+
+  It presses the controls the page already has, so **Release**, **Update** and **Prune old sessions** still ask first, and an action that needs a running machine gives the reason. In a terminal `Ctrl+K` stays with the shell.
+
 ## [0.25.0] - 2026-12-28
 
 - [Changed] Updated vendored `win2kcss` from `0.14.0` to `0.15.0` (`win2k-core.min.css`, `displays.min.css`, `native.min.css`, `LICENSE`): adopted `0.15.0`'s masked search clear button glyph, `:focus:not(:where(:open))` and single-row `base-select` dropdown highlighting, `--win2k-graph-grid` on inline sparklines, whole-3px LED segment snapping on per-core CPU gauges, `--win2k-etched-h` dialog dividers and sunken list boxes across Launch/Preflight/Nomad/Queue, `win2k-console` styling for Nomad allocation logs, `--sys-info-text` callout/tooltip borders, restored fine-pointer number spin buttons, and preserved forced-colors `<select>` borders and single-line segmented controls.

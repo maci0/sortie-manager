@@ -153,6 +153,7 @@ Loaded via `import()` from `app.ts` or each other.
 - `mean.ts`: `meanStep` overflow-safe running mean.
 - `nomad.ts`: Nomad dialog.
 - `operations.ts`: log search and job timeline.
+- `palette.ts`: command palette (`Ctrl+K`, `#open-palette`); `find` ranks machines, their actions, and page controls. Runs a command by pressing the page's own control, never by calling the API.
 - `panes.ts`: panel splitters; writes terminal height to `--dock` and the width of the machine page's scroll bar to `--bar`.
 - `paseo.ts`: Paseo forward controls.
 - `profile-views.ts`: workload views; `stopSampling` halts polls.

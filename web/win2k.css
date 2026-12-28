@@ -344,9 +344,6 @@
 [data-theme="win2k"] #fleet-filter {
   min-height: 2rem;
 }
-[data-theme="win2k"] .search kbd {
-  right: 0.5rem;
-}
 
 /* Header bar: Win2K toolbar with active title bar brand block and flat tool buttons. */
 [data-theme="win2k"] .bar {
@@ -610,6 +607,9 @@
   background: var(--win2k-raised-thin), var(--sys-face);
   color: var(--sys-text);
 }
+[data-theme="win2k"] #open-palette { inset: 2px 2px 2px auto; border: var(--win2k-edge) solid transparent; background: var(--win2k-raised), var(--sys-face); }
+[data-theme="win2k"] #open-palette:active { background: var(--win2k-pressed), var(--sys-face); }
+[data-theme="win2k"] #open-palette > kbd { padding: 0; border: 0; background: none; }
 
 /* Panels, cards, sheets, tables and disclosures. */
 [data-theme="win2k"] :is(.map, .card, #run, #machine-body .sheet, #troubles, #job-timeline, #log-search) {
@@ -1552,6 +1552,28 @@
   [data-theme="win2k"] .dialog-head .shut { width: 2.75rem; height: 2.75rem; }
   /* It reaches over the empty space beside it, so the column keeps its width. */
   [data-theme="win2k"] #machine-body #processes .close { min-width: 2.75rem; min-height: 2.75rem; margin-inline: -0.875rem -0.375rem; }
+}
+/* The palette is a window with a title, a field and a list box. */
+[data-theme="win2k"] #palette .dialog-head { position: static; padding-inline: 0.625rem 0.375rem; }
+[data-theme="win2k"] #palette .dialog-head h2 { position: static; clip-path: none; }
+[data-theme="win2k"] #palette .palette-field { padding: 0.5rem 0.5rem 0.375rem; }
+[data-theme="win2k"] #palette-query { border-color: transparent; background: var(--win2k-sunken), var(--sys-window); font-size: var(--step-0); min-height: 2rem; }
+[data-theme="win2k"] #palette-list {
+  margin: 0 0.5rem;
+  padding: 0.125rem;
+  border: var(--win2k-edge) solid transparent;
+  background: var(--win2k-sunken), var(--sys-window);
+  color: var(--sys-window-text);
+}
+[data-theme="win2k"] #palette h3 { padding: 0.5rem 0.5rem 0.125rem; }
+[data-theme="win2k"] #palette .choice { padding-inline: 0.5rem; }
+[data-theme="win2k"] #palette .choice[aria-selected="true"] :is(.label, .detail, .tail, .in-use, .icon, .lamp, b, mark) { color: var(--sys-sel-text); }
+[data-theme="win2k"] #palette .dialog-foot { padding-inline: 0.75rem; background: none; }
+[data-theme="win2k"] #palette .keys kbd {
+  border: var(--win2k-px) solid transparent;
+  border-radius: 0;
+  background: var(--win2k-raised-thin), var(--sys-face);
+  color: var(--sys-text);
 }
 /* Its letters are wider than those of the other theme: a smaller step keeps the name on one line. */
 @media (min-width: 33.76rem) and (max-width: 36rem) { [data-theme="win2k"] .mark { font-size: var(--step-0); } }

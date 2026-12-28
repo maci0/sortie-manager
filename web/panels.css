@@ -374,3 +374,48 @@ body:has(.pane:focus-within) > main > :not(.dock) { overflow-anchor: none; }
 }
 @media (pointer: coarse) { .tab .close { width: 2.75rem; } }
 @media (max-width: 40rem) { .dock-title { position: absolute; clip-path: inset(50%); } }
+
+/* The palette: the field takes the place of the heading, the list ends at a fixed height. */
+#palette { --top: max(1rem, 12dvh); --edge: 1.25rem; width: min(42rem, 94vw); }
+#palette[open] { display: flex; overflow: hidden; } /* in a low window too, where other dialogs scroll whole */
+#palette .dialog-head { position: absolute; top: 0; right: 0; padding-inline: 0 0.625rem; border: 0; }
+#palette .dialog-head h2 { position: absolute; clip-path: inset(50%); }
+#palette .palette-field { flex: none; padding: 0.5rem 4rem 0.5rem 0.625rem; }
+#palette-query { width: 100%; padding-inline: 0.625rem; border-color: transparent; background: none; font-size: var(--step-1); }
+/* The field has the focus as long as the palette is open: the line under it says so, more quietly than a ring. */
+@media (forced-colors: none) {
+  :root:not([data-theme]) #palette-query:focus-visible { outline: 0; }
+  :root:not([data-theme]) #palette:has(#palette-query:focus-visible) #palette-list { border-color: var(--amber); }
+}
+#palette-list { overflow: auto; max-height: 27rem; padding: 0.25rem 0.625rem 0.625rem; border-top: 1px solid var(--seam); scroll-padding-block: 2rem 0.5rem; }
+#palette h3 { padding: 0.75rem 0.625rem 0.25rem; color: var(--dim); font-weight: 400; }
+#palette .choice { position: relative; isolation: isolate; display: flex; align-items: center; gap: 0.75rem; min-height: 2.25rem; padding: 0.25rem 0.625rem; cursor: pointer; }
+#palette .choice > * { flex: none; }
+#palette .choice > .icon { margin: 0; color: var(--dim); }
+#palette .choice > .lamp { margin: 0 0.3125rem; }
+#palette .label { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#palette .detail { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: var(--step--1); }
+#palette :is(.tail, .in-use) { margin-left: auto; color: var(--dim); font-size: var(--step--1); font-variant-numeric: tabular-nums; }
+#palette .in-use { color: var(--route); }
+#palette .detail ~ :is(.tail, .in-use), #palette .tail + .in-use { margin-left: 0; }
+#palette .rate b { color: var(--cyan); }
+#palette mark { background: none; color: var(--route); font-weight: 700; }
+#palette .refused > :is(.label, .icon) { color: var(--dim); }
+#palette .danger > :is(.label, .icon), #palette .danger > .label mark { color: var(--red); }
+#palette [aria-selected="true"]::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: var(--radius); background: var(--selection); }
+#palette [aria-selected="true"]:not(.danger) > .icon { color: var(--route); }
+@media (forced-colors: active) { #palette [aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
+#palette .none { padding: 1rem 0.625rem 0.625rem; }
+#palette .more { margin: 0; padding: 0.375rem 0.625rem; }
+#palette .dialog-foot { flex-wrap: nowrap; justify-content: space-between; padding-block: 0.625rem; }
+#palette .dialog-foot > p { margin: 0; color: var(--dim); font-size: var(--step--1); }
+#palette .keys { flex: none; }
+@media (pointer: coarse) {
+  #palette .keys { display: none; }
+  #palette .choice { min-height: 2.75rem; }
+}
+@media (max-width: 40rem) {
+  #palette .keys { display: none; }
+  #palette-list { max-height: none; padding-inline: 0.375rem; }
+}
+#palette .keys kbd { margin-left: 0.375rem; padding: 0 0.3125rem; font: var(--step--2) var(--mono); border: 1px solid var(--seam); border-radius: 0.25rem; }

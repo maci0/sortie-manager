@@ -7,6 +7,7 @@ Implemented capabilities (with code locations) and planned work (with target `so
 ### Fleet
 
 - **Machine list** (`web/app.ts`, `web/rows.ts`): Search across name, labels, repo, profile, backend, branch, state, host, ID, and gauntlet version; state filters, grouping, 5 sort orders; selected machine synced to URL hash.
+- **Command palette** (`web/palette.ts`): `Ctrl+K`/`⌘K` finds machines, every action on any of them, and the dialogs, switches, filters, orders and map views of the page; runs them through the page's own controls, with their questions and refusals.
 - **Start page** (`web/insights.ts`): Needs attention, throughput (listing running/finished idle gauntlet machines with 0 rate below), fleet breakdowns, session lifelines, or empty-fleet onboarding steps.
 - **Map** (`layout`/`picture` in `web/viz/flow.ts`, `web/lanes.ts`): Adaptive layout and accessible tile button per machine; **Connections** gives each backend/SSH host a lane with reachability; 0-line mode labels on hover and selection.
 - **Bulk actions** (`BULK_PARALLEL` in `web/app.ts`, `web/bulk.ts`): Pull, release, component check/update 4 at a time. Check/update skip stopped/failed machines; force release is single-machine only; update checks flag machines whose output includes `New release:`.

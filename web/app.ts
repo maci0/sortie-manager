@@ -1461,45 +1461,45 @@ type MachineAction = keyof typeof MACHINE_ACTIONS;
 const LIVE_ACTIONS: ReadonlySet<string> = new Set(Object.entries(MACHINE_ACTIONS).filter(([, a]) => a.live).map(([k]) => k));
 const ACTION_VERB: Record<MachineAction, string> = Object.fromEntries(Object.entries(MACHINE_ACTIONS).map(([k, a]) => [k, a.verb])) as Record<MachineAction, string>;
 const actButtons = new Map<MachineAction, HTMLButtonElement>();
-let profileButtons: HTMLButtonElement[] = [];
 const actButton = (name: MachineAction): HTMLButtonElement | null => actButtons.get(name) ?? document.querySelector<HTMLButtonElement>(`[data-act="${name}"]`);
+
+/** Whether the page offers `what` for this machine. One that only needs it running stays on the page and gives the reason (`refusal`). */
+function offers(i: Item, what: MachineAction): boolean {
+  const gauntlet = i.profile === "gauntlet";
+  const cloud = i.backend === "grok" || i.backend === "agy";
+  switch (what) {
+    case "pull": return gauntlet;
+    case "check":
+    case "update": return gauntlet && !isGone(i.machine);
+    case "pause": return Boolean(meta?.pause && i.backend === "grok" && !isGone(i.machine));
+    case "resume": return Boolean(meta?.resume && cloud && !isGone(i.machine));
+    case "recover": return Boolean(meta?.recover && cloud && i.machine !== "running");
+    case "rename": return Boolean(meta?.rename);
+    default: return true;
+  }
+}
+const refusal = (i: Item, what: string): string => (isGone(i.machine) && (what === "telemetry" || LIVE_ACTIONS.has(what)) ? stoppedReason(i) : "");
 
 function syncGauntletActions(i: Item) {
   // Every poll, not only the pick: the heading's lamp must not stay green over a machine that failed since.
   $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "visually-hidden" }, `${i.machine}: `), shortName(i));
-  const live = i.profile === "gauntlet" && !isGone(i.machine);
-  for (const a of ["check", "update"] as const) {
-    const b = actButton(a);
-    if (b) b.hidden = !live;
-  }
-  const cloud = i.backend === "grok" || i.backend === "agy";
-  const showByAct: [MachineAction, boolean][] = [
-    ["pause", Boolean(meta?.pause && i.backend === "grok" && !isGone(i.machine))],
-    ["resume", Boolean(meta?.resume && cloud && !isGone(i.machine))],
-    ["recover", Boolean(meta?.recover && cloud && i.machine !== "running")],
-    ["rename", Boolean(meta?.rename)],
-  ];
-  for (const [a, show] of showByAct) {
-    const b = actButton(a);
-    if (b) b.hidden = !show;
-  }
   const hintText = [i.repo, i.repo && i.branch, hubOf(i), i.id].filter(Boolean).join("\u00a0· ");
   if ($("machine-hint").textContent !== hintText) $("machine-hint").textContent = hintText;
   // The visible label stays short; the name says which machine it acts on (WCAG 4.1.2). For a
   // stopped machine the name and #troubles say why the action refuses, never `title` alone, which
   // touch and keyboard do not reach (WCAG 3.3.1). A press still answers.
-  const needsLive = isGone(i.machine) ? stoppedReason(i) : null;
   for (const actName of Object.keys(MACHINE_ACTIONS) as MachineAction[]) {
     const b = actButton(actName);
     if (!b) continue;
     const verb = ACTION_VERB[actName];
     const subject = actName === "release" ? `${shortName(i)} (${i.id})` : shortName(i);
-    const refused = needsLive !== null && LIVE_ACTIONS.has(actName);
-    b.setAttribute("aria-label", `${verb} ${subject}${refused ? `. ${needsLive}` : ""}`);
+    const refused = refusal(i, actName);
+    b.hidden = !offers(i, actName);
+    b.setAttribute("aria-label", `${verb} ${subject}${refused && `. ${refused}`}`);
     b.setAttribute("aria-describedby", refused ? "troubles machine-action-hint" : "machine-action-hint");
     b.ariaDisabled = refused ? "true" : null;
   }
-  $("jump-telemetry").ariaDisabled = needsLive ? "true" : null;
+  $("jump-telemetry").ariaDisabled = refusal(i, "telemetry") ? "true" : null;
 }
 
 function renderFacts(status?: Status, withHead = true, withActions = true) {
@@ -1575,7 +1575,6 @@ function open(id: string, focusDetail: boolean) {
   $<HTMLButtonElement>("back-to-summary").hidden = false;
   void renderDashboard();
   history.replaceState(null, "", `#${id}`);
-  for (const b of profileButtons.length ? profileButtons : document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
   $("profile-title").replaceChildren("Run", el("span", { className: "hint" }, `${i.profile} profile`));
   $("profile-cards").replaceChildren(); // the last machine's cards must not stand under this one's name while its probe runs
   lastStatus = undefined;
@@ -2351,7 +2350,6 @@ async function boot() {
   void graphics;
   warmDockOnIntent();
   // `data-act` is any text to the compiler: the page markup may name only what act() knows.
-  profileButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-profile]")];
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) {
     const what = b.dataset.act as MachineAction;
     actButtons.set(what, b);
@@ -2482,6 +2480,31 @@ async function boot() {
     void guard(profiles.then((open) => open(opener), (err: unknown) => { profiles = undefined; throw err; }), "action-status");
   });
   lazyDialog($<HTMLButtonElement>("open-doctor"), async () => (await import("./doctor.ts")).mountDoctor({ api, needMeta, peekMeta: () => meta, current, sshHostOf }), dialogStatus("action-status"));
+  const openPalette = $<HTMLButtonElement>("open-palette");
+  lazyDialog(openPalette, async () => (await import("./palette.ts")).mountPalette({
+    fold, current, refusal,
+    items: () => items,
+    rate: (id) => { const rate = tokRate(id); return rate === null ? undefined : `${tok(rate)} tok/s`; },
+    origin: (i) => [i.repo, hubOf(i), i.branch, i.profile].filter(Boolean).join(" · "),
+    offers: (i, what) => offers(i, what as MachineAction),
+    open: (id) => { if (id === selected) $("machine-title").focus(); else select(id, true); },
+    act: (id, what) => void loadPage().then(() => {
+      if (id !== selected) select(id, true);
+      if (id === selected) (what === "telemetry" ? $("jump-telemetry") : actButton(what as MachineAction))?.click();
+      else setStatus("fleet-action-status", `${id} is no longer listed. Nothing was done.`, "bad");
+    }),
+  }), dialogStatus("fleet-action-status"));
+  // Not Ctrl+K on macOS, where it cuts a text field to the end of the line. In a terminal the keys are the shell's.
+  const mac = /Mac|iP/.test(navigator.platform);
+  if (mac) defined(openPalette.querySelector("kbd")).textContent = "⌘K";
+  openPalette.setAttribute("aria-keyshortcuts", mac ? "Meta+K" : "Control+K");
+  document.addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() !== "k" || e.altKey || e.shiftKey || e.ctrlKey === mac || e.metaKey !== mac || (e.target as Element).closest(".dock")) return;
+    e.preventDefault(); // Firefox would go to its search bar
+    const palette = document.querySelector<HTMLDialogElement>("#palette[open]");
+    if (palette) palette.close();
+    else if (!e.repeat && !document.querySelector("dialog[open]")) openPalette.click();
+  });
   $("back-to-summary").onclick = () => {
     const pending = deselect();
     const before = document.activeElement;

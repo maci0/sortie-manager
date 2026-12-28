@@ -87,6 +87,22 @@
   .fleet .fleet-list { border-bottom: 1px solid; } /* shadows are not drawn here */
   .bar .mark svg { color: LinkText; } /* like the name beside it */
 }
+/* The palette opens from the end of the search field, behind the key of the field itself. */
+#open-palette { position: absolute; inset: 0.25rem 0.25rem 0.25rem auto; display: flex; align-items: center; min-height: 0; padding: 0 0.375rem; background: none; border-color: transparent; }
+#open-palette[hidden] { display: none; }
+#open-palette:focus-visible { outline-offset: -1px; } /* clear of the key beside it */
+#open-palette > :is(.icon, kbd) { position: static; transform: none; margin: 0; }
+#open-palette:hover > :is(.icon, kbd) { color: var(--text); border-color: var(--route); }
+#open-palette > .icon { display: none; }
+.search:has(> #open-palette:not([hidden])) > kbd { right: 5rem; }
+.search:has(> #open-palette:not([hidden])) > #fleet-filter.fleet-filter { padding-right: 4.75rem; }
+.search:has(> #open-palette:not([hidden])) > #fleet-filter.fleet-filter:placeholder-shown { padding-right: 6.5rem; }
+/* No keys, or no room for their names: the sign alone. */
+@media (max-width: 19rem), (pointer: coarse) {
+  #open-palette { inset: 0 0 0 auto; width: 2.75rem; justify-content: center; }
+  #open-palette > .icon { display: block; }
+  .search:has(> #open-palette:not([hidden])) > #fleet-filter.fleet-filter:is(*, :placeholder-shown) { padding-right: 2.75rem; }
+}
 /* Ink on paper: the tokens turn dark, so every sheet that uses them prints legibly. */
 @media print {
   :root {

@@ -97,7 +97,11 @@ test("a dialog that did not open says so in the status line of the page", () => 
 
 test("check and update are offered only on a running gauntlet machine", () => {
   expect(app).toContain("function syncGauntletActions(");
-  expect(app).toContain('i.profile === "gauntlet" && !isGone(i.machine)');
+  const offers = fnBody("function offers(");
+  expect(offers).toContain('const gauntlet = i.profile === "gauntlet";');
+  expect(offers).toContain('case "check":\n    case "update": return gauntlet && !isGone(i.machine);');
+  // The buttons and the palette follow the one rule.
+  expect(fnBody("function syncGauntletActions(")).toContain("b.hidden = !offers(i, actName);");
   expect(app).toContain("syncGauntletActions(i)");
 });
 
@@ -155,7 +159,7 @@ test("editing a profile names its unsaved state", () => {
 test("a disabled bulk button and an action of a stopped machine say why", () => {
   expect(app).toContain("Tick machines first, then Pull.");
   expect(app).toContain("this needs a running machine");
-  expect(app).toContain('b.setAttribute("aria-label", `${verb} ${subject}${refused ? `. ${needsLive}` : ""}`);');
+  expect(app).toContain('b.setAttribute("aria-label", `${verb} ${subject}${refused && `. ${refused}`}`);');
 });
 
 test("Preflight starts from the choices of the launch form and the picked machine", () => {

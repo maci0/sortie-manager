@@ -162,9 +162,9 @@ Refused logins log `login refused` with `rid` and reason (`throttled`, `malforme
 
 `/api/*` responses use `no-store`, except polled reads (`private, no-cache` + ETag).
 
-**Page:** Remote text uses `textContent`. HTML insertion (`mountDialog` in `web/dialog.ts`, `web/operations.ts`, `web/paseo.ts`, `setupLaunchBudget` in `web/presets.ts`) uses bundled markup only. Terminals pass to xterm, desktops to noVNC. Terminal links open only `http`/`https` in a new tab with `noopener` (`openTerminalLink`, `web/term.ts`). Stored presets are re-validated on every read (`parsePresets`, `web/presets.ts`).
+**Page:** Remote text uses `textContent`. HTML insertion (`mountDialog` in `web/dialog.ts`, `web/operations.ts`, `web/paseo.ts`, `setupLaunchBudget` in `web/presets.ts`) uses bundled markup only. Terminals pass to xterm, desktops to noVNC. Terminal links open only `http`/`https` in a new tab with `noopener` (`openTerminalLink`, `web/term.ts`). Stored presets are re-validated on every read (`parsePresets`, `web/presets.ts`). The command palette (`web/palette.ts`) adds no route and calls no API: it presses the page's own controls, so confirmations, idempotency keys and refusals apply unchanged; remote names enter it as text only.
 
-**Tests:** `tests/server.test.ts`, `tests/server-clock.test.ts`, `tests/fuzz-http-boundary.test.ts`, `tests/log.test.ts`, `tests/term.test.ts`, `tests/presets.test.ts`, `tests/web-dialogs.test.ts`.
+**Tests:** `tests/server.test.ts`, `tests/server-clock.test.ts`, `tests/fuzz-http-boundary.test.ts`, `tests/log.test.ts`, `tests/term.test.ts`, `tests/presets.test.ts`, `tests/palette.test.ts`, `tests/web-dialogs.test.ts`.
 
 **Open risks:** Same-user processes can forge headers/steal token; another local web server on a different port receives the cookie (cannot act due to Origin/stamp, but sees cookie value); any local process can trigger 60 s login/OTLP lockout (no access gained); any local process can read self `/metrics` with valid Host; token rotation requires restart.
 

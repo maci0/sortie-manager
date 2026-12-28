@@ -150,6 +150,8 @@ export function mountPanes(): void {
       }, true);
     }
   }
+  // Its place in the search field is in `shell.css`.
+  document.getElementById("open-palette")?.removeAttribute("hidden");
   addEventListener("sortie-theme-change", bar);
   pane(fleet, "Machines", true);
   pane(defined(document.querySelector<HTMLElement>(".map")), "Topology", false);

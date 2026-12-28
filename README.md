@@ -63,6 +63,10 @@ Token rate comes from gauntlet's output counter sampled >=1 minute apart, fallin
 
 Each row displays state, name/repo, token rate, origin, and age; values shared by all rows appear once in the header. Search matches name, label, repo, profile, backend, branch, state, gauntlet version, host, and ID (`/` focuses search; arrow keys navigate). State counts under the map filter by state.
 
+`Ctrl+K` (`⌘K` on macOS), or the button in the search field, opens the command palette: type a machine, an action, or both (`logs ledger`), or any dialog, filter, order or view of the page. Arrow keys choose, Enter runs, Esc closes. Inside a terminal the keys go to the shell.
+
+![The command palette over the fleet: a machine found by name, and what can be done on it](docs/palette.png)
+
 Select multiple machines to pull work, check/install updates, or release four at a time ([Fleet operations](docs/operations.md)).
 
 **Activity** (below the list) retains the last 200 fleet changes. Failed or ended machines raise notices and optional browser notifications (**Notify when a run ends**); the tab title shows the failure count.

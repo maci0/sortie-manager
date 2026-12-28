@@ -190,6 +190,7 @@ export class FakeElement {
     this.fire("click");
     if (this.tagName === "BUTTON" && this.type !== "button" && this.closest("form")?.getAttribute("method") === "dialog") this.closest("dialog")?.close();
   }
+  dispatchEvent(event: { type: string }): void { this.fire(event.type); }
   /** Picks `value` like a user: the value changes, then `change` fires. */
   choose(value: string): void { this.value = value; this.fire("input"); this.fire("change"); }
   showModal(): void { if (this.open) throw new Error("dialog already open"); this.open = true; }

@@ -54,7 +54,7 @@
     </div>
     <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
     <span class="visually-hidden" id="fleet-filter-hint">Searches name, labels, repo, branch, profile, backend, host, state, gauntlet version and id, in upper or lower case. Press slash to jump here, Escape to clear. The clear button inside the search box only clears the text.</span>
-    <div class="search"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" aria-keyshortcuts="/" placeholder="Search machines…"><kbd aria-hidden="true">/</kbd></div>
+    <div class="search"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" aria-keyshortcuts="/" placeholder="Search machines…"><kbd aria-hidden="true">/</kbd><button type="button" hidden id="open-palette"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 9H6.5A2.5 2.5 0 1 1 9 6.5v11A2.5 2.5 0 1 1 6.5 15h11a2.5 2.5 0 1 1-2.5 2.5v-11A2.5 2.5 0 1 1 17.5 9z"/></svg><span class="visually-hidden">Commands </span><kbd>Ctrl K</kbd></button></div>
     <p class="visually-hidden" id="fleet-live" role="status"></p>
     <div class="fleet-tools">
       <select id="fleet-view" class="fleet-filter" aria-label="Profile view"><option value="">All profiles</option></select>
@@ -168,7 +168,7 @@
           <button type="button" id="jump-telemetry">Telemetry</button>
         </div>
         <div role="group" aria-label="Take work or settings">
-          <button type="button" data-act="pull" data-profile="gauntlet">Pull work</button>
+          <button type="button" data-act="pull">Pull work</button>
           <button type="button" data-act="clone">Clone</button>
         </div>
         <div class="end">
@@ -177,8 +177,8 @@
             <button type="button" data-act="resume" hidden>Resume</button>
             <button type="button" data-act="recover" hidden>Recover</button>
             <button type="button" data-act="rename" hidden>Rename</button>
-            <button type="button" data-act="check" data-profile="gauntlet">Check updates</button>
-            <button type="button" data-act="update" data-profile="gauntlet">Update</button>
+            <button type="button" data-act="check">Check updates</button>
+            <button type="button" data-act="update">Update</button>
           </div>
           <button type="button" data-act="release" class="danger">Release</button>
         </div>

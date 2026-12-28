@@ -38,6 +38,7 @@ Prints its output directory `.scratch/browser-e2e-*/` containing screenshots and
 Additional scenarios:
 - Mobile metrics and touch target sizes at 320/390 px (`10-mobile-metrics.png`);
 - Keyboard focus across detail/summary, folded sidebar, and 390 px (`09-mobile-detail.png`);
+- Command palette: focus returned on Escape, a machine opened, an action asked for on a machine not open, no palette over a question or from inside a terminal;
 - Render farm, k0s peer filters, 69-machine fleet, panel resize/fold;
 - 21 profile views at 390/1024/1440 px (`profile-*.png`, `mobile.png`);
 - Out-of-order/slow responses, duplicate launches, focus/scroll preservation across polls, clicks mid-refresh, URL hash bookmarks, terminal contrast, overflow at 320–1366 px, print layout (`races` in `tests/browser/run.py`).
