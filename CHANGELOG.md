@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-28
+
 - [Changed] Updated vendored `win2kcss` from `0.14.0` to `0.15.0` (`win2k-core.min.css`, `displays.min.css`, `native.min.css`, `LICENSE`): adopted `0.15.0`'s masked search clear button glyph, `:focus:not(:where(:open))` and single-row `base-select` dropdown highlighting, `--win2k-graph-grid` on inline sparklines, whole-3px LED segment snapping on per-core CPU gauges, `--win2k-etched-h` dialog dividers and sunken list boxes across Launch/Preflight/Nomad/Queue, `win2k-console` styling for Nomad allocation logs, `--sys-info-text` callout/tooltip borders, restored fine-pointer number spin buttons, and preserved forced-colors `<select>` borders and single-line segmented controls.
 
 - [Fixed] Flight deck (`/flight`):
