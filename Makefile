@@ -22,7 +22,7 @@ define check_bun_recipe
 @test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; install bun $(PINNED_BUN) (https://bun.sh, or mise/asdf via .tool-versions)" >&2; exit 2; }
 endef
 
-.PHONY: help check-bun check-deps check-tools install build run check verify test test-one test-browser typecheck validate fmt demo shellcheck sbom clean
+.PHONY: help check-bun check-deps check-tools install build build-macos check-macos run check verify test test-one test-browser typecheck validate fmt demo shellcheck sbom clean
 
 check-bun:
 	$(check_bun_recipe)
@@ -42,6 +42,8 @@ help:
 	  'Usage: make [target]   (no target runs this help; exit 0)' \
 	  'make install     bun install --frozen-lockfile only (bun pinned in .bun-version; a lock mismatch fails and names the command that regenerates the lock)' \
 	  'make build       compile a single native AOT binary to dist/sortie-manager (Bun 1.5 AOT + trim)' \
+	  'make build-macos cross-compile dist/sortie-manager-darwin-arm64 on any host (no AOT) and verify its signature' \
+	  'make check-macos build the same non-AOT configuration for Linux x64 and run its --version (needs Linux x64)' \
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
 	  'make test        bun test (all tests; needs make install first; TEST_ARGS=-t <name-regex> runs matching tests only)' \
@@ -54,7 +56,7 @@ help:
 	  'make fmt FILE=src/pid.ts   bun fmt on the files you name (the tree as a whole is not kept in its format)' \
 	  'make shellcheck  bash -n plus shellcheck when installed' \
 	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked; replaces an existing one)' \
-	  'make clean       remove sbom.cdx.json, dist/sortie-manager and .scratch gate/browser state (node_modules stays)'
+	  'make clean       remove sbom.cdx.json, dist/sortie-manager* and .scratch gate/browser state (node_modules stays)'
 
 install: check-bun
 # Always frozen (MAKE_INSTALL_FROZEN_ONLY must be unset/empty or 1); wipe node_modules first because
@@ -65,6 +67,14 @@ install: check-bun
 
 build: check-bun check-deps
 	@_t0=$$(date +%s); LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/compile.ts || _rc=$$?; echo "gate-step: build $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
+
+build-macos: check-bun check-deps
+	@_t0=$$(date +%s); LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/compile.ts --target=bun-darwin-arm64 || _rc=$$?; echo "gate-step: build-macos $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
+
+# A Linux host cannot run the macOS file, so this runs its twin: same bundle and options, Linux runtime.
+check-macos: check-bun check-deps
+	@LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/compile.ts --target=bun-linux-x64
+	@want="sortie-manager $$(bun -e 'console.log(JSON.parse(await Bun.file("package.json").text()).version)')"; got="$$(./dist/sortie-manager-linux-x64 --version)"; test "$$got" = "$$want" || { echo "check-macos: the Linux twin reported '$$got', expected '$$want'" >&2; exit 1; }
 
 run: check-bun check-deps
 	$(USER_ENV) bun start
@@ -121,6 +131,6 @@ sbom: check-bun check-deps
 
 # Removes binary, untracked SBOM, and gate/browser .scratch artifacts (keeps node_modules).
 clean:
-	rm -f sbom.cdx.json dist/sortie-manager
+	rm -f sbom.cdx.json dist/sortie-manager dist/sortie-manager-darwin-arm64 dist/sortie-manager-linux-x64
 	@rm -rf .scratch/browser-e2e-* .scratch/uv-cache .scratch/ms-playwright .scratch/pycache .scratch/collector-* .scratch/copies-* .scratch/desktop-* .scratch/fetch-* .scratch/journal-home* .scratch/native-telemetry-* .scratch/ps-* .scratch/scrape-* .scratch/test-* .scratch/ts-probe* .scratch/counting-* .scratch/*-home .scratch/server-clock .scratch/sortie-fake .scratch/repro-profiles
-	@echo "clean: removed sbom.cdx.json, dist/sortie-manager, browser-e2e dirs, uv/playwright caches, harness bytecode and gate .scratch state (node_modules stays; rm -rf node_modules for a full reset)"
+	@echo "clean: removed sbom.cdx.json, dist/sortie-manager*, browser-e2e dirs, uv/playwright caches, harness bytecode and gate .scratch state (node_modules stays; rm -rf node_modules for a full reset)"

@@ -1,0 +1,104 @@
+name: macos
+
+# Native macOS checks. Nothing waits for this run: GitHub's macOS runners can queue for an hour or
+# more. A failure here on `main` or a tag means the published macOS binary needs a fix.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  # Pull requests only when they change how the macOS binary is built.
+  pull_request:
+    paths:
+      - scripts/compile.ts
+      - scripts/macho.ts
+      - src/embedded.ts
+      - .bun-version
+      - .github/workflows/macos.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LC_ALL: C
+  TZ: UTC
+  SOURCE_DATE_EPOCH: "0"
+
+jobs:
+  gates:
+    uses: ./.github/workflows/ci.yml
+    with:
+      os: macos-26
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
+        with:
+          bun-version-file: .bun-version
+      - name: Install dependencies
+        timeout-minutes: 5
+        env:
+          MAKE_INSTALL_FROZEN_ONLY: "1"
+        run: make install
+      - name: Cross-compile the macOS binary
+        timeout-minutes: 5
+        run: make build-macos && sha256sum dist/sortie-manager-darwin-arm64
+      - name: Upload the binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
+        with:
+          name: macos-binary
+          path: dist/sortie-manager-darwin-arm64
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  run:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+      - name: Download the Linux-built binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 5
+        with:
+          name: macos-binary
+          path: dist
+      - name: Verify the signature and run the binary
+        timeout-minutes: 5
+        env:
+          SORTIE_MANAGER_PORT: "7791"
+        run: |
+          set -eu
+          bin="$PWD/dist/sortie-manager-darwin-arm64"
+          chmod 0755 "$bin"
+          shasum -a 256 "$bin"
+          codesign --verify --strict --verbose=2 "$bin"
+          want="sortie-manager $(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
+          got="$("$bin" --version)"
+          test "$got" = "$want" || { echo "binary reported '$got', expected '$want'" >&2; exit 1; }
+          # Stdout holds the sign-in link, so it goes to a file and never to the log.
+          SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" "$bin" > "$RUNNER_TEMP/out" 2> "$RUNNER_TEMP/err" &
+          pid=$!
+          ok=
+          for _ in $(seq 1 50); do
+            if curl -fsS "http://127.0.0.1:$SORTIE_MANAGER_PORT/healthz" 2>/dev/null; then ok=1; break; fi
+            sleep 0.2
+          done
+          test -n "$ok" || { echo "server did not answer /healthz" >&2; cat "$RUNNER_TEMP/err" >&2; exit 1; }
+          kill "$pid"
+          wait "$pid"

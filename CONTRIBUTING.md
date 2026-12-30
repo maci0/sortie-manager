@@ -32,7 +32,7 @@ Run >= `make check` before committing. `bun run {check,validate,sbom,verify,test
 
 Same commit requirements: `src/`/`web/` changes add `[Unreleased]` in `CHANGELOG.md` (enforced by tests); route/control changes update `docs/THREAT_MODEL.md`. Full rules: [AGENTS.md](AGENTS.md).
 
-CI runs on `main`, tags, PRs (Linux/macOS); red blocks merge. Run `make test-browser` after `web/` changes (not in CI). `make clean` removes `sbom.cdx.json`, `dist/sortie-manager`, and `.scratch/` artifacts (keeps `node_modules`).
+CI (`ci.yml`, Linux) runs on `main`, tags, PRs; red blocks merge. It also cross-compiles the macOS binary. `macos.yml` runs the gates on a Mac and starts the Linux-built binary there, on `main`, tags, manual dispatch and PRs that change the Mac build; it can queue for over an hour and nothing waits for it. Run `make test-browser` after `web/` changes (not in CI). `make clean` removes `sbom.cdx.json`, `dist/sortie-manager*`, and `.scratch/` artifacts (keeps `node_modules`).
 
 ## Releasing
 
@@ -41,6 +41,6 @@ CI runs on `main`, tags, PRs (Linux/macOS); red blocks merge. Run `make test-bro
 1. One commit: move `[Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` (UTC), bump `package.json`, update `running version (X.Y.Z)` in `SECURITY.md` and `at release X.Y.Z` in `docs/THREAT_MODEL.md`, append `docs/provenance.md` row.
 2. Run `make verify`; tag only when green.
 3. Tag `vX.Y.Z`; run `make test-one FILE=tests/release.test.ts` before pushing (verifies empty `[Unreleased]` and tag/manifest match). Never move/reuse tags.
-4. Push commit + tag; after tag CI passes, publish GitHub release (`sortie manager` installs latest published release). Re-run macOS jobs hitting 15 min runner-acquisition timeout.
+4. Push commit + tag; after tag CI passes, publish GitHub release (`sortie manager` installs latest published release). All release files are built on Linux: the macOS file is checked for format and signature, but **has not run on a Mac when it is published**. Check the tag's `macos` run afterwards; on a failure, fix forward with a patch release. Re-run macOS jobs hitting 15 min runner-acquisition timeout.
 
 See [AGENTS.md](AGENTS.md), [README.md](README.md#configuration), [CHANGELOG.md](CHANGELOG.md).

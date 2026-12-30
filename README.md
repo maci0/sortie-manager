@@ -63,8 +63,9 @@ make install   # frozen install from bun.lock
 make demo      # synthetic fleet (DEMO_FLEET_SIZE=200)
 make check     # types, tests, audit, shell lint
 make verify    # all CI gates
-make build     # standalone binary: dist/sortie-manager
-make clean     # remove sbom.cdx.json, dist/sortie-manager, .scratch artifacts
+make build     # standalone AOT binary for this host: dist/sortie-manager
+make build-macos  # Apple silicon binary from any host, without AOT: dist/sortie-manager-darwin-arm64
+make clean     # remove sbom.cdx.json, dist/sortie-manager*, .scratch artifacts
 make help      # list targets
 ```
 
