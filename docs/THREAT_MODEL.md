@@ -2,7 +2,7 @@
 
 Single-operator local UI on `127.0.0.1`. Session token grants fleet-wide shells, billed launches, and profile edits—keep it in operator's browser; treat all remote output as untrusted.
 
-Checked against the code at release 0.26.0. Every control cites its file. Route/control changes must update this file in the same change. No owner/review cadence set—assign before relying on this model. [SECURITY.md](../SECURITY.md) summarizes this file and claims nothing beyond it.
+Checked against the code at release 0.27.0. Every control cites its file. Route/control changes must update this file in the same change. No owner/review cadence set—assign before relying on this model. [SECURITY.md](../SECURITY.md) summarizes this file and claims nothing beyond it.
 
 ## 1. Threats by risk
 

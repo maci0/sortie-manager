@@ -787,3 +787,4 @@ Append-only. One row per change to a deliverable.
 |2026-12-29|Cockpit command palette(Ctrl+K/⌘K)+offers rule|Req:surprise me;multi-step|web/{palette,app,panes}.ts|mnt|check,E2E|
 |2026-12-29|Rel 0.26.0|Cockpit command palette & shots|pkg,SEC,TM,CL|mnt|verify,tag|
 |2026-12-30|Compressed repo markdown docs (~80% aggregate byte cut, ~87% word cut) while preserving routes, limits, commands, tests, and provenance rows|reduce doc bloat|AGENTS.md,CHANGELOG.md,CONTRIBUTING.md,DESIGN.md,PRODUCT.md,README.md,SECURITY.md,docs/*.md|maintainer|make verify; anchor/link check|
+|2026-12-30|Release 0.27.0|Minor release with three 0.188.0, actions/download-artifact 8.0.2, and compressed docs|package.json,SECURITY.md,docs/THREAT_MODEL.md,CHANGELOG.md,docs/provenance.md|maintainer|make verify; release.test.ts on v0.27.0|

@@ -4,6 +4,11 @@ Consumer-visible changes per [Keep a Changelog](https://keepachangelog.com/); pr
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-30
+
+- [Changed] Updated `three` and `@types/three` from `0.187.0` to `0.188.0`, and bumped `actions/download-artifact` in `.github/workflows/release.yml` from `7.0.0` to `8.0.2`.
+- [Changed] Compressed repository documentation by 80% while preserving routes, limits, commands, and test-pinned invariants.
+
 ## [0.26.0] - 2026-12-28
 
 - [Added] Command palette (`Ctrl+K`/`⌘K`, search btn): finds machines, actions (`logs`, `release`), dialogs/switches/filters/views via page controls (Release/Update/Prune confirm; stopped reasons); `Ctrl+K` stays in shell.

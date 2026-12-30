@@ -6,7 +6,7 @@ Full model: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). This file claims nothi
 
 ## Reporting & support
 
-No security contact, address, or SLA defined—report privately to whoever provided this checkout (manual triage). Only the current release line is supported; `package.json` holds the running version (0.26.0). No backports.
+No security contact, address, or SLA defined—report privately to whoever provided this checkout (manual triage). Only the current release line is supported; `package.json` holds the running version (0.27.0). No backports.
 
 ## Promises
 
