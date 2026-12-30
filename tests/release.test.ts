@@ -607,7 +607,7 @@ test("sbom refuses a bare clone instead of emitting NOASSERTION licenses", () =>
 test("changelog dependency claims match package.json", () => {
   const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
   const md = read("CHANGELOG.md");
-  expect(pkg.devDependencies?.["@types/three"]).toBe("0.187.0");
+  expect(pkg.devDependencies?.["@types/three"]).toBe("0.188.0");
   expect(md).toContain("`@types/three` 0.187.0 stays a dev dependency");
   expect(pkg.dependencies?.["@fontsource/b612"]).toBe("5.3.1");
   expect(pkg.dependencies?.["@fontsource/b612-mono"]).toBe("5.3.1");
