@@ -4,6 +4,9 @@ Consumer-visible changes per [Keep a Changelog](https://keepachangelog.com/); pr
 
 ## [Unreleased]
 
+- [Changed] The macOS binary is cross-compiled on Linux without AOT, because Bun's AOT compiler builds for its own platform only: 74.7 MB instead of 54.4 MB, and a slower start. It still refuses code from strings (`disallowCodeGenerationFromStrings: "strict"`) and is signed ad hoc. Releases no longer wait for a macOS runner. Linux binaries stay AOT.
+- [Added] `make build-macos` (`scripts/compile.ts --target=bun-darwin-arm64`) builds and verifies the Apple silicon binary on any host.
+
 ## [0.27.0] - 2026-12-30
 
 - [Changed] Updated `three` and `@types/three` from `0.187.0` to `0.188.0`, and bumped `actions/download-artifact` in `.github/workflows/release.yml` from `7.0.0` to `8.0.2`.
