@@ -1,28 +1,19 @@
-# Flight deck (experimental egui + WebAssembly cockpit)
+# Flight deck (experimental egui + WASM cockpit)
 
-`flight/` is an experimental Rust + `egui` + `fastframe-ui` + `wgpu` WebAssembly cockpit served at `/flight` alongside the classic UI at `/`.
+`flight/` is a Rust + `egui` + `fastframe-ui` + `wgpu` WASM cockpit at `/flight` alongside `/`.
 
-## Architecture
-
-- **Interaction core (`flight/src/core.rs`)**: Every user action is an `Op` committed by `Core::apply` with zero allocations and a <20 ns latency budget at the 512-machine cap (enforced by `flight/tests/budget.rs` and measurable live in-browser via the **Speed & Budget Lab** panel).
-- **Airspace scene (`flight/src/scene.rs`, `flight/src/gpu.rs`, `flight/src/scene.wgsl`)**: Single 3D scene rendered via `wgpu` (WebGPU preferred with 4× MSAA and 3-level HDR bloom, WebGL2 fallback with single-sample and 1-level bloom). Static UI frames skip buffer uploads and offscreen 3D/bloom passes to blit the cached scene texture in one draw call, keeping click-to-present frame submission under 1 ms (`p50 = 0.60 ms` in Chromium). Machines fly as darts at altitude proportional to token rate (`tok/s`) with 6-hour monotone-cubic trails. Four camera presets (`Airspace`, `Front`, `Side`, `Top`) morph the same scene into a 3D airspace, bar chart, line chart, and top-down map.
-- **Data & telemetry (`flight/src/data.rs`, `flight/src/net.rs`)**: Consumes `/api/meta`, `/api/sessions`, `/api/gauntlet`, `/api/sessions/:id/probe`, `/api/provisioning`, `/api/doctor`, `/api/recover`, `/api/profiles`, `/api/logs`, `/api/history`, `/api/nomad`, `/api/sessions/:id/{artifacts,timeline,usage,paseo,rename,kill,release}`, `/api/prune`, machine actions, and `/ws/stats`. Missing readings stay `None` end-to-end and render as `n/a`.
-- **Dialogs & fleet tools (`flight/src/dialogs.rs`, `flight/src/app.rs`)**: Every dialog and panel open/close routes through `Core::apply` (`Panel` bitmask, `< 10 ns`, zero allocations). Includes Launch (with saved `localStorage` presets shared with classic UI, Clone from selected machine, custom scripts, copies, TTL, rendezvous, hold mode, labels, args), Fleet Resources & Summary (`R`), Provisioning queue with live polling and cancel, Preflight & Recover scan, Custom Profile script editor, Session Artifacts (list, preview, download), Session Timeline, Server Logs search, Metric History chart, Nomad job catalog, Activity feed (poll diffs), Rename, Process Kill, Force Release (`--force`), Prune, bulk Pause/Resume/Recover, Desktop link, Paseo loopback forwarding (`paseo` sessions), Grok usage, URL hash sync, keyboard shortcuts (`L`, `T`, `R`), and Command Palette (`Ctrl+K`).
-- **Pointer on the airspace**: Hover names a machine, click selects it, drag turns the camera, `Shift`+drag or right-drag pans, the wheel zooms, double-click returns to the preset.
-- **Width (`ONE_PANEL` = 900 px, `PHONE` = 560 px in `flight/src/app.rs`)**: The top bar leaves out what does not fit: first the renderer name, then the fleet rate, the views, the state counters and the product name (at 560 px and less the product name before the counters). Below 900 px the machine panel stands in place of the fleet list and the dock lies under both. At 560 px and less an open panel takes the full width, and **Refresh fleet** and **Classic UI** move into **Tools**; the dock opens from a machine's **Terminal** button or the command palette.
-- **Terminal dock (`flight/src/term.rs`)**: `vt100` terminal emulator wired to `/ws/term` (`attach`, `shell`, `session-shell`, `logs`, `dmesg`).
+- **Core (`flight/src/core.rs`):** Every action is an `Op` committed by `Core::apply` with zero allocations and <20 ns budget at 512 machines (`flight/tests/budget.rs`, live **Speed & Budget Lab**).
+- **Airspace (`scene.rs`, `gpu.rs`, `scene.wgsl`):** Single `wgpu` 3D scene (WebGPU 4× MSAA + 3-level HDR bloom; WebGL2 single-sample + 1-level bloom). Static UI clicks blit cached scene texture in 1 draw call (<1 ms click-to-present, `p50 = 0.60 ms` in Chromium). Darts fly at `tok/s` altitude with 6h monotone-cubic trails; presets `Airspace`/`Front`/`Side`/`Top` morph 3D/bar/line/top-down. Pointer: hover names, click selects, drag orbits, `Shift`/right-drag pans, wheel zooms, double-click resets.
+- **Data (`data.rs`, `net.rs`):** Uses `/api/{meta,sessions,gauntlet,provisioning,doctor,recover,profiles,logs,history,nomad,prune}`, `/api/sessions/:id/{probe,artifacts,timeline,usage,paseo,rename,kill,release}`, machine actions, `/ws/stats`. Missing stays `None` → `n/a`.
+- **Dialogs & layout (`dialogs.rs`, `app.rs`):** All panel open/close via `Core::apply` (`Panel` bitmask, <10 ns, zero-alloc): Launch (shared `localStorage` presets, Clone, custom scripts, copies, TTL, rendezvous, hold, labels, args), Resources (`R`), Queue, Preflight/Recover, Profiles, Artifacts, Timeline, Logs, History, Nomad, Activity, Rename, Kill, Force Release, Prune, bulk Pause/Resume/Recover, Desktop link, Paseo forwards, Grok usage, URL hash sync, shortcuts (`L`/`T`/`R`), Command Palette (`Ctrl+K`). Width breakpoints (`ONE_PANEL = 900 px`, `PHONE = 560 px`): top bar drops renderer → fleet rate → views → counters → product name (<=560 px drops product before counters); <900 px swaps list/detail with dock below; <=560 px full-width panels, **Refresh fleet**/**Classic UI** in **Tools**.
+- **Terminal (`term.rs`):** `vt100` over `/ws/term` (`attach`, `shell`, `session-shell`, `logs`, `dmesg`).
 
 ## Build & test
 
 ```sh
-# Fast incremental WASM build into flight/dist/
-bun scripts/flight.ts --quick
-
-# Release LTO build (+ wasm-opt when available)
-bun scripts/flight.ts
-
-# Native unit tests + 20 ns interaction budget gate
-cd flight && cargo test -- --nocapture
+bun scripts/flight.ts --quick              # fast dev WASM -> flight/dist/
+bun scripts/flight.ts                      # release LTO (+ wasm-opt)
+cd flight && cargo test -- --nocapture     # unit tests + 20 ns budget gate
 ```
 
-After building, open `http://127.0.0.1:<port>/flight` in an authenticated browser session.
+Open `http://127.0.0.1:<port>/flight` in an authenticated browser session.

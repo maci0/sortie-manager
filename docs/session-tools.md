@@ -4,17 +4,15 @@ Select a running machine first.
 
 ## Shells
 
-**Shell** opens `sortie`'s standard shell; **Session shell** opens in `~/.sortie/<id>`. Both open under **Terminals** (WebSocket requires session cookie + matching Origin).
+**Shell** opens standard `sortie` shell; **Session shell** opens in `~/.sortie/<id>` under **Terminals** (WS requires cookie + Origin).
 
 ## Artifacts
 
-Files under remote `~/.sortie/<id>/artifacts/` appear in **Artifacts**:
-- **Preview text:** Up to 32 KiB UTF-8 (whole lines), credentials redacted.
-- **Download:** Raw unredacted file up to 4 MiB. For larger files or directories, use `sortie artifacts pull ID DEST`.
+Remote `~/.sortie/<id>/artifacts/` via **Artifacts** (requires remote Python 3; missing dir = empty):
+- **Preview:** <=32 KiB UTF-8 whole lines, credentials redacted.
+- **Download:** <=4 MiB raw unredacted (use `sortie artifacts pull ID DEST` for larger/dirs).
 
-Lists <=250 regular files (`nlink == 1`, no symlinks) across <=20,000 entries and depth <=16; missing directory returns empty list. Requires Python 3 on the remote machine.
-
-`GET /api/sessions/ID/artifacts` (cookie required) accepts `mode=list`, `mode=preview&path=relative/path`, or `mode=download&path=relative/path`. Paths pass over SSH stdin; the remote reader traverses component-by-component refusing `..` and symlinks below the artifacts dir (only `~/.sortie` itself may be a symlink).
+Lists <=250 regular files (`nlink == 1`, no symlinks), <=20,000 entries, depth <=16. `GET /api/sessions/ID/artifacts` (cookie) takes `mode=list|preview|download` and `path=relative/path` (passed via SSH stdin; component-wise traversal refuses `..` and symlinks below artifacts dir; `~/.sortie` itself may be a symlink).
 
 ## Paseo
 

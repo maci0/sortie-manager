@@ -2,179 +2,70 @@
 
 # sortie-manager
 
-Browser cockpit for [sortie](https://github.com/maci0/sortie), the CLI for starting remote machines and running jobs over SSH. Shows every machine's workload, load, and health on one page, and lets you launch, attach, pull, update, and release them.
+Browser cockpit for [sortie](https://github.com/maci0/sortie). Displays fleet workloads, load, and health on one page; launches, attaches, pulls, updates, and releases via server-built `sortie` argv, `sortie -o json`, and one `sortie ssh` telemetry stream per watched machine (no remote agent).
 
-![The fleet in the browser: machine list, map and the telemetry of one machine](docs/full.png)
+![Fleet cockpit](docs/full.png)
 
-*One of six machines selected: list left, map above, live telemetry below.*
+## Run
 
-The local server executes all actions through `sortie` (building every argv itself), reads fleet state via `sortie -o json`, and streams telemetry over one `sortie ssh` connection per watched machine—no remote agent needed.
-
-## Run it
-
-With `sortie` installed, `sortie manager` downloads the latest published release, starts it, and opens your browser.
-
-From a checkout:
+`sortie manager` downloads and starts the latest release. From a checkout:
 
 ```sh
-make install
-make demo    # synthetic 6-machine fleet, no sortie required
-make run     # your own machines
+make install && make demo   # synthetic 6-machine fleet (DEMO_FLEET_SIZE=200 for 200)
+make run                    # live fleet
 ```
 
-Requirements:
+Requirements: Linux/macOS server (POSIX process groups + `sh`; no Windows), `sortie` 0.31.0–0.36.0 on `PATH` (moving `~/.sortie/<id>/{run.log,exit-code,bin/,env}` breaks profile panels only), Bun `1.5.0` (exact), Linux on watched machines (`/proc`).
 
-- Linux or macOS for the server (needs POSIX process groups and `sh`; Windows unsupported).
-- `sortie` 0.31.0–0.36.0 on `PATH`. Moving remote paths (`run.log`, `exit-code`, `bin/`, `env` under `~/.sortie/<id>/`) breaks profile panels only.
-- [Bun](https://bun.sh) exact version 1.5.0 for a checkout (`make install` rejects others).
-- Linux on watched machines (telemetry reads `/proc`).
+**Sign in:** Stdout prints `open http://127.0.0.1:7777/login#<token>` (raw line on pipes). Token grants fleet-wide shells, rotates per start, expires after 7 days; binds `127.0.0.1` only ([SECURITY.md](SECURITY.md), [threat model](docs/THREAT_MODEL.md)).
 
-### Sign in
+**Stop:** Ctrl-C, `SIGTERM`, or window close (does not stop under `nohup` or when `make run` is the window command e.g. `xterm -e`; use `bun start` there). Closes streams/terminals/desktops/Paseo forwards; `sortie` 0.33.1+ rolls back in-progress launches (older leaks VM/deploy key).
 
-The server prints a per-start sign-in link on stdout (read by `sortie manager`):
+## Capabilities
 
-```text
-open http://127.0.0.1:7777/login#<token>
-```
-
-Interactive terminals wrap a short note around it; pipes receive the line alone.
-
-Anyone holding this link can open shells across your fleet. Each start generates a new token valid until shutdown (max 7 days). The server binds `127.0.0.1` only and exposes no machine data without the session cookie. See [SECURITY.md](SECURITY.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
-
-### Stop it
-
-Press Ctrl-C, send `SIGTERM`, or close the terminal window. Streams, terminals, desktops, and Paseo forwards close, and `sortie` rolls back in-progress launches ([the queue](docs/fleet-provisioning.md#the-queue); requires `sortie` 0.33.1+, older versions leak the VM and deploy key).
-
-Closing the window will not stop a server under `nohup` or when `make run` is the window command (e.g. `xterm -e`); use `bun start` there.
-
-## What it does
-
-### Start page
-
-With no machine selected, shows **Needs attention**, fleet token rate (current and 6-hour trend), fastest/slowest machines, breakdowns by profile/backend/repository/label/gauntlet version, and session lifelines. Click a group to filter or a machine to open it.
-
-![Fleet summary under the map](docs/summary.png)
-
-*Nothing selected: fleet totals, throughput, and group breakdowns.*
-
-Token rate comes from gauntlet's output counter sampled >=1 minute apart, falling back to reviews finished in the last 10 minutes. Non-gauntlet profiles have no token rate.
-
-### Machine list
-
-Each row displays state, name/repo, token rate, origin, and age; values shared by all rows appear once in the header. Search matches name, label, repo, profile, backend, branch, state, gauntlet version, host, and ID (`/` focuses search; arrow keys navigate). State counts under the map filter by state.
-
-`Ctrl+K` (`⌘K` on macOS), or the button in the search field, opens the command palette: type a machine, an action, or both (`logs ledger`), or any dialog, filter, order or view of the page. Arrow keys choose, Enter runs, Esc closes. Inside a terminal the keys go to the shell.
-
-![The command palette over the fleet: a machine found by name, and what can be done on it](docs/palette.png)
-
-Select multiple machines to pull work, check/install updates, or release four at a time ([Fleet operations](docs/operations.md)).
-
-**Activity** (below the list) retains the last 200 fleet changes. Failed or ended machines raise notices and optional browser notifications (**Notify when a run ends**); the tab title shows the failure count.
-
-### Map
-
-Groups render as stations with airways; each machine climbs proportionally to its token rate on a single fleet scale. State marks encode status by shape and color, climb slices show active reviews, and airway stroke reflects remaining throughput. Every machine renders at any fleet size with progressive label compaction. Click or use arrow keys to navigate.
-
-![200 machines grouped by repository, failures first](docs/fleet.png)
-
-*200 machines, grouped by repository, failures first.*
-
-**Automatic** groups mixed fleets by workload and single-workload fleets by backend; override with **Workloads**, **Backends**, **Repositories**, **States**, or **Connections**.
-
-### Workloads
-
-Select a profile above the list or on the start page for a workload-specific table (gauntlet reviews, k0s kubelet/peer paths, Nomad allocations, Blender frames, benchmark results, Paseo agents) with fleet totals above and sortable resource columns.
-
-### One machine
-
-Ordered top-to-bottom: alerts, run stats, live telemetry, workload panel.
-
-- [Telemetry](docs/telemetry.md): CPU, memory, network, disk, GPU, filesystems, interfaces, and top processes (killable). Notices fire at 90% disk, 10% memory pressure, OOM kills, and disconnects.
-- Terminals dock beside the list: attach, run/kernel logs, [shells](docs/session-tools.md), and commit diffs before pulling.
-- **Desktop**: VNC access for passwordless loopback VNC servers (e.g. Grok VMs) over `sortie ssh` (no open remote ports). Start page supports up to 8 view-only live previews.
-- [Artifacts](docs/session-tools.md#artifacts): list, preview, and download run files.
-- Check/update gauntlet and microagent (running gauntlet hot-reloads after a review); with [agent telemetry](docs/agents.md), displays recent review/microagent trace counts.
-- [Paseo](docs/operations.md#paseo) machines show agent counts and support loopback port forwarding.
-- **Clone** prefills the launch form from the selected machine.
-
-### Launch and look back
-
-- **Launch machine**: form over `sortie run --detach` (up to 20 copies, saved presets). **Queue** tracks copies ([Fleet provisioning](docs/fleet-provisioning.md)); [launch budgets](docs/launch-budgets.md) cap count and TTL.
-- **Profiles**: editor for custom launch scripts.
-- **Preflight**: runs `sortie doctor` for backend, profile, and checkout.
-- **Nomad**: submits/stops jobs from a private catalog and tracks placements ([Nomad setup](docs/nomad.md)).
-- **Resources**: live fleet load comparison. **History** (opt-in): 7-day SQLite retention and headless alerts ([Metric history](docs/metric-history.md)).
-- **Job timeline** and **Manager logs** ([Logs and timeline](docs/log-search-and-timeline.md)).
-
-### Graphics and layout
-
-**Full** renders depth and charts via three.js (WebGPU/WebGL2); **Plain** renders identical data on 2D canvas with no GPU or animation (and serves as automatic fallback).
-
-![The same machine in Plain graphics](docs/potato.png)
-
-*Plain graphics: identical layout without WebGPU, WebGL, or animation.*
-
-Header toggles hide the list or map; drag or arrow-key dividers to resize (double-click or Home resets; sizes persist in browser storage).
+- **Start page** ([summary](docs/summary.png)): **Needs attention**, fleet token rate (gauntlet counter delta >=1 min apart, fallback 10 min reviews; non-gauntlet = none) + 6h trend, fastest/slowest, breakdowns, lifelines.
+- **Machine list & palette** ([palette](docs/palette.png)): State, name/repo, rate, origin, age (shared values in header); `/` search (name/label/repo/profile/backend/branch/state/version/host/ID); `Ctrl+K`/`⌘K` command palette (machines, actions e.g. `logs ledger`, dialogs/filters/views; stays in shell inside terminals). Multi-select bulk pull/update/release 4 at a time ([operations](docs/operations.md)). **Activity** keeps 200 changes; notices/optional notifications; tab title failure count.
+- **Map** ([200-machine fleet](docs/fleet.png)): Group stations, airways, rate climbs, state marks, active-review slices, progressive label compaction; **Automatic** or manual grouping (**Workloads/Backends/Repositories/States/Connections**).
+- **Workloads:** Per-profile tables (gauntlet, k0s, Nomad, Blender, bench, Paseo) with totals and sortable metrics.
+- **Machine view:** Alerts, run stats, [telemetry](docs/telemetry.md) (CPU/mem/net/disk/GPU/FS/interfaces/killable processes; alerts at 90% disk, 10% mem pressure, OOM, disconnect), docked terminals (attach, logs, kernel log, [shells](docs/session-tools.md), commit diffs), passwordless loopback VNC **Desktop** over `sortie ssh` (+ up to 8 start-page previews), [artifacts](docs/session-tools.md#artifacts), gauntlet/microagent updates + [agent traces](docs/agents.md), [Paseo](docs/operations.md#paseo) forwards, **Clone**.
+- **Tools:** **Launch machine** (`sortie run --detach`, <=20 copies, presets, [queue](docs/fleet-provisioning.md), [budgets](docs/launch-budgets.md)), **Profiles** editor, **Preflight** (`sortie doctor`), [Nomad](docs/nomad.md), **Resources**, opt-in 7-day SQLite [History](docs/metric-history.md), [timeline & logs](docs/log-search-and-timeline.md).
+- **Graphics & layout:** **Full** (three.js WebGPU/WebGL2) and **Plain** ([Canvas 2D](docs/potato.png), no GPU/animation, automatic fallback). Toggleable/resizable panes persisted in `localStorage`.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SORTIE_MANAGER_PORT` | `7777` | Loopback port on `127.0.0.1` |
-| `SORTIE_MANAGER_SORTIE` | `sortie` | `sortie` executable (`PATH` name or absolute path) |
-| `SORTIE_MANAGER_INTERVAL` | `2` | Telemetry interval in seconds (1–60) |
-| `SORTIE_MANAGER_PROFILES_DIR` | `$XDG_CONFIG_HOME/sortie-manager/profiles` | Custom launch scripts (existing non-dir aborts startup) |
-| `SORTIE_MANAGER_NOMAD` | disabled | Absolute path to private [Nomad catalog](docs/nomad.md) |
-| `SORTIE_MANAGER_OTLP_TOKEN` | disabled | 43–128 base64url chars for [trace ingestion](docs/agents.md) |
-| `SORTIE_MANAGER_HISTORY` | disabled | Absolute path to private [SQLite history DB](docs/metric-history.md) |
-| `SORTIE_MANAGER_HISTORY_WATCH` | empty | Comma-separated session IDs for background history (max 16) |
-| `SORTIE_MANAGER_ALERT_ROUTES` | `history` (when history enabled) | Comma-separated `history`, `log` destinations |
-| `SORTIE_MANAGER_MAX_MACHINES` | disabled | Integer 1–10,000; [launch budget](docs/launch-budgets.md) cap (saved + pending) |
-| `SORTIE_MANAGER_MAX_TTL_SECONDS` | disabled | Integer 1–2,592,000; [default workload TTL](docs/launch-budgets.md) for detached launches |
-| `XDG_CONFIG_HOME` | `$HOME/.config` | Relocates default profiles dir; inherited by `sortie` (`$XDG_CONFIG_HOME/sortie/config.yaml`) |
+| `SORTIE_MANAGER_PORT` | `7777` | Loopback port (`127.0.0.1`) |
+| `SORTIE_MANAGER_SORTIE` | `sortie` | `PATH` name or absolute path |
+| `SORTIE_MANAGER_INTERVAL` | `2` | Telemetry interval, 1–60 s |
+| `SORTIE_MANAGER_PROFILES_DIR` | `$XDG_CONFIG_HOME/sortie-manager/profiles` | Custom launch scripts (non-dir aborts) |
+| `SORTIE_MANAGER_NOMAD` | off | Absolute path to private [Nomad catalog](docs/nomad.md) |
+| `SORTIE_MANAGER_OTLP_TOKEN` | off | 43–128 base64url chars ([traces](docs/agents.md)) |
+| `SORTIE_MANAGER_HISTORY` | off | Absolute path to private [SQLite DB](docs/metric-history.md) |
+| `SORTIE_MANAGER_HISTORY_WATCH` | empty | <=16 comma-separated session IDs for headless history |
+| `SORTIE_MANAGER_ALERT_ROUTES` | `history` (if history on) | `history`, `log` comma-separated |
+| `SORTIE_MANAGER_MAX_MACHINES` | off | 1–10,000 [launch budget](docs/launch-budgets.md) (saved + pending) |
+| `SORTIE_MANAGER_MAX_TTL_SECONDS` | off | 1–2,592,000 [default/max TTL](docs/launch-budgets.md) |
+| `XDG_CONFIG_HOME` | `$HOME/.config` | Default profiles dir base; inherited by `sortie` (`$XDG_CONFIG_HOME/sortie/config.yaml`) |
 
-See [config.example](config.example). Settings (and Nomad catalog) are read once at startup—changes require a restart. The `ready` log line prints active settings (excluding tokens).
+See [config.example](config.example). Read once at startup (restart after changes); `ready` logs active settings minus tokens. Invalid values, unknown/retired/variant `SORTIE_MANAGER_*` or `XDG_CONFIG_HOME`/`HOME` spellings with a value abort startup. Empty = unset except `SORTIE_MANAGER_HISTORY_WATCH`/`SORTIE_MANAGER_ALERT_ROUTES` (require `SORTIE_MANAGER_HISTORY`, abort if empty or unset-history). `XDG_CONFIG_HOME`/`HOME` apply only when `SORTIE_MANAGER_PROFILES_DIR` is unset. Bun auto-loads cwd `.env*` (`real > .env.<ENV>.local > .env.local [skipped if test] > .env.<ENV> > .env`; `BUN_ENV > NODE_ENV`, other values → `development`). Backups: [Recovery](docs/recovery.md).
 
-Invalid values, unknown/retired/misspelled `SORTIE_MANAGER_*` names, or case/separator/whitespace variants (`SORTIE_MANAGER_PROT`, `SORTIE_MANAGER_SESSION_TOKEN`, `sortie_manager_port`, `SORTIE__MANAGER_PORT`, `xdg_config_home`) with a value abort startup naming the variable.
+## Metrics & logs
 
-Empty values count as unset, except `SORTIE_MANAGER_HISTORY_WATCH` and `SORTIE_MANAGER_ALERT_ROUTES`, which require `SORTIE_MANAGER_HISTORY` and abort if set without it or empty. `XDG_CONFIG_HOME` and `HOME` apply only when `SORTIE_MANAGER_PROFILES_DIR` is unset.
+`GET /metrics` (`127.0.0.1:7777/metrics`, scrape `job_name: sortie`, `targets: ["127.0.0.1:7777"]`): unauthenticated returns `sortie_manager_*` self-metrics only (no SSH); authenticated adds running gauntlet metrics (`machine`/`repo` labels; conflicts → `exported_*`; port 9464 or last `OTEL_EXPORTER_PROMETHEUS_PORT` in run env), `sortie_manager_scrape_up` (`0` on failure), `sortie_manager_machine_info` (`machine`, `backend`, `profile`, `state`; `machine` matches trace `sortie.session.id`). Full list: [docs/features.md](docs/features.md#metrics-and-logs). `GET /healthz` returns `ok` unauthenticated.
 
-Bun auto-loads cwd `.env` files in precedence order: real env > `.env.<NODE_ENV>.local` > `.env.local` (skipped when `NODE_ENV=test`) > `.env.<NODE_ENV>` > `.env` (`BUN_ENV` takes precedence over `NODE_ENV`; values other than `production`/`test` map to `development`). Check for stray `.env` files if settings differ from exported values.
-
-Profiles and history are local-only; see [Recovery](docs/recovery.md) for backups and restore.
-
-## Metrics and logs
-
-`http://127.0.0.1:7777/metrics` exposes Prometheus metrics:
-
-```yaml
-scrape_configs:
-  - job_name: sortie
-    static_configs: [{ targets: ["127.0.0.1:7777"] }]
-```
-
-Unauthenticated requests return only `sortie_manager_*` self-metrics (no SSH). Authenticated requests add fleet metrics:
-
-- Running gauntlet metrics labeled `machine` and `repo`, scraped over `sortie ssh` from loopback port 9464 (or last `OTEL_EXPORTER_PROMETHEUS_PORT` in the run's env file). Conflicting remote labels become `exported_machine` / `exported_repo`; invalid lines are dropped.
-- `sortie_manager_scrape_up` (`0` on scrape failure).
-- `sortie_manager_machine_info` per session (`machine`, `backend`, `profile`, `state`; `machine` matches trace `sortie.session.id`).
-
-Full server series list: [docs/features.md](docs/features.md#metrics-and-logs).
-
-`GET /healthz` returns `ok` without a cookie regardless of fleet health.
-
-Logs emit JSON lines to stderr. Every `/api`, `/metrics`, and `/healthz` response includes `x-request-id` (honoring valid caller-supplied IDs), matching the `rid` field on all log lines for that request. Refused sign-ins log only the reason (`throttled`, `malformed body`, `bad token`, `query token`, `expired session`), never the presented token.
+Stderr emits JSON lines. `/api`, `/metrics`, `/healthz` carry `x-request-id` (honors valid caller ID) matching `rid`. Refused logins log reason only (`throttled`, `malformed body`, `bad token`, `query token`, `expired session`), never token.
 
 ## Develop
 
 ```sh
-make install       # frozen install from bun.lock
-make demo          # synthetic fleet (DEMO_FLEET_SIZE=200 for 200 mixed-state machines)
-make check         # types, tests, audit, shell lint
-make verify        # all CI gates
-make build         # single native binary: dist/sortie-manager
-make clean         # remove sbom.cdx.json, dist/sortie-manager and .scratch test artifacts
-make help          # list all targets
+make install   # frozen install from bun.lock
+make demo      # synthetic fleet (DEMO_FLEET_SIZE=200)
+make check     # types, tests, audit, shell lint
+make verify    # all CI gates
+make build     # standalone binary: dist/sortie-manager
+make clean     # remove sbom.cdx.json, dist/sortie-manager, .scratch artifacts
+make help      # list targets
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) (setup/tests), [docs/browser-e2e.md](docs/browser-e2e.md) (Chromium E2E), [AGENTS.md](AGENTS.md) (layout/rules), [docs/features.md](docs/features.md) (built/planned), [DESIGN.md](DESIGN.md) (design), [docs/provenance.md](docs/provenance.md) (decisions), and [CHANGELOG.md](CHANGELOG.md) (releases/breaks).
+Docs: [CONTRIBUTING.md](CONTRIBUTING.md), [docs/browser-e2e.md](docs/browser-e2e.md), [AGENTS.md](AGENTS.md), [docs/features.md](docs/features.md), [DESIGN.md](DESIGN.md), [docs/provenance.md](docs/provenance.md), [CHANGELOG.md](CHANGELOG.md).
