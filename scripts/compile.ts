@@ -6,6 +6,11 @@
  * The browser bundle (`buildPage()`), the fonts, `xterm.css` and the allowed `@novnc/novnc`
  * modules go into one embedded zstd-19 pack, so the binary runs without `web/`, `node_modules/`
  * or `package.json`. Bun's AOT trimmer removes the bundler, transpiler, JIT and CLI from it.
+ *
+ * Bun's AOT compiler builds for the host only, and `functionSource: false` needs it. `--target` builds
+ * without both: the bundle runs in Bun's interpreter and JIT. Trimming and the strict block on code
+ * from strings stay. `verifyMachO` checks a Mac file; `bun-linux-x64` is the same build in a form that
+ * a Linux host can run.
  */
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,19 +20,25 @@ import { expandSeparator, rawArgv, suggestedFlag } from "../src/argv.ts";
 import { NOVNC_MODULE, NOVNC_ROOT } from "../src/desktop.ts";
 import { packEmbeddedAssets } from "../src/embedded.ts";
 import { buildPage } from "../src/page.ts";
+import { verifyMachO } from "./macho.ts";
 
 const root = join(import.meta.dir, "..");
-const HELP = `compile: build sortie-manager as a single Bun 1.5 AOT executable
+const TARGETS = ["bun-darwin-arm64", "bun-linux-x64"] as const;
+const HELP = `compile: build sortie-manager as a single Bun 1.5 executable
 
 Usage: bun scripts/compile.ts [OPTIONS] [output]
        make build                 (same entry point, writes dist/sortie-manager)
+       make build-macos           (--target=bun-darwin-arm64)
 
 Options:
+  --target=TARGET  Build for ${TARGETS.join(" or ")} on any host, without AOT
+                   (default: AOT for this host)
   -h, --help       Print this help to stdout and exit 0
   -V, --version    Print the version to stdout and exit 0
 
 Arguments:
-  output           Output binary path (default dist/sortie-manager)
+  output           Output binary path (default dist/sortie-manager,
+                   with a target dist/sortie-manager-<os>-<arch>)
 
 Exit codes: 0 ok/help/version · 1 build failure · 2 usage error.
 `;
@@ -40,7 +51,13 @@ function cliWrite(fd: number, text: string): void {
   }
 }
 
-const args = expandSeparator(rawArgv(), process.argv.slice(2));
+let args = expandSeparator(rawArgv(), process.argv.slice(2));
+const target = TARGETS.find((t) => args[0] === `--target=${t}`);
+if (target) args = args.slice(1);
+else if (args[0] === "--target" || args[0]?.startsWith("--target=")) {
+  cliWrite(2, `compile: --target takes ${TARGETS.map((t) => `--target=${t}`).join(" or ")}\n${HELP}`);
+  process.exit(2);
+}
 if (args.length === 1 && (args[0] === "-h" || args[0] === "--help")) {
   cliWrite(1, HELP);
   process.exit(0);
@@ -53,7 +70,7 @@ const FLAGS = ["--help", "--version", "-h", "-V"];
 const known = FLAGS.includes(args[0] ?? "");
 if (args[0]?.startsWith("-") && !known) {
   const eq = ["--help", "--version"].find((f) => args[0]?.startsWith(`${f}=`));
-  const near = suggestedFlag(args[0], FLAGS);
+  const near = suggestedFlag(args[0], [...FLAGS, "--target"]);
   cliWrite(2, eq ? `compile: ${eq} takes no value\n${HELP}` : `compile: unknown argument: ${args[0]}${near ? ` (did you mean ${near}?)` : ""}\n${HELP}`);
   process.exit(2);
 }
@@ -66,7 +83,7 @@ if (args.length === 1 && args[0] === "") {
   process.exit(2);
 }
 
-const out = resolve(args[0] ?? join(root, "dist", "sortie-manager"));
+const out = resolve(args[0] ?? join(root, "dist", target ? target.replace("bun", "sortie-manager") : "sortie-manager"));
 const pkg = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await Bun.file(join(root, "package.json")).bytes())) as { version?: unknown };
 if (typeof pkg.version !== "string" || !pkg.version) {
   cliWrite(2, "compile: package.json carries no usable version\n");
@@ -143,10 +160,9 @@ try {
     sourcemap: "none",
     compile: {
       outfile: out,
-      aot: true,
+      ...(target ? { target } : { aot: true, functionSource: false }),
       trim: { log: true },
       disallowCodeGenerationFromStrings: "strict",
-      functionSource: false,
       autoloadDotenv: true,
     },
     plugins: [
@@ -166,6 +182,10 @@ try {
     if (log.level === "error" || log.message.startsWith("compile.trim:")) cliWrite(level, `${log.message}\n`);
   }
   if (!result.success) process.exit(1);
+  if (target === "bun-darwin-arm64") {
+    const signed = verifyMachO(await Bun.file(out).bytes());
+    cliWrite(1, `compile: arm64 Mach-O, ${signed.adhoc ? "ad hoc " : ""}signature "${signed.identifier}" matches (${signed.pages} pages)\n`);
+  }
   const sizeMiB = (Bun.file(out).size / (1024 * 1024)).toFixed(1);
   const packKiB = (packed.byteLength / 1024).toFixed(1);
   cliWrite(1, `compile: sortie-manager ${version} (${sizeMiB} MiB, embedded pack ${packKiB} KiB) -> ${out}\n`);
