@@ -6,6 +6,12 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # macos.yml runs the same gates on a Mac, in a run of its own that nothing waits for.
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -18,17 +24,18 @@ env:
 
 # Cancel superseded branch/PR runs, never release tags (verified via `git describe --exact-match`).
 concurrency:
-  group: ci-${{ github.ref }}
+  # A called workflow sees its caller's name, so the macos run never cancels this one.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   check:
-    # Pinned server OSes from README (avoid floating *-latest; macos-26 is arm64). Bump deliberately.
+    # Pinned runner (avoid floating *-latest). Bump deliberately.
     strategy:
       fail-fast: false
       matrix:
         # `os` drives runs-on, SBOM artifact name, and shellcheck platform so they cannot diverge.
-        os: [ubuntu-24.04, macos-26]
+        os: ["${{ inputs.os || 'ubuntu-24.04' }}"]
     runs-on: ${{ matrix.os }}
     # Bound stalled runs (vs 6h platform default).
     timeout-minutes: 15
@@ -136,6 +143,12 @@ jobs:
         timeout-minutes: 5
         run: |
           _t0=$(date +%s); make validate || _rc=$?; echo "gate-step: make validate $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
+      # The release builds the macOS file on Linux too. The Linux twin has the same options and can run here.
+      - name: Cross-compile the macOS binary
+        if: ${{ runner.os == 'Linux' }}
+        timeout-minutes: 5
+        run: |
+          _t0=$(date +%s); { make build-macos && make check-macos; } || _rc=$?; echo "gate-step: cross-compile macOS $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
       # Generate and upload per-leg SBOM even after a failed gate (both use `!cancelled()` so upload
       # never fails on a missing file and hides the real gate failure).
       - name: SBOM (CycloneDX inventory from the frozen lockfile)

@@ -32,7 +32,8 @@ jobs:
             target: linux_amd64
           - os: ubuntu-24.04-arm
             target: linux_arm64
-          - os: macos-26
+          # Cross-compiled without AOT: GitHub's macOS runners queue for an hour or more.
+          - os: ubuntu-24.04
             target: darwin_arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -72,7 +73,7 @@ jobs:
         env:
           MAKE_INSTALL_FROZEN_ONLY: "1"
         run: make install
-      - name: Build native AOT binary
+      - name: Build binary
         timeout-minutes: 10
         env:
           VER: ${{ steps.tag.outputs.version }}
@@ -81,11 +82,19 @@ jobs:
           set -eu
           pkg_ver="$(bun -e 'console.log(JSON.parse(await Bun.file("package.json").text()).version)')"
           test "$pkg_ver" = "$VER" || { echo "package.json version '$pkg_ver' != tag version '$VER'" >&2; exit 1; }
-          make build
-          got="$(./dist/sortie-manager --version)"
-          test "$got" = "sortie-manager $VER" || { echo "binary reported '$got', expected 'sortie-manager $VER'" >&2; exit 1; }
+          if [ "$TARGET" = "darwin_arm64" ]; then
+            # Verifies format and signature; only macos.yml runs the file itself.
+            make build-macos
+            make check-macos
+            bin=dist/sortie-manager-darwin-arm64
+          else
+            make build
+            bin=dist/sortie-manager
+            got="$("./$bin" --version)"
+            test "$got" = "sortie-manager $VER" || { echo "binary reported '$got', expected 'sortie-manager $VER'" >&2; exit 1; }
+          fi
           mkdir -p release-out
-          cp dist/sortie-manager "release-out/sortie-manager_${VER}_${TARGET}"
+          cp "$bin" "release-out/sortie-manager_${VER}_${TARGET}"
           chmod 0755 "release-out/sortie-manager_${VER}_${TARGET}"
           if [ "$TARGET" = "linux_amd64" ]; then
             make sbom

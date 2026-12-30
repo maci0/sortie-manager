@@ -935,7 +935,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // A bare name resolves under tests/. `make clean` removes what the gates
   // generated, never node_modules.
   expect(make).toContain('test -f "tests/$$f.test.ts"');
-  expect(make).toContain("rm -f sbom.cdx.json dist/sortie-manager\n");
+  expect(make).toContain("rm -f sbom.cdx.json dist/sortie-manager dist/sortie-manager-darwin-arm64 dist/sortie-manager-linux-x64\n");
   // Everything that describes clean names the compiled binary it deletes.
   for (const [name, line] of [
     ["make help", /'make clean .*'/.exec(make)?.[0]],
@@ -1093,7 +1093,7 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   const make = read("Makefile");
   // One field names the runner and the artifact. A separate `runs-on` per leg
   // once labelled the SBOM with an OS the leg did not run on.
-  expect(ci).toContain("os: [ubuntu-24.04, macos-26]");
+  expect(ci).toContain(`os: ["$` + `{{ inputs.os || 'ubuntu-24.04' }}"]`);
   expect(ci).toContain("runs-on: $" + "{{ matrix.os }}");
   expect(ci).not.toContain("matrix.runs-on");
   expect(ci).not.toMatch(/runs-on:\s*ubuntu-latest\b/);
@@ -1228,6 +1228,23 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("if-no-files-found: error");
   // A re-run uploads the same name again, and v4 artifacts are immutable.
   expect(ci).toContain("overwrite: true");
+});
+
+// GitHub's macOS runners queue for an hour or more, so pull requests and releases must not need one.
+test("no pull request gate and no release job needs a macOS runner", () => {
+  for (const file of ["ci.yml", "release.yml"]) {
+    expect(read(`.github/workflows/${file}`), file).not.toMatch(/macos-\d/);
+  }
+  const release = read(".github/workflows/release.yml");
+  expect(release).toContain("- os: ubuntu-24.04\n            target: darwin_arm64");
+  expect(release).toContain("make build-macos\n            make check-macos");
+  // The native check has a run of its own, and starts the file that Linux built.
+  const mac = read(".github/workflows/macos.yml");
+  expect(mac).toContain("uses: ./.github/workflows/ci.yml\n    with:\n      os: macos-26");
+  expect(mac).toContain("codesign --verify --strict");
+  for (const [, action] of mac.matchAll(/uses:\s*([^.\s]\S+)/g)) expect(action).toMatch(/@[0-9a-f]{40}$/);
+  // Sharing one group would let the macOS run cancel the gates of the same commit.
+  expect(read(".github/workflows/ci.yml")).toContain("group: $" + "{{ github.workflow }}-$" + "{{ github.ref }}");
 });
 
 // A test that returns early must say so on stderr, and a missing prerequisite
