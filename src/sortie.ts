@@ -155,6 +155,7 @@ export type Schema = {
   hold?: boolean;
   pause?: boolean;
   resume?: boolean;
+  gitLogin?: boolean;
   usage?: boolean;
   rename?: boolean;
   recover?: boolean;
@@ -284,6 +285,7 @@ export function parseSchema(doc: unknown): Schema {
   const hasCmd = (name: string) => commands.some((c) => c?.name === name);
   const pause = hasCmd("pause");
   const resume = hasCmd("resume");
+  const gitLogin = hasCmd("git-login");
   const usage = hasCmd("usage");
   const rename = hasCmd("rename");
   const recover = hasCmd("recover");
@@ -297,6 +299,7 @@ export function parseSchema(doc: unknown): Schema {
     ...(hold ? { hold } : {}),
     ...(pause ? { pause } : {}),
     ...(resume ? { resume } : {}),
+    ...(gitLogin ? { gitLogin } : {}),
     ...(usage ? { usage } : {}),
     ...(rename ? { rename } : {}),
     ...(recover ? { recover } : {}),

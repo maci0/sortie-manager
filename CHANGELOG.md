@@ -5,6 +5,7 @@ Consumer-visible changes per [Keep a Changelog](https://keepachangelog.com/); pr
 ## [Unreleased]
 
 - [Changed] The macOS binary is cross-compiled on Linux without AOT, because Bun's AOT compiler builds for its own platform only: 74.7 MB instead of 54.4 MB, and a slower start. It still refuses code from strings (`disallowCodeGenerationFromStrings: "strict"`) and is signed ad hoc. Releases no longer wait for a macOS runner. Linux binaries stay AOT.
+- [Added] `Renew GitHub login` on Grok machines (`POST /api/sessions/:id/git-login`, needs a `sortie` with `git-login`): if GitHub refuses the login of a machine, starts a short agent turn and ends it as soon as the new login works, which then lasts about an hour. Asks first, and says whether the login was renewed or still works.
 - [Added] `make build-macos` (`scripts/compile.ts --target=bun-darwin-arm64`) builds and verifies the Apple silicon binary on any host.
 
 ## [0.27.0] - 2026-12-30

@@ -119,6 +119,14 @@ test("an action that needs a running machine is refused on one that is gone", ()
   for (const k of ["pull", "release", "check", "update", "clone"]) expect(actFn).toContain(`case "${k}"`);
 });
 
+test("renewing the GitHub login says that it costs an agent turn before it starts one", () => {
+  const actFn = fnBody("async function act(");
+  const renew = actFn.slice(actFn.indexOf('case "git-login"'), actFn.indexOf('case "recover"'));
+  expect(renew).toContain("starts a short agent turn and ends it");
+  expect(renew).toContain("lasts about an hour");
+  expect(renew.indexOf("await ask(")).toBeLessThan(renew.indexOf("/git-login`"));
+});
+
 test("a failed action is told where it shows with no machine picked", () => {
   // The settings may still be loading, or a dialog or the terminal may not have opened: #machine-body is hidden then.
   const status = html.indexOf('id="action-status"');

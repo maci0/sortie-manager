@@ -1272,6 +1272,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         });
       return done.ok ? fromSortie(done.value) : done.response;
     }
+    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "git-login") {
+      if (!schema.gitLogin) return bad("sortie on this host does not support git-login");
+      const loginKey = idempotencyKey(req.headers);
+      const loginHash = `git-login:${id}`;
+      const done = await guardedRoute(fleetActions, req, loginHash, loginHash,
+        () => sortieJSON(cfg, ["git-login", id], undefined, { logFailure: true }),
+        "git-login", {
+          key: loginKey,
+          mismatch: loginKey ? "a different renewal already used this idempotency-key" : "a renewal of the GitHub login is already in progress for this machine",
+          forgetWhen: (v) => !v.ok,
+        });
+      return done.ok ? fromSortie(done.value) : done.response;
+    }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "recover") {
       if (!schema.recover) return bad("sortie on this host does not support recover");
       const recoverKey = idempotencyKey(req.headers);

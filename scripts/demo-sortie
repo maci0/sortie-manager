@@ -68,7 +68,7 @@ demo_usage() {
     'Usage: demo-sortie [-o json] <command> [args]' \
     '       demo-sortie --help | --version' \
     '' \
-    'Commands: schema info ls status <id> pull <id> history <id> pause <id> resume <id> rename <id> <name> recover [--scan|<id>] usage <id> attach <id> logs <id> run rm <id> prune doctor ssh <id> <script>' \
+    'Commands: schema info ls status <id> pull <id> history <id> pause <id> resume <id> git-login <id> rename <id> <name> recover [--scan|<id>] usage <id> attach <id> logs <id> run rm <id> prune doctor ssh <id> <script>' \
     "Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed)" \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
@@ -358,7 +358,7 @@ show_commit() { # $1 commit id from the machine's own list
 case ${1:-} in
   schema)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: schema takes no arguments (try --help)"}}'; exit 2; }
-    printf '%s\n' '{"version":"0.39.0","commands":[{"name":"prune","args":[{"name":"--dry-run"},{"name":"--yes"}]},{"name":"run","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--ttl"},{"name":"--name"},{"name":"--label"},{"name":"--no-hold"},{"name":"--hold"},{"name":"--rendezvous","enum":["tailcat","ntfy","gitref","tailnet","boot"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]},{"name":"--all"}]},{"name":"pause","args":[{"name":"ID"}]},{"name":"resume","args":[{"name":"ID"}]},{"name":"rename","args":[{"name":"ID"},{"name":"NAME"}]},{"name":"recover","args":[{"name":"--scan"},{"name":"ID"}]},{"name":"usage","args":[{"name":"ID"}]}]}'
+    printf '%s\n' '{"version":"0.39.0","commands":[{"name":"prune","args":[{"name":"--dry-run"},{"name":"--yes"}]},{"name":"run","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--ttl"},{"name":"--name"},{"name":"--label"},{"name":"--no-hold"},{"name":"--hold"},{"name":"--rendezvous","enum":["tailcat","ntfy","gitref","tailnet","boot"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]},{"name":"--all"}]},{"name":"pause","args":[{"name":"ID"}]},{"name":"resume","args":[{"name":"ID"}]},{"name":"git-login","args":[{"name":"ID"}]},{"name":"rename","args":[{"name":"ID"},{"name":"NAME"}]},{"name":"recover","args":[{"name":"--scan"},{"name":"ID"}]},{"name":"usage","args":[{"name":"ID"}]}]}'
     ;;
   info)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: info takes no arguments (try --help)"}}'; exit 2; }
@@ -405,6 +405,11 @@ case ${1:-} in
     [[ -n ${2:-} && $# == 2 ]] || { cli_err '{"error":{"kind":"usage","message":"demo-sortie: %s requires exactly one session id (try --help)"}}\n' "$1"; exit 2; }
     n=$(index_of "${2:-}")
     printf '{"id":"%s","action":"%s"}\n' "${ids[n]}" "$1"
+    ;;
+  git-login)
+    [[ -n ${2:-} && $# == 2 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: git-login requires exactly one session id (try --help)"}}'; exit 2; }
+    n=$(index_of "${2:-}")
+    printf '{"id":"%s","login":"renewed"}\n' "${ids[n]}"
     ;;
   rename)
     [[ -n ${2:-} && -n ${3:-} && $# == 3 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rename expects ID NAME (try --help)"}}'; exit 2; }
@@ -510,7 +515,7 @@ case ${1:-} in
     esac
     ;;
   *)
-    _hint=$(near_miss "${1:-}" schema info ls status pull history pause resume rename recover usage attach logs run rm prune doctor ssh --help --version -h -V)
+    _hint=$(near_miss "${1:-}" schema info ls status pull history pause resume git-login rename recover usage attach logs run rm prune doctor ssh --help --version -h -V)
     if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
     cli_err '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_text "${1:-}")" "$_hint"
     exit 2
