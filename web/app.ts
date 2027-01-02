@@ -47,6 +47,7 @@ type Meta = {
   hold?: boolean;
   pause?: boolean;
   resume?: boolean;
+  gitLogin?: boolean;
   usage?: boolean;
   rename?: boolean;
   recover?: boolean;
@@ -1152,7 +1153,7 @@ let acting = "";
 function setActing(text: string) {
   acting = text;
   if (text) setStatus("action-status", text);
-  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"], [data-act="pause"], [data-act="resume"], [data-act="recover"], [data-act="rename"]')) setBusy(b, text !== "");
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"], [data-act="pause"], [data-act="resume"], [data-act="git-login"], [data-act="recover"], [data-act="rename"]')) setBusy(b, text !== "");
 }
 /** Status of another action: the one in progress stays named, since it is why Pull and Release are disabled. */
 const tell = (text: string, tone: "" | "good" | "bad" = "") => setStatus("action-status", acting ? `${dropPeriod(text)}. ${acting}` : text, tone);
@@ -1450,6 +1451,7 @@ const MACHINE_ACTIONS = {
   pause: { verb: "Pause the Grok agent on", live: false },
   resume: { verb: "Resume the cloud agent on", live: false },
   recover: { verb: "Recover session", live: false },
+  "git-login": { verb: "Renew GitHub login of", live: true },
   rename: { verb: "Rename", live: false },
   check: { verb: "Check updates of gauntlet and microagent on", live: true },
   update: { verb: "Update gauntlet and microagent on", live: true },
@@ -1473,6 +1475,7 @@ function offers(i: Item, what: MachineAction): boolean {
     case "update": return gauntlet && !isGone(i.machine);
     case "pause": return Boolean(meta?.pause && i.backend === "grok" && !isGone(i.machine));
     case "resume": return Boolean(meta?.resume && cloud && !isGone(i.machine));
+    case "git-login": return Boolean(meta?.gitLogin && i.backend === "grok" && !isGone(i.machine));
     case "recover": return Boolean(meta?.recover && cloud && i.machine !== "running");
     case "rename": return Boolean(meta?.rename);
     default: return true;
@@ -1995,6 +1998,25 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       }
       return;
     }
+    case "git-login": {
+      if (!(await ask(`Renew GitHub login of ${shortName(i)}?`, "If GitHub refuses the login, this starts a short agent turn and ends it as soon as the new login works. A new login lasts about an hour. A login that still works is kept, and no turn starts.", "Renew"))) {
+        if (selected === i.id) tell(`Renewal cancelled. ${shortName(i)} is unchanged.`);
+        return;
+      }
+      setActing(`Checking the GitHub login of ${shortName(i)}…`);
+      try {
+        const key = submitKey(pullSubmits, `git-login:${i.id}`, "{}");
+        const r = await api<{ login: string }>(`sessions/${encodeURIComponent(i.id)}/git-login`, { method: "POST", headers: { "idempotency-key": key }, body: "{}" });
+        clearSubmitKey(pullSubmits, `git-login:${i.id}`);
+        setStatus("action-status", r.login === "renewed" ? `Renewed the GitHub login of ${shortName(i)}. It lasts about an hour` : `The GitHub login of ${shortName(i)} still works`, "good");
+      } catch (e) {
+        releaseSubmitKey(pullSubmits, `git-login:${i.id}`, e);
+        setStatus("action-status", `Could not renew the GitHub login of ${shortName(i)}: ${errMessage(e)}. Press Renew GitHub login to try again.`, "bad");
+      } finally {
+        setActing("");
+      }
+      return;
+    }
     case "recover": {
       setActing(`Recovering ${shortName(i)}…`);
       try {
@@ -2356,7 +2378,7 @@ async function boot() {
     b.addEventListener("click", () => void guard(act(what, b), "action-status"));
     if (what === "artifacts") warmOnIntent(b, artifactsModule.warm);
     else if (what === "clone") warmOnIntent(b, () => { void launchForm().catch(() => {}); });
-    else if (what === "release" || what === "update" || what === "pause" || what === "rename") warmOnIntent(b, dialogModule.warm);
+    else if (what === "release" || what === "update" || what === "pause" || what === "git-login" || what === "rename") warmOnIntent(b, dialogModule.warm);
   }
   for (const id of ["prune", "bulk-release", "bulk-update"]) warmOnIntent($(id), dialogModule.warm);
   const filter = $<HTMLInputElement>("fleet-filter");

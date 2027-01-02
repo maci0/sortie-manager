@@ -2913,11 +2913,11 @@ test("font route serves pinned font with cache headers and rejects unknown /font
   expect(miss.status).toBe(404);
 });
 
-test("sortie 0.39 routes (doctor --all, recover, usage, pause, resume, rename) validate inputs and respect route labels", async () => {
+test("sortie routes (doctor --all, recover, usage, pause, resume, git-login, rename) validate inputs and respect route labels", async () => {
   const writeHeaders = { ...authed, origin: base, "content-type": "application/json" };
   // Route labels stay bounded.
   expect(routeOf("/api/recover")).toBe("/api/recover");
-  for (const verb of ["pause", "resume", "rename", "usage", "recover"]) {
+  for (const verb of ["pause", "resume", "git-login", "rename", "usage", "recover"]) {
     expect(routeOf(`/api/sessions/20261211-122115/${verb}`)).toBe(`/api/sessions/:id/${verb}`);
   }
   // doctor --all forwards --all and rejects invalid boolean strings.
@@ -2936,7 +2936,7 @@ test("sortie 0.39 routes (doctor --all, recover, usage, pause, resume, rename) v
   expect(rec.status).toBe(200);
   expect(await rec.json()).toEqual({ agents: [], saved: null, connected: "20261211-122115" });
 
-  // usage, pause, resume.
+  // usage, pause, resume, git-login.
   const usage = await fetch(`${base}/api/sessions/20261211-122115/usage`, { headers: authed });
   expect(usage.status).toBe(200);
   expect(await usage.json()).toMatchObject({ id: "20261211-122115", total_tokens: 65000, source: "api" });
@@ -2946,6 +2946,9 @@ test("sortie 0.39 routes (doctor --all, recover, usage, pause, resume, rename) v
   const resumed = await fetch(`${base}/api/sessions/20261211-122115/resume`, { method: "POST", headers: writeHeaders, body: "{}" });
   expect(resumed.status).toBe(200);
   expect(await resumed.json()).toEqual({ id: "20261211-122115", action: "resume" });
+  const login = await fetch(`${base}/api/sessions/20261211-122115/git-login`, { method: "POST", headers: writeHeaders, body: "{}" });
+  expect(login.status).toBe(200);
+  expect(await login.json()).toEqual({ id: "20261211-122115", login: "renewed" });
 
   // rename validates SESSION_NAME and rejects bc-* and bad names.
   for (const badName of ["", "123", "-flag", "bc-reserved", "a b", "a".repeat(64)]) {

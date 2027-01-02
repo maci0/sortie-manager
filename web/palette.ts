@@ -75,6 +75,7 @@ const ACTIONS: Record<string, [icon: () => Element, about: string, words?: strin
   clone: [drawn("M9 9h11v11H9z M15 5.5V4H4v11h1.5"), "Opens the launch form with this machine's settings.", "copy launch again"],
   pause: [drawn("M8 5v14M16 5v14"), "Ends the turn of the agent and leaves the machine up. Asks first."],
   resume: [drawn("M7 5l11 7-11 7z"), "Starts the next turn of the agent.", "continue"],
+  "git-login": [drawn("M14 10a4 4 0 1 0-4 4l1.5-1.5H14V10z M13 13l7 7v-3h-2v-2h-2"), "Starts a short agent turn and ends it, if GitHub refuses the machine's login. A new login lasts about an hour. Asks first.", "git token fetch push"],
   recover: [drawn("M4 4v5h5M4.5 9a8.5 8.5 0 1 1-1 4.5"), "Tries to bring the session back.", "restore"],
   rename: [drawn("M4 20l1-4L16 5l3 3L8 19z M14 7l3 3"), "Asks for a new name."],
   check: [drawn("M4 12.5l5 5L20 6.5"), "Looks for newer versions of gauntlet and microagent.", "version"],

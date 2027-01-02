@@ -2,7 +2,7 @@
  * Labels for request metrics and the access log, for `src/server.ts` only: the list of API
  * routes stays out of the log sink (`src/log.ts`) and `src/registry.ts`.
  */
-const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill|paseo|artifacts|timeline|pause|resume|rename|usage|recover))?$/;
+const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill|paseo|artifacts|timeline|pause|resume|git-login|rename|usage|recover))?$/;
 // One provisioning job; the list and create path is in FIXED_ROUTES.
 const PROVISIONING_ROUTE = /^\/api\/provisioning\/[a-f0-9-]{36}$/;
 // No length limit here: an over-long name gets the route's own 400, and the label `other`

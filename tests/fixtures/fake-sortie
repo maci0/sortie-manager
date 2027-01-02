@@ -70,7 +70,7 @@ fake_usage() {
     'Usage: fake-sortie [-o json] <command> [args]' \
     '       fake-sortie --help | --version' \
     '' \
-    'Commands: schema ls run rm pull pause resume rename recover usage prune doctor nomad history <id> status <id> ssh <id> <script>' \
+    'Commands: schema ls run rm pull pause resume git-login rename recover usage prune doctor nomad history <id> status <id> ssh <id> <script>' \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
@@ -103,7 +103,7 @@ case ${1:-} in
       prune_args+=',{"name":"--yes"}'
       run_extra=',{"name":"--no-hold"},{"name":"--hold"}'
       doctor_extra=',{"name":"--all"}'
-      cmds_extra=',{"name":"pause","args":[{"name":"ID"}]},{"name":"resume","args":[{"name":"ID"}]},{"name":"rename","args":[{"name":"ID"},{"name":"NAME"}]},{"name":"recover","args":[{"name":"--scan"},{"name":"ID"}]},{"name":"usage","args":[{"name":"ID"}]}'
+      cmds_extra=',{"name":"pause","args":[{"name":"ID"}]},{"name":"resume","args":[{"name":"ID"}]},{"name":"git-login","args":[{"name":"ID"}]},{"name":"rename","args":[{"name":"ID"},{"name":"NAME"}]},{"name":"recover","args":[{"name":"--scan"},{"name":"ID"}]},{"name":"usage","args":[{"name":"ID"}]}'
     fi
     printf '%s\n' '{"version":"9.9.9","commands":[{"name":"prune","args":['"$prune_args"']},{"name":"run","args":[{"name":"--backend","enum":["grok","ssh"]}'"$run_extra"',{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"--profile","enum":["gauntlet","shell"]}'"$doctor_extra"']}'"$cmds_extra"']}'
     ;;
@@ -139,6 +139,10 @@ case ${1:-} in
   pause | resume)
     [[ $# == 2 && -n ${2:-} ]] || { cli_err '{"error":{"kind":"usage","message":"fake-sortie: %s requires a session id (try --help)"}}\n' "$1"; exit 2; }
     printf '{"id":"%s","action":"%s"}\n' "$(json_cwd "$2")" "$1"
+    ;;
+  git-login)
+    [[ $# == 2 && -n ${2:-} ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: git-login requires a session id (try --help)"}}'; exit 2; }
+    printf '{"id":"%s","login":"renewed"}\n' "$(json_cwd "$2")"
     ;;
   rename)
     [[ $# == 3 && -n ${2:-} && -n ${3:-} ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: rename expects ID NAME (try --help)"}}'; exit 2; }
@@ -242,7 +246,7 @@ case ${1:-} in
     fi
     ;;
   *)
-    _hint=$(near_miss "${1:-}" schema ls run rm pull pause resume rename recover usage prune doctor nomad history status ssh --help --version -h -V)
+    _hint=$(near_miss "${1:-}" schema ls run rm pull pause resume git-login rename recover usage prune doctor nomad history status ssh --help --version -h -V)
     if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
     cli_err '{"error":{"kind":"usage","message":"fake-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_cwd "${1:-}")" "$_hint"
     exit 2

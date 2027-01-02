@@ -50,7 +50,7 @@ Binds `127.0.0.1:<port>` (default 7777; `BIND_HOST` in `src/config.ts`, `Bun.ser
 | `GET /api/sessions/:id/{probe,timeline,artifacts,usage,paseo}` | Cookie | Profile probe, `sortie history` (<=100), [artifacts](#63-session-files), `sortie usage`, [Paseo](#62-paseo) |
 | `GET /api/{gauntlet,history,logs,doctor,recover,profiles,provisioning,nomad}` | Cookie | Gauntlet (<=512, 36×10m trend, traces), history, logs (last 1,024), `sortie doctor`, `recover --scan`, profiles (full scripts), queue (basename only), Nomad status/log |
 | `POST /api/perf` | Write | Numeric timings logged at `debug` (unpersisted) |
-| `POST /api/sessions/:id/{pull,pause,resume,recover,rename,release,components,kill}` | Write | `sortie` lifecycle/rename (`SESSION_NAME`)/rm (`--force` only if `force:true`)/components/remote `kill` |
+| `POST /api/sessions/:id/{pull,pause,resume,git-login,recover,rename,release,components,kill}` | Write | `sortie` lifecycle/rename (`SESSION_NAME`)/rm (`--force` only if `force:true`)/components/remote `kill` |
 | `POST /api/prune`, `POST /api/{launch,provisioning}`, `DELETE /api/provisioning/:id` | Write | `sortie prune`, queue 1–20 copies (`/launch` awaits), cancel waiting |
 | `PUT`/`DELETE /api/profiles/:name`, `POST /api/nomad`, `POST`/`DELETE /api/sessions/:id/paseo` | Write | Save/trash profile, Nomad `run`/`stop`, start/stop Paseo forward |
 | `/ws/{stats,term,launch,desktop}` | Write | Shared telemetry, terminal (`attach`/`logs`/`shell`/`session-shell`/`components`/`dmesg`/`show`), interactive launch (`started` frame), VNC (`viewOnly=1`) |
